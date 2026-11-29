@@ -384,6 +384,70 @@ def test_web_scraper_marks_truncated_body(monkeypatch):
     assert result["error_code"] is None
 
 
+def test_tool_error_text_hides_internal_exception_names():
+    """错误回执不得把内部异常类名暴露给模型与报告。"""
+
+    def broken():
+        """模拟采集器返回格式异常。"""
+        raise ToolInvocationError("tool.invalid_response")
+
+    outcome = execute_tool_with_outcome("broken", broken, {})
+    assert outcome.status == "error"
+    assert outcome.error_reason == "采集通道未返回预期的数据格式"
+
+
+def test_mcp_fallback_rejects_oversize_text():
+    """MCP 回退文本同样受 2 MiB 上限约束。"""
+    oversized = "x" * (2 * 1024 * 1024 + 1)
+    result = web_scraper._mcp_page_result("https://example.com", oversized, 4000, 200)
+    assert result["status"] == "error"
+    assert result["error_code"] == "RESPONSE_TOO_LARGE"
+
+
+def test_amazon_bing_fallback_marks_source(monkeypatch):
+    """Bing 兜底结果必须标注 amazon-bing 与搜索摘要来源。"""
+    rows = [
+        {
+            "title": "Mug - Amazon.com",
+            "snippet": "Mug $12.99",
+            "url": "https://www.amazon.com/dp/B0BING1234",
+            "source": "bing",
+        }
+    ]
+    monkeypatch.setattr(search_amazon, "search_bing_html", lambda *_args, **_kwargs: rows)
+    items = search_amazon._fallback_bing_amazon_search("mug", limit=3)
+    assert len(items) == 1
+    assert items[0]["source"] == "amazon-bing"
+    assert items[0]["price_source"] == "search_snippet"
+
+
+def test_amazon_uses_bing_after_duckduckgo_empty(monkeypatch):
+    """DuckDuckGo 无结果时继续降级到 Bing 定向检索。"""
+
+    class _BlockedClient:
+        """模拟 Amazon 直连被拦截。"""
+
+        def __enter__(self):
+            raise RuntimeError("blocked")
+
+    monkeypatch.setattr(search_amazon.httpx, "Client", lambda **_kwargs: _BlockedClient())
+    monkeypatch.setattr(search_amazon, "search_duckduckgo_html", lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(
+        search_amazon,
+        "search_bing_html",
+        lambda *_args, **_kwargs: [
+            {
+                "title": "Mug - Amazon.com",
+                "snippet": "Mug $12.99",
+                "url": "https://www.amazon.com/dp/B0BING1234",
+                "source": "bing",
+            }
+        ],
+    )
+    items = search_amazon.search_amazon("mug", limit=2)
+    assert items and items[0]["source"] == "amazon-bing"
+
+
 def test_duckduckgo_parser_pairs_each_title_with_its_own_url(monkeypatch):
     """真实 DDG 顺序为标题锚点在前、展示链在后，解析必须同块配对并过滤广告。"""
     html_text = """

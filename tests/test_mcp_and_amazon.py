@@ -117,6 +117,22 @@ def test_search_amazon_execution_and_data_structure():
     assert item["url"] == f"{AMAZON_BASE_URL}dp/B0REAL0001"
 
 
+def test_search_amazon_parses_cards_with_asin_before_component_type():
+    """真实页面常把 data-asin 写在 data-component-type 之前，解析结果不能受属性顺序影响。"""
+    fake_html = (
+        '<div data-asin="B0REAL0002" data-component-type="s-search-result">'
+        '<h2><span>Phone Case</span></h2>'
+        '<span class="a-offscreen">$9.99</span>'
+        '</div>'
+    )
+    fake_resp = MagicMock(status_code=200, text=fake_html)
+    with patch.object(_search_amazon_mod.httpx, "Client") as mock_client_cls:
+        mock_client_cls.return_value.__enter__.return_value.get.return_value = fake_resp
+        results = search_amazon("phone case", limit=3)
+    assert len(results) == 1
+    assert results[0]["asin"] == "B0REAL0002"
+
+
 def test_mcp_server_enforces_canonical_tool_names_and_parameters():
     """测试 MCP 服务端 tools/call 执行、规范命名及未知工具报错。"""
     server = EcommerceMcpServer()

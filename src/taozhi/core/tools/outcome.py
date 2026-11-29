@@ -58,6 +58,25 @@ class ToolInvocationError(RuntimeError):
         super().__init__(CATALOG[code][1])
 
 
+_INTERNAL_ERROR_TYPES = frozenset({"ToolInvocationError", "_McpToolCallError"})
+
+
+def error_reason_text(exc: BaseException) -> str:
+    """把异常转换为面向模型与报告的稳定错误文案。
+
+    Args:
+        exc: 工具执行期间抛出的异常。
+
+    Returns:
+        不包含内部异常类名的可展示文案；未知异常保留类型名便于排障。
+    """
+    name = type(exc).__name__
+    message = str(exc).strip() or name
+    if name in _INTERNAL_ERROR_TYPES or name.startswith("_Mcp"):
+        return message
+    return f"{name}: {message}"
+
+
 _HTTP_URL = re.compile(r"^https?://[^\s]+$", re.IGNORECASE)
 
 
@@ -332,7 +351,7 @@ def execute_tool_with_outcome(
             status="error",
             dispatched=dispatched,
             elapsed=round(time.perf_counter() - t0, 2),
-            error_reason=f"{type(exc).__name__}: {exc}",
+            error_reason=error_reason_text(exc),
         )
 
     elapsed = round(time.perf_counter() - t0, 2)

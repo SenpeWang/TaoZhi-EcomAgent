@@ -29,7 +29,8 @@ def resolve_public_http_target(url: str) -> tuple[str, str]:
     """校验目标 URL 并返回标准 URL 与用于固定连接的已校验 IP。
 
     仅放行 ``http://`` 与 ``https://`` 协议，并拦截回环地址、RFC1918 私网段、
-    云主机元数据段（如 ``169.254.169.254``）以及解析到非公网 IP 的域名。
+    云主机元数据段（如 ``169.254.169.254``）以及解析不到任何公网 IP 的域名；
+    同一域名同时返回公网与非公网地址时，固定到其中一个公网地址。
 
     Args:
         url: 待校验的目标网页链接。
@@ -67,9 +68,11 @@ def resolve_public_http_target(url: str) -> tuple[str, str]:
         raise Denied(f"目标域名解析失败：{exc}", "SSRF_DNS_FAILED", 400) from exc
 
     resolved_ips = sorted({item[4][0] for item in infos if item and item[4]})
-    if not resolved_ips or any(not _is_public_ip(ip_s) for ip_s in resolved_ips):
-        raise Denied("目标链接被安全策略拦截：域名解析包含非公网地址", "SSRF_BLOCKED", 403)
-    return raw, resolved_ips[0]
+    public_ips = [ip_s for ip_s in resolved_ips if _is_public_ip(ip_s)]
+    if not public_ips:
+        raise Denied("目标链接被安全策略拦截：域名解析未包含公网地址", "SSRF_BLOCKED", 403)
+    public_ips.sort(key=lambda item: (":" in item, item))
+    return raw, public_ips[0]
 
 
 def validate_public_http_url(url: str) -> str:

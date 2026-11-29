@@ -146,10 +146,11 @@ class EcommerceMcpServer:
         (
             "search_amazon",
             "检索 Amazon 商品的美元售价、评分、评论数与 ASIN；依次尝试外部网关、Amazon 搜索页、"
-            "DuckDuckGo 定向检索；无真实结果时返回空列表，不编造数据。"
+            "DuckDuckGo / Bing 定向检索；无真实结果时返回空列表，不编造数据。"
             "输出字段：title、url、asin、price_text、price_value、currency、rating_value、"
             "reviews_count、is_prime、price_source、source；未知值一律为 null，"
-            "price_source 区分商品页报价与搜索摘要报价；仅支持 amazon.com 与美元。",
+            "price_source 区分商品页报价与搜索摘要报价；source 取值 amazon、amazon-ddg、"
+            "amazon-bing；仅支持 amazon.com 与美元。",
             {
                 "type": "object",
                 "properties": {
@@ -180,7 +181,7 @@ class EcommerceMcpServer:
         (
             "search_1688_wholesale",
             "检索 1688 批发渠道的源头工厂报价、销量与供应商线索；优先外部网关，其次本地 "
-            "Playwright 采集；无匹配时返回空列表。"
+            "Playwright 采集（需运行时已安装采集器）；无匹配时返回空列表。"
             "输出字段：title、url、price_text、price_value、currency、moq、shop、sales、source；"
             "moq 与 shop 只在通道返回时提供，缺 url 的条目会被丢弃，未知值为 null。",
             {
@@ -214,8 +215,8 @@ class EcommerceMcpServer:
             "search_web",
             "检索公开网页的行业趋势、卖点与用户评价；依次尝试远端 MCP、外部检索网关、"
             "DuckDuckGo、Bing；无匹配时返回空列表。"
-            "输出字段：title、url、snippet、source；snippet 缺失为 null，source 标明实际通道；"
-            "实际返回条数受通道单页上限约束（通常不超过 10 条）。",
+            "输出字段：title、url、snippet、source；snippet 缺失为 null，source 取值 exa-mcp、"
+            "gateway、duckduckgo、bing；实际返回条数受通道单页上限约束（通常不超过 10 条）。",
             {
                 "type": "object",
                 "properties": {
@@ -245,10 +246,10 @@ class EcommerceMcpServer:
         ),
         (
             "fetch_web_page",
-            "抓取公网 HTTP/HTTPS 网页并提取正文；逐跳校验并固定解析 IP，仅接受文本响应且"
-            "响应体上限 2 MiB；返回 url、status、title、text、truncated、status_code、error、"
-            "error_code；失败时 text 为空并在 error 给出中文原因，正文被 max_chars 截断时 "
-            "truncated 为 true；解析到非公网地址的域名会被整体拒绝。",
+            "抓取公网 HTTP/HTTPS 网页并提取正文；直连时逐跳校验并固定解析 IP，代理与 MCP "
+            "回退仅做公网校验；仅接受文本响应且响应体上限 2 MiB；返回 url、status、title、"
+            "text、truncated、status_code、error、error_code；失败时 text 为空并在 error 给出"
+            "中文原因，正文被 max_chars 截断时 truncated 为 true；解析不到公网地址的域名会被拒绝。",
             {
                 "type": "object",
                 "properties": {
@@ -305,6 +306,7 @@ class EcommerceMcpServer:
                     "properties": {
                         "timezone": {
                             "type": "string",
+                            "minLength": 1,
                             "default": current_time.DEFAULT_TIMEZONE,
                             "description": "IANA 时区名称，如 Asia/Shanghai 或 UTC",
                         },

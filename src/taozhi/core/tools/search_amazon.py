@@ -11,12 +11,12 @@ from __future__ import annotations
 import html
 import os
 import re
-from typing import Any, Dict, List
+from typing import Any, Callable, Dict, List
 from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
-from .search_web import search_duckduckgo_html
+from .search_web import search_bing_html, search_duckduckgo_html
 from taozhi.observability.tracing import record_diagnostic
 from .outcome import dedupe_items, raise_if_cancelled, result_items
 
@@ -78,11 +78,16 @@ def search_amazon(
             resp = client.get(search_url)
             if resp.status_code == 200 and "api-services-support@amazon.com" not in resp.text:
                 raw_html = resp.text
-                cards = re.findall(
-                    r'<div[^>]+data-component-type="s-search-result"[^>]*data-asin="([A-Z0-9]{10})"[^>]*>(.*?)(?=<div[^>]+data-component-type="s-search-result"|$)',
-                    raw_html,
-                    re.DOTALL,
+                openings = list(
+                    re.finditer(r'<div[^>]*data-component-type="s-search-result"[^>]*>', raw_html)
                 )
+                cards = []
+                for index, opening in enumerate(openings):
+                    asin_match = re.search(r'data-asin="([A-Z0-9]{10})"', opening.group(0))
+                    if asin_match is None:
+                        continue
+                    end = openings[index + 1].start() if index + 1 < len(openings) else len(raw_html)
+                    cards.append((asin_match.group(1), raw_html[opening.end():end]))
                 for asin, card_html in cards:
                     raise_if_cancelled()
                     try:
@@ -144,6 +149,13 @@ def search_amazon(
             record_diagnostic("tool.scraper", "fallback", exc)
             results = []
 
+    if not results:
+        try:
+            results = _fallback_bing_amazon_search(clean_query, limit=limit, timeout=timeout)
+        except Exception as exc:
+            record_diagnostic("tool.scraper", "fallback", exc)
+            results = []
+
     return dedupe_items(results)[:limit]
 
 
@@ -170,19 +182,35 @@ def _amazon_product_url(value: object) -> str | None:
     return url
 
 
-def _fallback_duckduckgo_amazon_search(
-    query: str, limit: int = 10, timeout: float = 12.0
+def _fallback_search_amazon(
+    query: str,
+    *,
+    limit: int,
+    timeout: float,
+    engine: Callable[..., List[Dict[str, Any]]],
+    source: str,
 ) -> List[Dict[str, Any]]:
-    """通过 DuckDuckGo ``site:amazon.com`` 提取真实 Amazon 页面，来源标记为二手检索。"""
+    """用指定搜索引擎的 site:amazon.com 结果构造二手商品条目。
+
+    Args:
+        query: 检索关键词。
+        limit: 返回条数上限。
+        timeout: 单次检索超时秒数。
+        engine: 接收 query、limit、timeout、source 的搜索函数。
+        source: 结果来源标记。
+
+    Returns:
+        归一化后的商品条目；广告、非商品页或缺少标题的条目被丢弃。
+    """
     raise_if_cancelled()
-    ddg_items = search_duckduckgo_html(
+    rows = engine(
         f"site:amazon.com {query}",
         limit=max(limit * 2, limit),
         timeout=timeout,
-        source="amazon-ddg",
+        source=source,
     )
     fallback_items: List[Dict[str, Any]] = []
-    for row in ddg_items:
+    for row in rows:
         raise_if_cancelled()
         actual_url = _amazon_product_url(row.get("url"))
         if actual_url is None:
@@ -212,7 +240,33 @@ def _fallback_duckduckgo_amazon_search(
                 "reviews_count": None,
                 "is_prime": None,
                 "price_source": "search_snippet",
-                "source": "amazon-ddg",
+                "source": source,
             }
         )
     return dedupe_items(fallback_items)[:limit]
+
+
+def _fallback_duckduckgo_amazon_search(
+    query: str, limit: int = 10, timeout: float = 12.0
+) -> List[Dict[str, Any]]:
+    """通过 DuckDuckGo ``site:amazon.com`` 提取真实 Amazon 页面，来源标记为二手检索。"""
+    return _fallback_search_amazon(
+        query,
+        limit=limit,
+        timeout=timeout,
+        engine=search_duckduckgo_html,
+        source="amazon-ddg",
+    )
+
+
+def _fallback_bing_amazon_search(
+    query: str, limit: int = 10, timeout: float = 12.0
+) -> List[Dict[str, Any]]:
+    """通过 Bing ``site:amazon.com`` 提取真实 Amazon 页面，来源标记为二手检索。"""
+    return _fallback_search_amazon(
+        query,
+        limit=limit,
+        timeout=timeout,
+        engine=search_bing_html,
+        source="amazon-bing",
+    )

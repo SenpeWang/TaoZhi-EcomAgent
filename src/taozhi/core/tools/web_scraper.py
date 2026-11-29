@@ -64,6 +64,38 @@ def _error(
     }
 
 
+def _mcp_page_result(
+    url: str,
+    text: str,
+    char_limit: int,
+    status_code: int | None,
+) -> Dict[str, Any]:
+    """把远端 MCP 抓取文本归一为工具回执，并执行 2 MiB 上限校验。
+
+    Args:
+        url: 目标网页地址。
+        text: 远端返回的正文文本。
+        char_limit: 返回给模型的字符上限。
+        status_code: 已读取到的 HTTP 状态码，未读取时为 None。
+
+    Returns:
+        成功回执；文本超过大小上限时返回统一错误回执。
+    """
+    if len(text.encode("utf-8")) > _MAX_BYTES:
+        record_diagnostic("tool.response_too_large", "failed")
+        return _error(url, "响应体超过大小上限", "RESPONSE_TOO_LARGE", status_code=status_code)
+    return {
+        "url": url,
+        "status": "ok",
+        "title": "",
+        "text": text[:char_limit],
+        "truncated": len(text) > char_limit,
+        "status_code": status_code,
+        "error": None,
+        "error_code": None,
+    }
+
+
 def _content_type_allowed(value: str) -> bool:
     """仅放行文本类响应，缺失 Content-Type 时按文本处理。"""
     media_type = value.split(";", 1)[0].strip().lower()
@@ -175,16 +207,12 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
                                 return proxy_result
                             fallback_text = fetch_page_via_mcp(current_url, timeout=max(timeout, 20.0))
                             if fallback_text:
-                                return {
-                                    "url": current_url,
-                                    "status": "ok",
-                                    "title": "",
-                                    "text": fallback_text[:char_limit],
-                                    "truncated": len(fallback_text) > char_limit,
-                                    "status_code": response.status_code,
-                                    "error": None,
-                                    "error_code": None,
-                                }
+                                return _mcp_page_result(
+                                    current_url,
+                                    fallback_text,
+                                    char_limit,
+                                    response.status_code,
+                                )
                             return _error(
                                 current_url,
                                 f"HTTP {response.status_code}",
@@ -268,14 +296,5 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
             return proxy_result
         fallback_text = fetch_page_via_mcp(url, timeout=max(timeout, 20.0))
         if fallback_text:
-            return {
-                "url": url,
-                "status": "ok",
-                "title": "",
-                "text": fallback_text[:char_limit],
-                "truncated": len(fallback_text) > char_limit,
-                "status_code": None,
-                "error": None,
-                "error_code": None,
-            }
+            return _mcp_page_result(url, fallback_text, char_limit, None)
         return _error(url, f"抓取异常: {type(exc).__name__}")

@@ -22,15 +22,15 @@ TOOL_FUNCTIONS = {
 }
 
 DESCRIPTION_KEYWORDS = {
-    "search_web": ("MCP", "DuckDuckGo", "Bing", "空列表", "title", "url", "snippet", "source"),
+    "search_web": ("MCP", "DuckDuckGo", "Bing", "空列表", "title", "url", "snippet", "source", "exa-mcp"),
     "search_1688_wholesale": (
-        "1688", "网关", "空列表", "title", "url", "price_text", "moq", "shop", "sales",
+        "1688", "网关", "空列表", "采集器", "title", "url", "price_text", "moq", "shop", "sales",
     ),
     "search_amazon": (
-        "Amazon", "ASIN", "DuckDuckGo", "空列表", "price_text", "price_value",
+        "Amazon", "ASIN", "DuckDuckGo", "Bing", "空列表", "price_text", "price_value",
         "rating_value", "price_source",
     ),
-    "fetch_web_page": ("公网", "正文", "2 MiB", "truncated", "status_code", "error_code"),
+    "fetch_web_page": ("公网", "正文", "2 MiB", "代理", "回退", "truncated", "status_code", "error_code"),
     "get_current_time": ("IANA", "时区", "current_time", "timezone"),
 }
 

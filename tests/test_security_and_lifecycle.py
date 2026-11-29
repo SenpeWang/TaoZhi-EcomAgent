@@ -13,7 +13,7 @@ from taozhi.core.tools import web_scraper
 search_amazon = importlib.import_module("taozhi.core.tools.search_amazon")
 from taozhi.domain.errors import Denied
 from taozhi.domain.roles import derive_role_level
-from taozhi.domain.url_guard import validate_public_http_url
+from taozhi.domain.url_guard import resolve_public_http_target, validate_public_http_url
 from taozhi.infrastructure.persistence import job_repo
 from taozhi.infrastructure import task_queue
 from taozhi.infrastructure.persistence.database import database_connection
@@ -38,6 +38,35 @@ def test_knowledge_lookup_has_one_public_tool_name():
     for old_name in ("query_product_spec", "query_compatibility"):
         with pytest.raises(ValidationError):
             Tool(name=old_name, query="规格")
+
+
+def test_url_guard_prefers_public_address_among_mixed_dns_records(monkeypatch):
+    """域名同时解析出公网与非公网地址时，固定到公网地址而不是整体拒绝。"""
+
+    def fake_getaddrinfo(*_args, **_kwargs):
+        """返回一条公网 IPv4 与一条特殊用途 IPv6。"""
+        return [
+            (2, 1, 6, "", ("93.184.216.34", 443)),
+            (10, 1, 6, "", ("2001::1", 443, 0, 0)),
+        ]
+
+    monkeypatch.setattr("taozhi.domain.url_guard.socket.getaddrinfo", fake_getaddrinfo)
+    url, ip = resolve_public_http_target("https://example.com")
+    assert url == "https://example.com"
+    assert ip == "93.184.216.34"
+
+
+def test_tool_request_requires_operand_per_tool():
+    """知识检索必须有查询词，库存与订单必须提供标识。"""
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        Tool(name="search_knowledge", query="   ")
+    with pytest.raises(ValidationError):
+        Tool(name="query_stock")
+    with pytest.raises(ValidationError):
+        Tool(name="query_order")
+    assert Tool(name="query_stock", identifier="SKU01").identifier == "SKU01"
 
 
 def test_url_guard_and_web_scraper_block_ssrf_and_internal_redirects():
