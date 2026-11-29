@@ -16,7 +16,7 @@
 
 公开目录内可直接读取 PDF 原件。核对版本与 SHA-256 后，可自行按页切片和生成词嵌入。
 
-演示语料目录 `corpus/` 同样只保存 PDF/Word 原件，来源、页数、SHA-256 与采集日期登记在 [原件清单](corpus/manifest.json)。本机私有目录中的原件及其使用条件由资料维护者保管。[原件、来源与署名](accessory_pdfs/)
+演示语料目录 `corpus/` 同样只保存 PDF/Word 原件，文件名统一为小写 ASCII kebab-case，并以 `-zh-cn` 标注语言；来源、发布方、页数、SHA-256、密级与采集日期登记在 [原件清单](corpus/manifest.json)，结构由 [清单 schema](corpus/manifest.schema.json) 约束。待解析批次资料使用同一套字段登记在 [批次清单](incoming/mofa/manifest.jsonl) 与其 [schema](incoming/mofa/manifest.schema.json)。本机私有目录中的原件及其使用条件由资料维护者保管。[原件、来源与署名](accessory_pdfs/)
 
 企业附件、运行记录和派生索引由对应环境保管。上传权限、生效流程与问答验收见资料手册。[资料与问答手册](../documentation/knowledge-base/)
 
