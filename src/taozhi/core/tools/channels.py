@@ -106,11 +106,13 @@ def reset_channels() -> None:
 
 
 def _circuit(key: str) -> _Circuit:
+    """返回指定通道的进程级熔断状态。"""
     with _LOCK:
         return _CIRCUITS.setdefault(key, _Circuit())
 
 
 def _bulkhead(key: str, limit: int) -> threading.BoundedSemaphore:
+    """返回指定通道的并发隔离信号量。"""
     with _LOCK:
         return _BULKHEADS.setdefault(key, threading.BoundedSemaphore(max(1, limit)))
 
