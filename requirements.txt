@@ -29,6 +29,7 @@ kafka-python>=2.0.2
 minio>=7.2.0
 
 pytest>=8.0.0
+jsonschema>=4.20
 
 psycopg[binary]>=3.3,<4
 psycopg-pool>=3.2,<4
