@@ -26,7 +26,7 @@ const emit = defineEmits<{
       <p>{{ user.display_name }} · {{ roles }} · 数据权限 {{ clearanceText }}</p>
     </div>
     <div class="overview-banner-actions">
-      <el-button @click="emit('navigate', '轨迹中台')">查看执行轨迹</el-button>
+      <el-button @click="emit('navigate', '轨迹中心')">查看执行轨迹</el-button>
       <el-button @click="emit('navigate', '知识问答')">发起知识问答</el-button>
       <el-button type="primary" @click="emit('navigate', '选品调研')">开始选品调研</el-button>
     </div>

@@ -203,11 +203,11 @@ function pages(user) {
   return workspaceNavigation(user, capabilities, 0, 0)
     .flatMap(group => group.items.map(item => item.page))
 }
-assert.ok(pages({ role_level: 4 }).includes('轨迹中台'))
-assert.ok(pages({ role_level: 3, is_boss: true }).includes('轨迹中台'))
+assert.ok(pages({ role_level: 4 }).includes('轨迹中心'))
+assert.ok(pages({ role_level: 3, is_boss: true }).includes('轨迹中心'))
 const memberCapabilities = { system: false, permissions: false, review: false, write: false }
 const memberNavigation = workspaceNavigation({ role_level: 1 }, memberCapabilities, 0, 0)
-assert.ok(memberNavigation.some(group => group.items.some(item => item.page === '轨迹中台')))
+assert.ok(memberNavigation.some(group => group.items.some(item => item.page === '轨迹中心')))
 assert.deepEqual(pages(null), [])
 assert.deepEqual(pages({ role_level: 4, must_change: true }), ['个人中心'])
 

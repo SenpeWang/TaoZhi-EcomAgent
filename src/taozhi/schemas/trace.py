@@ -1,4 +1,4 @@
-"""轨迹中台只读响应，显式限定允许跨用户展示的字段。"""
+"""轨迹中心只读响应，显式限定允许跨用户展示的字段。"""
 from datetime import datetime
 from typing import Literal
 

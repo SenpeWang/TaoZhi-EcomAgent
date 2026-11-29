@@ -172,7 +172,7 @@
         <BiView v-else-if="currentPage === '数据中心'" :api="api" />
 
         <TraceCenter
-          v-else-if="currentPage === '轨迹中台' && !user.must_change"
+          v-else-if="currentPage === '轨迹中心' && !user.must_change"
           :key="`${user.id}:${user.role_level}`"
           :api="api"
           :is-admin="isAdmin(user)"
@@ -687,7 +687,7 @@ async function navigate(name: string): Promise<void> {
  * @returns 是否为延迟装载页面。
  */
 function isLazyPage(page: WorkspacePage): boolean {
-  return isEvaluationPage(page) || page === '轨迹中台' || page === '系统状态' || page === '操作日志'
+  return isEvaluationPage(page) || page === '轨迹中心' || page === '系统状态' || page === '操作日志'
 }
 
 /**

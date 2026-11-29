@@ -59,7 +59,7 @@ const workspacePages = {
     iconPaths: ['M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2', 'M9 7a4 4 0 1 0 0-8 4 4 0 0 0 0 8z'],
     access: 'reviewer',
   },
-  轨迹中台: {
+  轨迹中心: {
     group: '运行分析',
     description: '按提问查看每次执行中智能体的行动、工具调用和模型用量。',
     iconPaths: ['M4 5h9M8 12h12M4 19h10', 'M4 3v4M8 10v4M4 17v4'],
