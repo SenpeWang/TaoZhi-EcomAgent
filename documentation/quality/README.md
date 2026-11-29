@@ -225,3 +225,13 @@
 ### 验证
 
 `make check`、`make check-repository`、`make evals-tests`、`make evals-agent-replay`；任务板迁移由 `make migrate-test` 与 CI 覆盖。
+
+
+## 13. 工具通道降级
+
+- **通道顺序**：Amazon 为外部网关 → Amazon 搜索页 → DuckDuckGo → Bing；1688 为外部网关 → 本地 Playwright 采集。
+- **统一执行器**：全局预算贯穿各通道，单通道超时取剩余预算与通道策略的较小值；瞬时失败按指数退避重试，连续失败达到阈值后熔断冷却，冷却结束半开探测；每通道独立并发信号量，避免慢通道拖垮工具。
+- **结果语义**：多通道条目按 URL/ASIN/title 去重融合；合法空结果不会因为备用通道不可用而变成错误；只有所有通道都失败才返回错误，绝不伪造数据。
+- **诊断码**：`tool.channel_blocked`、`tool.channel_rate_limited`、`tool.channel_unavailable`、`tool.channel_open`、`tool.channel_retry`；采集器缺失保留 `tool.scraper_missing`。
+- **配置**：`TOOL_CHANNEL_MAX_RETRIES`、`TOOL_CHANNEL_COOLDOWN_SECONDS`、`TOOL_CHANNEL_FAILURE_THRESHOLD`、`TOOL_CHANNEL_BACKOFF_SECONDS`。
+- **数据集契约**：工具重命名等破坏性变更必须新增数据集版本（当前 `agent_v5_20261129`），历史版本只读。

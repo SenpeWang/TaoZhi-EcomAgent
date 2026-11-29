@@ -1,7 +1,8 @@
 """1688 源头工厂货源探查工具。
 
-深入供应链批发渠道，提取一手出厂价格阶梯、起订量与供应商分布。
-优先外部网关，其次本地 Playwright 采集；无匹配时返回空列表。
+通道降级顺序：外部网关 → 本地 Playwright 采集。
+统一由通道执行器处理预算、重试、熔断与结果融合；所有通道均无真实结果时返回空列表，
+环境缺失或采集失败时返回稳定故障码。
 """
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import httpx
 
 from taozhi.config import resolve_runtime_dir
 from taozhi.observability.tracing import record_diagnostic
+from .channels import ChannelResult, ChannelSpec, degrade
 from .outcome import ToolCancelled, ToolInvocationError, is_http_url, raise_if_cancelled
 
 _LOG = logging.getLogger(__name__)
@@ -176,7 +178,62 @@ def _parse_local_output(output: str, limit: int) -> List[Dict[str, Any]]:
     raise ToolInvocationError("tool.invalid_response")
 
 
-def search_1688_wholesale(
+def _gateway_channel(keyword: str, limit: int, timeout: float) -> ChannelResult:
+    """外部 1688 网关通道。"""
+    url = os.environ.get("ECOM_RESEARCH_P1688_URL", "").strip()
+    if not url:
+        return ChannelResult("1688-gateway", "unavailable", error="网关未配置")
+    try:
+        headers = {"Content-Type": "application/json"}
+        key = os.environ.get("ECOM_RESEARCH_P1688_KEY", "").strip()
+        if key:
+            headers["X-API-Key"] = key
+        with httpx.Client(timeout=min(90.0, timeout)) as client:
+            resp = client.post(url, json={"query": keyword, "limit": limit}, headers=headers)
+            resp.raise_for_status()
+            items = _normalize_items(resp.json(), limit, source="1688-gateway")
+    except ToolCancelled:
+        raise
+    except httpx.HTTPStatusError as exc:
+        record_diagnostic("tool.gateway", "fallback", exc, http_status=exc.response.status_code)
+        return ChannelResult("1688-gateway", "unavailable", error=f"HTTP {exc.response.status_code}")
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        return ChannelResult("1688-gateway", "timeout", error=str(exc)[:200])
+    except ToolInvocationError as exc:
+        return ChannelResult("1688-gateway", "invalid", error=exc.code, error_code=exc.code)
+    except Exception as exc:
+        return ChannelResult("1688-gateway", "unavailable", error=str(exc)[:200])
+    return ChannelResult("1688-gateway", "ok" if items else "empty", items=items)
+
+
+def _local_channel(keyword: str, limit: int, timeout: float) -> ChannelResult:
+    """本地 Playwright 采集通道。"""
+    runtime_dir = resolve_runtime_dir()
+    python_path = runtime_dir / "scraper-venv/bin/python"
+    script_path = runtime_dir / "p1688_mcp/p1688_search.py"
+    if not python_path.is_file() or not script_path.is_file():
+        return ChannelResult(
+            "1688-local",
+            "unavailable",
+            error="本地采集器未安装",
+            error_code="tool.scraper_missing",
+        )
+    try:
+        raise_if_cancelled()
+        output = _run_local_scraper(str(python_path), str(script_path), keyword, limit, timeout)
+        items = _parse_local_output(output, limit)
+    except ToolCancelled:
+        raise
+    except TimeoutError as exc:
+        return ChannelResult("1688-local", "timeout", error=str(exc)[:200])
+    except ToolInvocationError as exc:
+        return ChannelResult("1688-local", "invalid", error=exc.code, error_code=exc.code)
+    except Exception as exc:
+        return ChannelResult("1688-local", "unavailable", error=str(exc)[:200])
+    return ChannelResult("1688-local", "ok" if items else "empty", items=items)
+
+
+def search_1688(
     keyword: str,
     limit: int = 20,
     timeout: float = 90.0,
@@ -186,36 +243,36 @@ def search_1688_wholesale(
     Args:
         keyword: 检索关键词。
         limit: 返回的最大商品条数。
-        timeout: 超时预算（秒）。
+        timeout: 全局超时预算（秒）。
 
     Returns:
         商品列表，每项固定包含 ``title``、``url``、``price_text``、``price_value``、
         ``currency``、``moq``、``shop``、``sales``、``source``；缺链接的条目被丢弃，
         合法查询未命中时返回空列表。
+
+    Raises:
+        ToolInvocationError: 所有通道均失败时抛出稳定故障码。
     """
     budget = max(1.0, float(timeout))
-    custom_url = os.environ.get("ECOM_RESEARCH_P1688_URL", "").strip()
-    if custom_url:
-        try:
-            with httpx.Client(timeout=min(90.0, budget)) as client:
-                headers = {"Content-Type": "application/json"}
-                key = os.environ.get("ECOM_RESEARCH_P1688_KEY", "").strip()
-                if key:
-                    headers["X-API-Key"] = key
-                resp = client.post(custom_url, json={"query": keyword, "limit": limit}, headers=headers)
-                resp.raise_for_status()
-                return _normalize_items(resp.json(), limit, source="1688-gateway")
-        except ToolCancelled:
-            raise
-        except Exception as exc:
-            record_diagnostic("tool.gateway", "fallback", exc)
-
-    runtime_dir = resolve_runtime_dir()
-    python_path = runtime_dir / "scraper-venv/bin/python"
-    script_path = runtime_dir / "p1688_mcp/p1688_search.py"
-    if not python_path.is_file() or not script_path.is_file():
-        raise ToolInvocationError("tool.scraper_missing")
-
-    raise_if_cancelled()
-    output = _run_local_scraper(str(python_path), str(script_path), keyword, limit, budget)
-    return _parse_local_output(output, limit)
+    specs = []
+    if os.environ.get("ECOM_RESEARCH_P1688_URL", "").strip():
+        specs.append(
+            ChannelSpec(
+                "1688-gateway",
+                lambda remaining: _gateway_channel(keyword, limit, remaining),
+                timeout=min(30.0, budget),
+                retries=0,
+            )
+        )
+    specs.append(
+        ChannelSpec(
+            "1688-local",
+            lambda remaining: _local_channel(keyword, limit, remaining),
+            timeout=budget,
+            retries=0,
+        )
+    )
+    result = degrade("search_1688", specs, limit=limit, budget_seconds=budget)
+    if result.status == "error":
+        raise ToolInvocationError(result.error_code or "tool.channel_unavailable")
+    return result.items

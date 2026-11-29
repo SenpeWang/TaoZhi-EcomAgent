@@ -35,7 +35,7 @@ SUITE_EVAL_KIND: dict[str, str] = {
     "agent_research": "agent",
 }
 EVAL_KINDS: tuple[str, ...] = ("rag", "agent")
-DEFAULT_DATASET_VERSIONS: dict[str, str] = {"agent": "agent_v3_20261124"}
+DEFAULT_DATASET_VERSIONS: dict[str, str] = {"agent": "agent_v5_20261129"}
 
 
 def suite_eval_kind(suite: str) -> str:

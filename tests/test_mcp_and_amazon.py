@@ -25,7 +25,7 @@ def test_mcp_protocol_and_server_registration():
     tool_names = [t.name for t in tools]
 
     assert "search_amazon" in tool_names
-    assert "search_1688_wholesale" in tool_names
+    assert "search_1688" in tool_names
     assert "search_web" in tool_names
     assert "fetch_web_page" in tool_names
     clock_schema = next(t.inputSchema for t in tools if t.name == "get_current_time")
@@ -153,22 +153,22 @@ def test_mcp_server_enforces_canonical_tool_names_and_parameters():
     assert parsed[0]["source"] == "amazon"
 
     with patch(
-        "taozhi.core.tools.search_1688.search_1688_wholesale",
+        "taozhi.core.tools.search_1688.search_1688",
         return_value=[{"title": "东莞源头厂保温杯", "url": "https://detail.1688.com/offer/1.html", "price": 18.5}],
     ) as search:
-        ws_res = server.call_tool("search_1688_wholesale", {"keyword": "保温杯", "limit": 2})
+        ws_res = server.call_tool("search_1688", {"keyword": "保温杯", "limit": 2})
         for invalid_arguments in (
             {"query": "保温杯"},
             {"keyword": "保温杯", "query": "其他搜索词"},
             {"keyword": "保温杯", "limit": "2"},
         ):
-            invalid = server.call_tool("search_1688_wholesale", invalid_arguments)
+            invalid = server.call_tool("search_1688", invalid_arguments)
             assert invalid.isError and "参数不符合" in invalid.content[0].text
         search.assert_called_once_with(keyword="保温杯", limit=2, timeout=90.0)
     assert not ws_res.isError
     ws_parsed = json.loads(ws_res.content[0].text)
     assert ws_parsed[0]["title"] == "东莞源头厂保温杯"
-    assert server.call_tool("search_1688", {"keyword": "保温杯", "limit": 2}).isError
+    assert server.call_tool("search_1688_wholesale", {"keyword": "保温杯", "limit": 2}).isError
 
     err_res = server.call_tool("unknown_tool", {})
     assert err_res.isError
@@ -216,5 +216,5 @@ def test_research_scope_filters_mcp_tool_specs():
     sourcing_scope = classify_research_scope("调研保温杯1688出厂价与Amazon零售对标")
     sourcing_specs = adapter.list_tool_specs(sourcing_scope.allowed_tools)
     sourcing_names = {s["name"] for s in sourcing_specs}
-    assert "search_1688_wholesale" in sourcing_names
+    assert "search_1688" in sourcing_names
     assert "search_amazon" in sourcing_names

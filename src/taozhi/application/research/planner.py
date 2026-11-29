@@ -62,13 +62,13 @@ def default_fallback_tasks(keyword: str, scope: ResearchScope, steering: List[st
         )
     ]
     if scope.needs_sourcing:
-        if "search_1688_wholesale" in scope.allowed_tools:
+        if "search_1688" in scope.allowed_tools:
             tasks.append(
                 SubagentTaskSpec(
                     task_id="sub_1688_init",
                     role="research.sourcing",
                     goal=f"核查【{keyword}】在1688源头工厂的一手出厂价梯度、MOQ起订量与核心产区",
-                    suggested_tools=("search_1688_wholesale",),
+                    suggested_tools=("search_1688",),
                     seed_queries=(extract_search_keyword(keyword) or keyword,),
                     channel_hint="sourcing",
                 )

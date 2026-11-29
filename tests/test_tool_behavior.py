@@ -9,6 +9,7 @@ from unittest.mock import Mock
 import pytest
 
 from taozhi.core.tools import search_amazon, search_1688, search_web, web_scraper
+from taozhi.core.tools.channels import ChannelResult
 from taozhi.core.tools.outcome import ToolInvocationError, execute_tool_with_outcome, raise_if_cancelled, result_items
 
 
@@ -302,6 +303,24 @@ def test_1688_local_scraper_kills_process_on_cancel(monkeypatch):
     finally:
         _CANCEL_EVENT.reset(token)
     assert killed["count"] >= 1
+
+
+def test_1688_all_channels_empty_returns_empty(monkeypatch):
+    """网关未配置且本地采集合法无结果时返回空列表，而不是错误。"""
+    monkeypatch.delenv("ECOM_RESEARCH_P1688_URL", raising=False)
+    monkeypatch.setattr(search_1688, "_local_channel", lambda *_args: ChannelResult("1688-local", "empty"))
+    assert search_1688.search_1688("保温杯") == []
+
+
+def test_1688_missing_local_scraper_raises_stable_code(monkeypatch):
+    """本地采集器缺失时保留 scraper_missing 故障码。"""
+    from pathlib import Path
+
+    monkeypatch.delenv("ECOM_RESEARCH_P1688_URL", raising=False)
+    monkeypatch.setattr(search_1688, "resolve_runtime_dir", lambda: Path("/nonexistent-runtime"))
+    with pytest.raises(ToolInvocationError) as excinfo:
+        search_1688.search_1688("保温杯", timeout=5)
+    assert excinfo.value.code == "tool.scraper_missing"
 
 
 def test_1688_local_empty_state_returns_empty_list():

@@ -129,14 +129,14 @@ evals-agent-publish:
 	@$(MAKE) --no-print-directory evals-publish
 
 evals-agent-replay:
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --case AGENT-WEB-003 --replay evals/datasets/agent_v3_20261124/web_replay.json
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --dataset synthetic --replay evals/datasets/agent_v3_20261124/research_replay.json
+	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --case AGENT-WEB-003 --replay evals/datasets/agent_v5_20261129/web_replay.json
+	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --dataset synthetic --replay evals/datasets/agent_v5_20261129/research_replay.json
 
 evals-agent-v4:
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --suite v4 --replay evals/datasets/agent_v4_20261125/research_replay.json
+	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --suite v4 --replay evals/datasets/agent_v4_20261129/research_replay.json
 
 evals-agent-heldout:
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --dataset synthetic --include-heldout --replay evals/datasets/agent_v3_20261124/research_replay.json
+	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --dataset synthetic --include-heldout --replay evals/datasets/agent_v5_20261129/research_replay.json
 
 evals-sync:
 	@test -x "$(PHOENIX_PY)" || { echo "缺 Phoenix 客户端：$(PHOENIX_PY)"; echo "搭建方式见 evals/README.md 的 Phoenix 同步一节"; exit 1; }

@@ -66,12 +66,12 @@ def test_research_scope_and_task_tool_guard():
     """纯全网口碑调研封禁 1688/Amazon；且子智能体不得调用未被授权的工具。"""
     scope_web_only = classify_research_scope("检索全网关于【骨传导运动耳机】的最新行业趋势与买家差评")
     assert not scope_web_only.needs_sourcing
-    assert "search_1688_wholesale" in scope_web_only.forbidden_tools
+    assert "search_1688" in scope_web_only.forbidden_tools
     assert "search_amazon" in scope_web_only.forbidden_tools
 
     enforce_tool_allowed("search_web", scope_web_only, caller=ToolCaller.RESEARCH_WORKER)
     with pytest.raises(Denied) as exc_scope:
-        enforce_tool_allowed("search_1688_wholesale", scope_web_only, caller=ToolCaller.RESEARCH_WORKER)
+        enforce_tool_allowed("search_1688", scope_web_only, caller=ToolCaller.RESEARCH_WORKER)
     assert exc_scope.value.status == 403
     assert exc_scope.value.code == "TOOL_OUT_OF_SCOPE"
 
@@ -88,8 +88,8 @@ def test_authorize_subagent_tasks_prunes_and_caps():
     budget = ResearchBudget(max_turns=5, max_parallel_subagents=2, max_subagent_steps=3, timeout_seconds=180.0)
 
     proposed = [
-        SubagentTaskSpec("t1", "全网口碑员", "查口碑", ("search_web", "search_1688_wholesale", "get_current_time"), ("智能保温杯",)),
-        SubagentTaskSpec("t2", "越权采购员", "查1688底价", ("search_1688_wholesale", "search_amazon", "get_current_time"), ("智能保温杯",)),
+        SubagentTaskSpec("t1", "全网口碑员", "查口碑", ("search_web", "search_1688", "get_current_time"), ("智能保温杯",)),
+        SubagentTaskSpec("t2", "越权采购员", "查1688底价", ("search_1688", "search_amazon", "get_current_time"), ("智能保温杯",)),
         SubagentTaskSpec("t3", "网页深抓员", "深抓评测", ("fetch_web_page",), ("https://example.com",)),
         SubagentTaskSpec("t4", "超额任务", "超出并发上限", ("search_web",), ("保温杯",)),
     ]
@@ -247,7 +247,7 @@ def test_parallel_orchestrator_and_react_query_refinement():
                         _ProposedSubtaskSchema(
                             role="research.sourcing",
                             goal="核查1688便携充气泵出厂底价与MOQ",
-                            suggested_tools=["search_1688_wholesale"],
+                            suggested_tools=["search_1688"],
                             seed_queries=["便携充气泵"],
                             channel_hint="sourcing",
                         ),
@@ -278,7 +278,7 @@ def test_parallel_orchestrator_and_react_query_refinement():
             state_counters["sourcing_steps"] += 1
             s_step = state_counters["sourcing_steps"]
         if s_step == 1:
-            return _SubagentStepSchema(action="call_tool", thought="检索1688出厂价", tool_name="search_1688_wholesale", query_or_url="便携充气泵")
+            return _SubagentStepSchema(action="call_tool", thought="检索1688出厂价", tool_name="search_1688", query_or_url="便携充气泵")
         return _SubagentStepSchema(
             action="finish",
             thought="已获1688源头底价",
@@ -292,7 +292,7 @@ def test_parallel_orchestrator_and_react_query_refinement():
 
     with _patch_llm(mock_llm):
         with patch("taozhi.core.tools.search_web.search_web", side_effect=fake_search_web):
-            with patch("taozhi.core.tools.search_1688.search_1688_wholesale", return_value=[{"title": "东莞充气泵源头厂", "price": 38}]):
+            with patch("taozhi.core.tools.search_1688.search_1688", return_value=[{"title": "东莞充气泵源头厂", "price": 38}]):
                 res = execute_autonomous_agents(
                     keyword="便携充气泵",
                     user_query="调研便携充气泵全网差评与1688出厂价",
@@ -408,7 +408,7 @@ def test_live_cancel_and_mid_flight_steering():
                 return _OrchestratorDecisionSchema(
                     action="spawn_subagents",
                     thought="收到用户中途干预，增派1688采购专员核查出厂底价",
-                    subtasks=[_ProposedSubtaskSchema(role="research.sourcing", goal="查1688底价", suggested_tools=["search_1688_wholesale"], seed_queries=["无线鼠标"])],
+                    subtasks=[_ProposedSubtaskSchema(role="research.sourcing", goal="查1688底价", suggested_tools=["search_1688"], seed_queries=["无线鼠标"])],
                 )
             return _OrchestratorDecisionSchema(action="finish", thought="证据与干预均已落地，合成研报")
 

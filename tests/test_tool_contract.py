@@ -15,7 +15,7 @@ from taozhi.infrastructure.mcp.server import EcommerceMcpServer
 
 TOOL_FUNCTIONS = {
     "search_amazon": search_amazon.search_amazon,
-    "search_1688_wholesale": search_1688.search_1688_wholesale,
+    "search_1688": search_1688.search_1688,
     "search_web": search_web.search_web,
     "fetch_web_page": web_scraper.fetch_web_page,
     "get_current_time": current_time.get_current_time,
@@ -23,7 +23,7 @@ TOOL_FUNCTIONS = {
 
 DESCRIPTION_KEYWORDS = {
     "search_web": ("MCP", "DuckDuckGo", "Bing", "空列表", "title", "url", "snippet", "source", "exa-mcp"),
-    "search_1688_wholesale": (
+    "search_1688": (
         "1688", "网关", "空列表", "采集器", "title", "url", "price_text", "moq", "shop", "sales",
     ),
     "search_amazon": (
@@ -83,7 +83,7 @@ def test_blank_required_strings_are_rejected():
     for name, arguments in (
         ("search_web", {"query": ""}),
         ("search_amazon", {"query": ""}),
-        ("search_1688_wholesale", {"keyword": ""}),
+        ("search_1688", {"keyword": ""}),
         ("fetch_web_page", {"url": ""}),
     ):
         assert server.call_tool(name, arguments).isError, (name, arguments)
@@ -145,13 +145,13 @@ def test_subagent_step_arguments_defer_to_schema_defaults():
     """子智能体只传检索词/URL，条数与超时由工具 schema 决定。"""
     web = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_web", query_or_url="手机壳")
     amazon = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_amazon", query_or_url="case")
-    sourcing = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_1688_wholesale", query_or_url="保温杯")
+    sourcing = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_1688", query_or_url="保温杯")
     page = _SubagentStepSchema(action="call_tool", thought="抓", tool_name="fetch_web_page", query_or_url="https://example.com")
     clock = _SubagentStepSchema(action="call_tool", thought="时间", tool_name="get_current_time", timezone="UTC")
 
     assert _step_arguments("search_web", web, "seed") == {"query": "手机壳"}
     assert _step_arguments("search_amazon", amazon, "seed") == {"query": "case"}
-    assert _step_arguments("search_1688_wholesale", sourcing, "seed") == {"keyword": "保温杯"}
+    assert _step_arguments("search_1688", sourcing, "seed") == {"keyword": "保温杯"}
     assert _step_arguments("fetch_web_page", page, "seed") == {"url": "https://example.com"}
     assert _step_arguments("get_current_time", clock, "seed") == {"timezone": "UTC"}
 
@@ -196,7 +196,7 @@ def test_output_schema_matches_real_normalized_fields(monkeypatch):
     for name, items in {
         "search_web": web_items,
         "search_amazon": amazon_items,
-        "search_1688_wholesale": sourcing_items,
+        "search_1688": sourcing_items,
     }.items():
         assert items, name
         expected = set(tools[name].outputSchema["items"]["properties"])

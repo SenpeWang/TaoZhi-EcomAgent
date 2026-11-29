@@ -5,6 +5,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
@@ -22,6 +24,16 @@ os.environ.setdefault("DATA_DIR", str(Path(_TMP) / "data"))
 os.environ.setdefault("REPORTS_DIR", str(Path(_TMP) / "reports"))
 os.environ.setdefault("TRACE_DIR", str(Path(_TMP) / "traces"))
 os.environ.setdefault("AUDIT_DIR", str(Path(_TMP) / "audit"))
+
+
+@pytest.fixture(autouse=True)
+def reset_tool_channels():
+    """每个用例前后清空通道熔断与并发状态。"""
+    from taozhi.core.tools.channels import reset_channels
+
+    reset_channels()
+    yield
+    reset_channels()
 
 
 def pytest_configure(config):

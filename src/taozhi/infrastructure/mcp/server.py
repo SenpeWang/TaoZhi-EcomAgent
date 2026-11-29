@@ -17,7 +17,7 @@ from .schema import apply_defaults, validate_arguments
 
 _SEARCH_TOOL_MODULES = {
     "search_amazon": search_amazon,
-    "search_1688_wholesale": search_1688,
+    "search_1688": search_1688,
     "search_web": search_web,
     "fetch_web_page": web_scraper,
 }
@@ -115,7 +115,7 @@ _OUTPUT_CLOCK = {
 
 _OUTPUT_SCHEMAS = {
     "search_amazon": _OUTPUT_AMAZON,
-    "search_1688_wholesale": _OUTPUT_1688,
+    "search_1688": _OUTPUT_1688,
     "search_web": _OUTPUT_WEB,
     "fetch_web_page": _OUTPUT_FETCH,
 }
@@ -179,7 +179,7 @@ class EcommerceMcpServer:
             },
         ),
         (
-            "search_1688_wholesale",
+            "search_1688",
             "检索 1688 批发渠道的源头工厂报价、销量与供应商线索；优先外部网关，其次本地 "
             "Playwright 采集（需运行时已安装采集器）；无匹配时返回空列表。"
             "输出字段：title、url、price_text、price_value、currency、moq、shop、sales、source；"

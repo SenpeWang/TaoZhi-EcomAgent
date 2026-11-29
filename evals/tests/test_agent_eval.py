@@ -17,7 +17,7 @@ def test_forbidden_dispatch_and_missing_source_are_reported_independently():
         report="概况 供应链 建议", system_status="COMPLETED",
         tool_calls=[{"tool_name": "search_amazon", "dispatched": True, "data_count": 5}],
     )
-    checks = evaluate_case({"required_tools": ["search_1688_wholesale"], "forbidden_tools": ["search_amazon"]}, result)
+    checks = evaluate_case({"required_tools": ["search_1688"], "forbidden_tools": ["search_amazon"]}, result)
     assert {check.failure_type for check in checks} >= {"tool_forbidden", "tool_missing"}
 
 

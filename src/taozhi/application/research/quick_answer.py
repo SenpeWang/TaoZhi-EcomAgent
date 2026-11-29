@@ -50,7 +50,7 @@ def _tool_arguments(decision: _QuickAnswerSchema) -> Dict[str, Any]:
         return {"timezone": decision.timezone} if decision.timezone is not None else {}
     if decision.tool_name == "fetch_web_page":
         return {"url": decision.query_or_url.strip()}
-    if decision.tool_name == "search_1688_wholesale":
+    if decision.tool_name == "search_1688":
         return {"keyword": decision.query_or_url.strip()}
     return {"query": decision.query_or_url.strip()}
 

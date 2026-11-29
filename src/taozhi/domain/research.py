@@ -20,7 +20,7 @@ from .errors import Denied
 from .ranking import tokenize_zh
 
 WEB_TOOLS: Tuple[str, ...] = ("search_web", "fetch_web_page")
-SOURCING_TOOLS: Tuple[str, ...] = ("search_1688_wholesale", "search_amazon")
+SOURCING_TOOLS: Tuple[str, ...] = ("search_1688", "search_amazon")
 SOURCE_TOOLS: Tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
 CLOCK_TOOL = "get_current_time"
 ALL_RESEARCH_TOOLS: Tuple[str, ...] = SOURCE_TOOLS + (CLOCK_TOOL,)

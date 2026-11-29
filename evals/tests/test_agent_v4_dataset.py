@@ -8,7 +8,7 @@ from evals.agent_eval.cases import AGENT_BENCHMARK_CASES, AGENT_V4_CASES
 from evals.agent_eval.contracts import validate_cases
 
 ROOT = Path(__file__).resolve().parents[2]
-V4 = ROOT / "evals" / "datasets" / "agent_v4_20261125"
+V4 = ROOT / "evals" / "datasets" / "agent_v4_20261129"
 
 
 def test_v4_cases_and_replay_are_aligned():
@@ -33,7 +33,7 @@ def test_v4_descriptor_registers_files():
     """V4 描述符必须登记版本、用例数与文件摘要。"""
     descriptor = json.loads((V4 / "dataset.json").read_text(encoding="utf-8"))
     suite = descriptor["suites"]["agent_research"]
-    assert descriptor["version"] == "agent_v4_20261125"
+    assert descriptor["version"] == "agent_v4_20261129"
     assert suite["case_count"] == 24
     assert set(suite["files"]) == {
         "research_cases.json", "research_replay.json", "research_counterexamples.json"

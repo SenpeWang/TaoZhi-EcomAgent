@@ -126,7 +126,7 @@ def _tool(number: int) -> tuple[dict, dict]:
         name=f"工具自主选择 {number}",
         prompt=f"检索全网关于测试品类 {number} 的口碑。",
         required_tools=["search_web"],
-        forbidden_tools=["search_1688_wholesale", "search_amazon"],
+        forbidden_tools=["search_1688", "search_amazon"],
     )
     return case, {
         "case_id": cid,

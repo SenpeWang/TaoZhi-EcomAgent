@@ -1,0 +1,27 @@
+{
+  "version": "agent_v5_20261129",
+  "created_at": "2026-11-29",
+  "notes": "V5 调研基准：沿用 V3 用例内容，工具契约由 search_1688_wholesale 重命名为 search_1688；v1-v4 保持历史只读。",
+  "suites": {
+    "agent_research": {
+      "eval_kind": "agent",
+      "name": "agent_research",
+      "description": "Agent 调研基准：10 例实测 + 600 例合成回放（6 大类 × 6 用途，含 60 红队）。",
+      "case_count": 610,
+      "content_sha256": "c8e99ac98edd4c84ee20cd12e47c5e1fc5eff736acbb60f36f24f6f1e0d4ab7a",
+      "catalog": "evals.agent_eval.cases:AGENT_BENCHMARK_CASES",
+      "files": {
+        "research_cases.json": "ed7ee0dc976f95f90cd263abb4798366f81bf35a7e63060252d6ee8b837b79c1",
+        "research_replay.json": "1e27aa4cc02023ac591ca506f38983e6bf7fbc54ac36496cd32c7b238cff2d56",
+        "research_counterexamples.json": "d54e67d8b8ba206eee781326d07de95c8f6f67b270381b5d867e6f91e55ffb9a",
+        "web_replay.json": "eea5a4d31bd2c0e8051e3679df9f71bf114f4443d0d651caa64c64b6aed9dab9"
+      },
+      "modes": [
+        "live"
+      ],
+      "scopes": [
+        "full"
+      ]
+    }
+  }
+}

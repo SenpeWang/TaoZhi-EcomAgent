@@ -46,7 +46,7 @@ def _step_arguments(tool_name: str, decision: _SubagentStepSchema, seed: str) ->
     if tool_name == CLOCK_TOOL:
         return {"timezone": decision.timezone} if decision.timezone is not None else {}
     query = (decision.query_or_url or seed).strip()
-    if tool_name == "search_1688_wholesale":
+    if tool_name == "search_1688":
         return {"keyword": query}
     if tool_name == "fetch_web_page":
         return {"url": query}
@@ -104,7 +104,7 @@ def _execute_guarded_mcp_tool(
             json.dumps(outcome.items, ensure_ascii=False, indent=2),
         )
         scratch_files.append(str(scratch_p))
-        if tool_name in ("search_1688_wholesale", "search_amazon"):
+        if tool_name in ("search_1688", "search_amazon"):
             platform_buckets["sourcing"].extend(outcome.items)
         else:
             platform_buckets["web"].extend(outcome.items)

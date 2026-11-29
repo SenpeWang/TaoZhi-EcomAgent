@@ -108,7 +108,7 @@ def test_quick_answer_rejects_sourcing_tool_and_does_not_fabricate():
     decision = _QuickAnswerSchema(
         action="call_tool",
         thought="尝试直接查 1688",
-        tool_name="search_1688_wholesale",
+        tool_name="search_1688",
         query_or_url="保温杯",
     )
     mock = _quick_llm(decision)

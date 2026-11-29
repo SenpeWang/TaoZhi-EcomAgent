@@ -366,13 +366,18 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
     adapter = McpClientAdapter(server=EcommerceMcpServer())
     with tracing.job_trace("t", "j", 1, "task.research"):
         with tracing.node_span("research.subagent_worker", "AGENT") as agent:
-            failed = adapter.call_tool("search_1688_wholesale", {"keyword": "private-keyword"})
-            empty = adapter.call_tool("search_1688_wholesale", {"keyword": "private-keyword"})
+            failed = adapter.call_tool("search_1688", {"keyword": "private-keyword"})
+            empty = adapter.call_tool("search_1688", {"keyword": "private-keyword"})
     assert (failed.status, empty.status) == ("error", "empty")
     tools = [row for row in rows if row["kind"] == "TOOL" and row["ended_at"]]
     assert [row["parent_span_id"] for row in tools] == [trace.format_span_id(agent.get_span_context().span_id)] * 2
-    assert [e["code"] for e in tools[0]["diagnostics"]] == ["tool.gateway", "tool.scraper_missing"]
-    assert tools[0]["diagnostics"][0]["http_status"] == 502 and tools[1]["diagnostics"] == []
+    assert [e["code"] for e in tools[0]["diagnostics"]] == [
+        "tool.gateway",
+        "tool.channel_unavailable",
+        "tool.scraper_missing",
+    ]
+    assert tools[0]["diagnostics"][0]["http_status"] == 502
+    assert tools[1]["diagnostics"] == []
     assert "private-keyword" not in str(rows)
 
 

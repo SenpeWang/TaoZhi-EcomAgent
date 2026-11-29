@@ -1,10 +1,8 @@
 """Amazon 全球站跨境商品搜索与结构化提取工具（零虚假兜底）。
 
-支持多级降级链路：
-1. 若配置了外部亚马逊网关 (``ECOM_AMAZON_SEARCH_URL``)，优先走外部稳定 API；
-2. 否则直接通过无密 HTTP 抓包解析 Amazon.com 搜索页 DOM；
-3. 若被反爬拦截，降级复用 DuckDuckGo ``site:amazon.com`` 定向抓取，来源标记为 ``amazon-ddg``；
-4. 若所有真实通道均无结果，诚实返回空列表 ``[]``（严禁捏造测试 ASIN 或假价格）。
+通道降级顺序：外部网关 → Amazon 搜索页 → DuckDuckGo → Bing。
+统一由通道执行器处理预算、重试、熔断与结果融合；所有通道均无真实结果时返回空列表，
+不编造 ASIN 或价格。
 """
 from __future__ import annotations
 
@@ -16,11 +14,158 @@ from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
+from .channels import ChannelResult, ChannelSpec, degrade
 from .search_web import search_bing_html, search_duckduckgo_html
-from taozhi.observability.tracing import record_diagnostic
-from .outcome import dedupe_items, raise_if_cancelled, result_items
+from .outcome import ToolCancelled, ToolInvocationError, dedupe_items, raise_if_cancelled, result_items
 
 AMAZON_BASE_URL = "https://www.amazon.com/"
+_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate",
+    "Referer": "https://www.amazon.com/",
+}
+
+
+def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
+    """解析 Amazon 搜索页商品卡片，保持属性顺序无关。
+
+    Args:
+        raw_html: 搜索页 HTML。
+        limit: 返回条数上限。
+
+    Returns:
+        结构化商品条目；无法解析的卡片被跳过。
+    """
+    openings = list(re.finditer(r'<div[^>]*data-component-type="s-search-result"[^>]*>', raw_html))
+    items: List[Dict[str, Any]] = []
+    for index, opening in enumerate(openings):
+        asin_match = re.search(r'data-asin="([A-Z0-9]{10})"', opening.group(0))
+        if asin_match is None:
+            continue
+        asin = asin_match.group(1)
+        end = openings[index + 1].start() if index + 1 < len(openings) else len(raw_html)
+        card_html = raw_html[opening.end():end]
+        try:
+            title_m = re.search(r'<span class="a-size-[^"]*a-text-normal"[^>]*>(.*?)</span>', card_html, re.DOTALL)
+            if not title_m:
+                title_m = re.search(r"<h2[^>]*>.*?<span[^>]*>(.*?)</span>", card_html, re.DOTALL)
+            if not title_m:
+                continue
+            title = html.unescape(re.sub(r"<[^<]+?>", "", title_m.group(1)).strip())
+
+            price_m = re.search(r'<span class="a-offscreen"[^>]*>(\$[0-9,.]+)</span>', card_html)
+            if not price_m:
+                price_m = re.search(
+                    r'<span class="a-price-whole">([0-9,]+)</span>.*?<span class="a-price-fraction">([0-9]+)</span>',
+                    card_html,
+                    re.DOTALL,
+                )
+                price_str = f"${price_m.group(1)}.{price_m.group(2)}" if price_m else ""
+            else:
+                price_str = price_m.group(1)
+
+            rating_m = re.search(r'<span class="a-icon-alt"[^>]*>([0-9.]+ out of 5 stars)</span>', card_html)
+            rating = rating_m.group(1) if rating_m else ""
+            reviews_m = re.search(r'<span class="a-size-base s-underline-text"[^>]*>([0-9,]+)</span>', card_html)
+            reviews_cnt = int(reviews_m.group(1).replace(",", "")) if reviews_m else None
+            price_val = None
+            if price_str:
+                try:
+                    price_val = float(price_str.replace("$", "").replace(",", ""))
+                except ValueError:
+                    price_val = None
+            items.append(
+                {
+                    "title": title,
+                    "url": f"{AMAZON_BASE_URL}dp/{asin}",
+                    "asin": asin,
+                    "price_text": price_str or None,
+                    "price_value": price_val,
+                    "currency": "USD" if price_val is not None else None,
+                    "rating_value": float(rating.split(" ")[0]) if rating else None,
+                    "reviews_count": reviews_cnt,
+                    "is_prime": True if "a-icon-prime" in card_html else None,
+                    "price_source": "product_page",
+                    "source": "amazon",
+                }
+            )
+        except (ValueError, AttributeError):
+            continue
+        if len(items) >= limit:
+            break
+    return dedupe_items(items)[:limit]
+
+
+def _gateway_channel(query: str, limit: int, timeout: float) -> ChannelResult:
+    """外部亚马逊网关通道。"""
+    url = os.environ.get("ECOM_AMAZON_SEARCH_URL", "").strip()
+    if not url:
+        return ChannelResult("amazon-gateway", "unavailable", error="网关未配置")
+    try:
+        headers = {"Content-Type": "application/json"}
+        key = os.environ.get("ECOM_AMAZON_SEARCH_KEY", "").strip()
+        if key:
+            headers["X-API-Key"] = key
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(url, json={"query": query, "limit": limit}, headers=headers)
+            resp.raise_for_status()
+            items = result_items(resp.json(), "items", limit, required=("title",))
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        return ChannelResult("amazon-gateway", "timeout", error=str(exc)[:200])
+    except ToolInvocationError as exc:
+        return ChannelResult("amazon-gateway", "invalid", error=exc.code)
+    except Exception as exc:
+        return ChannelResult("amazon-gateway", "unavailable", error=str(exc)[:200])
+    return ChannelResult("amazon-gateway", "ok" if items else "empty", items=items)
+
+
+def _page_channel(query: str, limit: int, timeout: float) -> ChannelResult:
+    """Amazon 搜索页直采通道。"""
+    search_url = f"{AMAZON_BASE_URL}s?k={quote_plus(query)}"
+    try:
+        with httpx.Client(headers=_HEADERS, timeout=timeout, follow_redirects=True) as client:
+            resp = client.get(search_url)
+            if resp.status_code == 429:
+                return ChannelResult("amazon-page", "rate_limited", error="HTTP 429")
+            if resp.status_code in (403, 503):
+                return ChannelResult("amazon-page", "blocked", error=f"HTTP {resp.status_code}")
+            if resp.status_code != 200:
+                return ChannelResult("amazon-page", "unavailable", error=f"HTTP {resp.status_code}")
+            if "api-services-support@amazon.com" in resp.text:
+                return ChannelResult("amazon-page", "blocked", error="Amazon 反爬页")
+            items = _parse_cards(resp.text, limit)
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        return ChannelResult("amazon-page", "timeout", error=str(exc)[:200])
+    except Exception as exc:
+        return ChannelResult("amazon-page", "unavailable", error=str(exc)[:200])
+    return ChannelResult("amazon-page", "ok" if items else "empty", items=items)
+
+
+def _serp_channel(
+    name: str,
+    engine: Callable[..., List[Dict[str, Any]]],
+    source: str,
+    query: str,
+    limit: int,
+    timeout: float,
+) -> ChannelResult:
+    """搜索引擎 ``site:amazon.com`` 二手通道。"""
+    try:
+        items = _fallback_search_amazon(query, limit=limit, timeout=timeout, engine=engine, source=source)
+    except ToolCancelled:
+        raise
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        return ChannelResult(name, "timeout", error=str(exc)[:200])
+    except ToolInvocationError as exc:
+        return ChannelResult(name, "invalid", error=exc.code)
+    except Exception as exc:
+        return ChannelResult(name, "unavailable", error=str(exc)[:200])
+    return ChannelResult(name, "ok" if items else "empty", items=items)
 
 
 def search_amazon(
@@ -33,7 +178,7 @@ def search_amazon(
     Args:
         query: 检索关键词（英文或中文，将自动适配搜索）。
         limit: 返回商品条目上限，默认 10 条。
-        timeout: HTTP 请求超时时间（秒），默认 12 秒。
+        timeout: 单通道请求超时时间（秒）。
 
     Returns:
         结构化亚马逊商品列表；未抓到真实商品时返回空列表 ``[]``。
@@ -42,121 +187,28 @@ def search_amazon(
     if not clean_query:
         return []
     raise_if_cancelled()
-
-    custom_url = os.environ.get("ECOM_AMAZON_SEARCH_URL", "").strip()
-    if custom_url:
-        try:
-            with httpx.Client(timeout=timeout) as client:
-                headers = {"Content-Type": "application/json"}
-                key = os.environ.get("ECOM_AMAZON_SEARCH_KEY", "").strip()
-                if key:
-                    headers["X-API-Key"] = key
-                resp = client.post(custom_url, json={"query": clean_query, "limit": limit}, headers=headers)
-                resp.raise_for_status()
-                items = result_items(resp.json(), "items", limit, required=("title",))
-                if items:
-                    return dedupe_items(items)[:limit]
-        except Exception as exc:
-            record_diagnostic("tool.gateway", "fallback", exc)
-
-    headers = {
-        "User-Agent": (
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    per_channel = min(10.0, max(3.0, float(timeout)))
+    specs = [
+        ChannelSpec("amazon-gateway", lambda budget: _gateway_channel(clean_query, limit, budget), timeout=per_channel),
+        ChannelSpec("amazon-page", lambda budget: _page_channel(clean_query, limit, budget), timeout=per_channel),
+        ChannelSpec(
+            "amazon-ddg",
+            lambda budget: _serp_channel("amazon-ddg", search_duckduckgo_html, "amazon-ddg", clean_query, limit, budget),
+            timeout=per_channel,
         ),
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
-        "Accept-Language": "en-US,en;q=0.9",
-        "Accept-Encoding": "gzip, deflate",
-        "Referer": "https://www.amazon.com/",
-    }
-
-    results: List[Dict[str, Any]] = []
-    search_url = f"{AMAZON_BASE_URL}s?k={quote_plus(clean_query)}"
-
-    try:
-        with httpx.Client(headers=headers, timeout=timeout, follow_redirects=True) as client:
-            resp = client.get(search_url)
-            if resp.status_code == 200 and "api-services-support@amazon.com" not in resp.text:
-                raw_html = resp.text
-                openings = list(
-                    re.finditer(r'<div[^>]*data-component-type="s-search-result"[^>]*>', raw_html)
-                )
-                cards = []
-                for index, opening in enumerate(openings):
-                    asin_match = re.search(r'data-asin="([A-Z0-9]{10})"', opening.group(0))
-                    if asin_match is None:
-                        continue
-                    end = openings[index + 1].start() if index + 1 < len(openings) else len(raw_html)
-                    cards.append((asin_match.group(1), raw_html[opening.end():end]))
-                for asin, card_html in cards:
-                    raise_if_cancelled()
-                    try:
-                        title_m = re.search(r'<span class="a-size-[^"]*a-text-normal"[^>]*>(.*?)</span>', card_html, re.DOTALL)
-                        if not title_m:
-                            title_m = re.search(r'<h2[^>]*>.*?<span[^>]*>(.*?)</span>', card_html, re.DOTALL)
-                        if not title_m:
-                            continue
-                        title = html.unescape(re.sub(r"<[^<]+?>", "", title_m.group(1)).strip())
-
-                        price_m = re.search(r'<span class="a-offscreen"[^>]*>(\$[0-9,.]+)</span>', card_html)
-                        if not price_m:
-                            price_m = re.search(r'<span class="a-price-whole">([0-9,]+)</span>.*?<span class="a-price-fraction">([0-9]+)</span>', card_html, re.DOTALL)
-                            price_str = f"${price_m.group(1)}.{price_m.group(2)}" if price_m else ""
-                        else:
-                            price_str = price_m.group(1)
-
-                        rating_m = re.search(r'<span class="a-icon-alt"[^>]*>([0-9.]+ out of 5 stars)</span>', card_html)
-                        rating = rating_m.group(1) if rating_m else ""
-
-                        reviews_m = re.search(r'<span class="a-size-base s-underline-text"[^>]*>([0-9,]+)</span>', card_html)
-                        reviews_cnt = int(reviews_m.group(1).replace(",", "")) if reviews_m else None
-
-                        price_val = None
-                        if price_str:
-                            try:
-                                price_val = float(price_str.replace("$", "").replace(",", ""))
-                            except ValueError:
-                                price_val = None
-
-                        results.append(
-                            {
-                                "title": title,
-                                "url": f"{AMAZON_BASE_URL}dp/{asin}",
-                                "asin": asin,
-                                "price_text": price_str or None,
-                                "price_value": price_val,
-                                "currency": "USD" if price_val is not None else None,
-                                "rating_value": float(rating.split(" ")[0]) if rating else None,
-                                "reviews_count": reviews_cnt,
-                                "is_prime": True if "a-icon-prime" in card_html else None,
-                                "price_source": "product_page",
-                                "source": "amazon",
-                            }
-                        )
-                    except (ValueError, AttributeError):
-                        continue
-                    if len(results) >= limit:
-                        return dedupe_items(results)[:limit]
-            else:
-                record_diagnostic("tool.scraper", "fallback", http_status=resp.status_code)
-    except Exception as exc:
-        record_diagnostic("tool.scraper", "fallback", exc)
-
-    if not results:
-        try:
-            results = _fallback_duckduckgo_amazon_search(clean_query, limit=limit, timeout=timeout)
-        except Exception as exc:
-            record_diagnostic("tool.scraper", "fallback", exc)
-            results = []
-
-    if not results:
-        try:
-            results = _fallback_bing_amazon_search(clean_query, limit=limit, timeout=timeout)
-        except Exception as exc:
-            record_diagnostic("tool.scraper", "fallback", exc)
-            results = []
-
-    return dedupe_items(results)[:limit]
+        ChannelSpec(
+            "amazon-bing",
+            lambda budget: _serp_channel("amazon-bing", search_bing_html, "amazon-bing", clean_query, limit, budget),
+            timeout=per_channel,
+        ),
+    ]
+    result = degrade(
+        "search_amazon",
+        specs,
+        limit=limit,
+        budget_seconds=max(8.0, float(timeout) * 2),
+    )
+    return result.items
 
 
 def _amazon_product_url(value: object) -> str | None:

@@ -269,7 +269,7 @@ def main(argv: list[str] | None = None) -> int:
             compare_file=args.compare, counterexamples_file=args.counterexamples,
             publish_to=tuple(args.publish) if args.publish else None,
             trials=args.trials,
-            dataset_version="agent_v4_20261125" if args.suite == "v4" else None,
+            dataset_version="agent_v4_20261129" if args.suite == "v4" else None,
         )
     except (OSError, UnicodeError, json.JSONDecodeError):
         parser.error("无法读取评测文件或写入报告")

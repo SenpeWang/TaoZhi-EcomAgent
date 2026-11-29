@@ -106,7 +106,7 @@ def test_full_multi_agent_research_flow():
                         _ProposedSubtaskSchema(
                             role="research.market_intelligence",
                             goal="采集磁吸手机壳全网口碑与价位",
-                            suggested_tools=["search_web", "search_1688_wholesale"],
+                            suggested_tools=["search_web", "search_1688"],
                             seed_queries=["磁吸手机壳"],
                             channel_hint="web",
                         )

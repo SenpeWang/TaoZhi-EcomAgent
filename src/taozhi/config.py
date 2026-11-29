@@ -76,6 +76,11 @@ class Settings(BaseSettings):
     research_max_parallel_subagents: int = Field(default=4, ge=1, le=8)
     research_max_subagent_steps: int = Field(default=3, ge=1, le=8)
 
+    tool_channel_max_retries: int = Field(default=1, ge=0, le=3)
+    tool_channel_cooldown_seconds: int = Field(default=30, ge=5, le=600)
+    tool_channel_failure_threshold: int = Field(default=2, ge=1, le=10)
+    tool_channel_backoff_seconds: float = Field(default=0.2, ge=0, le=5)
+
     business_api_url: str = ""
     business_api_token: str = ""
 

@@ -115,7 +115,7 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
                     "score": 1.0,
                     "hard_failure": False,
                     "trace_id": None,
-                    "expected": ["search_1688_wholesale"],
+                    "expected": ["search_1688"],
                     "observed": [],
                     "steps_complete": True,
                     "verdicts": [],

@@ -27,7 +27,7 @@ const toolActions: Record<string, string> = {
   get_current_time: '读取当前时间',
   search_web: '搜索公开网页',
   fetch_web_page: '读取网页正文',
-  search_1688_wholesale: '查询 1688 批发报价',
+  search_1688: '查询 1688 批发报价',
   search_amazon: '查询亚马逊竞品',
   stock: '查询商品库存',
   orders: '查询订单',

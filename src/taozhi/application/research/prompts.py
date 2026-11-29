@@ -45,7 +45,7 @@ _SUBAGENT_USER = """你是电商调研子智能体：【{{role_name}}】。
 {{observations_json}}
 
 请自主决策下一步：
-- 工具选择：全网趋势/口碑用 search_web；1688 出厂价/起订量用 search_1688_wholesale；Amazon 跨境比价用 search_amazon；需要正文用 fetch_web_page；只问时间用 get_current_time。优先专用工具。
+- 工具选择：全网趋势/口碑用 search_web；1688 出厂价/起订量用 search_1688；Amazon 跨境比价用 search_amazon；需要正文用 fetch_web_page；只问时间用 get_current_time。优先专用工具。
 - 首轮查询保持宽泛（2–5 个词、不超过 30 字），先看全貌再逐步收窄；不要重复已使用查询；空结果先换同义词/上位词，再换渠道。
 - 若尚需收集信息，输出 action='call_tool'，填写 tool_name、query_or_url 或 timezone。
 - 若已获取足够实证，或所有渠道均 status='error'/'timeout' 无法继续：输出 action='finish'，并严谨填写 findings_summary、key_metrics 与 gaps_or_errors。

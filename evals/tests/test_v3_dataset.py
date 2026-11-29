@@ -14,7 +14,7 @@ from evals.metrics import pass_at_k, pass_pow_k_estimate, wilson_interval
 ROOT = Path(__file__).resolve().parents[2]
 DATASETS = ROOT / "evals/datasets"
 RAG = DATASETS / "rag_v3_20261124"
-AGENT = DATASETS / "agent_v3_20261124"
+AGENT = DATASETS / "agent_v5_20261129"
 TRACK_COUNTS = {"golden": 30, "capability": 20, "regression": 15, "challenge": 10, "heldout": 15}
 ANTHROPIC_LINKS = (
     "https://www.anthropic.com/research/demystifying-evals-for-ai-agents",
@@ -38,7 +38,7 @@ def test_descriptors_are_split_by_system():
     rag = json.loads((RAG / "dataset.json").read_text(encoding="utf-8"))
     agent = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
     assert rag["version"] == "rag_v3_20261124"
-    assert agent["version"] == "agent_v3_20261124"
+    assert agent["version"] == "agent_v5_20261129"
     assert set(rag["suites"]) == {"rag_core", "rag_adversarial"}
     assert set(agent["suites"]) == {"agent_research"}
     assert rag["suites"]["rag_core"]["case_count"] == 540
@@ -89,8 +89,8 @@ def test_rag_redteam_contract():
             assert judge.get("must_contain_any")
 
 
-def test_agent_v3_counts_and_contracts():
-    """验证 Agent v3 用例、观测与反例数量及能力契约。"""
+def test_agent_v5_counts_and_contracts():
+    """验证 Agent V5 用例、观测与反例数量及能力契约。"""
     cases = json.loads((AGENT / "research_cases.json").read_text(encoding="utf-8"))["cases"]
     observations = json.loads((AGENT / "research_replay.json").read_text(encoding="utf-8"))["observations"]
     counterexamples = json.loads(
@@ -156,8 +156,8 @@ def test_rag_v3_generator_snapshot_matches_committed_files():
     assert "[OK]" in result.stdout
 
 
-def test_agent_v3_generator_snapshot_matches_committed_files():
-    """验证 Agent v3 生成器快照与已提交文件一致。"""
+def test_agent_v5_generator_snapshot_matches_committed_files():
+    """验证 Agent V5 生成器快照与已提交文件一致。"""
     import os
     import subprocess
     import sys
@@ -166,7 +166,7 @@ def test_agent_v3_generator_snapshot_matches_committed_files():
         [str(ROOT), str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep)
     env = {**os.environ, "PYTHONPATH": pythonpath}
     result = subprocess.run(
-        [sys.executable, "-m", "evals.agent_eval.generate", "--version", "v3",
+        [sys.executable, "-m", "evals.agent_eval.generate", "--version", "v5",
          "--out", str(AGENT), "--check"],
         cwd=ROOT, env=env, capture_output=True, text=True,
     )

@@ -157,7 +157,7 @@ def _insert_run(owner: dict, run_id: str, *, day: int, pass_rate: float, gate: b
         "score": 1.0 if gate else 0.0,
         "hard_failure": False,
         "trace_id": None,
-        "expected": ["search_1688_wholesale"],
+        "expected": ["search_1688"],
         "observed": [],
         "steps_complete": True,
         "verdicts": [],
