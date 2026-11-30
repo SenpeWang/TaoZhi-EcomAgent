@@ -226,12 +226,34 @@ def _reliability(trial_status: dict[str, list[bool]], trials: int) -> dict:
     }
 
 
+def _load_cases_file(path: Path) -> list[dict]:
+    """读取任务快照物化的完整用例文件。
+
+    Args:
+        path: 含 cases 数组或直接用例数组的 JSON 文件。
+
+    Returns:
+        完整用例目录。
+    """
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"用例文件不可读：{path}") from exc
+    cases = payload.get("cases") if isinstance(payload, dict) else payload
+    if not isinstance(cases, list) or not cases or not all(isinstance(case, dict) for case in cases):
+        raise ValueError(f"用例文件结构非法：{path}")
+    return cases
+
+
 def main(argv: list[str] | None = None) -> int:
     """缺少记录、硬失败和统计回归使用非零退出码。"""
     parser = argparse.ArgumentParser(description="调研 Agent 评测与合成轨迹重评")
     parser.add_argument("--case", help="只评估指定用例，缺少其录制会记为未判定")
     parser.add_argument("--dataset", choices=["synthetic"], help="只运行固定合成证据用例，须同时提供 --replay")
     parser.add_argument("--suite", choices=["v3", "v4"], default="v3", help="选择 V3 默认集或 V4 小规模回归集")
+    parser.add_argument("--cases-file", type=Path, metavar="PATH",
+                        help="任务绑定的完整用例文件（JSON，含 cases 数组）")
+    parser.add_argument("--dataset-version", help="报告归属的数据集版本；任务执行必须显式指定")
     parser.add_argument("--replay", type=Path, metavar="PATH", help="读取合成 JSON 执行记录进行重评")
     parser.add_argument("--compare", type=Path, metavar="REPORT", help="与同来源、同裁判的已有 Agent 报告逐例比较")
     parser.add_argument("--counterexamples", type=Path, metavar="PATH", help="在合成回放上重现指定反例，每次只改一项观测")
@@ -244,7 +266,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.dataset and args.replay is None:
         parser.error("合成数据集需要 --replay 执行记录")
-    catalog = AGENT_V4_CASES if args.suite == "v4" else AGENT_BENCHMARK_CASES
+    if args.cases_file:
+        catalog = _load_cases_file(args.cases_file)
+        if not args.dataset_version:
+            parser.error("--cases-file 必须同时指定 --dataset-version")
+    else:
+        catalog = AGENT_V4_CASES if args.suite == "v4" else AGENT_BENCHMARK_CASES
     selected = list(catalog)
     if args.suite == "v4" and args.replay is None:
         parser.error("V4 合成集需要 --replay 执行记录")
@@ -269,7 +296,8 @@ def main(argv: list[str] | None = None) -> int:
             compare_file=args.compare, counterexamples_file=args.counterexamples,
             publish_to=tuple(args.publish) if args.publish else None,
             trials=args.trials,
-            dataset_version="agent_v4_20261129" if args.suite == "v4" else None,
+            dataset_version=args.dataset_version or (
+                "agent_v4_20261129" if args.suite == "v4" else None),
         )
     except (OSError, UnicodeError, json.JSONDecodeError):
         parser.error("无法读取评测文件或写入报告")

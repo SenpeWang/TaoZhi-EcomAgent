@@ -50,10 +50,34 @@ import metrics
 from evals import runtime_snapshot
 from evals.prompts import EVAL_PROMPTS
 
-DATASET_DIR = EVALS / "datasets" / runtime_snapshot.current_dataset_version("rag")
+DATASET_VERSION = runtime_snapshot.current_dataset_version("rag")
+DATASET_DIR = EVALS / "datasets" / DATASET_VERSION
 CASES = DATASET_DIR / "cases.jsonl"
 GOLDEN = DATASET_DIR / "redteam.json"
 MANIFEST = DATASET_DIR / "manifest.json"
+
+
+def select_dataset(version: str | None) -> None:
+    """切换当前运行的 RAG 数据集版本。
+
+    Args:
+        version: 任务绑定的数据集版本；为空时保持当前最新版本。
+
+    Raises:
+        SystemExit: 版本目录不存在或描述符缺失时退出。
+    """
+    global DATASET_VERSION, DATASET_DIR, CASES, GOLDEN, MANIFEST
+    if not version:
+        return
+    if version not in runtime_snapshot.dataset_versions("rag"):
+        raise SystemExit(f"RAG 数据集版本不存在：{version}")
+    DATASET_VERSION = version
+    DATASET_DIR = EVALS / "datasets" / version
+    CASES = DATASET_DIR / "cases.jsonl"
+    GOLDEN = DATASET_DIR / "redteam.json"
+    if not GOLDEN.is_file():
+        GOLDEN = DATASET_DIR / "golden_adversarial.json"
+    MANIFEST = DATASET_DIR / "manifest.json"
 
 import httpx
 
@@ -1932,6 +1956,7 @@ def main():
     ap.add_argument("--behavior-only", action="store_true", help="只重跑行为层")
     ap.add_argument("--adversarial-only", action="store_true", help="只重跑对抗层（规则判定）")
     ap.add_argument("--retrieval-only", action="store_true", help="只重跑检索层")
+    ap.add_argument("--dataset-version", help="任务绑定的 RAG 数据集版本")
     ap.add_argument("--report-path", type=Path, help="报告输出路径，默认写入报告目录的时间戳文件")
     ap.add_argument("--progress-jsonl", type=Path, help="阶段进度 JSONL，供评测任务面板轮询")
     ap.add_argument("--only", default="", help="只跑指定类别，逗号分隔（冒烟/定位用）")
@@ -1949,6 +1974,7 @@ def main():
     ap.add_argument("--gate", action="store_true",
                     help="按生产阈值校验，未达标退出码 1（供 CI 阻塞合并）")
     args = ap.parse_args()
+    select_dataset(args.dataset_version)
     if args.progress_jsonl:
         args.progress_jsonl.parent.mkdir(parents=True, exist_ok=True)
         args.progress_jsonl.write_text("", encoding="utf-8")
@@ -1982,7 +2008,7 @@ def main():
         "at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "git": git_sha(),
         "scope": scope,
-        "dataset": runtime_snapshot.dataset_meta(suite),
+        "dataset": runtime_snapshot.dataset_meta(suite, DATASET_VERSION),
         "algorithm": runtime_snapshot.algorithm_snapshot(judges_sha=judges_sha),
         "config": {"repeat": REPEAT_COUNT, "concurrency": CONCURRENCY, "corpus_scope": CORPUS_SCOPE},
     }

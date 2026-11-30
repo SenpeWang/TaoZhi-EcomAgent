@@ -69,20 +69,104 @@ def _dataset_file(dataset: dict, name: str) -> Path | None:
     return path if path.is_file() else None
 
 
-def _runner_command(job: dict, dataset: dict, report_dir: Path, progress_file: Path) -> list[str]:
+def _materialize_cases(conn, job: dict, work_dir: Path) -> Path:
+    """把任务绑定的数据集快照物化为运行器用例文件。
+
+    任务必须携带快照；缺少快照、快照版本不一致或快照为空时直接失败，
+    不允许回退到任何“最新数据集”或运行器默认目录。
+
+    Args:
+        conn: 数据库连接。
+        job: 任务记录，含 payload.dataset_snapshot_id / dataset_version。
+        work_dir: 任务工作目录。
+
+    Returns:
+        物化后的 cases.json 路径。
+    """
+    payload = job["payload"]
+    snapshot_id = payload.get("dataset_snapshot_id")
+    if not snapshot_id:
+        raise EvaluationFailed("评测任务缺少数据集快照，拒绝执行")
+    snapshot = evaluation_repo.dataset_snapshot_row(conn, job["tenant_id"], snapshot_id)
+    if snapshot is None:
+        raise EvaluationFailed(f"数据集快照不存在：{snapshot_id}")
+    if snapshot["dataset_version"] != payload["dataset_version"]:
+        raise EvaluationFailed(
+            f"数据集快照版本不一致：{snapshot['dataset_version']} != {payload['dataset_version']}")
+    rows = evaluation_repo.dataset_snapshot_cases(conn, job["tenant_id"], snapshot_id)
+    cases = [row["case_payload"] for row in rows if isinstance(row.get("case_payload"), dict)]
+    if not cases:
+        raise EvaluationFailed(f"数据集快照为空：{snapshot_id}")
+    path = work_dir / "cases.json"
+    path.write_text(json.dumps({"cases": cases}, ensure_ascii=False), encoding="utf-8")
+    return path
+
+
+def _validate_report_binding(report_path: Path, job: dict, dataset: dict) -> None:
+    """校验运行器报告确实来自任务绑定的数据集版本与内容。
+
+    Args:
+        report_path: 运行器报告路径。
+        job: 任务记录。
+        dataset: 任务绑定的数据集登记行。
+
+    Raises:
+        EvaluationFailed: 报告不可读、版本不一致或内容摘要不一致时抛出。
+    """
+    try:
+        raw = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise EvaluationFailed("评测报告不可读，拒绝入库") from exc
+    block = raw.get("dataset") if isinstance(raw.get("dataset"), dict) else {}
+    version = block.get("version")
+    if version != job["payload"]["dataset_version"]:
+        raise EvaluationFailed(
+            f"运行器使用了错误的数据集版本：{version} != {job['payload']['dataset_version']}")
+    expected = dataset.get("content_sha256") or ""
+    embedded = block.get("content_sha256")
+    if expected and embedded and embedded != expected:
+        raise EvaluationFailed(
+            f"报告内嵌数据集摘要与登记版本不一致：{embedded} != {expected}")
+    reported_sha = raw.get("dataset_sha256")
+    if expected and reported_sha and reported_sha != expected:
+        raise EvaluationFailed(
+            f"报告数据集摘要与登记版本不一致：{reported_sha} != {expected}")
+
+
+def _publish_failure_reason(publish: subprocess.CompletedProcess) -> str:
+    """从 publish 输出中提取真实失败原因，跳过 JSON 汇总行。"""
+    stdout = (publish.stdout or "").strip()
+    stderr = (publish.stderr or "").strip()
+    lines = [line.strip() for line in (stderr + "\n" + stdout).splitlines() if line.strip()]
+    for line in lines:
+        if line.startswith("{"):
+            continue
+        if any(marker in line for marker in ("失败", "不一致", "ValueError", "Error", "错误")):
+            return line[:500]
+    for line in reversed(lines):
+        if not line.startswith("{"):
+            return line[:500]
+    return "入库失败（无错误输出）"
+
+
+def _runner_command(job: dict, dataset: dict, report_dir: Path, progress_file: Path,
+                    cases_file: Path) -> list[str]:
     """按评测类型、口径与执行方式组装运行器命令。"""
     python = _python()
     report_arg = report_dir / "report.json"
-    if job["payload"]["eval_kind"] == "agent":
+    payload = job["payload"]
+    if payload["eval_kind"] == "agent":
         command = [python, "-m", "evals.agent_eval.runner", "--output-dir", str(report_dir),
-                   "--progress-jsonl", str(progress_file)]
-        if job["payload"]["mode"] == "synthetic_trace_regrade":
+                   "--progress-jsonl", str(progress_file), "--cases-file", str(cases_file),
+                   "--dataset-version", payload["dataset_version"]]
+        if payload["mode"] == "synthetic_trace_regrade":
             replay = _dataset_file(dataset, "agent/research_replay.json") or (
                 DATASETS / dataset["version"] / "agent/research_replay.json")
             command.extend(["--dataset", "synthetic", "--replay", str(replay)])
         return command
-    command = [python, "-m", "evals.rag_eval.run", *SCOPE_FLAGS.get(job["payload"]["scope"], ["--full"]),
-               "--report-path", str(report_arg), "--progress-jsonl", str(progress_file)]
+    command = [python, "-m", "evals.rag_eval.run", *SCOPE_FLAGS.get(payload["scope"], ["--full"]),
+               "--report-path", str(report_arg), "--progress-jsonl", str(progress_file),
+               "--dataset-version", payload["dataset_version"]]
     return command
 
 
@@ -219,9 +303,10 @@ def process_evaluation_job(job: dict) -> None:
     try:
         with database_connection() as conn:
             dataset = evaluation_repo.dataset_row(conn, job["payload"]["dataset_id"])
-        if dataset is None:
-            raise EvaluationFailed("评测数据集不存在")
-        command = _runner_command(job, dataset, report_dir, progress_file)
+            if dataset is None:
+                raise EvaluationFailed("评测数据集不存在")
+            cases_file = _materialize_cases(conn, job, work_dir)
+        command = _runner_command(job, dataset, report_dir, progress_file, cases_file)
         _LOG.info("评测任务 %s 开始执行（%s/%s/%s）", job_id, job["payload"]["eval_kind"],
                   job["payload"]["scope"], job["payload"]["mode"])
         _update_progress(job["tenant_id"], job_id, job["run_version"], "启动评测运行器", 3)
@@ -229,13 +314,15 @@ def process_evaluation_job(job: dict) -> None:
                                  tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                  timeout_seconds=timeout_seconds, progress_file=progress_file)
         report_path = _latest_report(report_dir, job["payload"]["eval_kind"])
+        _validate_report_binding(report_path, job, dataset)
         _update_progress(job["tenant_id"], job_id, job["run_version"], "校验并入库评测报告", 93)
         publish = subprocess.run(_publish_command(job, report_path),
                                  cwd=str(ROOT), env=_environment(progress_file, report_dir),
                                  capture_output=True, text=True, timeout=600)
         if publish.returncode != 0:
-            reason = (publish.stderr or publish.stdout or "").strip().splitlines()[-1:] or ["入库失败"]
-            raise EvaluationFailed(f"评测报告入库失败：{reason[0][:200]}")
+            output = "\n".join(part for part in (publish.stderr, publish.stdout) if part)
+            _LOG.error("评测任务 %s 入库失败，publish 输出：\n%s", job_id, output[:8000])
+            raise EvaluationFailed(f"评测报告入库失败：{_publish_failure_reason(publish)}")
         result = {}
         for line in reversed((publish.stdout or "").strip().splitlines()):
             try:
