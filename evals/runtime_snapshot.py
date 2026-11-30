@@ -49,7 +49,7 @@ def suite_eval_kind(suite: str) -> str:
 
 
 def version_sort_key(version: str) -> tuple[int, int, int, str]:
-    """返回版本排序键：日期优先，其次主版本与小版本。
+    """返回版本排序键：日期优先，其次主版本与次版本（minor）。
 
     Args:
         version: 版本目录名，如 agent_v5.1_20261130。

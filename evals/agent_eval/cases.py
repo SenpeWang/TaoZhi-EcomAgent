@@ -154,13 +154,13 @@ AGENT_LIVE_CASES: List[Dict[str, Any]] = [
 
 
 def load_cases_for_version(version: str) -> list[dict]:
-    """按版本加载 Agent 用例：大版本内容 + 小版本 track 覆盖。
+    """按版本加载 Agent 用例：主版本（major）内容 + 次版本（minor） track 覆盖。
 
     Args:
         version: 数据集版本，例如 agent_v5_20261129 或 agent_v5.1_20261130。
 
     Returns:
-        合并 live 与合成用例、并应用小版本 track 覆盖后的完整目录。
+        合并 live 与合成用例、并应用次版本（minor） track 覆盖后的完整目录。
     """
     descriptor = runtime_snapshot.load_descriptor(version)
     suite = descriptor["suites"]["agent_research"]
@@ -185,7 +185,7 @@ def load_cases_for_version(version: str) -> list[dict]:
     if override_path.is_file():
         overrides = json.loads(override_path.read_text(encoding="utf-8"))
         if overrides.get("base_version") != base_version:
-            raise ValueError("小版本 track 覆盖的 base_version 不一致")
+            raise ValueError("次版本（minor） track 覆盖的 base_version 不一致")
         mapping = overrides.get("track_overrides") or {}
         known = {case["id"] for case in combined}
         unknown = set(mapping) - known

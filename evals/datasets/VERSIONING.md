@@ -2,7 +2,7 @@
 
 > 具体操作清单、完成定义和禁止事项见 [`AGENTS.md`](AGENTS.md)。
 
-## 大版本（如 V5 → V6）
+## 主版本（major，如 V5 → V6）
 
 用于**增删改用例本身**：
 
@@ -12,13 +12,13 @@
 - 必须新建版本目录，旧版本只读保留；
 - 不覆盖历史版本文件。
 
-## 小版本（如 V5 → V5.1）
+## 次版本（minor，如 V5 → V5.1）
 
 用于**根据当前真实评测结果移动用例所属范围**：
 
 - 不复制用例、回放、反例等大文件；
-- 小版本目录只保存 `track_overrides.json`、`dataset.json` 和 `README.md`；
-- 用例内容全部引用 `base_version` 对应的大版本目录；
+- 次版本（minor）目录只保存 `track_overrides.json`、`dataset.json` 和 `README.md`；
+- 用例内容全部引用 `base_version` 对应的主版本（major）目录；
 - 只调整实际执行过、且有真实结果的用例 `track`；
 - `heldout` 与 `redteam` 不移动；
 - 合成回放是固定观测，不作为真实模型表现，不参与移动；
@@ -34,7 +34,7 @@ PYTHONPATH=.:src .venv/bin/python -m evals.agent_eval.derive_minor \
   --write
 ```
 
-小版本规则：
+次版本（minor）规则：
 
 | 当前 track | live 结果 | 新 track |
 |---|---|---|
@@ -62,12 +62,12 @@ PYTHONPATH=.:src .venv/bin/python -m evals.agent_eval.derive_minor \
 - `agent_v5_20261129`
 - `agent_v5.1_20261130`
 
-当前版本按“日期 → 主版本 → 小版本”排序，不按字符串字典序；因此 V5.1 会成为最新版本，而不会被 `v5_` 的字典序覆盖。
+当前版本按“日期 → 主版本 → 次版本（minor）”排序，不按字符串字典序；因此 V5.1 会成为最新版本，而不会被 `v5_` 的字典序覆盖。
 
 ## 不变式
 
 1. 任何版本目录只读，不原地修改；
-2. 大版本修改用例，小版本只移动 track；
-3. 小版本必须附真实报告来源、变更列表和分布；
+2. 主版本（major）修改用例，次版本（minor）只移动 track；
+3. 次版本（minor）必须附真实报告来源、变更列表和分布；
 4. `heldout` 与 `redteam` 不因单次结果移动；
 5. 数据集的 `version`、目录名与报告内嵌版本必须一致。

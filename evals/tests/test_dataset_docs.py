@@ -17,7 +17,7 @@ def test_dataset_docs_route_exists():
 
 
 def test_minor_version_policy_is_explicit():
-    """小版本规则必须明确只保存 track 覆盖，不复制用例。"""
+    """次版本（minor）规则必须明确只保存 track 覆盖，不复制用例。"""
     agents = (DATASETS / "AGENTS.md").read_text(encoding="utf-8")
     versioning = (DATASETS / "VERSIONING.md").read_text(encoding="utf-8")
     for text in (agents, versioning):

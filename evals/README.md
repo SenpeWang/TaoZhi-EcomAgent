@@ -33,7 +33,7 @@ evals/
 │   ├── agent_v2_20261124/       历史只读：190 合成回放
 │   ├── rag_v3_20261124/         当前 RAG：540 主集 + 60 红队、91 语料
 │   ├── agent_v5_20261129/       Agent V5 主版本：600 合成 + 10 live
-│   └── agent_v5.1_20261130/     当前 Agent 小版本：只保存 track 覆盖
+│   └── agent_v5.1_20261130/     当前 Agent 次版本（minor）：只保存 track 覆盖
 ├── runtime_snapshot.py          运行时快照：数据集版本、Git 提交、Prompt 源摘要与算法版本
 ├── metrics.py                   指标实现（全项目唯一口径）
 ├── sync_phoenix.py              Arize Phoenix 平台双轨数据同步中枢
@@ -44,7 +44,7 @@ evals/
 └── tests/                       评估代码自身的单元测试
 ```
 
-> 数据集创建/升级规则见 [`datasets/AGENTS.md`](datasets/AGENTS.md) 与 [`datasets/VERSIONING.md`](datasets/VERSIONING.md)：大版本改用例内容，小版本只保存 `track_overrides.json`。
+> 数据集创建/升级规则见 [`datasets/AGENTS.md`](datasets/AGENTS.md) 与 [`datasets/VERSIONING.md`](datasets/VERSIONING.md)：主版本（major）改用例内容，次版本（minor）只保存 `track_overrides.json`。
 
 ## RAG 三层评估
 
@@ -202,7 +202,7 @@ make evals-archive-check   # 校验快照可读并把登记 md5 同步为当前�
 
 | 维度 | 标识 | 规则 |
 | --- | --- | --- |
-| 数据集版本 | `rag_v3_20261124` / `agent_v5.1_20261130`（小版本只保存 track 覆盖，内容引用 `base_version=agent_v5_20261129`；v1/v2 为历史只读版本） | `evals/datasets/<体系>_<版本>/dataset.json` 登记套件、用例数、逐文件 sha256、可用口径（`scopes`）与执行方式（`modes`）；报告内嵌 `dataset.version` 与 `content_sha256`，入库逐项校验。任何文件内容变更必须新增版本目录并升级版本号，禁止原地覆盖历史版本。 |
+| 数据集版本 | `rag_v3_20261124` / `agent_v5.1_20261130`（次版本（minor）只保存 track 覆盖，内容引用 `base_version=agent_v5_20261129`；v1/v2 为历史只读版本） | `evals/datasets/<体系>_<版本>/dataset.json` 登记套件、用例数、逐文件 sha256、可用口径（`scopes`）与执行方式（`modes`）；报告内嵌 `dataset.version` 与 `content_sha256`，入库逐项校验。任何文件内容变更必须新增版本目录并升级版本号，禁止原地覆盖历史版本。 |
 | 算法版本 | `algo-v1`、`algo-v2`…（`version_no` 递增） | `digest` = Git 提交 + 模型标识 + 检索参数 + Prompt 源文件 sha256 + 判定器摘要；同摘要自动复用已有版本，显式 `version_tag` 重复则拒绝；报告内嵌 `algorithm` 块优先于当前运行时快照。 |
 | 批次 | 报告自带 `run_id` | `eval_runs` 同时记录 `dataset_id`/`dataset_version`、`scope`、`mode` 与 `profile_id`，形成「数据集版本 × 算法版本 × 口径 × 执行方式」四元组。 |
 | 基线 | `baseline_id` | 绑定 `(eval_kind, dataset_version, scope, mode)` 的唯一 active；设置新基线时旧基线转历史保留，不清空。 |

@@ -92,7 +92,7 @@ def test_rag_redteam_contract():
 
 
 def test_agent_v5_counts_and_contracts():
-    """验证 Agent 当前版本（含小版本覆盖）的用例、观测与能力契约。"""
+    """验证 Agent 当前版本（含次版本（minor）覆盖）的用例、观测与能力契约。"""
     descriptor = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
     base_version = descriptor["suites"]["agent_research"].get("base_version") or AGENT.name
     base = DATASETS / base_version
@@ -181,11 +181,11 @@ def test_agent_v5_generator_snapshot_matches_committed_files():
 
 
 def test_agent_minor_only_contains_overrides():
-    """Agent 小版本目录只保存覆盖清单、描述符与 README。"""
+    """Agent 次版本（minor）目录只保存覆盖清单、描述符与 README。"""
     descriptor = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
     suite = descriptor["suites"]["agent_research"]
     if not suite.get("base_version"):
-        pytest.skip("当前 Agent 版本是大版本")
+        pytest.skip("当前 Agent 版本是主版本（major）")
     assert suite["base_version"] in {path.name for path in DATASETS.iterdir()}
     assert set(suite["files"]) == {"track_overrides.json"}
     assert not (AGENT / "research_cases.json").exists()

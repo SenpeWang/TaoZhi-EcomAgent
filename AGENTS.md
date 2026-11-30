@@ -80,15 +80,15 @@
 任何新增、修改、升级评测数据集的工作，执行前必须按顺序读取：
 
 1. `evals/datasets/AGENTS.md`（数据集创建/版本升级唯一操作规范）
-2. `evals/datasets/VERSIONING.md`（大版本/小版本规则）
+2. `evals/datasets/VERSIONING.md`（主版本（major）/次版本（minor）规则）
 3. `evals/datasets/README.md`（当前版本矩阵与入口）
 4. `evals/naming.py`（能力/子类/来源唯一登记）
 5. `evals/agent_eval/AGENTS.md` 或 `evals/rag_eval/AGENTS.md`（对应体系评测约定）
 
 硬性规则：
 
-- **大版本**才增删改用例内容；小版本只保存 `track_overrides.json`，引用 `base_version` 的大版本；
-- 小版本目录禁止复制用例、回放、反例等大文件；
+- **主版本（major）**才增删改用例内容；次版本（minor）只保存 `track_overrides.json`，引用 `base_version` 的主版本（major）；
+- 次版本（minor）目录禁止复制用例、回放、反例等大文件；
 - 每个版本必须有 `dataset.json`、`README.md`（用途、来源、track 含义、分布、变更）；
 - 升级后必须更新数据集版本矩阵、中心登记，并运行对应门禁/CI；
 - 不得为通过门禁修改数据、判定器或阈值，不得伪造评测结果。

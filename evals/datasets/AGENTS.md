@@ -9,20 +9,20 @@
 > 5. [`../naming.py`](../naming.py)
 > 6. 对应体系的 [`../agent_eval/AGENTS.md`](../agent_eval/AGENTS.md) 或 [`../rag_eval/AGENTS.md`](../rag_eval/AGENTS.md)
 
-## 1. 两个维度：大版本 vs 小版本
+## 1. 两个维度：主版本（major） vs 次版本（minor）
 
 | 版本 | 改什么 | 目录内容 | 是否复制用例 |
 |---|---|---|---|
-| **大版本** `v5 → v6` | 增删改用例、规格、生成器、判定口径 | 完整数据集目录 | 是，新版本独立持有内容 |
-| **小版本** `v5 → v5.1` | 只按真实 live 结果移动 `track` | `track_overrides.json` + `dataset.json` + `README.md` | **否，引用 base_version** |
+| **主版本（major）** `v5 → v6` | 增删改用例、规格、生成器、判定口径 | 完整数据集目录 | 是，新版本独立持有内容 |
+| **次版本（minor）** `v5 → v5.1` | 只按真实 live 结果移动 `track` | `track_overrides.json` + `dataset.json` + `README.md` | **否，引用 base_version** |
 
 硬性规则：
 
-- 小版本**禁止**复制 `research_cases.json`、`research_replay.json`、反例、Web 回放等大文件；
-- 小版本只保存 `track_overrides.json`，用例内容全部来自 `base_version` 指向的大版本；
-- 大版本才允许增删改用例本体；
+- 次版本（minor）**禁止**复制 `research_cases.json`、`research_replay.json`、反例、Web 回放等大文件；
+- 次版本（minor）只保存 `track_overrides.json`，用例内容全部来自 `base_version` 指向的主版本（major）；
+- 主版本（major）才允许增删改用例本体；
 - `heldout` 与 `redteam` 不因单次结果移动；
-- 合成回放是固定观测，不作为真实模型表现，不参与小版本移动；
+- 合成回放是固定观测，不作为真实模型表现，不参与次版本（minor）移动；
 - 任何版本目录只读，不原地覆盖历史。
 
 当前版本：
@@ -30,7 +30,7 @@
 - RAG：`rag_v3_20261124`
 - Agent：`agent_v5.1_20261130`，`base_version = agent_v5_20261129`
 
-## 2. 大版本创建清单
+## 2. 主版本（major）创建清单
 
 1. 在生成器/规格中创建新用例集，不修改历史版本；
 2. 新建 `evals/datasets/<system>_vN_YYYYMMDD/`；
@@ -40,7 +40,7 @@
    - `version` 必须等于目录名；
    - `suites` 写明 `eval_kind/name/description/case_count/content_sha256/files/modes/scopes`；
    - `files` 的 sha256 与实际文件一致；
-   - 小版本另加 `base_version`，且 `files` 只登记 `track_overrides.json`；
+   - 次版本（minor）另加 `base_version`，且 `files` 只登记 `track_overrides.json`；
 5. 写入 `README.md`，至少包含：
    - 数据集用途和适用范围；
    - 来源/生成方式（合成、生成器/seed、报告来源）；
@@ -53,7 +53,7 @@
    [`../rag_eval/AGENTS.md`](../rag_eval/AGENTS.md) 中的“当前版本”；
 8. 登记评测中心并确认前端显示当前版本。
 
-## 3. 小版本创建清单
+## 3. 次版本（minor）创建清单
 
 1. 用当前 Agent 数据集执行一次真实 live 评测，保存报告；
 2. 运行派生工具（只接受 live 报告）：
@@ -70,7 +70,7 @@ PYTHONPATH=.:src .venv/bin/python -m evals.agent_eval.derive_minor \
 
 ```text
 agent_v5.1_YYYYMMDD/
-├── dataset.json          # base_version 指向大版本
+├── dataset.json          # base_version 指向主版本（major）
 ├── track_overrides.json  # case_id -> new track
 └── README.md             # 来源、结果、分布、变更、参考来源
 ```
@@ -89,7 +89,7 @@ make evals-center-check
    以及对应体系 AGENTS 中的“当前版本”；
 6. 确认前端版本排序把 `v5.1` 排在 `v5` 之后，发起评测只显示当前版本。
 
-小版本 track 规则：
+次版本（minor） track 规则：
 
 | 原 track | live 结果 | 新 track |
 |---|---|---|
@@ -114,7 +114,7 @@ make evals-center-check
 ## 5. 完成定义（DoD）
 
 - `dataset.json` 版本、目录名、报告内嵌版本一致；
-- `files` sha256 校验通过；小版本递归校验 base 大版本文件；
+- `files` sha256 校验通过；次版本（minor）递归校验 base 主版本（major）文件；
 - README 的来源、分布、变更、参考链接齐全；
 - `make evals-tests`、相关回放/中心自检通过；
 - 评测中心已登记当前版本；
@@ -123,7 +123,7 @@ make evals-center-check
 
 ## 6. 禁止事项
 
-- 禁止把大版本用例复制进小版本目录；
+- 禁止把主版本（major）用例复制进次版本（minor）目录；
 - 禁止无 README、无描述符、无来源的数据集；
 - 禁止在已有版本上原地覆盖文件；
 - 禁止为通过门禁修改数据、判定器、阈值或伪造结果；

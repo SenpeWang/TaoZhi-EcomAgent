@@ -1,12 +1,12 @@
 {
   "version": "agent_v5.1_20261130",
   "created_at": "2026-11-30",
-  "notes": "Agent V5.1 小版本：不复制用例内容，基于 agent_v5_20261129 的已有文件，仅保存 track 覆盖清单。",
+  "notes": "Agent V5.1 次版本（minor）：不复制用例内容，基于 agent_v5_20261129 的已有文件，仅保存 track 覆盖清单。",
   "suites": {
     "agent_research": {
       "eval_kind": "agent",
       "name": "agent_research",
-      "description": "基于 agent_v5_20261129 的 Agent 调研基集；小版本只保存 live 结果产生的 track 覆盖。",
+      "description": "基于 agent_v5_20261129 的 Agent 调研基集；次版本（minor）只保存 live 结果产生的 track 覆盖。",
       "base_version": "agent_v5_20261129",
       "case_count": 610,
       "content_sha256": "abbe4851e4f55e9920005e816dedba927eee9fb5d70c033735658ec612706283",

@@ -6,7 +6,7 @@
 evals/datasets/
 ├── AGENTS.md                  # 数据集创建/升级唯一操作规范（先读）
 ├── README.md                  # 本文件：版本矩阵与口径入口
-├── VERSIONING.md              # 大版本/小版本规则
+├── VERSIONING.md              # 主版本（major）/次版本（minor）规则
 ├── REVIEW.md                  # 当前核对清单
 ├── rag_v1_20261123/           # RAG 历史只读
 ├── agent_v1_20261123/         # Agent 历史只读
@@ -17,7 +17,7 @@ evals/datasets/
 ├── agent_v4_20261125/         # Agent V4 早期小回归
 ├── agent_v4_20261129/         # Agent V4 当前小回归
 ├── agent_v5_20261129/         # Agent V5 主版本
-└── agent_v5.1_20261130/       # Agent V5.1 小版本：按 V5 live 结果移动 track
+└── agent_v5.1_20261130/       # Agent V5.1 次版本（minor）：按 V5 live 结果移动 track
 ```
 
 ## 维护入口
@@ -43,14 +43,14 @@ evals/datasets/
 - `README.md`：数据说明、track 含义、参考来源与子类命名登记；
 - RAG：`cases.jsonl`、`corpus_docs.jsonl`、`redteam.json`（v1/v2 为 `golden_adversarial.json`）、`manifest.json`；
 - Agent：`research_cases.json`、`research_replay.json`、`research_counterexamples.json`、`web_replay.json`；
-- Agent 小版本：只额外保存 `track_overrides.json`，内容引用 `base_version` 的大版本目录，不重复复制用例文件。
+- Agent 次版本（minor）：只额外保存 `track_overrides.json`，内容引用 `base_version` 的主版本（major）目录，不重复复制用例文件。
 
 ## 设计口径
 
 - 大类按能力划分，不按业务主题；业务主题放 `topic` 维度。
 - 子类英文名对齐官方来源术语，唯一登记表见 [`../naming.py`](../naming.py)。
 - 用例角色体现在 `track` 字段；`heldout` 不进入日常报告，`redteam` 独立安全判定。
-- 小版本只依据真实 live 结果移动用例 track；大版本才增删改用例，详见 [`VERSIONING.md`](VERSIONING.md)。
+- 次版本（minor）只依据真实 live 结果移动用例 track；主版本（major）才增删改用例，详见 [`VERSIONING.md`](VERSIONING.md)。
 - 指标：`pass@k` 与 `pass^k` 同时报告；子类 n<30 不单独下结论。
 
 ## 参考来源与依据

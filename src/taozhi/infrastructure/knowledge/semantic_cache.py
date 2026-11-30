@@ -295,7 +295,7 @@ class SemanticCache:
             return removed
 
     def clear(self, tenant_id: Optional[str] = None) -> None:
-        """清空缓存（如知识库大版本变更时调用）。"""
+        """清空缓存（如知识库主版本（major）变更时调用）。"""
         with self._lock:
             if tenant_id:
                 self._entries.pop(tenant_id, None)

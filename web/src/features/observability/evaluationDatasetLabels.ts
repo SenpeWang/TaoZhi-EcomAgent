@@ -142,7 +142,7 @@ export function versionStatusLabel(version: string, latestVersion: string): stri
  */
 export function compareVersions(left: string, right: string): number {
   /**
-   * 解析版本的日期、主版本与小版本。
+   * 解析版本的日期、主版本与次版本（minor）。
    * @param version - 数据集版本名。
    * @returns 可比较的元组。
    */

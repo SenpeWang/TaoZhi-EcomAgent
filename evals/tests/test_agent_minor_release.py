@@ -1,4 +1,4 @@
-"""Agent 小版本派生规则与版本排序的单元测试。"""
+"""Agent 次版本（minor）派生规则与版本排序的单元测试。"""
 from evals import runtime_snapshot
 from evals.agent_eval.derive_minor import move_track
 

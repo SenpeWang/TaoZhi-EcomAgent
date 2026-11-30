@@ -38,9 +38,9 @@ Agent V5.1 相对 V5 只移动 10 条 live：
 ## 3. 核对项
 
 - `dataset.json.version` 与目录名一致；
-- 大版本文件 sha256 与描述符一致；
-- 小版本 `base_version` 存在，`track_overrides.json` 引用的 case_id 必须存在；
-- 小版本目录不包含用例、回放、反例大文件；
+- 主版本（major）文件 sha256 与描述符一致；
+- 次版本（minor） `base_version` 存在，`track_overrides.json` 引用的 case_id 必须存在；
+- 次版本（minor）目录不包含用例、回放、反例大文件；
 - 有效用例指纹与描述符 `content_sha256` 一致；
 - README 有用途、来源、track 含义、分布、变更、参考来源与子类命名；
 - `heldout` 不进日常报告，`redteam` 独立安全判定。
@@ -56,7 +56,7 @@ make evals-agent-v4
 # RAG 生成快照
 python -m evals.dataset.generate_v3 --out evals/datasets/rag_v3_20261124 --check
 
-# Agent 大版本生成快照（小版本不跑生成器）
+# Agent 主版本（major）生成快照（次版本（minor）不跑生成器）
 python -m evals.agent_eval.generate --version v5 \
   --out evals/datasets/agent_v5_20261129 --check
 ```
@@ -65,4 +65,4 @@ python -m evals.agent_eval.generate --version v5 \
 
 - 数据均为合成/真实评测数据，未做人工标注校准；LLM judge 仅旁路观察。
 - V5 live 结果 2 passed / 8 failed，门禁未通过；失败受 1688 Playwright、MCP 429、模型空输出等外部依赖影响，需修复后复测。
-- V5.1 是小版本，不代表模型效果提升；如需改用例内容，应创建 V6 大版本。
+- V5.1 是次版本（minor），不代表模型效果提升；如需改用例内容，应创建 V6 主版本（major）。

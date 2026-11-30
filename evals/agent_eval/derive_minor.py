@@ -1,7 +1,7 @@
-"""从一次真实评测结果派生 Agent 小版本数据集。
+"""从一次真实评测结果派生 Agent 次版本（minor）数据集。
 
-小版本只移动已实际执行用例的 track，不修改用例内容；合成回放、反例与观测
-文件原样继承。大版本仍通过生成器增删改用例。
+次版本（minor）只移动已实际执行用例的 track，不修改用例内容；合成回放、反例与观测
+文件原样继承。主版本（major）仍通过生成器增删改用例。
 """
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ def _live_results(report_path: Path, expected_version: str) -> tuple[dict[str, d
     """读取 live 报告，返回逐例结果映射与报告对象。"""
     report = _load_json(report_path)
     if report.get("mode") != "live":
-        raise ValueError(f"小版本只接受 live 报告，实际为 {report.get('mode')}")
+        raise ValueError(f"次版本（minor）只接受 live 报告，实际为 {report.get('mode')}")
     block = report.get("dataset") if isinstance(report.get("dataset"), dict) else {}
     if block.get("version") and block["version"] != expected_version:
         raise ValueError(
@@ -74,7 +74,7 @@ def _live_results(report_path: Path, expected_version: str) -> tuple[dict[str, d
 
 
 def move_track(case: dict, result: dict) -> tuple[str, str | None]:
-    """按 live 结果计算小版本 track。
+    """按 live 结果计算次版本（minor） track。
 
     Args:
         case: 原始用例。
@@ -97,7 +97,7 @@ def move_track(case: dict, result: dict) -> tuple[str, str | None]:
 
 
 def derive(source: str, target: str, report_path: Path, *, output: Path | None = None) -> dict:
-    """计算并返回小版本产物；不写盘。"""
+    """计算并返回次版本（minor）产物；不写盘。"""
     synthetic, live = _source_cases(source)
     results, report = _live_results(report_path, source)
     missing = [case["id"] for case in live if case["id"] not in results]
@@ -141,7 +141,7 @@ def derive(source: str, target: str, report_path: Path, *, output: Path | None =
 
 
 def write_dataset(result: dict, *, output: Path) -> None:
-    """写出小版本目录、track 覆盖清单、描述符与 README。"""
+    """写出次版本（minor）目录、track 覆盖清单、描述符与 README。"""
     target_version = result["target_version"]
     output.mkdir(parents=True, exist_ok=False)
     overrides = {item["case_id"]: item["to"] for item in result["changes"]}
@@ -159,7 +159,7 @@ def write_dataset(result: dict, *, output: Path) -> None:
         "version": target_version,
         "created_at": date.today().isoformat(),
         "notes": (
-            f"Agent V5.1 小版本：不复制用例内容，基于 {result['source_version']} 的已有文件，"
+            f"Agent V5.1 次版本（minor）：不复制用例内容，基于 {result['source_version']} 的已有文件，"
             "仅保存 track 覆盖清单。"
         ),
         "suites": {
@@ -168,7 +168,7 @@ def write_dataset(result: dict, *, output: Path) -> None:
                 "name": "agent_research",
                 "description": (
                     f"基于 {result['source_version']} 的 Agent 调研基集；"
-                    "小版本只保存 live 结果产生的 track 覆盖。"
+                    "次版本（minor）只保存 live 结果产生的 track 覆盖。"
                 ),
                 "base_version": result["source_version"],
                 "case_count": len(result["combined"]),
@@ -198,9 +198,9 @@ def write_dataset(result: dict, *, output: Path) -> None:
         for item in result["changes"]) or "| — | — | — |"
     readme = f"""# Agent {target_version}
 
-本版本是 `{result['source_version']}` 的**小版本**：不复制用例内容，只保存
-`track_overrides.json`（track 覆盖清单），用例、回放与反例全部引用大版本目录。
-大版本（增删改用例、改判定口径）才创建新的完整目录。
+本版本是 `{result['source_version']}` 的**次版本（minor）**：不复制用例内容，只保存
+`track_overrides.json`（track 覆盖清单），用例、回放与反例全部引用主版本（major）目录。
+主版本（major）（增删改用例、改判定口径）才创建新的完整目录。
 
 ## 来源
 
@@ -238,9 +238,9 @@ def write_dataset(result: dict, *, output: Path) -> None:
 
 ## 判定来源
 
-- 小版本只接受 `live` 报告，报告数据集版本必须与来源版本一致；
+- 次版本（minor）只接受 `live` 报告，报告数据集版本必须与来源版本一致；
 - 通过的能力/挑战用例进入回归，失败的基准/能力/回归用例进入挑战；
-- 合成回放是固定观测，不作为真实模型表现，不参与小版本移动；
+- 合成回放是固定观测，不作为真实模型表现，不参与次版本（minor）移动；
 - 全部为合成/真实评测数据，未经人工校准，LLM judge 不参与阻塞门禁。
 
 ## 参考来源与依据
@@ -259,8 +259,8 @@ def write_dataset(result: dict, *, output: Path) -> None:
 
 
 def main() -> int:
-    """小版本派生命令行入口。"""
-    parser = argparse.ArgumentParser(description="从 live 报告派生 Agent 小版本数据集")
+    """次版本（minor）派生命令行入口。"""
+    parser = argparse.ArgumentParser(description="从 live 报告派生 Agent 次版本（minor）数据集")
     parser.add_argument("--from-version", required=True)
     parser.add_argument("--to-version", required=True)
     parser.add_argument("--live-report", type=Path, required=True)
