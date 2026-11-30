@@ -27,7 +27,7 @@
         </button>
       </template>
     </el-table-column>
-    <el-table-column label="运行次数" width="86">
+    <el-table-column label="运行序号" width="86">
       <template #default="{ row }">
         <el-tooltip placement="top">
           <template #content>
@@ -63,26 +63,20 @@
         </el-tooltip>
       </template>
     </el-table-column>
-    <el-table-column label="门禁" width="60">
+    <el-table-column label="状态" width="112">
       <template #default="{ row }">
-        <el-tag :type="row.gate_passed ? 'success' : 'danger'" size="small">
-          {{ row.gate_passed ? '通过' : '阻断' }}
-        </el-tag>
+        <div class="evaluation-status-tags">
+          <el-tag :type="row.gate_passed ? 'success' : 'danger'" size="small">
+            {{ row.gate_passed ? '通过' : '阻断' }}
+          </el-tag>
+          <el-tag v-if="row.is_baseline" type="warning" size="small">基线</el-tag>
+          <el-tag v-else-if="!row.comparable" type="info" size="small">不可比</el-tag>
+        </div>
       </template>
     </el-table-column>
-    <el-table-column label="基线" width="60">
-      <template #default="{ row }">
-        <el-tag v-if="row.is_baseline" type="warning" size="small">基线</el-tag>
-        <el-tag v-else-if="!row.comparable" type="info" size="small">不可比</el-tag>
-        <span v-else class="evaluation-meta">—</span>
-      </template>
-    </el-table-column>
-    <el-table-column label="操作" width="152" fixed="right">
+    <el-table-column label="操作" width="108" fixed="right">
       <template #default="{ row }">
         <el-button link type="primary" @click="emit('openRun', row.run_id)">查看</el-button>
-        <el-button link type="primary" @click="emit('downloadReport', row.run_id)"
-          >原始报告</el-button
-        >
         <el-button
           v-if="canWriteEval && row.dataset_id && row.mode === 'live'"
           link
@@ -126,7 +120,6 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'turn', forward: boolean): void
   (e: 'openRun', runId: string): void
-  (e: 'downloadReport', runId: string): void
   (e: 'rerun', run: EvaluationRun): void
 }>()
 </script>

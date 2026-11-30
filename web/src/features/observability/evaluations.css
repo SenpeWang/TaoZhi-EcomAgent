@@ -810,3 +810,9 @@
 .evaluation-runs-table .el-button + .el-button {
   margin-left: 4px;
 }
+
+.evaluation-status-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}

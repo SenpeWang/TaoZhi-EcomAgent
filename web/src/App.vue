@@ -187,6 +187,7 @@
             :api="api"
             :kind="evaluationKind"
             @open-run="openEvaluationRun"
+            @launch="openEvaluationLaunch"
           />
           <EvaluationCenter
             v-else
@@ -197,8 +198,9 @@
             :view="evaluationView"
             :kind="evaluationKind"
             :focus-run-id="evaluationFocusRunId"
+            :preferred-dataset-version="evaluationPreferredVersion"
             @inspect="openTrace"
-            @launch="navigate('测评启动')"
+            @launch="openEvaluationLaunch"
             @focus-consumed="evaluationFocusRunId = null"
           />
         </template>
@@ -353,6 +355,7 @@ const user = ref<User | null>(null)
 const currentPage = ref<WorkspacePage>('工作概览')
 const evaluationKind = ref<EvaluationKind>('agent')
 const evaluationFocusRunId = ref<string | null>(null)
+const evaluationPreferredVersion = ref('')
 const { busy, action } = useWorkspaceAction()
 const documentManager = ref<InstanceType<typeof DocumentManager> | null>(null)
 const organizations = ref<Organization[]>([])
@@ -446,8 +449,18 @@ function openEvaluationRun(runId: string): void {
   currentPage.value = '测评结果'
 }
 
+/**
+ * 从结果页或数据集页进入发起评测，并保留当前数据集版本。
+ * @param version - 需要预选的数据集版本；为空时沿用当前选择。
+ */
+function openEvaluationLaunch(version?: string): void {
+  if (version) evaluationPreferredVersion.value = version
+  currentPage.value = '测评启动'
+}
+
 watch(evaluationKind, () => {
   evaluationFocusRunId.value = null
+  evaluationPreferredVersion.value = ''
 })
 
 /**
@@ -562,6 +575,7 @@ function clearSession(): void {
   currentPage.value = '工作概览'
   evaluationKind.value = 'agent'
   evaluationFocusRunId.value = null
+  evaluationPreferredVersion.value = ''
   loginForm.password = ''
   clearTaskWorkspace()
 }
@@ -634,6 +648,7 @@ async function signIn(): Promise<void> {
     currentPage.value = signedUser.must_change ? '个人中心' : '工作概览'
     evaluationKind.value = 'agent'
     evaluationFocusRunId.value = null
+    evaluationPreferredVersion.value = ''
     await load()
   })
 }

@@ -67,7 +67,7 @@
           <el-option
             v-for="dataset in triggerDatasets"
             :key="dataset.dataset_id"
-            :label="`${dataset.name}（${dataset.version}）`"
+            :label="`${dataset.version} · ${evaluationSuites[dataset.suite] ?? dataset.name}`"
             :value="dataset.dataset_id"
           />
         </el-select>
@@ -174,6 +174,7 @@ import {
   evaluationModes,
   evaluationScopeLabel,
   evaluationScopes,
+  evaluationSuites,
   type EvaluationBaseline,
   type EvaluationDataset,
   type EvaluationKind,

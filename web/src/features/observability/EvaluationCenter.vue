@@ -17,7 +17,7 @@
           aria-label="选择数据集版本"
         >
           <el-option
-            v-for="version in datasetVersions"
+            v-for="version in selectableDatasetVersions"
             :key="version"
             :value="version"
             :label="version"
@@ -57,7 +57,7 @@
     />
 
     <el-tabs v-model="activeTab" class="evaluation-tabs">
-      <el-tab-pane v-if="view === 'results'" label="概览" name="overview">
+      <el-tab-pane v-if="view === 'results'" label="结果概览" name="overview">
         <EvaluationOverviewPanel
           :trends="trends"
           :trends-error="trendsError"
@@ -74,11 +74,11 @@
           :scope="scope"
           :mode="mode"
           @open-run="openRunDetail"
-          @launch="emit('launch')"
+          @launch="emit('launch', datasetVersion)"
         />
       </el-tab-pane>
 
-      <el-tab-pane v-if="view === 'results'" label="批次" name="runs">
+      <el-tab-pane v-if="view === 'results'" label="批次记录" name="runs">
         <div class="evaluation-tab">
           <div class="evaluation-subsection-head">
             <h4>
@@ -107,7 +107,6 @@
                 />
               </el-select>
               <el-switch v-model="showAllRunMetrics" active-text="显示全部指标" />
-              <el-button :loading="runsBusy" @click="refreshRuns">刷新</el-button>
             </div>
           </div>
           <EvaluationRunPanel
@@ -122,13 +121,12 @@
             :can-write-eval="canWriteEval"
             @turn="turnRuns"
             @open-run="openRunDetail"
-            @download-report="downloadRunReport"
             @rerun="openRerunDialog"
           />
         </div>
       </el-tab-pane>
 
-      <el-tab-pane v-if="view === 'results'" label="基线" name="baselines">
+      <el-tab-pane v-if="view === 'results'" label="基线对比" name="baselines">
         <div class="evaluation-tab">
           <div class="evaluation-subsection-head">
             <h4>
@@ -142,7 +140,6 @@
             </h4>
             <div class="evaluation-filters evaluation-filters-inline">
               <el-switch v-model="baselineActiveOnly" active-text="只看 active" />
-              <el-button :loading="baselinesBusy" @click="loadBaselines">刷新</el-button>
             </div>
           </div>
           <EvaluationBaselinePanel
@@ -226,7 +223,7 @@
         </div>
       </el-tab-pane>
 
-      <el-tab-pane v-if="view === 'results' && canWriteEval" label="审计" name="audit">
+      <el-tab-pane v-if="view === 'results' && canWriteEval" label="操作审计" name="audit">
         <div class="evaluation-tab">
           <div class="evaluation-subsection-head">
             <h4>评测审计留痕</h4>
@@ -240,7 +237,6 @@
                   :label="label"
                 />
               </el-select>
-              <el-button :loading="auditBusy" @click="loadAuditLogs">刷新</el-button>
             </div>
           </div>
           <EvaluationAuditPanel
@@ -303,7 +299,7 @@ import {
   type EvaluationRun,
   type EvaluationTriggerReceipt,
 } from './evaluationTypes'
-import { downloadRunReport, selectCoreMetrics } from './evaluationHelpers'
+import { selectCoreMetrics } from './evaluationHelpers'
 import { useEvaluationCatalog } from './useEvaluationCatalog'
 import { useEvaluationTrends } from './useEvaluationTrends'
 import { useEvaluationBaselines } from './useEvaluationBaselines'
@@ -334,10 +330,11 @@ const props = defineProps<{
   view: 'launch' | 'results'
   kind: EvaluationKind
   focusRunId?: string | null
+  preferredDatasetVersion?: string
 }>()
 const emit = defineEmits<{
   (e: 'inspect', taskId: string, traceId: string): void
-  (e: 'launch'): void
+  (e: 'launch', version?: string): void
   (e: 'focus-consumed'): void
 }>()
 
@@ -372,6 +369,31 @@ const {
   loadProfiles,
   ensureSelections,
 } = useEvaluationCatalog(props.api, evalKind)
+
+const selectableDatasetVersions = computed(() =>
+  props.view === 'launch' ? datasetVersions.value.slice(0, 1) : datasetVersions.value,
+)
+watch(
+  [selectableDatasetVersions, () => props.view],
+  () => {
+    if (!selectableDatasetVersions.value.length) return
+    if (!selectableDatasetVersions.value.includes(datasetVersion.value)) {
+      datasetVersion.value = selectableDatasetVersions.value[0]
+    }
+  },
+  { immediate: true },
+)
+watch(
+  () => props.preferredDatasetVersion,
+  (version) => {
+    if (version && datasetVersions.value.includes(version)) datasetVersion.value = version
+  },
+  { immediate: true },
+)
+watch(datasetVersions, (versions) => {
+  const version = props.preferredDatasetVersion
+  if (version && versions.includes(version)) datasetVersion.value = version
+})
 
 const schema = computed<EvaluationMetricSchema | null>(() => {
   const fromCatalog = catalog.value?.kinds[evalKind.value]?.scopes[scope.value]
