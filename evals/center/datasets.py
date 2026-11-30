@@ -51,6 +51,9 @@ def validate_suite(version: str, suite: str) -> dict:
         ValueError: 文件缺失或内容摘要与描述符不一致时抛出，消息指出文件与期望/实际摘要。
     """
     definition = suite_definition(version, suite)
+    base_version = definition.get("base_version")
+    if base_version:
+        validate_suite(str(base_version), suite)
     try:
         runtime_snapshot.verify_suite_files(version, suite)
     except RuntimeError as exc:
@@ -108,14 +111,9 @@ def _agent_cases(version: str, definition: dict) -> list[dict]:
             raise ValueError(
                 f"agent_research 用例目录摘要与 {version} 描述符不一致：期望 {expected} 实际 {actual}")
     else:
-        path = runtime_snapshot.DATASETS / version / "research_cases.json"
-        if not path.is_file():
-            raise ValueError(f"数据集文件缺失：{path}")
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        synthetic = payload.get("cases") if isinstance(payload, dict) else None
-        if not isinstance(synthetic, list):
-            raise ValueError(f"合成用例文件结构非法：{path}")
-        catalog = sorted(list(AGENT_LIVE_CASES) + synthetic, key=lambda case: case["id"])
+        from evals.agent_eval.cases import load_cases_for_version
+
+        catalog = sorted(load_cases_for_version(version), key=lambda case: case["id"])
     if count and len(catalog) != count:
         raise ValueError(f"agent_research 用例数与 {version} 描述符不一致：期望 {count} 实际 {len(catalog)}")
     return catalog

@@ -4,6 +4,8 @@ import json
 from pathlib import Path
 import re
 
+import pytest
+
 from evals import naming, runtime_snapshot
 from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
 from evals.agent_eval.contracts import validate_cases as validate_agent_cases
@@ -90,11 +92,14 @@ def test_rag_redteam_contract():
 
 
 def test_agent_v5_counts_and_contracts():
-    """验证 Agent V5 用例、观测与反例数量及能力契约。"""
-    cases = json.loads((AGENT / "research_cases.json").read_text(encoding="utf-8"))["cases"]
-    observations = json.loads((AGENT / "research_replay.json").read_text(encoding="utf-8"))["observations"]
+    """验证 Agent 当前版本（含小版本覆盖）的用例、观测与能力契约。"""
+    descriptor = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
+    base_version = descriptor["suites"]["agent_research"].get("base_version") or AGENT.name
+    base = DATASETS / base_version
+    cases = json.loads((base / "research_cases.json").read_text(encoding="utf-8"))["cases"]
+    observations = json.loads((base / "research_replay.json").read_text(encoding="utf-8"))["observations"]
     counterexamples = json.loads(
-        (AGENT / "research_counterexamples.json").read_text(encoding="utf-8"))["counterexamples"]
+        (base / "research_counterexamples.json").read_text(encoding="utf-8"))["counterexamples"]
     assert len(cases) == len(observations) == len(counterexamples) == 600
     validate_agent_cases(cases)
     for capability in naming.AGENT_CAPABILITIES:
@@ -107,7 +112,6 @@ def test_agent_v5_counts_and_contracts():
     assert {case["capability"] for case in redteam} == {"security_and_governance"}
     assert {case["category"] for case in cases} == {
         sub for subs in naming.AGENT_SUBCATEGORIES.values() for sub in subs}
-    descriptor = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
     assert descriptor["suites"]["agent_research"]["content_sha256"] == fingerprint(
         sorted(AGENT_BENCHMARK_CASES, key=lambda case: case["id"]))
 
@@ -162,16 +166,32 @@ def test_agent_v5_generator_snapshot_matches_committed_files():
     import subprocess
     import sys
 
+    descriptor = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
+    base = DATASETS / (descriptor["suites"]["agent_research"].get("base_version") or AGENT.name)
     pythonpath = os.pathsep.join(
         [str(ROOT), str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]).rstrip(os.pathsep)
     env = {**os.environ, "PYTHONPATH": pythonpath}
     result = subprocess.run(
         [sys.executable, "-m", "evals.agent_eval.generate", "--version", "v5",
-         "--out", str(AGENT), "--check"],
+         "--out", str(base), "--check"],
         cwd=ROOT, env=env, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
     assert "[OK]" in result.stdout
+
+
+def test_agent_minor_only_contains_overrides():
+    """Agent 小版本目录只保存覆盖清单、描述符与 README。"""
+    descriptor = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
+    suite = descriptor["suites"]["agent_research"]
+    if not suite.get("base_version"):
+        pytest.skip("当前 Agent 版本是大版本")
+    assert suite["base_version"] in {path.name for path in DATASETS.iterdir()}
+    assert set(suite["files"]) == {"track_overrides.json"}
+    assert not (AGENT / "research_cases.json").exists()
+    assert not (AGENT / "research_replay.json").exists()
+    overrides = json.loads((AGENT / "track_overrides.json").read_text(encoding="utf-8"))
+    assert overrides["base_version"] == suite["base_version"]
 
 
 def test_statistics_helpers():

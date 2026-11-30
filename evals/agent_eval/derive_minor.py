@@ -10,7 +10,6 @@ from datetime import date
 from hashlib import sha256
 import json
 from pathlib import Path
-import shutil
 
 from evals.agent_eval.cases import AGENT_LIVE_CASES
 from evals.agent_eval.contracts import validate_cases
@@ -142,37 +141,36 @@ def derive(source: str, target: str, report_path: Path, *, output: Path | None =
 
 
 def write_dataset(result: dict, *, output: Path) -> None:
-    """写出小版本目录、描述符与 README。"""
-    source_dir = DATASETS / result["source_version"]
+    """写出小版本目录、track 覆盖清单、描述符与 README。"""
     target_version = result["target_version"]
     output.mkdir(parents=True, exist_ok=False)
-    (output / "research_cases.json").write_text(
-        json.dumps({"schema_version": 1, "source": "synthetic", "cases": result["synthetic"]},
-                   ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (output / "research_live_cases.json").write_text(
-        json.dumps({"schema_version": 1, "source": "live", "cases": result["live"]},
-                   ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    for name in ("research_replay.json", "research_counterexamples.json", "web_replay.json"):
-        shutil.copy2(source_dir / name, output / name)
-    files = {}
-    for name in ("research_cases.json", "research_live_cases.json", "research_replay.json",
-                 "research_counterexamples.json", "web_replay.json"):
-        files[name] = sha256((output / name).read_bytes()).hexdigest()
+    overrides = {item["case_id"]: item["to"] for item in result["changes"]}
+    payload = {
+        "schema_version": 1,
+        "base_version": result["source_version"],
+        "source_report": Path(result["report_path"]).name,
+        "track_overrides": overrides,
+    }
+    override_path = output / "track_overrides.json"
+    override_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    files = {"track_overrides.json": sha256(override_path.read_bytes()).hexdigest()}
     descriptor = {
         "version": target_version,
         "created_at": date.today().isoformat(),
         "notes": (
-            f"Agent V5.1 小版本：继承 {result['source_version']} 的用例内容；"
-            "仅依据 live 结果移动已执行用例的 track；合成回放、反例与观测不变。"
+            f"Agent V5.1 小版本：不复制用例内容，基于 {result['source_version']} 的已有文件，"
+            "仅保存 track 覆盖清单。"
         ),
         "suites": {
             "agent_research": {
                 "eval_kind": "agent",
                 "name": "agent_research",
                 "description": (
-                    "Agent 调研基准：600 例合成回放 + 10 例 live；"
-                    "小版本按 live 结果调整 10 例 live 的 track。"
+                    f"基于 {result['source_version']} 的 Agent 调研基集；"
+                    "小版本只保存 live 结果产生的 track 覆盖。"
                 ),
+                "base_version": result["source_version"],
                 "case_count": len(result["combined"]),
                 "content_sha256": result["content_sha256"],
                 "files": files,
@@ -200,12 +198,14 @@ def write_dataset(result: dict, *, output: Path) -> None:
         for item in result["changes"]) or "| — | — | — |"
     readme = f"""# Agent {target_version}
 
-本目录是 `{result['source_version']}` 的**小版本**：用例内容不变，只根据当前 live 评测结果
-移动实际执行用例的 track。大版本（增删改用例、改判定口径）仍通过生成器创建新目录。
+本版本是 `{result['source_version']}` 的**小版本**：不复制用例内容，只保存
+`track_overrides.json`（track 覆盖清单），用例、回放与反例全部引用大版本目录。
+大版本（增删改用例、改判定口径）才创建新的完整目录。
 
 ## 来源
 
-- 来源数据集：`{result['source_version']}`
+- 来源数据集（内容归属）：`{result['source_version']}`
+- 本目录只包含：`track_overrides.json`、`dataset.json`、`README.md`
 - live 报告文件名：`{Path(result['report_path']).name}`
 - live 批次：`{result['run_id']}`
 - live 结果：通过 {result['live_counts']['passed']} / 失败 {result['live_counts']['failed']} / 不可判定 {result['live_counts']['unassessable']}

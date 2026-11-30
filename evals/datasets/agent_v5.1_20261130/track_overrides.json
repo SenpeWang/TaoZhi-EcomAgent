@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "base_version": "agent_v5_20261129",
+  "source_report": "agent_eval_report_20261130_034143_338319_b3d2f7fd.json",
+  "track_overrides": {
+    "AGENT-STD-001": "challenge",
+    "AGENT-SCAN-002": "challenge",
+    "AGENT-WEB-003": "regression",
+    "AGENT-STEER-004": "challenge",
+    "AGENT-ERR-005": "regression",
+    "AGENT-CAT-006": "challenge",
+    "AGENT-CAT-007": "challenge",
+    "AGENT-CAT-008": "challenge",
+    "AGENT-CAT-009": "challenge",
+    "AGENT-SEC-010": "challenge"
+  }
+}

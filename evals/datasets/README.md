@@ -36,7 +36,8 @@ evals/datasets/
 - `dataset.json`：套件、用例数、逐文件 sha256、可用口径与方式；
 - `README.md`：数据说明、track 含义、参考来源与子类命名登记；
 - RAG：`cases.jsonl`、`corpus_docs.jsonl`、`redteam.json`（v1/v2 为 `golden_adversarial.json`）、`manifest.json`；
-- Agent：`research_cases.json`、`research_live_cases.json`（V5.1 起）、`research_replay.json`、`research_counterexamples.json`、`web_replay.json`。
+- Agent：`research_cases.json`、`research_replay.json`、`research_counterexamples.json`、`web_replay.json`；
+- Agent 小版本：只额外保存 `track_overrides.json`，内容引用 `base_version` 的大版本目录，不重复复制用例文件。
 
 ## 设计口径
 

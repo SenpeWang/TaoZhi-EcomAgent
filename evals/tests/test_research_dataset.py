@@ -18,11 +18,15 @@ from evals.agent_eval.runner import read_synthetic_replay
 
 DATASETS = Path(__file__).resolve().parents[1] / "datasets"
 AGENT_VERSION = runtime_snapshot.current_dataset_version("agent")
+AGENT_DESCRIPTOR = json.loads(
+    (DATASETS / AGENT_VERSION / "dataset.json").read_text(encoding="utf-8"))
+BASE_VERSION = AGENT_DESCRIPTOR["suites"]["agent_research"].get("base_version") or AGENT_VERSION
+BASE_DATASETS = DATASETS / BASE_VERSION
 CASES = {case["id"]: case for case in AGENT_BENCHMARK_CASES if case.get("execution_mode") == "synthetic_trace_regrade"}
 OBSERVATIONS, _ = read_synthetic_replay(
-    DATASETS / AGENT_VERSION / "research_replay.json", set(CASES))
+    BASE_DATASETS / "research_replay.json", set(CASES))
 COUNTEREXAMPLES = json.loads(
-    (DATASETS / AGENT_VERSION / "research_counterexamples.json").read_text(encoding="utf-8"))
+    (BASE_DATASETS / "research_counterexamples.json").read_text(encoding="utf-8"))
 VARIANTS = {row["case_id"]: row for row in COUNTEREXAMPLES["counterexamples"]}
 
 

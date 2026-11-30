@@ -153,23 +153,53 @@ AGENT_LIVE_CASES: List[Dict[str, Any]] = [
 ]
 
 
-def _load_benchmark_cases() -> list[dict]:
-    """读取当前 Agent 默认数据集；若文件已包含 live 用例则不再重复拼接。"""
-    version = runtime_snapshot.current_dataset_version("agent")
-    path = Path(__file__).resolve().parents[1] / "datasets" / version / "research_cases.json"
+def load_cases_for_version(version: str) -> list[dict]:
+    """按版本加载 Agent 用例：大版本内容 + 小版本 track 覆盖。
+
+    Args:
+        version: 数据集版本，例如 agent_v5_20261129 或 agent_v5.1_20261130。
+
+    Returns:
+        合并 live 与合成用例、并应用小版本 track 覆盖后的完整目录。
+    """
+    descriptor = runtime_snapshot.load_descriptor(version)
+    suite = descriptor["suites"]["agent_research"]
+    base_version = suite.get("base_version") or version
+    base_dir = Path(__file__).resolve().parents[1] / "datasets" / base_version
+    path = base_dir / "research_cases.json"
     if not path.is_file():
-        raise ValueError(f"未找到 Agent 调研用例集：{version}")
+        raise ValueError(f"未找到 Agent 调研用例集：{base_version}")
     catalog = json.loads(path.read_text(encoding="utf-8"))
     if catalog.get("schema_version") != 1:
         raise ValueError("无法识别调研用例集版本")
     cases = catalog["cases"]
     if not cases:
         raise ValueError("Agent 调研用例集为空")
-    live_path = path.parent / "research_live_cases.json"
+    live_path = base_dir / "research_live_cases.json"
     if live_path.is_file():
         live = json.loads(live_path.read_text(encoding="utf-8"))["cases"]
-        return list(live) + cases
-    return list(AGENT_LIVE_CASES) + cases
+    else:
+        live = list(AGENT_LIVE_CASES)
+    combined = list(live) + cases
+    override_path = Path(__file__).resolve().parents[1] / "datasets" / version / "track_overrides.json"
+    if override_path.is_file():
+        overrides = json.loads(override_path.read_text(encoding="utf-8"))
+        if overrides.get("base_version") != base_version:
+            raise ValueError("小版本 track 覆盖的 base_version 不一致")
+        mapping = overrides.get("track_overrides") or {}
+        known = {case["id"] for case in combined}
+        unknown = set(mapping) - known
+        if unknown:
+            raise ValueError(f"track 覆盖引用不存在用例：{sorted(unknown)}")
+        for index, case in enumerate(combined):
+            if case["id"] in mapping:
+                combined[index] = {**case, "track": mapping[case["id"]]}
+    return combined
+
+
+def _load_benchmark_cases() -> list[dict]:
+    """读取当前 Agent 默认数据集。"""
+    return load_cases_for_version(runtime_snapshot.current_dataset_version("agent"))
 
 
 AGENT_BENCHMARK_CASES: List[Dict[str, Any]] = _load_benchmark_cases()
