@@ -65,7 +65,9 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
         : ['full']
     return fallback.map((value) => ({ value, label: evaluationScopes[value] }))
   })
-  const triggerDatasets = computed(() => activeDatasets.value)
+  const triggerDatasets = computed(() =>
+    [...activeDatasets.value].sort((left, right) => right.version.localeCompare(left.version)),
+  )
 
   /**
    * 读取指标目录；目录是页面所有指标列与卡片的唯一来源。

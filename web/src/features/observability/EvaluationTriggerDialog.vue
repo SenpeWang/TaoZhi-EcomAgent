@@ -192,6 +192,7 @@ const props = defineProps<{
   scope: EvaluationScope
   mode: EvaluationMode
   runDatasetId: string
+  datasetVersion: string
   profiles: EvaluationProfile[]
   triggerDatasets: EvaluationDataset[]
   scopeOptions: { value: EvaluationScope; label: string }[]
@@ -260,13 +261,27 @@ function openProfile(): void {
 }
 
 /**
+ * 按当前页面选择的数据集版本匹配发起数据集；RAG 对抗口径优先对抗套件。
+ * @returns 匹配的数据集条目；当前版本不可用时返回 null。
+ */
+function datasetForVersion(): EvaluationDataset | null {
+  const candidates = props.triggerDatasets.filter((item) => item.version === props.datasetVersion)
+  if (!candidates.length) return null
+  const suite = props.scope === 'adversarial' ? 'rag_adversarial' : 'rag_core'
+  return candidates.find((item) => item.suite === suite) ?? candidates[0]
+}
+
+/**
  * 打开受控评测发起弹窗，并按所选数据集登记能力预选口径与执行方式。
  * @param dataset - 从数据集页直接发起时预选的数据集。
  */
 function openTrigger(dataset?: EvaluationDataset): void {
   writeError.value = ''
   const preferred =
-    dataset?.dataset_id || props.runDatasetId || props.triggerDatasets[0]?.dataset_id
+    dataset?.dataset_id ||
+    datasetForVersion()?.dataset_id ||
+    props.runDatasetId ||
+    props.triggerDatasets[0]?.dataset_id
   triggerForm.dataset_id = preferred || ''
   triggerForm.profile_id = ''
   triggerForm.note = ''

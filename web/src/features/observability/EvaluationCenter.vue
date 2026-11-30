@@ -275,6 +275,7 @@
       :scope="scope"
       :mode="mode"
       :run-dataset-id="runDatasetId"
+      :dataset-version="datasetVersion"
       :profiles="profiles"
       :trigger-datasets="triggerDatasets"
       :scope-options="scopeOptions"
