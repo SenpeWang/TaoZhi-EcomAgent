@@ -64,7 +64,8 @@
 | `evals/datasets/agent_v3_20261124/` | Agent V3 历史只读数据集（600 合成回放 + 10 实测，工具名旧契约） |
 | `evals/datasets/agent_v4_20261125/` | Agent V4 历史回归集（24 例合成回放，工具名旧契约，只读） |
 | `evals/datasets/agent_v4_20261129/` | Agent V4 回归集重切版（24 例，工具名 search_1688） |
-| `evals/datasets/agent_v5_20261129/` | Agent V5 当前数据集（600 合成回放 + 10 实测，工具名 search_1688） |
+| `evals/datasets/agent_v5_20261129/` | Agent V5 主版本数据集（600 合成回放 + 10 实测，工具名 search_1688） |
+| `evals/datasets/agent_v5.1_20261130/` | Agent V5.1 小版本（内容同 V5，仅按 live 结果移动 track） |
 | `evals/reports/` | 运行产物不入库（.gitignore 全忽略） |
 | `evals/tests/` | 评估代码自身的单元测试，必须进 CI |
 | `tests/` | 单元与企业边界验收，测试事实自行构造 |

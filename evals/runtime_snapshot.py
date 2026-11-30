@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,7 +36,8 @@ SUITE_EVAL_KIND: dict[str, str] = {
     "agent_research": "agent",
 }
 EVAL_KINDS: tuple[str, ...] = ("rag", "agent")
-DEFAULT_DATASET_VERSIONS: dict[str, str] = {"agent": "agent_v5_20261129"}
+_VERSION_DATE = re.compile(r"_(\d{8})(?:_\d+)?$")
+_VERSION_NUMBER = re.compile(r"v(\d+)(?:[._](\d+))?")
 
 
 def suite_eval_kind(suite: str) -> str:
@@ -46,6 +48,23 @@ def suite_eval_kind(suite: str) -> str:
     return kind
 
 
+def version_sort_key(version: str) -> tuple[int, int, int, str]:
+    """返回版本排序键：日期优先，其次主版本与小版本。
+
+    Args:
+        version: 版本目录名，如 agent_v5.1_20261130。
+
+    Returns:
+        可比较的排序键；非标准版本回退到字符串排序。
+    """
+    date_match = _VERSION_DATE.search(version)
+    date = int(date_match.group(1)) if date_match else 0
+    number_match = _VERSION_NUMBER.search(version)
+    major = int(number_match.group(1)) if number_match else 0
+    minor = int(number_match.group(2) or 0) if number_match else 0
+    return date, major, minor, version
+
+
 def dataset_versions(eval_kind: str | None = None) -> list[str]:
     """列出带描述符的数据集版本；可按 rag/agent 体系过滤。"""
     names = [path.parent.name for path in DATASETS.glob("*/dataset.json") if path.is_file()]
@@ -53,13 +72,11 @@ def dataset_versions(eval_kind: str | None = None) -> list[str]:
         names = [name for name in names if name.startswith(("rag_", "agent_"))]
     else:
         names = [name for name in names if name.startswith(f"{eval_kind}_")]
-    return sorted(names)
+    return sorted(names, key=version_sort_key)
 
 
 def current_dataset_version(eval_kind: str = "rag") -> str:
-    """返回默认数据集版本；V4 是显式回归集，不接管 V3 默认口径。"""
-    if eval_kind in DEFAULT_DATASET_VERSIONS:
-        return DEFAULT_DATASET_VERSIONS[eval_kind]
+    """返回当前默认数据集版本；V4 仍只通过 --suite v4 显式运行。"""
     versions = dataset_versions(eval_kind)
     if not versions:
         raise RuntimeError(f"仓库内没有可用的 {eval_kind} 数据集版本描述符 dataset.json")

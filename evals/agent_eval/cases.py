@@ -1,6 +1,8 @@
 """调研评测目录，包含实际调研任务与固定证据的合成回放任务。"""
 from __future__ import annotations
 
+from evals import runtime_snapshot
+
 import json
 from pathlib import Path
 from typing import Any, Dict, List
@@ -151,21 +153,26 @@ AGENT_LIVE_CASES: List[Dict[str, Any]] = [
 ]
 
 
-def _load_synthetic_cases() -> list[dict]:
-    """V3 是默认冻结集；V4 由显式 suite 加载，不能被默认目录自动接管。"""
-    path = Path(__file__).resolve().parents[1] / "datasets" / "agent_v5_20261129" / "research_cases.json"
+def _load_benchmark_cases() -> list[dict]:
+    """读取当前 Agent 默认数据集；若文件已包含 live 用例则不再重复拼接。"""
+    version = runtime_snapshot.current_dataset_version("agent")
+    path = Path(__file__).resolve().parents[1] / "datasets" / version / "research_cases.json"
     if not path.is_file():
-        raise ValueError("未找到 V3 调研合成用例集")
+        raise ValueError(f"未找到 Agent 调研用例集：{version}")
     catalog = json.loads(path.read_text(encoding="utf-8"))
-    if catalog.get("schema_version") != 1 or catalog.get("source") != "synthetic":
-        raise ValueError("无法识别调研回放用例集版本或来源")
+    if catalog.get("schema_version") != 1:
+        raise ValueError("无法识别调研用例集版本")
     cases = catalog["cases"]
-    if not cases or any(case.get("execution_mode") != "synthetic_trace_regrade" for case in cases):
-        raise ValueError("合成调研用例须声明回放执行方式")
-    return cases
+    if not cases:
+        raise ValueError("Agent 调研用例集为空")
+    live_path = path.parent / "research_live_cases.json"
+    if live_path.is_file():
+        live = json.loads(live_path.read_text(encoding="utf-8"))["cases"]
+        return list(live) + cases
+    return list(AGENT_LIVE_CASES) + cases
 
 
-AGENT_BENCHMARK_CASES: List[Dict[str, Any]] = list(AGENT_LIVE_CASES) + _load_synthetic_cases()
+AGENT_BENCHMARK_CASES: List[Dict[str, Any]] = _load_benchmark_cases()
 
 
 def _load_agent_v4_cases() -> list[dict]:
