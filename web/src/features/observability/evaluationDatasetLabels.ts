@@ -133,3 +133,33 @@ export function topicLabel(value: string): string {
 export function versionStatusLabel(version: string, latestVersion: string): string {
   return version === latestVersion ? '当前版本' : '历史版本'
 }
+
+/**
+ * 比较两个数据集版本的发布顺序。
+ * @param left - 左侧版本。
+ * @param right - 右侧版本。
+ * @returns 负数表示 left 更早，正数表示 left 更新。
+ */
+export function compareVersions(left: string, right: string): number {
+  /**
+   * 解析版本的日期、主版本与小版本。
+   * @param version - 数据集版本名。
+   * @returns 可比较的元组。
+   */
+  const key = (version: string): [number, number, number, string] => {
+    const date = version.match(/_(\d{8})(?:_\d+)?$/)
+    const number = version.match(/v(\d+)(?:[._](\d+))?/)
+    return [
+      date ? Number(date[1]) : 0,
+      number ? Number(number[1]) : 0,
+      number ? Number(number[2] ?? 0) : 0,
+      version,
+    ]
+  }
+  const a = key(left)
+  const b = key(right)
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return (a[index] as number) - (b[index] as number)
+  }
+  return a[3].localeCompare(b[3])
+}

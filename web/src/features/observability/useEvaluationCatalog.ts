@@ -10,6 +10,7 @@ import {
   type EvaluationScope,
 } from './evaluationTypes'
 import { datasetExecutionModes } from './evaluationHelpers'
+import { compareVersions } from './evaluationDatasetLabels'
 
 /**
  * 评测目录组合式函数：集中持有指标目录、数据集与算法版本，并统一维护
@@ -42,7 +43,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
   const activeDatasets = computed(() => kindDatasets.value.filter((item) => !item.archived))
   const datasetVersions = computed(() => {
     const versions = new Set(activeDatasets.value.map((item) => item.version))
-    return [...versions].sort((a, b) => b.localeCompare(a))
+    return [...versions].sort((a, b) => compareVersions(b, a))
   })
   const selectedVersionDatasets = computed(() =>
     activeDatasets.value.filter((item) => item.version === datasetVersion.value),
@@ -69,7 +70,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
     const latest = datasetVersions.value[0]
     return activeDatasets.value
       .filter((item) => item.version === latest)
-      .sort((left, right) => right.version.localeCompare(left.version))
+      .sort((left, right) => compareVersions(right.version, left.version))
   })
 
   /**

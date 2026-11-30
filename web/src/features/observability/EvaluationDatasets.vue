@@ -403,6 +403,7 @@ import {
 import {
   capabilityLabel,
   categoryLabel,
+  compareVersions,
   topicLabel,
   trackLabel,
   versionStatusLabel,
@@ -605,7 +606,7 @@ function groupDatasets(items: EvaluationDataset[]): DatasetSuiteGroup[] {
     grouped.set(item.version, current)
   }
   return Array.from(grouped.values()).sort((left, right) =>
-    right.version.localeCompare(left.version),
+    compareVersions(right.version, left.version),
   )
 }
 
