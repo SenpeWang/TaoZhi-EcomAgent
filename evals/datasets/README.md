@@ -4,6 +4,7 @@
 
 ```
 evals/datasets/
+├── AGENTS.md                  # 数据集创建/升级唯一操作规范（先读）
 ├── README.md                  # 本文件：版本矩阵与口径入口
 ├── VERSIONING.md              # 大版本/小版本规则
 ├── REVIEW.md                  # 当前核对清单
@@ -18,6 +19,11 @@ evals/datasets/
 ├── agent_v5_20261129/         # Agent V5 主版本
 └── agent_v5.1_20261130/       # Agent V5.1 小版本：按 V5 live 结果移动 track
 ```
+
+## 维护入口
+
+- 创建/升级数据集：先读 [`AGENTS.md`](AGENTS.md) 与 [`VERSIONING.md`](VERSIONING.md)；
+- 当前版本矩阵见下表，每个版本目录必须有自己的 `README.md`。
 
 ## 版本矩阵
 
