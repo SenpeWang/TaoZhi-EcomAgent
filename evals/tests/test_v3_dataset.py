@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 import re
 
-from evals import naming
+from evals import naming, runtime_snapshot
 from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
 from evals.agent_eval.contracts import validate_cases as validate_agent_cases
 from evals.agent_eval.reporting import fingerprint
@@ -14,7 +14,7 @@ from evals.metrics import pass_at_k, pass_pow_k_estimate, wilson_interval
 ROOT = Path(__file__).resolve().parents[2]
 DATASETS = ROOT / "evals/datasets"
 RAG = DATASETS / "rag_v3_20261124"
-AGENT = DATASETS / "agent_v5_20261129"
+AGENT = DATASETS / runtime_snapshot.current_dataset_version("agent")
 TRACK_COUNTS = {"golden": 30, "capability": 20, "regression": 15, "challenge": 10, "heldout": 15}
 ANTHROPIC_LINKS = (
     "https://www.anthropic.com/research/demystifying-evals-for-ai-agents",
@@ -38,7 +38,7 @@ def test_descriptors_are_split_by_system():
     rag = json.loads((RAG / "dataset.json").read_text(encoding="utf-8"))
     agent = json.loads((AGENT / "dataset.json").read_text(encoding="utf-8"))
     assert rag["version"] == "rag_v3_20261124"
-    assert agent["version"] == "agent_v5_20261129"
+    assert agent["version"] == AGENT.name
     assert set(rag["suites"]) == {"rag_core", "rag_adversarial"}
     assert set(agent["suites"]) == {"agent_research"}
     assert rag["suites"]["rag_core"]["case_count"] == 540
