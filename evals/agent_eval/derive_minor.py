@@ -33,6 +33,14 @@ FAIL_TO_CHALLENGE = {"golden", "capability", "regression"}
 
 
 def _load_json(path: Path) -> dict:
+    """读取 JSON 文件。
+
+    Args:
+        path: JSON 文件路径。
+
+    Returns:
+        解析后的 JSON 对象。
+    """
     return json.loads(path.read_text(encoding="utf-8"))
 
 
@@ -251,6 +259,7 @@ def write_dataset(result: dict, *, output: Path) -> None:
 
 
 def main() -> int:
+    """小版本派生命令行入口。"""
     parser = argparse.ArgumentParser(description="从 live 报告派生 Agent 小版本数据集")
     parser.add_argument("--from-version", required=True)
     parser.add_argument("--to-version", required=True)
