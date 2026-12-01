@@ -385,6 +385,7 @@ def trigger(p: Principal, payload: dict) -> dict:
             "dataset_version": dataset["version"], "scope": payload["scope"], "mode": payload["mode"],
             "profile_id": payload.get("profile_id") or "", "note": payload.get("note") or "",
             "mark_baseline": bool(payload.get("mark_baseline")),
+            "repeat": int(payload.get("repeat") or 1),
             "dataset_snapshot_id": snapshot["snapshot_id"], "run_seq": run_seq,
             "parent_run_id": payload.get("parent_run_id") or "",
             "trigger_note": payload.get("note") or "",
@@ -395,6 +396,7 @@ def trigger(p: Principal, payload: dict) -> dict:
             {"eval_kind": payload["eval_kind"], "dataset_id": dataset["dataset_id"],
              "dataset_version": dataset["version"], "scope": payload["scope"], "mode": payload["mode"],
              "profile_id": payload.get("profile_id") or "", "note": payload.get("note") or "",
+             "repeat": int(payload.get("repeat") or 1),
              "dataset_snapshot_id": snapshot["snapshot_id"], "run_seq": run_seq,
              "parent_run_id": payload.get("parent_run_id") or ""},
         )

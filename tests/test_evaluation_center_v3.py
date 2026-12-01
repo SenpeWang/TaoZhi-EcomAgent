@@ -255,6 +255,7 @@ def test_trigger_creates_real_evaluation_job_and_cancel() -> None:
                                 (receipt["job_id"],))[0]["payload"]
     assert str(job_payload["dataset_snapshot_id"]).startswith("snap_")
     assert job_payload["run_seq"] == 1
+    assert job_payload["repeat"] == 1
 
     with database_connection() as conn:
         audits = fetch_all(conn, "SELECT action FROM eval_audit_logs WHERE action='trigger_run'")
@@ -263,6 +264,28 @@ def test_trigger_creates_real_evaluation_job_and_cancel() -> None:
     assert admin.post(f"/api/evaluations/jobs/{receipt['job_id']}/cancel").status_code == 200
     assert admin.get(f"/api/evaluations/jobs/{receipt['job_id']}").json()["state"] == "cancelled"
     assert admin.post(f"/api/evaluations/jobs/{receipt['job_id']}/cancel").status_code == 409
+
+
+def test_trigger_repeat_parameter_and_bounds() -> None:
+    """触发评测的每例重复次数默认 1、支持 1 到 10，越界或非法值被拒绝。"""
+    _setup()
+    _register_dataset()
+    admin = _login("admin")
+    base = {"eval_kind": "agent", "dataset_id": DATASET_ID, "scope": "full", "mode": "live"}
+    assert admin.post("/api/evaluations/runs/trigger", json={**base, "repeat": 0}).status_code == 422
+    assert admin.post("/api/evaluations/runs/trigger", json={**base, "repeat": 11}).status_code == 422
+    assert admin.post("/api/evaluations/runs/trigger",
+                      json={**base, "repeat": "many"}).status_code == 422
+
+    triggered = admin.post("/api/evaluations/runs/trigger", json={**base, "repeat": 3})
+    assert triggered.status_code == 202, triggered.text
+    job_id = triggered.json()["job_id"]
+    with database_connection() as conn:
+        job_payload = fetch_all(conn, "SELECT payload FROM jobs WHERE id=%s", (job_id,))[0]["payload"]
+        audits = fetch_all(conn, "SELECT summary FROM eval_audit_logs WHERE action='trigger_run'")
+    assert job_payload["repeat"] == 3
+    assert audits[0]["summary"]["repeat"] == 3
+    assert admin.post(f"/api/evaluations/jobs/{job_id}/cancel").status_code == 200
 
 
 def test_synthetic_mode_rejected_for_real_results() -> None:

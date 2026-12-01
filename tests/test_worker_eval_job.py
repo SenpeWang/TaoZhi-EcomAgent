@@ -271,3 +271,38 @@ def test_process_evaluation_job_cancel(monkeypatch) -> None:
     assert not worker.is_alive()
     state = _job_state(job["id"])
     assert state["state"] == "cancelled"
+
+
+def _repeat_job(eval_kind: str, repeat: int, mode: str = "live") -> dict:
+    """构造最小评测任务载荷，用于断言运行器命令组装。"""
+    return {"payload": {"eval_kind": eval_kind, "dataset_version": "v1", "scope": "full",
+                        "mode": mode, "repeat": repeat}}
+
+
+def _repeat_command(tmp_path: Path, eval_kind: str, repeat: int, mode: str = "live") -> list[str]:
+    """调用命令组装函数并返回命令参数列表。"""
+    return execution._runner_command(
+        _repeat_job(eval_kind, repeat, mode), {"version": "v1"}, tmp_path,
+        tmp_path / "progress.jsonl", tmp_path / "cases.json")
+
+
+def test_runner_command_repeat_defaults_to_single_pass(tmp_path: Path) -> None:
+    """重复次数缺省为 1 时命令与现状一致，不追加重复参数。"""
+    agent = _repeat_command(tmp_path, "agent", 1)
+    rag = _repeat_command(tmp_path, "rag", 1)
+    assert "--trials" not in agent
+    assert "--repeat" not in rag
+
+
+def test_runner_command_maps_repeat_to_trials_and_rounds(tmp_path: Path) -> None:
+    """Agent 映射为 --trials，RAG 映射为 --repeat。"""
+    agent = _repeat_command(tmp_path, "agent", 3)
+    rag = _repeat_command(tmp_path, "rag", 2)
+    assert agent[agent.index("--trials") + 1] == "3"
+    assert rag[rag.index("--repeat") + 1] == "2"
+
+
+def test_runner_command_rejects_replay_repeat(tmp_path: Path) -> None:
+    """合成回放已固定观测，重复次数大于 1 时明确失败。"""
+    with pytest.raises(execution.EvaluationFailed):
+        _repeat_command(tmp_path, "agent", 2, mode="synthetic_trace_regrade")

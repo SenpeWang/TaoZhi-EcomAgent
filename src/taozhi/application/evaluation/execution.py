@@ -151,22 +151,29 @@ def _publish_failure_reason(publish: subprocess.CompletedProcess) -> str:
 
 def _runner_command(job: dict, dataset: dict, report_dir: Path, progress_file: Path,
                     cases_file: Path) -> list[str]:
-    """按评测类型、口径与执行方式组装运行器命令。"""
+    """按评测类型、口径、执行方式与重复次数组装运行器命令。"""
     python = _python()
     report_arg = report_dir / "report.json"
     payload = job["payload"]
+    repeat = int(payload.get("repeat") or 1)
     if payload["eval_kind"] == "agent":
         command = [python, "-m", "evals.agent_eval.runner", "--output-dir", str(report_dir),
                    "--progress-jsonl", str(progress_file), "--cases-file", str(cases_file),
                    "--dataset-version", payload["dataset_version"]]
         if payload["mode"] == "synthetic_trace_regrade":
+            if repeat > 1:
+                raise EvaluationFailed("合成回放不支持重复次数大于 1")
             replay = _dataset_file(dataset, "agent/research_replay.json") or (
                 DATASETS / dataset["version"] / "agent/research_replay.json")
             command.extend(["--dataset", "synthetic", "--replay", str(replay)])
+        elif repeat > 1:
+            command.extend(["--trials", str(repeat)])
         return command
     command = [python, "-m", "evals.rag_eval.run", *SCOPE_FLAGS.get(payload["scope"], ["--full"]),
                "--report-path", str(report_arg), "--progress-jsonl", str(progress_file),
                "--dataset-version", payload["dataset_version"]]
+    if repeat > 1:
+        command.extend(["--repeat", str(repeat)])
     return command
 
 

@@ -221,7 +221,7 @@ class SetBaselineInput(BaseModel):
 
 
 class TriggerEvaluationInput(BaseModel):
-    """触发评测任务的请求体：数据集、算法版本、口径与执行方式。"""
+    """触发评测任务的请求体：数据集、算法版本、口径、执行方式与每例重复次数。"""
     eval_kind: EvaluationKind
     dataset_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_.-]+$")
     profile_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_.-]*$")
@@ -230,6 +230,7 @@ class TriggerEvaluationInput(BaseModel):
     note: str = Field(default="", max_length=500)
     parent_run_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_.-]*$")
     mark_baseline: bool = False
+    repeat: int = Field(default=1, ge=1, le=10)
 
 
 class TriggerReceipt(BaseModel):
