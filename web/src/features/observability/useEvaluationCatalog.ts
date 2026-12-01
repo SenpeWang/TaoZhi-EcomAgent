@@ -141,11 +141,12 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
 
   /**
    * 按指标目录与数据集登记能力校正版本与口径的当前选择。
+   * 数据集版本默认取最新版本；是否已有批次由结果页提示。
    */
   function ensureSelections(): void {
     const versions = datasetVersions.value
     if (!datasetVersion.value || !versions.includes(datasetVersion.value)) {
-      datasetVersion.value = latestBatchVersions.value[0] ?? versions[0] ?? ''
+      datasetVersion.value = versions[0] ?? ''
     }
     const scopeValues = scopeOptions.value.map((item) => item.value)
     if (!scopeValues.includes(scope.value)) {
