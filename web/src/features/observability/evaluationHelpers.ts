@@ -1,7 +1,6 @@
 import { ElMessage } from 'element-plus'
 import {
   evaluationAuditActions,
-  formatMetricValue,
   type EvaluationAuditAction,
   type EvaluationDataset,
   type EvaluationMetricSpec,
@@ -10,16 +9,6 @@ import {
 } from './evaluationTypes'
 
 const CORE_METRIC_COUNT = 5
-
-/**
- * 概览指标卡数据：指标定义、最新值、基线值与相对基线差值。
- */
-export interface MetricCard {
-  spec: EvaluationMetricSpec
-  latest: number | null
-  baseline: number | null
-  delta: number | null
-}
 
 /**
  * 批次详情指标卡数据：指标定义与当前批次取值。
@@ -58,20 +47,6 @@ export function shortMetricLabel(spec: EvaluationMetricSpec): string {
  */
 export function metricTooltip(spec: EvaluationMetricSpec): string {
   return spec.description ? `${spec.label}\n${spec.description}` : spec.label
-}
-
-/**
- * 按单位格式化聚合卡片数值，缺少比例指标时回退为百分比。
- * @param spec - 聚合指标定义；为空表示目录未登记比例指标。
- * @param value - 聚合统计值。
- * @returns 可读文本或缺失占位。
- */
-export function formatAggregateValue(
-  spec: EvaluationMetricSpec | null,
-  value: number | null,
-): string {
-  if (spec) return formatMetricValue(spec, value)
-  return value === null ? '—' : (value * 100).toFixed(1) + '%'
 }
 
 /**

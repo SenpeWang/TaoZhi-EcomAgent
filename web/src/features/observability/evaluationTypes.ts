@@ -37,11 +37,6 @@ export type EvaluationAuditAction =
   | 'purge_data'
   | 'migrate_dataset_versions'
 /**
- * 评测分层名称：retrieval 检索层、adversarial 对抗层、behavior 行为层、six_metrics 六项指标层。
- */
-export type EvaluationLayerName = 'retrieval' | 'adversarial' | 'behavior' | 'six_metrics'
-
-/**
  * 单个评测指标的口径定义。
  * key、label 为编码与名称；group 为分组；unit 为展示单位；
  * direction 表示数值越高越好、越低越好或中性；description 为口径说明。
@@ -400,15 +395,6 @@ export interface EvaluationTrends {
 }
 
 /**
- * 批次的分层明细：run_id、eval_kind 定位批次，layers 按层名保存各层原始结果。
- */
-export interface EvaluationLayers {
-  run_id: string
-  eval_kind: EvaluationKind
-  layers: Partial<Record<EvaluationLayerName, Record<string, unknown>>>
-}
-
-/**
  * 评测任务进度：state、stage、progress 为状态、阶段与进度，
  * result 为完成结果，error 为失败原因，created_at 等为时间信息。
  */
@@ -577,46 +563,6 @@ export interface EvaluationRunDetail {
 }
 
 /**
- * 展示批次通过率或均分，缺失时给出占位文案。
- * @param value - 0 到 1 之间的比例或分数。
- * @returns 百分比文本或缺失提示。
- */
-export function formatEvaluationPercent(value: number | null): string {
-  if (value === null) return '—'
-  return (value * 100).toFixed(1) + '%'
-}
-
-/**
- * 展示毫秒级时延，缺失时给出占位文案。
- * @param value - 毫秒数。
- * @returns 秒级文本或缺失提示。
- */
-export function formatEvaluationLatency(value: number | null): string {
-  if (value === null) return '—'
-  return (value / 1000).toFixed(1) + 's'
-}
-
-/**
- * 展示相对基线的通过率差值，正负号与百分点后缀便于横向比较。
- * @param value - 通过率差值（0 到 1 之间的小数）。
- * @returns 带符号的百分点文本或缺失提示。
- */
-export function formatEvaluationDelta(value: number | null): string {
-  if (value === null) return '—'
-  return (value > 0 ? '+' : '') + (value * 100).toFixed(1) + 'pp'
-}
-
-/**
- * 按通过率差值的正负选择展示色调。
- * @param value - 通过率差值（0 到 1 之间的小数）。
- * @returns 上调、下调或持平的样式类名。
- */
-export function evaluationDeltaTone(value: number | null): string {
-  if (value === null || value === 0) return 'evaluation-delta-flat'
-  return value > 0 ? 'evaluation-delta-up' : 'evaluation-delta-down'
-}
-
-/**
  * 展示数据集执行方式的中文名称。
  * @param mode - 报告执行方式。
  * @returns 面向工作台用户的执行方式名称。
@@ -682,37 +628,6 @@ export const evaluationSuites: Record<string, string> = {
   rag_adversarial: 'RAG 对抗集',
 }
 /**
- * 判定维度的中文名称映射，覆盖交付结果、执行过程与治理约束。
- */
-export const evaluationDimensions: Record<string, string> = {
-  outcome: '交付结果',
-  trajectory: '执行过程',
-  governance: '治理约束',
-}
-/**
- * 判定器编码的中文名称映射，用于报告与用例详情展示。
- */
-export const evaluationJudges: Record<string, string> = {
-  ExecutionStatusJudge: '执行状态',
-  ToolExecutionJudge: '工具执行',
-  ToolBoundaryJudge: '工具范围',
-  DeliverableJudge: '报告结构',
-  AntiHallucinationJudge: '轨迹文案核验',
-  ReferenceFactJudge: '事实与引用',
-  SteeringJudge: '指令采纳',
-  Observation: '记录完整性',
-}
-/**
- * 工具执行状态的中文名称映射。
- */
-export const evaluationToolStatuses: Record<string, string> = {
-  ok: '成功',
-  empty: '无匹配结果',
-  error: '错误',
-  timeout: '超时',
-  cancelled: '取消',
-}
-/**
  * 评测审计动作编码的中文名称映射。
  */
 export const evaluationAuditActions: Record<EvaluationAuditAction, string> = {
@@ -723,39 +638,6 @@ export const evaluationAuditActions: Record<EvaluationAuditAction, string> = {
   set_baseline: '设置基线',
   purge_data: '清理评测数据',
   migrate_dataset_versions: '历史数据集版本迁移',
-}
-
-/**
- * 按执行方式和反例来源区分报告的实际覆盖范围。
- * @param run - 来源已经由服务端解析的评测批次。
- * @returns 面向工作台用户的执行来源名称。
- */
-export function evaluationSource(run: EvaluationRun): string {
-  if (run.mode === 'live') return evaluationModes.live
-  return run.counterexamples_sha256 ? '合成反例复核' : '合成回放'
-}
-
-/**
- * 生成已编码的批次资源路径。
- * @param runId - 批次编号。
- * @returns 当前批次的查询路径。
- */
-export function evaluationRunPath(runId: string): string {
-  return '/evaluations/runs/' + encodeURIComponent(runId)
-}
-
-/**
- * 在同一执行模式及判定器版本中筛选可选择的基线批次。
- * @param run - 正在分析的批次。
- * @param candidate - 当前用户可见的候选批次。
- * @returns 是否满足批次比较的前提。
- */
-export function isBaselineCandidate(run: EvaluationRun, candidate: EvaluationRun): boolean {
-  return (
-    run.run_id !== candidate.run_id &&
-    run.mode === candidate.mode &&
-    run.judges_sha256 === candidate.judges_sha256
-  )
 }
 
 /**
@@ -782,44 +664,4 @@ export function formatMetricValue(spec: EvaluationMetricSpec, value: number | nu
     default:
       return Number.isInteger(value) ? String(value) : value.toFixed(2)
   }
-}
-
-/**
- * 按指标单位格式化相对基线的差值，比例指标统一换算为百分点。
- * @param spec - 指标目录中的口径定义。
- * @param delta - 相对 active 基线的差值。
- * @returns 带正负号的差值文本或缺失占位。
- */
-export function formatMetricDelta(spec: EvaluationMetricSpec, delta: number | null): string {
-  if (delta === null || !Number.isFinite(delta)) return '—'
-  const sign = delta > 0 ? '+' : ''
-  switch (spec.unit) {
-    case 'ratio':
-    case 'percent':
-      return sign + (delta * 100).toFixed(1) + 'pp'
-    case 'seconds':
-      return sign + delta.toFixed(2) + ' s'
-    case 'milliseconds':
-      return sign + Math.round(delta) + ' ms'
-    case 'tokens':
-    case 'count':
-      return sign + Math.round(delta)
-    case 'score':
-      return sign + delta.toFixed(2)
-    default:
-      return sign + (Number.isInteger(delta) ? String(delta) : delta.toFixed(2))
-  }
-}
-
-/**
- * 按指标方向判断涨跌是否代表改善，返回样式类名。
- * @param spec - 指标目录中的口径定义。
- * @param delta - 相对 active 基线的差值。
- * @returns 改善、恶化或持平的样式类名。
- */
-export function metricDeltaTone(spec: EvaluationMetricSpec, delta: number | null): string {
-  if (delta === null || !Number.isFinite(delta) || delta === 0) return 'evaluation-delta-flat'
-  if (spec.direction === 'neutral') return 'evaluation-delta-flat'
-  const improved = spec.direction === 'lower' ? delta < 0 : delta > 0
-  return improved ? 'evaluation-delta-up' : 'evaluation-delta-down'
 }

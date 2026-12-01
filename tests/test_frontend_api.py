@@ -258,7 +258,8 @@ def test_evaluation_center_contracts_and_baseline_scope():
 import assert from 'node:assert/strict'
 import { requestApi } from './web/src/app/workspaceApi.ts'
 import { workspaceNavigation } from './web/src/app/workspaceNavigation.ts'
-import { evaluationMeasures, evaluationRunPath, evaluationSource, formatEvaluationRatio, isBaselineCandidate } from './web/src/features/observability/evaluationTypes.ts'
+import { formatEvaluationRatio } from './web/src/features/observability/evaluationTypes.ts'
+import { dashboardHeadline, formatPassRate, formatPointDelta, trendWindowItems } from './web/src/features/observability/evaluationDashboard.ts'
 
 const pages = workspaceNavigation({id:'member'}, {}, 0, 0).flatMap(group => group.items)
 assert.ok(pages.find(item => item.page === '测评启动'))
@@ -267,20 +268,26 @@ assert.deepEqual(workspaceNavigation({must_change:true}, {}, 0, 0)
   .flatMap(group => group.items.map(item => item.page)), ['个人中心'])
 const run = {run_id:'test-a', mode:'live',dataset_sha256:'1'.repeat(64),judges_sha256:'2'.repeat(64),
   git_sha:null,transcript_sha256:null,counterexamples_sha256:null,model_config_sha256:null}
-const replay = {...run, run_id:'replay', mode:'synthetic_trace_regrade', counterexamples_sha256:null}
-const negatives = {...replay, run_id:'negatives', counterexamples_sha256:'a'.repeat(64)}
-assert.equal(evaluationSource(run), '真实调研')
-assert.equal(evaluationSource(replay), '合成回放')
-assert.equal(evaluationSource(negatives), '合成反例复核')
-assert.ok(isBaselineCandidate(replay,negatives))
-assert.equal(evaluationRunPath('test/a'), '/evaluations/runs/test%2Fa')
-assert.ok(isBaselineCandidate(run,{...run,run_id:'test-b'}))
-for (const other of [run,{...run, run_id:'other',mode:'synthetic_trace_regrade'},
-                     {...run,run_id:'other',judges_sha256:'wrong'}]) {
-  assert.equal(isBaselineCandidate(run,other),false)
-}
+assert.equal(formatPassRate(0.8), '80.0%')
+assert.equal(formatPassRate(null), '—')
+assert.equal(formatPointDelta(-0.1), '-10.0pp')
+assert.equal(formatPointDelta(null), '—')
+const trendItems = [
+  {run_id:'a',created_at:'2026-01-01T00:00:00Z',mode:'live',scope:'full',dataset_version:'v1',
+   algorithm_version:null,gate_passed:true,pass_rate:0.8,mean_score:null,latency_p50_ms:null,
+   latency_p95_ms:null,total_tokens:null,is_baseline:false,comparable:true,pass_rate_delta:null,summary:null},
+  {run_id:'b',created_at:'2026-01-02T00:00:00Z',mode:'live',scope:'full',dataset_version:'v1',
+   algorithm_version:null,gate_passed:false,pass_rate:0.7,mean_score:null,latency_p50_ms:null,
+   latency_p95_ms:null,total_tokens:null,is_baseline:false,comparable:true,pass_rate_delta:-0.1,summary:null},
+]
+assert.equal(trendWindowItems(trendItems, 1).length, 1)
+assert.equal(trendWindowItems(trendItems, 1)[0].run_id, 'b')
+assert.equal(dashboardHeadline(null).tone, 'neutral')
+assert.equal(dashboardHeadline(trendItems[1]).tone, 'danger')
+assert.equal(dashboardHeadline(trendItems[0]).tone, 'success')
+assert.equal(dashboardHeadline({...trendItems[0], pass_rate_delta:-0.2}).tone, 'warning')
 const item = {case_id:'SYN-X', status:'unassessable',score:null}
-const path = evaluationRunPath(run.run_id)
+const path = '/evaluations/runs/' + encodeURIComponent(run.run_id)
 async function load(resource, data) {
   globalThis.fetch = async url => {
     assert.equal(url,'/api' + resource)
@@ -302,7 +309,7 @@ assert.equal(formatEvaluationRatio(empty),'无可判定样本')
 assert.equal(formatEvaluationRatio(zero),'0.0%（0/2）')
 assert.equal(formatEvaluationRatio(half),'50.0%（1/2）')
 await assert.rejects(load(path, {...detail,run:{...run,run_id:'other'}}), /评测记录响应异常/)
-for (const key of Object.keys(evaluationMeasures)) {
+for (const key of ['required_tool_coverage','parameter_accuracy','reference_fact_coverage','call_coverage_among_known']) {
   const missing = {...metrics}
   delete missing[key]
   await assert.rejects(load(path, {...detail,metrics:missing}), /评测记录响应异常/)
