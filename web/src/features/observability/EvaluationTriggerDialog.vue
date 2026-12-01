@@ -71,6 +71,13 @@
           />
         </el-select>
       </el-form-item>
+      <el-form-item label="每例重复次数（默认 1 遍）">
+        <el-input-number v-model="triggerForm.repeat" :min="1" :max="10" :step="1" />
+        <small class="evaluation-meta">
+          默认 1 遍；大于 1 时 Agent 产出 pass@k/pass^k，RAG
+          按轮次重复统计，耗时与模型成本按倍数增加。
+        </small>
+      </el-form-item>
       <el-form-item label="本次运行备注（写入批次 trigger_note）">
         <el-input
           v-model="triggerForm.note"
@@ -139,6 +146,7 @@ const triggerForm = reactive({
   dataset_id: '',
   profile_id: '',
   scope: 'full' as EvaluationScope,
+  repeat: 1,
   note: '',
   mark_baseline: false,
 })
@@ -191,6 +199,7 @@ function openTrigger(dataset?: EvaluationDataset): void {
   triggerForm.profile_id = ''
   triggerForm.note = ''
   triggerForm.mark_baseline = false
+  triggerForm.repeat = 1
   const selected = props.triggerDatasets.find((item) => item.dataset_id === triggerForm.dataset_id)
   const scopes = datasetScopeList(selected ?? null)
   triggerForm.scope = scopes.includes(props.scope)
@@ -247,6 +256,7 @@ async function submitTrigger(): Promise<void> {
       profile_id: triggerForm.profile_id,
       scope: triggerForm.scope,
       mode: EVAL_MODE,
+      repeat: triggerForm.repeat,
       note: triggerForm.note.trim(),
       mark_baseline: triggerForm.mark_baseline,
     }

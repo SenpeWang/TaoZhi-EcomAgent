@@ -281,6 +281,7 @@ export interface TriggerEvaluationPayload {
   profile_id: string
   scope: EvaluationScope
   mode: EvaluationMode
+  repeat: number
   note: string
   parent_run_id?: string
   mark_baseline: boolean
