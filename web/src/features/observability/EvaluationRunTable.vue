@@ -1,0 +1,219 @@
+<template>
+  <section class="evaluation-runs-section">
+    <div class="evaluation-runs-head">
+      <h4>评测批次</h4>
+      <div class="evaluation-runs-filters">
+        <TenantOwnerSelect
+          v-if="isAdmin"
+          :model-value="owner"
+          :api="api"
+          @update:model-value="emit('update:owner', $event)"
+        />
+        <el-switch
+          :model-value="gateOnly"
+          active-text="只看门禁阻断"
+          @update:model-value="emit('update:gateOnly', Boolean($event))"
+        />
+        <span class="evaluation-meta">第 {{ pageNo }} 页</span>
+      </div>
+    </div>
+    <el-alert v-if="error" type="warning" show-icon :closable="false" :title="error">
+      <el-button link type="primary" @click="emit('retry')">重试</el-button>
+    </el-alert>
+    <el-table
+      v-else
+      v-loading="busy"
+      :data="runs"
+      row-key="run_id"
+      class="evaluation-runs-table"
+      size="small"
+      empty-text="当前筛选范围内没有评测批次"
+    >
+      <el-table-column label="批次时间" min-width="150">
+        <template #default="{ row }">
+          <button
+            class="evaluation-link"
+            type="button"
+            :title="row.run_id"
+            @click="emit('openRun', row.run_id)"
+          >
+            {{ traceTime(row.created_at) }}
+          </button>
+          <small v-if="row.run_seq" class="evaluation-meta">第 {{ row.run_seq }} 次运行</small>
+        </template>
+      </el-table-column>
+      <el-table-column label="算法版本" min-width="100">
+        <template #default="{ row }">{{ row.profile_version_tag || '未绑定' }}</template>
+      </el-table-column>
+      <el-table-column
+        v-for="spec in metrics"
+        :key="spec.key"
+        :label="shortMetricLabel(spec)"
+        min-width="96"
+      >
+        <template #default="{ row }">
+          <el-tooltip :content="metricTooltip(spec)" placement="top">
+            <span class="evaluation-run-metric">{{
+              formatMetricValue(spec, row.summary?.[spec.key] ?? null)
+            }}</span>
+          </el-tooltip>
+        </template>
+      </el-table-column>
+      <el-table-column label="用例" min-width="90">
+        <template #default="{ row }">{{ row.passed_cases }} / {{ row.total_cases }}</template>
+      </el-table-column>
+      <el-table-column label="基线" min-width="120">
+        <template #default="{ row }">
+          <span v-if="row.is_baseline" class="evaluation-run-baseline">当前基线</span>
+          <span v-else-if="row.comparable === false" class="evaluation-meta">不可比</span>
+          <span v-else :class="'evaluation-run-delta ' + deltaTone(rowDelta(row))">{{
+            formatRunDelta(rowDelta(row))
+          }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="状态" min-width="90">
+        <template #default="{ row }">
+          <el-tag :type="row.gate_passed ? 'success' : 'danger'" size="small">
+            {{ row.gate_passed ? '通过' : '阻断' }}
+          </el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="130" fixed="right">
+        <template #default="{ row }">
+          <el-button link type="primary" @click="emit('openRun', row.run_id)">查看</el-button>
+          <el-button
+            v-if="canWrite && row.dataset_id && !row.is_baseline"
+            link
+            type="primary"
+            @click="emit('setBaseline', row)"
+            >设为基线</el-button
+          >
+        </template>
+      </el-table-column>
+    </el-table>
+    <nav class="evaluation-pager" aria-label="评测批次分页">
+      <el-button :disabled="busy || pageNo === 1" @click="emit('turn', false)">上一页</el-button>
+      <el-button :disabled="busy || !next" @click="emit('turn', true)">下一页</el-button>
+    </nav>
+  </section>
+</template>
+
+<script setup lang="ts">
+import type { ApiClient } from '../../shared/apiTypes'
+import { traceTime } from '../../shared/labels'
+import { deltaTone, formatPointDelta } from './evaluationDashboard'
+import type { EvaluationMetricSpec, EvaluationRun } from './evaluationTypes'
+import { formatMetricValue } from './evaluationTypes'
+import { metricTooltip, shortMetricLabel } from './evaluationHelpers'
+import TenantOwnerSelect from './TenantOwnerSelect.vue'
+
+const props = defineProps<{
+  api: ApiClient
+  runs: EvaluationRun[]
+  busy: boolean
+  error: string
+  next: string | null
+  pageNo: number
+  metrics: EvaluationMetricSpec[]
+  canWrite: boolean
+  isAdmin: boolean
+  owner: string
+  gateOnly: boolean
+  baselinePassRate: number | null
+}>()
+const emit = defineEmits<{
+  (e: 'turn', forward: boolean): void
+  (e: 'openRun', runId: string): void
+  (e: 'setBaseline', run: EvaluationRun): void
+  (e: 'update:owner', owner: string): void
+  (e: 'update:gateOnly', gateOnly: boolean): void
+  (e: 'retry'): void
+}>()
+
+/**
+ * 计算批次通过率相对当前 active 基线的差值。
+ * @param run - 批次记录。
+ * @returns 差值；缺少基线或数据时返回 null。
+ */
+function rowDelta(run: EvaluationRun): number | null {
+  if (props.baselinePassRate === null || run.pass_rate === null) return null
+  return run.pass_rate - props.baselinePassRate
+}
+
+/**
+ * 格式化批次相对基线的差值。
+ * @param delta - 差值。
+ * @returns 带符号的百分点文本或缺失占位。
+ */
+function formatRunDelta(delta: number | null): string {
+  return formatPointDelta(delta)
+}
+</script>
+
+<style scoped>
+.evaluation-runs-section {
+  margin-bottom: 18px;
+  padding: 16px;
+  background: var(--tz-surface);
+  border: 1px solid var(--tz-border);
+  border-radius: 10px;
+}
+
+.evaluation-runs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.evaluation-runs-head h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.evaluation-runs-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.evaluation-runs-filters :deep(.el-select) {
+  width: 200px;
+}
+
+.evaluation-run-metric {
+  font-variant-numeric: tabular-nums;
+}
+
+.evaluation-run-baseline {
+  color: var(--tz-warning);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.evaluation-run-delta {
+  font-variant-numeric: tabular-nums;
+}
+
+.tone-up {
+  color: var(--tz-success);
+}
+
+.tone-down {
+  color: var(--tz-danger);
+}
+
+.tone-flat {
+  color: var(--tz-ink-muted);
+}
+
+@media (max-width: 720px) {
+  .evaluation-runs-filters :deep(.el-select) {
+    width: 100%;
+  }
+}
+</style>

@@ -6,6 +6,11 @@ export type EvaluationKind = 'agent' | 'rag'
  * 评测执行方式：live 为真实调研，synthetic_trace_regrade 为合成记录回放与反例重判。
  */
 export type EvaluationMode = 'live' | 'synthetic_trace_regrade'
+
+/**
+ * 评测结果页固定的真实执行方式；前端不再提供执行方式选择。
+ */
+export const EVAL_MODE: EvaluationMode = 'live'
 /**
  * 单条用例的判定结果：passed 通过、failed 失败、unassessable 不可判定。
  */
