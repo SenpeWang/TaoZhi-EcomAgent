@@ -590,7 +590,8 @@ def phase_retrieval():
         out["sut_cost"] = metrics.sut_token_report(hyde_sut_records)
         out["ci95"] = {k: [v.get("ci95_low"), v.get("ci95_high")]
                        for k, v in report["per_k"].items()}
-        out["mrr_ci95"] = [report["mrr"].get("ci95_low"), report["mrr"].get("ci95_high")]
+        mrr_stat = report.get("mrr") or {}
+        out["mrr_ci95"] = [mrr_stat.get("ci95_low"), mrr_stat.get("ci95_high")]
         out["per_case"] = per_case
         return out
     return run()
