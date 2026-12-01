@@ -272,22 +272,18 @@ const chartMetrics = computed<EvaluationMetricSpec[]>(() =>
 )
 const metricKey = ref('')
 
-watch(
-  chartMetrics,
-  (items) => {
-    if (!items.length) {
-      metricKey.value = ''
-      return
-    }
-    if (!items.some((item) => item.key === metricKey.value)) {
-      metricKey.value = (coreMetrics.value[0] ?? items[0]).key
-    }
-  },
-  { immediate: true },
-)
-
 const { trends, trendsBusy, trendsError, trendItems, latestTrend, loadTrends } =
   useEvaluationTrends(props.api, { evalKind, scope, datasetVersion, metrics })
+
+watch(chartMetrics, (items) => {
+  if (!items.length) {
+    metricKey.value = ''
+    return
+  }
+  if (!items.some((item) => item.key === metricKey.value)) {
+    metricKey.value = (coreMetrics.value[0] ?? items[0]).key
+  }
+})
 
 const owner = ref('all')
 const gateOnly = ref(false)
@@ -475,6 +471,9 @@ onMounted(async () => {
   await loadCatalog()
   await loadDatasets()
   ensureSelections()
+  if (!metricKey.value && chartMetrics.value.length) {
+    metricKey.value = (coreMetrics.value[0] ?? chartMetrics.value[0]).key
+  }
   if (datasetVersion.value) {
     await Promise.all([loadTrends(), loadBaselines()])
   }
