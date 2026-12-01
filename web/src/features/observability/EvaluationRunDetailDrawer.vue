@@ -74,21 +74,15 @@
             >下载原始报告</el-button
           >
           <el-button
-            v-if="view === 'results' && canWriteEval && runDetail.run.dataset_id"
+            v-if="canWriteEval && runDetail.run.dataset_id"
             @click="emit('setBaseline', runDetail.run)"
             >设为基线</el-button
           >
-          <el-button
-            v-if="
-              view === 'results' &&
-              canWriteEval &&
-              runDetail.run.dataset_id &&
-              runDetail.run.mode === 'live'
-            "
-            @click="emit('rerun', runDetail.run)"
-            >复跑</el-button
-          >
         </div>
+      </div>
+      <div v-if="runDetail.comparison" class="evaluation-detail-comparison">
+        <h4>入库基线对比</h4>
+        <EvaluationComparisonSummary :comparison="runDetail.comparison" />
       </div>
       <div v-if="runDetail.dataset_snapshot" class="evaluation-snapshot-line">
         <span>
@@ -365,11 +359,11 @@ import {
   type RunMetricCard,
 } from './evaluationHelpers'
 import { useRunDetail } from './useRunDetail'
+import EvaluationComparisonSummary from './EvaluationComparisonSummary.vue'
 import { traceTime } from '../../shared/labels'
 
 const props = defineProps<{
   api: ApiClient
-  view: 'launch' | 'results'
   canWriteEval: boolean
   schema: EvaluationMetricSchema | null
   focusRunId?: string | null
@@ -377,7 +371,6 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'inspect', taskId: string, traceId: string): void
   (e: 'setBaseline', run: EvaluationRun): void
-  (e: 'rerun', run: EvaluationRun): void
   (e: 'focusConsumed'): void
 }>()
 

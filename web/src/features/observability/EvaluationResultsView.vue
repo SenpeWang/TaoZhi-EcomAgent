@@ -146,7 +146,6 @@
     <EvaluationRunDetailDrawer
       ref="runDrawer"
       :api="api"
-      view="results"
       :can-write-eval="canWriteEval"
       :schema="schema"
       :focus-run-id="focusRunId"
