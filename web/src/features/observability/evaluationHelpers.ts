@@ -4,7 +4,6 @@ import {
   type EvaluationAuditAction,
   type EvaluationDataset,
   type EvaluationMetricSpec,
-  type EvaluationMode,
   type EvaluationScope,
 } from './evaluationTypes'
 
@@ -47,21 +46,6 @@ export function shortMetricLabel(spec: EvaluationMetricSpec): string {
  */
 export function metricTooltip(spec: EvaluationMetricSpec): string {
   return spec.description ? `${spec.label}\n${spec.description}` : spec.label
-}
-
-/**
- * 读取数据集可用于评测中心真实结果的执行方式：优先接口的 execution_modes，缺省时从元数据过滤。
- * @param dataset - 数据集条目。
- * @returns 仅包含真实执行的执行方式；无登记时回退为 live。
- */
-export function datasetExecutionModes(dataset: EvaluationDataset | null): EvaluationMode[] {
-  const declaredModes: unknown[] = dataset?.execution_modes?.length
-    ? dataset.execution_modes
-    : Array.isArray(dataset?.metadata?.modes)
-      ? dataset.metadata.modes
-      : []
-  const modes = declaredModes.filter((item): item is EvaluationMode => item === 'live')
-  return modes.length ? modes : ['live']
 }
 
 /**

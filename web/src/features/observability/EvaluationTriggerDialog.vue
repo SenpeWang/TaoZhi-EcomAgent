@@ -102,19 +102,17 @@ import {
   evaluationSuites,
   type EvaluationDataset,
   type EvaluationKind,
-  type EvaluationMode,
   type EvaluationProfile,
   type EvaluationScope,
   type EvaluationTriggerReceipt,
   type TriggerEvaluationPayload,
 } from './evaluationTypes'
-import { datasetExecutionModes, datasetScopeList, parseJsonObject } from './evaluationHelpers'
+import { datasetScopeList, parseJsonObject } from './evaluationHelpers'
 
 const props = defineProps<{
   api: ApiClient
   evalKind: EvaluationKind
   scope: EvaluationScope
-  mode: EvaluationMode
   runDatasetId: string
   datasetVersion: string
   profiles: EvaluationProfile[]
@@ -141,7 +139,6 @@ const triggerForm = reactive({
   dataset_id: '',
   profile_id: '',
   scope: 'full' as EvaluationScope,
-  mode: EVAL_MODE,
   note: '',
   mark_baseline: false,
 })
@@ -158,11 +155,7 @@ const triggerScopeOptions = computed<EvaluationScope[]>(() => {
 const triggerScopeLabels = computed(
   () => triggerScopeOptions.value.map((item) => evaluationScopes[item]).join('、') || '未登记',
 )
-const triggerModeLabels = computed(() =>
-  datasetExecutionModes(triggerSelectedDataset.value)
-    .map((item) => evaluationModeLabel(item))
-    .join('、'),
-)
+const triggerModeLabels = computed(() => evaluationModeLabel(EVAL_MODE))
 
 /**
  * 打开算法版本登记弹窗并清空上次的写入错误。
@@ -205,7 +198,6 @@ function openTrigger(dataset?: EvaluationDataset): void {
     : scopes.includes('full')
       ? 'full'
       : (scopes[0] ?? props.scope)
-  triggerForm.mode = EVAL_MODE
   triggerDialog.value = true
 }
 

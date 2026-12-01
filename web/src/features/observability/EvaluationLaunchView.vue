@@ -35,17 +35,6 @@
           />
         </el-select>
       </label>
-      <label class="evaluation-control-item">
-        <span>执行方式</span>
-        <el-select v-model="mode" aria-label="选择执行方式">
-          <el-option
-            v-for="item in allowedModes"
-            :key="item"
-            :value="item"
-            :label="evaluationModeLabel(item)"
-          />
-        </el-select>
-      </label>
     </div>
     <el-alert
       v-if="catalogError"
@@ -123,7 +112,6 @@
       :api="api"
       :eval-kind="kind"
       :scope="scope"
-      :mode="mode"
       run-dataset-id=""
       :dataset-version="datasetVersion"
       :profiles="profiles"
@@ -141,7 +129,6 @@ import { ElMessage } from 'element-plus'
 import type { ApiClient } from '../../shared/apiTypes'
 import { stateTag, stateText, traceTime } from '../../shared/labels'
 import {
-  evaluationModeLabel,
   type EvaluationJob,
   type EvaluationJobState,
   type EvaluationKind,
@@ -177,10 +164,8 @@ const {
   profiles,
   profilesError,
   scope,
-  mode,
   datasetVersion,
   datasetVersions,
-  allowedModes,
   scopeOptions,
   triggerDatasets,
   loadCatalog,

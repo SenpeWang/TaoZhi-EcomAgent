@@ -5,16 +5,14 @@ import {
   type EvaluationDataset,
   type EvaluationKind,
   type EvaluationMetricCatalog,
-  type EvaluationMode,
   type EvaluationProfile,
   type EvaluationScope,
 } from './evaluationTypes'
-import { datasetExecutionModes } from './evaluationHelpers'
 import { compareVersions } from './evaluationDatasetLabels'
 
 /**
  * 评测目录组合式函数：集中持有指标目录、数据集与算法版本，并统一维护
- * 数据集版本、口径、执行方式的当前选择，供评测中心外壳与子组件共用。
+ * 数据集版本与口径的当前选择，供评测中心外壳与子组件共用。
  * @param api - 已绑定账号的接口。
  * @param evalKind - 当前评测体系（agent 或 rag）。
  * @returns 目录、数据集、算法版本、筛选状态与对应读取方法。
@@ -31,7 +29,6 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
   const profilesError = ref('')
 
   const scope = ref<EvaluationScope>('full')
-  const mode = ref<EvaluationMode>('live')
   const datasetVersion = ref('')
 
   let datasetRequest = 0
@@ -45,13 +42,6 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
     const versions = new Set(activeDatasets.value.map((item) => item.version))
     return [...versions].sort((a, b) => compareVersions(b, a))
   })
-  const selectedVersionDatasets = computed(() =>
-    activeDatasets.value.filter((item) => item.version === datasetVersion.value),
-  )
-  const primaryDataset = computed(
-    () => selectedVersionDatasets.value[0] ?? activeDatasets.value[0] ?? null,
-  )
-  const allowedModes = computed<EvaluationMode[]>(() => datasetExecutionModes(primaryDataset.value))
   const scopeOptions = computed<{ value: EvaluationScope; label: string }[]>(() => {
     const kind = catalog.value?.kinds[evalKind.value]
     if (kind) {
@@ -131,7 +121,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
   }
 
   /**
-   * 按指标目录与数据集登记能力校正版本、口径与执行方式的当前选择。
+   * 按指标目录与数据集登记能力校正版本与口径的当前选择。
    */
   function ensureSelections(): void {
     const versions = datasetVersions.value
@@ -141,10 +131,6 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
     const scopeValues = scopeOptions.value.map((item) => item.value)
     if (!scopeValues.includes(scope.value)) {
       scope.value = scopeValues.includes('full') ? 'full' : (scopeValues[0] ?? 'full')
-    }
-    const modes = allowedModes.value
-    if (!modes.includes(mode.value)) {
-      mode.value = modes.includes('live') ? 'live' : (modes[0] ?? 'live')
     }
   }
 
@@ -157,11 +143,9 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
     profiles,
     profilesError,
     scope,
-    mode,
     datasetVersion,
     kindDatasets,
     datasetVersions,
-    allowedModes,
     scopeOptions,
     triggerDatasets,
     loadCatalog,
