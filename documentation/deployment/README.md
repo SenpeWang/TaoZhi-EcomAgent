@@ -100,7 +100,7 @@ make evals-center-check                    # 数据集 sha、基线唯一性与�
 
 ### 触发与观测
 
-- 触发：`POST /api/evaluations/runs/trigger`，请求体含 `eval_kind`、`dataset_id`、`scope`、`mode`，可选 `profile_id`、`note`、`mark_baseline`。仅老板/系统管理员可调用，成功返回 `202` 与 `job_id`、`audit_id`；同租户已有排队或执行中的评测任务时返回 `409`。
+- 触发：`POST /api/evaluations/runs/trigger`，请求体含 `eval_kind`、`dataset_id`、`scope`、`mode`，可选 `profile_id`、`note`、`mark_baseline`、`repeat`。`repeat` 为每例重复次数，默认 `1`（一遍），取值 `1` 到 `10`；Agent 映射为 `--trials`，RAG 映射为 `--repeat`，大于 1 时耗时与模型成本按倍数增加，必要时同步调大 `ECOM_EVAL_TIMEOUT_SECONDS`。仅老板/系统管理员可调用，成功返回 `202` 与 `job_id`、`audit_id`；同租户已有排队或执行中的评测任务时返回 `409`。
 - 任务：创建后 `jobs.kind=evaluation`，Worker 启动运行器子进程并回报阶段进度；`GET /api/evaluations/jobs/{job_id}` 返回 `state`、`stage`、`progress`、`result` 与 `error`。
 - 日志：运行器输出在 `data/runtime/eval_jobs/<job_id>/runner.log`，进度 JSONL 在同目录 `progress.jsonl`；完成后报告经对象存储入库，批次号回填任务结果。
 - 取消与超时：`POST /api/evaluations/jobs/{job_id}/cancel` 终止评测子进程组；单次执行超过 `ECOM_EVAL_TIMEOUT_SECONDS`（默认 3600 秒）记为失败。评测任务按租户串行，不并发执行。

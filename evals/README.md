@@ -208,6 +208,7 @@ make evals-archive-check   # 校验快照可读并把登记 md5 同步为当前�
 | 基线 | `baseline_id` | 绑定 `(eval_kind, dataset_version, scope, mode)` 的唯一 active；设置新基线时旧基线转历史保留，不清空。 |
 
 - 口径 `scope`：`full` / `quick` / `retrieval` / `adversarial` / `behavior`；评测中心执行方式 `mode` 只有 `live`（真实执行）。数据集接口通过 `execution_modes` 暴露可用于中心的方式；合成回放（`synthetic_trace_regrade`）仅在本地/CI 运行器使用，不进入评测中心。触发评测时 `scope` 必须落在数据集描述符登记的 `scopes` 内。
+- 重复次数 `repeat`：每例执行次数，默认 `1`（一遍），取值 `1` 到 `10`。Agent 映射为运行器 `--trials`（仅 live，`>1` 时报告 `pass@k`/`pass^k`），RAG 映射为 `--repeat`（按轮次重复统计）；合成回放固定一遍，不接受 `repeat>1`。
 - 历史缺失内嵌快照的报告统一绑定当时运行时快照的 `algo-v1`，不冒充后来的算法版本。
 
 ### V0 / V1 / V2 / V3 归属
@@ -268,7 +269,7 @@ make evals-center-check                             # 数据集 sha / 基线唯�
 | `GET /api/evaluations/runs/{run_id}/cases/{case_id}` | 单例预期、实际步骤与判定理由；真实执行关联轨迹入口 | 同上 |
 | `GET /api/evaluations/metrics/catalog` | 指标目录：按评测类型与口径列出唯一指标集合（键/名称/单位/方向/说明） | 登录账号 |
 | `GET /api/evaluations/metrics/trends` | 选定类型的指标时间序列、`metric_schema`、每批次 `summary`、active 基线摘要与批次聚合 | 登录账号 |
-| `POST /api/evaluations/runs/trigger` | 触发真实评测，返回 `202` 与 `job_id`、`audit_id`；同租户已有排队/执行中的评测任务时 `409`（串行） | 老板/系统管理员 |
+| `POST /api/evaluations/runs/trigger` | 触发真实评测，支持 `repeat`（默认 1，1–10）；返回 `202` 与 `job_id`、`audit_id`；同租户已有排队/执行中的评测任务时 `409`（串行） | 老板/系统管理员 |
 | `GET /api/evaluations/jobs/{job_id}` | 评测任务状态、阶段进度、结果与错误 | 任务发起人或老板/系统管理员 |
 | `POST /api/evaluations/jobs/{job_id}/cancel` | 请求取消排队或执行中的评测任务 | 任务发起人或老板/系统管理员 |
 | `GET /api/evaluations/audit-logs` | 评测写入审计（可按 `action` 过滤），时间游标分页 | 老板/系统管理员 |
@@ -279,7 +280,7 @@ make evals-center-check                             # 数据集 sha / 基线唯�
 
 评测任务与资料解析、问答共用任务队列，`jobs.kind=evaluation`：
 
-1. `POST /runs/trigger` 先校验数据集未归档、类型/口径/执行方式与描述符一致、算法版本存在，且同租户没有排队或执行中的评测任务，然后创建任务并写 `trigger_run` 审计。
+1. `POST /runs/trigger` 先校验数据集未归档、类型/口径/执行方式与描述符一致、算法版本存在、`repeat` 在 1 到 10 之间，且同租户没有排队或执行中的评测任务，然后创建任务并写 `trigger_run` 审计。
 2. Worker 认领后由 [`src/taozhi/application/evaluation/execution.py`](../src/taozhi/application/evaluation/execution.py) 启动运行器子进程：Agent 以真实调研模式走 `python -m evals.agent_eval.runner --output-dir … --progress-jsonl …`；RAG 按口径走 `python -m evals.rag_eval.run` 的 `--full`/`--quick`/`--retrieval-only`/`--adversarial-only`/`--behavior-only`，并带 `--report-path … --progress-jsonl …`。评测中心只执行真实结果。
 3. 运行器逐阶段追加进度 JSONL，Worker 尾随写入任务阶段、百分比并同步生成 `task_events` 进度事件；取消请求会终止整个子进程组（先 `SIGTERM` 后 `SIGKILL`），超时由 `ECOM_EVAL_TIMEOUT_SECONDS`（默认 3600 秒）约束。
 4. 运行结束定位报告文件，调用 `evals.center.cli publish` 完成校验、对象存储与落库；成功最后一行 JSON 回填 `job.result`，并写 `publish_run` 审计。
