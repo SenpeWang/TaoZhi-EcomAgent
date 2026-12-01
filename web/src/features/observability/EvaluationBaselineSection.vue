@@ -8,11 +8,33 @@
       <el-button link type="primary" @click="emit('retry')">重试</el-button>
     </el-alert>
     <template v-else>
-      <div v-if="!activeBaseline" class="evaluation-baseline-empty">
+      <div v-if="!activeBaseline" class="evaluation-baseline-card">
+        <div class="evaluation-baseline-card-head">
+          <el-tag type="info" size="small">当前基线</el-tag>
+          <span class="evaluation-meta">尚未设置</span>
+        </div>
+        <dl class="evaluation-baseline-facts">
+          <div>
+            <dt>通过率</dt>
+            <dd>—</dd>
+          </div>
+          <div>
+            <dt>门禁</dt>
+            <dd>—</dd>
+          </div>
+          <div>
+            <dt>算法版本</dt>
+            <dd>—</dd>
+          </div>
+          <div>
+            <dt>设置人</dt>
+            <dd>—</dd>
+          </div>
+        </dl>
         <p class="evaluation-meta">
-          当前数据集版本与口径还没有 active 基线，无法判断最新批次是否变好或变差。
+          当前数据集版本与口径还没有 active
+          基线，无法判断最新批次是否变好或变差；可在批次表中把某个批次设为基线。
         </p>
-        <p class="evaluation-meta">可在批次表中把某个批次设为基线。</p>
       </div>
       <template v-else>
         <div class="evaluation-baseline-card">

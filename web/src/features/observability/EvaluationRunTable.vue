@@ -23,7 +23,7 @@
     <el-table
       v-else
       v-loading="busy"
-      :data="runs"
+      :data="displayRuns"
       row-key="run_id"
       class="evaluation-runs-table"
       size="small"
@@ -31,19 +31,24 @@
     >
       <el-table-column label="批次时间" min-width="150">
         <template #default="{ row }">
-          <button
-            class="evaluation-link"
-            type="button"
-            :title="row.run_id"
-            @click="emit('openRun', row.run_id)"
-          >
-            {{ traceTime(row.created_at) }}
-          </button>
-          <small v-if="row.run_seq" class="evaluation-meta">第 {{ row.run_seq }} 次运行</small>
+          <span v-if="isPlaceholder(row)" class="evaluation-meta">—</span>
+          <template v-else>
+            <button
+              class="evaluation-link"
+              type="button"
+              :title="row.run_id"
+              @click="emit('openRun', row.run_id)"
+            >
+              {{ traceTime(row.created_at) }}
+            </button>
+            <small v-if="row.run_seq" class="evaluation-meta">第 {{ row.run_seq }} 次运行</small>
+          </template>
         </template>
       </el-table-column>
       <el-table-column label="算法版本" min-width="100">
-        <template #default="{ row }">{{ row.profile_version_tag || '未绑定' }}</template>
+        <template #default="{ row }">{{
+          isPlaceholder(row) ? '—' : row.profile_version_tag || '未绑定'
+        }}</template>
       </el-table-column>
       <el-table-column
         v-for="spec in metrics"
@@ -52,7 +57,8 @@
         min-width="96"
       >
         <template #default="{ row }">
-          <el-tooltip :content="metricTooltip(spec)" placement="top">
+          <span v-if="isPlaceholder(row)" class="evaluation-meta">—</span>
+          <el-tooltip v-else :content="metricTooltip(spec)" placement="top">
             <span class="evaluation-run-metric">{{
               formatMetricValue(spec, row.summary?.[spec.key] ?? null)
             }}</span>
@@ -60,11 +66,14 @@
         </template>
       </el-table-column>
       <el-table-column label="用例" min-width="90">
-        <template #default="{ row }">{{ row.passed_cases }} / {{ row.total_cases }}</template>
+        <template #default="{ row }">{{
+          isPlaceholder(row) ? '—' : `${row.passed_cases} / ${row.total_cases}`
+        }}</template>
       </el-table-column>
       <el-table-column label="基线" min-width="120">
         <template #default="{ row }">
-          <span v-if="row.is_baseline" class="evaluation-run-baseline">当前基线</span>
+          <span v-if="isPlaceholder(row)" class="evaluation-meta">—</span>
+          <span v-else-if="row.is_baseline" class="evaluation-run-baseline">当前基线</span>
           <span v-else-if="row.comparable === false" class="evaluation-meta">不可比</span>
           <span v-else :class="'evaluation-run-delta ' + deltaTone(rowDelta(row))">{{
             formatRunDelta(rowDelta(row))
@@ -73,21 +82,25 @@
       </el-table-column>
       <el-table-column label="状态" min-width="90">
         <template #default="{ row }">
-          <el-tag :type="row.gate_passed ? 'success' : 'danger'" size="small">
+          <span v-if="isPlaceholder(row)" class="evaluation-meta">—</span>
+          <el-tag v-else :type="row.gate_passed ? 'success' : 'danger'" size="small">
             {{ row.gate_passed ? '通过' : '阻断' }}
           </el-tag>
         </template>
       </el-table-column>
       <el-table-column label="操作" width="130" fixed="right">
         <template #default="{ row }">
-          <el-button link type="primary" @click="emit('openRun', row.run_id)">查看</el-button>
-          <el-button
-            v-if="canWrite && row.dataset_id && !row.is_baseline"
-            link
-            type="primary"
-            @click="emit('setBaseline', row)"
-            >设为基线</el-button
-          >
+          <span v-if="isPlaceholder(row)" class="evaluation-meta">—</span>
+          <template v-else>
+            <el-button link type="primary" @click="emit('openRun', row.run_id)">查看</el-button>
+            <el-button
+              v-if="canWrite && row.dataset_id && !row.is_baseline"
+              link
+              type="primary"
+              @click="emit('setBaseline', row)"
+              >设为基线</el-button
+            >
+          </template>
         </template>
       </el-table-column>
     </el-table>
@@ -99,6 +112,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { ApiClient } from '../../shared/apiTypes'
 import { traceTime } from '../../shared/labels'
 import { deltaTone, formatPointDelta } from './evaluationDashboard'
@@ -129,6 +143,22 @@ const emit = defineEmits<{
   (e: 'update:gateOnly', gateOnly: boolean): void
   (e: 'retry'): void
 }>()
+
+const PLACEHOLDER_RUN = { run_id: '__placeholder__' } as unknown as EvaluationRun
+
+const displayRuns = computed<EvaluationRun[]>(() => {
+  if (props.runs.length || props.busy || props.error) return props.runs
+  return [PLACEHOLDER_RUN]
+})
+
+/**
+ * 判断当前行是否为无数据时的占位行。
+ * @param run - 表格行对应的批次记录。
+ * @returns 是否为占位行。
+ */
+function isPlaceholder(run: EvaluationRun): boolean {
+  return run.run_id === PLACEHOLDER_RUN.run_id
+}
 
 /**
  * 计算批次通过率相对当前 active 基线的差值。

@@ -25,15 +25,7 @@
       class="evaluation-catalog-alert"
     />
 
-    <div v-else-if="!datasetVersions.length" class="evaluation-results-empty">
-      <strong>当前评测体系还没有登记数据集版本</strong>
-      <p class="evaluation-meta">
-        请先到「测评数据集」核对登记情况，或到「测评启动」发起一次评测。
-      </p>
-      <el-button v-if="canWriteEval" type="primary" @click="emit('launch')">去测评启动</el-button>
-    </div>
-
-    <template v-else>
+    <div v-else>
       <div class="evaluation-results-controls">
         <label class="evaluation-control-item">
           <span>数据集版本</span>
@@ -41,12 +33,13 @@
             v-model="datasetVersion"
             aria-label="选择数据集版本"
             placeholder="暂无可选版本"
+            :disabled="!datasetVersions.length"
           >
             <el-option
               v-for="version in datasetVersions"
               :key="version"
               :value="version"
-              :label="version"
+              :label="versionLabel(version)"
             />
           </el-select>
         </label>
@@ -61,6 +54,30 @@
             />
           </el-select>
         </label>
+      </div>
+
+      <div v-if="!datasetVersions.length" class="evaluation-results-notice">
+        <strong>当前评测体系还没有登记数据集版本</strong>
+        <p class="evaluation-meta">
+          请先到「测评数据集」核对登记情况，或到「测评启动」发起一次评测。
+        </p>
+        <el-button v-if="canWriteEval" type="primary" @click="emit('launch')">去测评启动</el-button>
+      </div>
+      <div v-else-if="selectedVersionBatchCount === 0" class="evaluation-results-notice">
+        <strong>当前版本还没有评测批次</strong>
+        <p class="evaluation-meta">最近有批次的版本可直接切换查看：</p>
+        <div class="evaluation-results-notice-actions">
+          <el-button
+            v-for="version in latestBatchVersions.slice(0, 3)"
+            :key="version"
+            @click="datasetVersion = version"
+            >{{ version }}</el-button
+          >
+          <el-button v-if="canWriteEval" type="primary" @click="emit('launch', datasetVersion)"
+            >发起评测</el-button
+          >
+        </div>
+        <p class="evaluation-meta">下方指标与批次表以「—」占位展示。</p>
       </div>
 
       <EvaluationStatusStrip
@@ -87,7 +104,7 @@
 
       <EvaluationRunTable
         :api="api"
-        :runs="runs"
+        :runs="datasetVersion ? runs : []"
         :busy="runsBusy"
         :error="runsError"
         :next="runsNext"
@@ -119,7 +136,7 @@
         @retry="loadBaselines"
         @retry-comparison="loadLatestComparison"
       />
-    </template>
+    </div>
 
     <el-drawer v-model="auditOpen" title="评测审计留痕" size="720px">
       <div class="evaluation-audit-filter">
@@ -216,11 +233,27 @@ const {
   scope,
   datasetVersion,
   datasetVersions,
+  versionBatchCounts,
+  latestBatchVersions,
   scopeOptions,
   loadCatalog,
   loadDatasets,
   ensureSelections,
 } = useEvaluationCatalog(props.api, evalKind)
+
+const selectedVersionBatchCount = computed(
+  () => versionBatchCounts.value[datasetVersion.value] ?? 0,
+)
+
+/**
+ * 版本下拉标签：附带该版本已入库的批次数。
+ * @param version - 数据集版本。
+ * @returns 带批次数说明的版本标签。
+ */
+function versionLabel(version: string): string {
+  const batches = versionBatchCounts.value[version] ?? 0
+  return batches ? `${version}（${batches} 批）` : version
+}
 
 const schema = computed<EvaluationMetricSchema | null>(() => {
   const fromCatalog = catalog.value?.kinds[evalKind.value]?.scopes[scope.value]
@@ -457,21 +490,30 @@ onMounted(async () => {
   margin-bottom: 18px;
 }
 
-.evaluation-results-empty {
+.evaluation-results-notice {
   display: grid;
   justify-items: start;
   gap: 8px;
-  padding: 24px;
+  margin-bottom: 18px;
+  padding: 16px 18px;
   background: var(--tz-surface-muted);
+  border: 1px solid var(--tz-border-soft);
   border-radius: 10px;
 }
 
-.evaluation-results-empty strong {
-  font-size: 15px;
+.evaluation-results-notice strong {
+  font-size: 14px;
 }
 
-.evaluation-results-empty p {
+.evaluation-results-notice p {
   margin: 0;
+}
+
+.evaluation-results-notice-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .evaluation-audit-filter {

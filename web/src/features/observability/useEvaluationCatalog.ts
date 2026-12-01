@@ -42,6 +42,25 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
     const versions = new Set(activeDatasets.value.map((item) => item.version))
     return [...versions].sort((a, b) => compareVersions(b, a))
   })
+  const versionBatchCounts = computed<Record<string, number>>(() => {
+    const counts: Record<string, number> = {}
+    for (const item of activeDatasets.value) {
+      counts[item.version] = (counts[item.version] ?? 0) + (item.batch_count ?? 0)
+    }
+    return counts
+  })
+  const latestBatchVersions = computed<string[]>(() => {
+    const latestByVersion = new Map<string, string>()
+    for (const item of activeDatasets.value) {
+      if (!item.batch_count || !item.last_run_at) continue
+      const current = latestByVersion.get(item.version)
+      if (!current || item.last_run_at > current)
+        latestByVersion.set(item.version, item.last_run_at)
+    }
+    return [...latestByVersion.entries()]
+      .sort((left, right) => (right[1] > left[1] ? 1 : -1))
+      .map(([version]) => version)
+  })
   const scopeOptions = computed<{ value: EvaluationScope; label: string }[]>(() => {
     const kind = catalog.value?.kinds[evalKind.value]
     if (kind) {
@@ -126,7 +145,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
   function ensureSelections(): void {
     const versions = datasetVersions.value
     if (!datasetVersion.value || !versions.includes(datasetVersion.value)) {
-      datasetVersion.value = versions[0] ?? ''
+      datasetVersion.value = latestBatchVersions.value[0] ?? versions[0] ?? ''
     }
     const scopeValues = scopeOptions.value.map((item) => item.value)
     if (!scopeValues.includes(scope.value)) {
@@ -146,6 +165,8 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
     datasetVersion,
     kindDatasets,
     datasetVersions,
+    versionBatchCounts,
+    latestBatchVersions,
     scopeOptions,
     triggerDatasets,
     loadCatalog,
