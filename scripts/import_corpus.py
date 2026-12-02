@@ -51,30 +51,11 @@ def policy_for(path: Path) -> dict[str, Any]:
 
 
 def read_pages(path: Path, data: bytes) -> tuple[str, list[tuple[int, str]]]:
-    """读取单个原件的正文文本与分页内容。"""
-    from taozhi.infrastructure.knowledge.ingest import (
-        extract_docx_text_bytes,
-        extract_pdf_pages_bytes,
-        parse,
-    )
+    """正常解析原件正文（PDF 文字层由 MCP 生成，不再使用外挂文本）。"""
+    from taozhi.infrastructure.knowledge.ingest import parse
 
     mime = MIME_BY_SUFFIX[path.suffix.lower()]
-    meta = CONSOLIDATED_META.get(path.name) or {}
-    if meta.get("text_file"):
-        text_path = ROOT / "data" / meta["text_file"]
-        body = text_path.read_text(encoding="utf-8")
-        return body, [(0, body)]
-    if path.parent.name != "consolidated":
-        from taozhi.infrastructure.knowledge.ingest import parse
-        return parse(data, mime)
-    if mime == "application/pdf":
-        pages = extract_pdf_pages_bytes(data, enforce_limits=False)
-    else:
-        pages = [(0, extract_docx_text_bytes(data, table_sep=" | "))]
-    body = "\n\n".join(text for _, text in pages)
-    if not body.strip() or len(body) > 1_000_000:
-        raise ValueError(f"{path.name} 正文为空或超过合并文档上限")
-    return body, pages
+    return parse(data, mime)
 
 
 def title_of(path: Path, data: bytes) -> str:

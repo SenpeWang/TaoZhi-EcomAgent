@@ -13,9 +13,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2480351,
-      "sha256": "a125db334289a433bcf3152519797b3f0866ebd4d6b5f4e2526e12c7150e9256",
-      "text_file": "documents/text/GOV-001.txt"
+      "size_bytes": 146441,
+      "sha256": "cf77a2b902f73a0d2786abe378b355d07629aa03aaead6fa04a16cdc8962ad47"
     },
     {
       "doc_id": "DOC_002",
@@ -29,9 +28,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2453297,
-      "sha256": "48c1d752907ea9e30fde204577a04c0f8c637a03f4bc3d550f1b0e191dea20bd",
-      "text_file": "documents/text/GOV-002.txt"
+      "size_bytes": 147086,
+      "sha256": "80c56a15d0e03978f0a4ed5bce6c763c5591a3e9434d8e5cd0a65b1bb3101cfa"
     },
     {
       "doc_id": "DOC_003",
@@ -45,9 +43,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2451863,
-      "sha256": "ffe6fbca2bce36b6bcdd5a7966a18dbf5e4c688e4fc9276de4d23a71f750ce50",
-      "text_file": "documents/text/GOV-003.txt"
+      "size_bytes": 146217,
+      "sha256": "042e36c47c8395a4a07bd9edbe3aec6bd15b29d92088032713e7e744c034057c"
     },
     {
       "doc_id": "DOC_004",
@@ -61,9 +58,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2452006,
-      "sha256": "0fcbc51b79ebda573d05c64f67d70e93aebf6f227d6e56aa16ec1a61b243434f",
-      "text_file": "documents/text/GOV-004.txt"
+      "size_bytes": 146185,
+      "sha256": "30c89a94e0efeb30dead5bbb3cfbb89da40095f517700fdbb4676d8160ac755d"
     },
     {
       "doc_id": "DOC_005",
@@ -77,9 +73,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2460649,
-      "sha256": "c5dfe39d5bce3e6d5fcf8d3d8f623c190cdad919fb4c47ddd21ac38877c8e73b",
-      "text_file": "documents/text/GOV-005.txt"
+      "size_bytes": 148055,
+      "sha256": "348ca6eeea71bfc3d3cb1d1a7256d229ecc7caacc4f27c1609838e40818cb3d4"
     },
     {
       "doc_id": "DOC_006",
@@ -93,9 +88,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2455348,
-      "sha256": "7796d0239f457b6d6af9207fb151deff21966659cf1857779ffbd16c0cf79926",
-      "text_file": "documents/text/GOV-006.txt"
+      "size_bytes": 144937,
+      "sha256": "638c35ed9d978f05a6ca558e5b48d94168d0ea2ee8927fbab73c2e553c6c904a"
     },
     {
       "doc_id": "DOC_007",
@@ -109,9 +103,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2433056,
-      "sha256": "b9eef890b5d2b5f7f309ade1e6a1307c565dd462c9e7e01bd31df8bad0842098",
-      "text_file": "documents/text/GOV-007.txt"
+      "size_bytes": 148142,
+      "sha256": "7b210a0d5403bb3f0946d346a6365fdffd97d29e8e9f5d9d9d185ccfc63222c1"
     },
     {
       "doc_id": "DOC_008",
@@ -125,9 +118,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2433172,
-      "sha256": "4ea4cf1779b77df7effcb754287a81f0a80a7d3788fd1c54c93c3b013d56ae34",
-      "text_file": "documents/text/GOV-008.txt"
+      "size_bytes": 146353,
+      "sha256": "5f3a073308eb52c6a9ec5627f732efcf29b06150cd6d3d60035d8337c781b55c"
     },
     {
       "doc_id": "DOC_009",
@@ -141,9 +133,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2445938,
-      "sha256": "d948fe7fb9fc726949d5f505e663faf6be8868ece6dd8dcdd4eea1d04e507923",
-      "text_file": "documents/text/GOV-009.txt"
+      "size_bytes": 144334,
+      "sha256": "1ed9be4b80efa6122f623668b8a812ed9de0ec640c192633bd6122b378340571"
     },
     {
       "doc_id": "DOC_010",
@@ -157,9 +148,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2456524,
-      "sha256": "e0b9c9c6cfa1e30f069d57afa57d719afe8d5f379e72a1d646fc98d074b5aa3d",
-      "text_file": "documents/text/GOV-010.txt"
+      "size_bytes": 146431,
+      "sha256": "a54f0bd8a84906a7021b4bf0335cfc834d90aac9c98e5ec182b4de69495a363f"
     },
     {
       "doc_id": "DOC_011",
@@ -173,9 +163,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2413522,
-      "sha256": "3831dad12c44b202a711107c61595f4c03ad832620898053f8436722e4a4534f",
-      "text_file": "documents/text/SOP-001.txt"
+      "size_bytes": 145016,
+      "sha256": "a737cb2d53ff7a2c8930e695507b17734e2406a8557bb86ba7309d24de2f6136"
     },
     {
       "doc_id": "DOC_012",
@@ -189,9 +178,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2403928,
-      "sha256": "55bd8f3ab7887d88ab08c63bf729c422755b33c1c0bff984b51ebea772bab24d",
-      "text_file": "documents/text/SOP-002.txt"
+      "size_bytes": 143074,
+      "sha256": "eccab75ba80de1d0748dcdd0362e3473601464a1081c3df49baa7ffac8be3935"
     },
     {
       "doc_id": "DOC_013",
@@ -205,9 +193,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2409337,
-      "sha256": "a7d0fb818ca4e803946ff6240c5f866f4177712222bbb73af7071f3f2f9c8054",
-      "text_file": "documents/text/SOP-003.txt"
+      "size_bytes": 145581,
+      "sha256": "b900d1e61016a2ffe163b93a32001d6018e607b3e3d2996a44bd3777feef9426"
     },
     {
       "doc_id": "DOC_014",
@@ -221,9 +208,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2429844,
-      "sha256": "7e1aa66ade168282dc2ad85c99e9c2ffc699e60abab6355df776959d6200fd19",
-      "text_file": "documents/text/SOP-004.txt"
+      "size_bytes": 143975,
+      "sha256": "359c717f0002faf61fb345acc9e38eec51eab09f1ae48161a7be80a909e02130"
     },
     {
       "doc_id": "DOC_015",
@@ -237,9 +223,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2413723,
-      "sha256": "08aa5c1a84f887b95dffb554fb260558385f1bce2e8ff7e6efa3ec7f6b1bdbeb",
-      "text_file": "documents/text/SOP-005.txt"
+      "size_bytes": 145439,
+      "sha256": "3e4c015527c17426d91d4d314bb0b5afd940523704c87cbd7b80bd6232f8970a"
     },
     {
       "doc_id": "DOC_016",
@@ -253,9 +238,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2409680,
-      "sha256": "95bd4d284d236a1fa112b68800ac6f5bf60739f1eab7aabe2c4aedae1feacab1",
-      "text_file": "documents/text/SOP-006.txt"
+      "size_bytes": 146308,
+      "sha256": "46fd755e72a57e2b20be29b55ba51a998e7fda84fb7e65818a6caea7753a0f23"
     },
     {
       "doc_id": "DOC_017",
@@ -269,9 +253,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2411457,
-      "sha256": "76dc8ad78b5b9a1b2facca845dcf949488dbec8dc2b01d259d3a439634943574",
-      "text_file": "documents/text/SOP-007.txt"
+      "size_bytes": 144598,
+      "sha256": "12c30159d527bccb318ebacbe90276dbc71e3ade898901448523d369c486b443"
     },
     {
       "doc_id": "DOC_018",
@@ -285,9 +268,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2402585,
-      "sha256": "f650a9e03981256392b2e7a7470540cc35e320196d158d8f365cd221814c5b25",
-      "text_file": "documents/text/SOP-008.txt"
+      "size_bytes": 143805,
+      "sha256": "4682106e8891595555702ab33ffd13a572f0ded5ee32449913f53ce6544ccd8b"
     },
     {
       "doc_id": "DOC_019",
@@ -301,9 +283,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2408271,
-      "sha256": "816819fd02f46979839f8adf2e7970ea259065d7082cc710a2111bd698a90028",
-      "text_file": "documents/text/SOP-009.txt"
+      "size_bytes": 146036,
+      "sha256": "69e379b3b585bad262b92a70d069e0a5e03092ea509cdf202f268163bb8c59f6"
     },
     {
       "doc_id": "DOC_020",
@@ -317,9 +298,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2433570,
-      "sha256": "84c6b6cbc306922be569f16cb159477f4a65a7822c8bef90ccee97a56d9aa9fd",
-      "text_file": "documents/text/SOP-010.txt"
+      "size_bytes": 146366,
+      "sha256": "0bc122230c6a9b6398676460d80d2599fbd2604f41aefa320aaffd48a6d6d9b4"
     },
     {
       "doc_id": "DOC_021",
@@ -333,9 +313,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2404315,
-      "sha256": "fbfff5679a579059e71d2f1dfd86a6373d3d6ee0cbd48b626a88b03c7c5d935a",
-      "text_file": "documents/text/QUA-001.txt"
+      "size_bytes": 143729,
+      "sha256": "99c3f1e22ccea3d294079aee6a4e7bbc395692ca87a4d7ffe7a7e11c89210c75"
     },
     {
       "doc_id": "DOC_022",
@@ -349,9 +328,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2407890,
-      "sha256": "11b8a5075c9197e37f5c93f6c640138cfc7b24576a1edc9680ecc79ffe1b44cf",
-      "text_file": "documents/text/QUA-002.txt"
+      "size_bytes": 145871,
+      "sha256": "d5b28d7623f1346438f5355b819d8a009d7fce5d656b36da06f3bb1f695666c6"
     },
     {
       "doc_id": "DOC_023",
@@ -365,9 +343,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2392313,
-      "sha256": "afd694b4fcdc24f797403f04eaa84362e8811bdf6d8e3c876dcce49690a01cae",
-      "text_file": "documents/text/QUA-003.txt"
+      "size_bytes": 146476,
+      "sha256": "2d579a828e7a0abb17e07bf48e8357ec9540654e9ad7c346a7f969d0778ac35f"
     },
     {
       "doc_id": "DOC_024",
@@ -381,9 +358,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2422177,
-      "sha256": "c38bed59b65fb261a577312c88cf99546d0981dc8845193dfb41b2bc4a103e70",
-      "text_file": "documents/text/QUA-004.txt"
+      "size_bytes": 147452,
+      "sha256": "765d694854c586548ade29e5097f8f38b5f3027c9e1b800c93f4300079d64c9c"
     },
     {
       "doc_id": "DOC_025",
@@ -397,9 +373,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2392496,
-      "sha256": "b8d48bb6b95c4947447e13e1b657d6f19ea81127d926cf061dcbf832dd2c55ce",
-      "text_file": "documents/text/QUA-005.txt"
+      "size_bytes": 145838,
+      "sha256": "513bb09de8cdd2cc67f6871641f855a004a146ad1ffe1f8d716f0d737cf571a5"
     },
     {
       "doc_id": "DOC_026",
@@ -413,9 +388,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2408694,
-      "sha256": "5983e98e09ed53e2dd7e33b992a16d300c17b5fd64e8fe4d2fae991b7380e710",
-      "text_file": "documents/text/QUA-006.txt"
+      "size_bytes": 145873,
+      "sha256": "d12ebd317af1c51b093a8b37628e607c89b4eaa6e6be52b26bb3b529a876f793"
     },
     {
       "doc_id": "DOC_027",
@@ -429,9 +403,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2409574,
-      "sha256": "fcd2782bb2a8dccf3c0b507e169752c897e44c938cd7fa4f495b0bf3be22724f",
-      "text_file": "documents/text/QUA-007.txt"
+      "size_bytes": 145967,
+      "sha256": "52bf84b950267c572d6508b4522ce0d64da0d1bd94c0abe5b56334b37fee34de"
     },
     {
       "doc_id": "DOC_028",
@@ -445,9 +418,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2396989,
-      "sha256": "5d6cbbfa1283a4b583742862ef9fcc086870626039077aae626e1926103fe4e5",
-      "text_file": "documents/text/QUA-008.txt"
+      "size_bytes": 147761,
+      "sha256": "1938f7beb78c82c39572ba3bd1c56510642feed21faf81c583466ae37e877d47"
     },
     {
       "doc_id": "DOC_029",
@@ -461,9 +433,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2416143,
-      "sha256": "7d133e7c488e7465a5f84fac952e61c4281e95a09516276f515b398513dc3899",
-      "text_file": "documents/text/PRD-001.txt"
+      "size_bytes": 147580,
+      "sha256": "cdcfb94ca68af88bc688698db0df5021236989aacecfaf79d31a11b317dba536"
     },
     {
       "doc_id": "DOC_030",
@@ -477,9 +448,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2388347,
-      "sha256": "57a9f6852acdea5f609a75026e58a5bfd512feffe8ffae4d0c8e2d321c1764dc",
-      "text_file": "documents/text/PRD-002.txt"
+      "size_bytes": 145573,
+      "sha256": "50e508973c4f9d111be469273d5e7d041be9534b23af00097e9cd3c87427b707"
     },
     {
       "doc_id": "DOC_031",
@@ -493,9 +463,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2386739,
-      "sha256": "4c4978423c9c7fd5c5a9c477eaaa0a1685e4af075638394c993f883c85b6d8b1",
-      "text_file": "documents/text/PRD-003.txt"
+      "size_bytes": 145769,
+      "sha256": "54dcedb6d6029eea64fc41ff786d42147f51723502e6f7c3c0658e745697afb3"
     },
     {
       "doc_id": "DOC_032",
@@ -509,9 +478,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2394622,
-      "sha256": "b147fd18f99dbaf90b578ef5f1a46d6aeab6e4542ef373732c47010c26f7b14b",
-      "text_file": "documents/text/PRD-004.txt"
+      "size_bytes": 147574,
+      "sha256": "86fadc10e7d674e3a87b1e358eea791867b4a66758eca695350d39eb89e858a6"
     },
     {
       "doc_id": "DOC_033",
@@ -525,9 +493,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2392307,
-      "sha256": "dbfdc1d62af85ce8c43e9e75c034df29066d1bf23ddf38a5957fcbabb8508792",
-      "text_file": "documents/text/PRD-005.txt"
+      "size_bytes": 147206,
+      "sha256": "d08f12d383622dc5260c1504e4dcb5793f2f6f8d40e0e387eed10b8aaf022655"
     },
     {
       "doc_id": "DOC_034",
@@ -541,9 +508,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2397554,
-      "sha256": "c3b037ca00951602f846345b47b70538e0da9e1a588ac2052eddb4e12660abdd",
-      "text_file": "documents/text/PRD-006.txt"
+      "size_bytes": 147243,
+      "sha256": "142d068c03672a3d0d093fa497e8c3b202b07dd8aa7d31da821bd44e3e04aef4"
     },
     {
       "doc_id": "DOC_035",
@@ -557,9 +523,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2383186,
-      "sha256": "0dd83b4eb0fbf99cd5b7423ba6f7f66fba5e24171f5e0e93d1c66a05d30fb22d",
-      "text_file": "documents/text/PRD-007.txt"
+      "size_bytes": 147150,
+      "sha256": "76a5966ec2a95b29e0ceb992dc030c97223200f04e5756ebe012c4e2870b1ce7"
     },
     {
       "doc_id": "DOC_036",
@@ -573,9 +538,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2393401,
-      "sha256": "23f00a812eedc85d421c894850f20161e7a68d9417ac22c41083df3401c329f8",
-      "text_file": "documents/text/PRD-008.txt"
+      "size_bytes": 147825,
+      "sha256": "591fa6c3e1a808efa72bf8970007d686afd943e0259f5a74901b91176922f8cd"
     },
     {
       "doc_id": "DOC_037",
@@ -589,9 +553,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2393533,
-      "sha256": "bf3e420fec1adc640a8cd5c8f3fa3232264ebb4a8c558c417b153558ad38d14a",
-      "text_file": "documents/text/PRD-009.txt"
+      "size_bytes": 146953,
+      "sha256": "db4682112533f4f773da1b702e1c5b6703cd6d3e9b434969d30c24f6f4ca14c5"
     },
     {
       "doc_id": "DOC_038",
@@ -605,9 +568,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2384439,
-      "sha256": "5e65a58c451c5293dec5553586d070b991f402dcc1476ebf73e7ffcfa3dd5e15",
-      "text_file": "documents/text/PRD-010.txt"
+      "size_bytes": 146180,
+      "sha256": "09505ae840aabdf02db54aafb60d8bcaa8ded542d79da86a9b8ab96b2ab1bba5"
     },
     {
       "doc_id": "DOC_039",
@@ -621,9 +583,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2417080,
-      "sha256": "9fce957c4d70a93c38b468e2ef051af8070d0121ee0d4d216b9fc49ff802d545",
-      "text_file": "documents/text/TRN-001.txt"
+      "size_bytes": 145211,
+      "sha256": "9265810b8e932633dddc6c86cb228b41509375025a5ec02c6434c7c707950b06"
     },
     {
       "doc_id": "DOC_040",
@@ -637,9 +598,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2403564,
-      "sha256": "297734c9b13ffeadea9e09b76d555f82afae792876508f1af85132964dc999d6",
-      "text_file": "documents/text/TRN-002.txt"
+      "size_bytes": 143731,
+      "sha256": "c2d750d62812f78af359169a619c749cb59ad6a6940f138dd75a3b6fd7aa153c"
     },
     {
       "doc_id": "DOC_041",
@@ -653,9 +613,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2384535,
-      "sha256": "b46275cb4d2bc94b1a7bd36624f463fc895bd9d30af40ca28326b2f731028844",
-      "text_file": "documents/text/TRN-003.txt"
+      "size_bytes": 143949,
+      "sha256": "4426030314edf8d3031b612f5bb663cca284b5259abd4c1e92e3a5a3f7eca017"
     },
     {
       "doc_id": "DOC_042",
@@ -669,9 +628,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2398295,
-      "sha256": "e0ef47915aec203ae2d05e2752a5e38817548ca581d807646b95a1ef6d772f04",
-      "text_file": "documents/text/TRN-004.txt"
+      "size_bytes": 148295,
+      "sha256": "9321c4ab06fe7ae22af74ac2a2c1672c3ff18e85a3e3db26018f2abda8cfdbe9"
     },
     {
       "doc_id": "DOC_043",
@@ -685,9 +643,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2391550,
-      "sha256": "a90a4b0ba87e60b4cf0b4e2092b0c6725c4b89db6e948e5203747a29b303781d",
-      "text_file": "documents/text/TRN-005.txt"
+      "size_bytes": 146658,
+      "sha256": "5604df56d3ab3d99dbfb18a797bc053248153f4930d8cbd19f5c15823fde88a0"
     },
     {
       "doc_id": "DOC_044",
@@ -701,9 +658,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2392834,
-      "sha256": "4ecf5d0c5364302c97cfcb42958315a7275ab3b0f619fdf2913a070f6db6af92",
-      "text_file": "documents/text/TRN-006.txt"
+      "size_bytes": 147234,
+      "sha256": "cda83f8385ee2d614b9f5520d8a750f40851ab7b86eb1987fff438952be4b49e"
     },
     {
       "doc_id": "DOC_045",
@@ -717,9 +673,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2393488,
-      "sha256": "2ad79c0d0c84f6fd9455e17fe4e68434dc6df493dc3c81a17207d96a43f26bcc",
-      "text_file": "documents/text/STD-001.txt"
+      "size_bytes": 146829,
+      "sha256": "76050a8a7ba19f82f3eb92c7fc61e640d5f37db26091e086a36c9a00a4c4fe92"
     },
     {
       "doc_id": "DOC_046",
@@ -733,9 +688,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2381356,
-      "sha256": "b54ab599b22bf4bd75c18b69407907614053b374b21dcac5e3cebfa0283a968c",
-      "text_file": "documents/text/STD-002.txt"
+      "size_bytes": 145344,
+      "sha256": "8a43dc104b95d2e2341db2b888777acf1916d5029061deb0cd4af58a156ad1b3"
     },
     {
       "doc_id": "DOC_047",
@@ -749,9 +703,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2403757,
-      "sha256": "f18570b2c573b40e81207957ea6e9c724ff43ab6442b5dabc8d440f0aa886f59",
-      "text_file": "documents/text/STD-003.txt"
+      "size_bytes": 148492,
+      "sha256": "80f94232ec1dede42eb746934dc95d373d17b131080f7fcb9755cb4446d74f47"
     },
     {
       "doc_id": "DOC_048",
@@ -765,9 +718,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2390156,
-      "sha256": "03f0a6431244cd1af7020206ad337f3d191f268b11190d56da53b4669482ca58",
-      "text_file": "documents/text/STD-004.txt"
+      "size_bytes": 146551,
+      "sha256": "2be33d544dc8d52e38ceff1e233e584aee26c9a7c80f03ca5b1f2dd1be554ce8"
     },
     {
       "doc_id": "DOC_049",
@@ -781,9 +733,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2406440,
-      "sha256": "93492d863fdf84a5af1c8b17035b05bc6802316f5c7621c4b6940e252979fcb6",
-      "text_file": "documents/text/STD-005.txt"
+      "size_bytes": 145276,
+      "sha256": "0cbe9d2b62901d59624587da98878dfc9777abe70be08a11164ed0232cd9787d"
     },
     {
       "doc_id": "DOC_050",
@@ -797,9 +748,8 @@
       "mime_type": "application/pdf",
       "format": "pdf",
       "page_count": 50,
-      "size_bytes": 2422701,
-      "sha256": "352c28aed190589e07b2ee8381bbc620be4aecea12c8a3cc085f9faf07c2736e",
-      "text_file": "documents/text/STD-006.txt"
+      "size_bytes": 149102,
+      "sha256": "854ba01820837fa20cc088cf62da450f2e79c4fa0a9e989e277e4c4718760317"
     }
   ]
 }

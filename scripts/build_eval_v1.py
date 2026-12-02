@@ -40,10 +40,14 @@ def load_docs():
 
 
     """执行 load_docs 步骤。"""
+    import pymupdf
+
     manifest = json.loads((DOCS / "manifest.json").read_text(encoding="utf-8"))
     result = []
     for item in manifest["files"]:
-        text = (ROOT / "data" / item["text_file"]).read_text(encoding="utf-8")
+        path = ROOT / "data" / item["file"]
+        with pymupdf.open(str(path)) as pdf:
+            text = "\n".join(page.get_text("text") for page in pdf)
         result.append({**item, "text": text})
     return result
 
