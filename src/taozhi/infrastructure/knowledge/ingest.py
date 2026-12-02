@@ -32,7 +32,13 @@ def validate_upload(name: str, data: bytes) -> str:
         except Exception:
             raise Denied("文档格式无效或解压内容过大", "UPLOAD_FORMAT", 400) from None
         return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-    raise Denied("支持 PDF 和 Word 文档", "UPLOAD_FORMAT", 400)
+    if suffix in {"md", "markdown"}:
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError:
+            raise Denied("Markdown 原件必须是 UTF-8 编码", "UPLOAD_FORMAT", 400) from None
+        return "text/markdown"
+    raise Denied("支持 PDF、Word 和 Markdown 文档", "UPLOAD_FORMAT", 400)
 
 
 OCR_PAGE_MIN_CHARS = 20
@@ -124,6 +130,9 @@ def parse(data: bytes, mime: str) -> Tuple[str, List[Tuple[int, str]]]:
     """解析上传文档字节流为 (合并正文, 按页列表)。"""
     if mime == "application/pdf":
         pages = extract_pdf_pages_bytes(data, enforce_limits=True)
+    elif mime == "text/markdown":
+        text = data.decode("utf-8").lstrip("\ufeff")
+        pages = [(0, text)]
     elif "wordprocessingml" in mime:
         pages = [(0, extract_docx_text_bytes(data, table_sep=" | "))]
     else:

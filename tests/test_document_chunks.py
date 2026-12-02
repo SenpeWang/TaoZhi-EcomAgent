@@ -47,7 +47,7 @@ def _document() -> dict:
 
 
 def test_chunks_are_redacted_and_vectors_summarized(monkeypatch):
-    """非老板视角切片文本脱敏，并返回维度、范数与前若干维预览。"""
+    """非老板视角切片文本脱敏，并返回实际维度与前若干维预览。"""
     rows = [
         {
             "id": "chunk_a",
@@ -66,7 +66,6 @@ def test_chunks_are_redacted_and_vectors_summarized(monkeypatch):
         "list_version_chunks_with_vectors",
         lambda _c, _doc_id, _version: rows,
     )
-    monkeypatch.setattr(service, "model_signature", lambda: "stub:4")
 
     result = service.get_document_chunks(_principal(boss=False), "doc_1")
 
@@ -74,16 +73,16 @@ def test_chunks_are_redacted_and_vectors_summarized(monkeypatch):
     assert result["total"] == 2
     assert result["embedded"] == 1
     assert result["dim"] == 4
-    assert result["model"] == "stub:4"
+    assert "model" not in result
     first, second = result["items"]
     assert first["text"] == "联系电话 138****8000 的保修条款"
     assert first["chars"] == len(rows[0]["text"])
     assert first["embedded"] is True
-    assert first["norm"] == 1.0
+    assert "norm" not in first
     assert first["preview"] == [0.5, 0.5, 0.5, 0.5]
     assert second["embedded"] is False
     assert second["preview"] == []
-    assert second["norm"] == 0.0
+    assert "norm" not in second
 
 
 def test_boss_reads_unredacted_chunk_text(monkeypatch):
@@ -105,7 +104,6 @@ def test_boss_reads_unredacted_chunk_text(monkeypatch):
         "list_version_chunks_with_vectors",
         lambda _c, _doc_id, _version: rows,
     )
-    monkeypatch.setattr(service, "model_signature", lambda: "stub:2")
 
     result = service.get_document_chunks(_principal(boss=True), "doc_1")
 

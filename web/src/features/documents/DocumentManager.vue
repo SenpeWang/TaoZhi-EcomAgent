@@ -93,25 +93,27 @@
       <el-tabs v-model="detailTab" class="document-tabs">
         <el-tab-pane label="原始文档" name="original">
           <template v-if="detail.mime_type === 'application/pdf' && detail.has_original">
-            <div v-if="pdfTotal" class="pdf-viewer">
-              <div class="pdf-toolbar">
-                <el-button size="small" :disabled="pdfPage <= 1" @click="pdfPage -= 1">
-                  上一页
-                </el-button>
-                <span>第 {{ pdfPage }} / {{ pdfTotal }} 页</span>
-                <el-button size="small" :disabled="pdfPage >= pdfTotal" @click="pdfPage += 1">
-                  下一页
-                </el-button>
-                <el-link :href="originalUrl" target="_blank" type="primary"> 在新窗口打开 </el-link>
-              </div>
-              <img class="document-pdf" :src="pdfPageUrl" :alt="`PDF 第 ${pdfPage} 页`" />
-            </div>
-            <iframe v-else class="document-pdf" :src="originalUrl" title="PDF 原件" />
-            <p class="chunk-note">当前按 PDF 原件版面展示，使用上一页 / 下一页浏览全部页面。</p>
+            <iframe class="document-pdf" :src="originalUrl" title="PDF 原件" />
+            <p class="chunk-note">
+              正在展示归档 PDF 原件；若浏览器不支持内嵌，可
+              <el-link :href="originalUrl" target="_blank" type="primary">在新窗口打开</el-link>。
+            </p>
           </template>
-          <article v-else-if="docxReady" ref="docxHost" class="document-render" />
-          <pre v-else-if="detail.body" class="document-body">{{ detail.body }}</pre>
-          <el-empty v-else description="当前仅可查看文档基本信息，暂未获准阅读正文" />
+          <template v-else-if="detail.mime_type === 'text/markdown' && detail.has_original">
+            <article v-if="markdownReady" ref="markdownHost" class="document-render" />
+            <p v-else class="chunk-note">正在读取 Markdown 原件…</p>
+          </template>
+          <template
+            v-else-if="
+              detail.has_original &&
+              detail.mime_type ===
+                'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            "
+          >
+            <article v-if="docxReady" ref="docxHost" class="document-render" />
+            <p v-else class="chunk-note">正在读取 Word 原件…</p>
+          </template>
+          <el-empty v-else description="该资料没有归档原始文件，无法按原始格式展示" />
         </el-tab-pane>
         <el-tab-pane label="切片与词嵌入" name="chunks">
           <div v-if="chunkError" class="chunk-summary">
@@ -123,13 +125,11 @@
             <div class="chunk-summary">
               <el-tag size="small">V{{ chunkIndex.version }}</el-tag>
               <span>共 {{ chunkIndex.total }} 个切片</span>
-              <span>已向量化 {{ chunkIndex.embedded }}/{{ chunkIndex.total }}</span>
-              <span v-if="chunkIndex.dim">{{ chunkIndex.dim }} 维</span>
-              <span v-if="chunkIndex.model">模型 {{ chunkIndex.model }}</span>
-              <span v-else-if="chunkIndex.embedded">嵌入服务暂不可用，展示已入库向量</span>
+              <span>已入库向量 {{ chunkIndex.embedded }}/{{ chunkIndex.total }}</span>
+              <span v-if="chunkIndex.dim">实际向量维度 {{ chunkIndex.dim }}</span>
             </div>
             <p class="chunk-note">
-              向量输入为「文档标题 + 切片正文」，切片文本与原文遵循同一脱敏规则。
+              切片正文来自当前版本入库记录；向量状态按数据库实际存储判断，不展示推测字段。
             </p>
             <el-empty
               v-if="!chunkIndex.items.length"
@@ -142,9 +142,9 @@
                   <span>第 {{ chunk.page }} 页</span>
                   <span>{{ chunk.chars }} 字</span>
                   <el-tag size="small" :type="chunk.embedded ? 'success' : 'info'">
-                    {{ chunk.embedded ? '已向量化' : '未向量化' }}
+                    {{ chunk.embedded ? '已入库向量' : '未入库向量' }}
                   </el-tag>
-                  <span v-if="chunk.embedded">L2 范数 {{ chunk.norm.toFixed(3) }}</span>
+                  <span v-if="chunk.embedded">实际维度 {{ chunk.dim }}</span>
                 </header>
                 <pre class="chunk-text">{{ chunk.text }}</pre>
                 <div v-if="chunk.embedded" class="vector-strip">
@@ -224,8 +224,8 @@
             <el-option label="机密 (L3)" :value="3" />
           </el-select>
         </el-form-item>
-        <el-form-item label="上传本地文件（支持 PDF / Word 原件）">
-          <input type="file" @change="picked" />
+        <el-form-item label="上传本地文件（支持 PDF / Word / Markdown 原件）">
+          <input type="file" accept=".pdf,.docx,.md,.markdown" @change="picked" />
         </el-form-item>
       </div>
       <el-form-item v-if="!selectedFile" label="文档正文">
@@ -376,6 +376,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { levelText, stateTag, stateText } from '../../shared/labels'
+import { renderMarkdownReport } from '../../shared/markdown'
 import { useWorkspaceAction } from '../../shared/useWorkspaceAction'
 import { isAdmin } from '../administration/types'
 import type { ManagedUser, Organization, User } from '../administration/types'
@@ -440,10 +441,19 @@ const historyOpen = ref(false)
 const detailTab = ref<'original' | 'chunks'>('original')
 const chunkIndex = ref<DocumentChunkIndex | null>(null)
 const chunkError = ref('')
+const markdownHost = ref<HTMLElement | null>(null)
+const markdownHtml = ref('')
+const markdownReady = ref(false)
 const docxHost = ref<HTMLElement | null>(null)
 const docxHtml = ref('')
 const docxReady = ref(false)
 const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
+watchEffect(() => {
+  if (markdownHost.value) {
+    markdownHost.value.innerHTML = markdownHtml.value
+  }
+})
 
 watchEffect(() => {
   if (docxHost.value) {
@@ -452,13 +462,6 @@ watchEffect(() => {
 })
 const originalUrl = computed(() =>
   detail.value ? '/api/documents/' + encodeURIComponent(detail.value.id) + '/original' : '',
-)
-const pdfPage = ref(1)
-const pdfTotal = ref(0)
-const pdfPageUrl = computed(() =>
-  detail.value
-    ? '/api/documents/' + encodeURIComponent(detail.value.id) + '/pages/' + pdfPage.value + '.png'
-    : '',
 )
 const history = ref<DocumentVersion[]>([])
 const accessOpen = ref(false)
@@ -496,8 +499,8 @@ function closeDocument(): void {
   detailTab.value = 'original'
   chunkIndex.value = null
   chunkError.value = ''
-  pdfPage.value = 1
-  pdfTotal.value = 0
+  markdownHtml.value = ''
+  markdownReady.value = false
   docxHtml.value = ''
   docxReady.value = false
   selectedFile.value = null
@@ -566,21 +569,25 @@ function vectorColor(value: number): string {
   return value >= 0 ? `rgba(64, 158, 255, ${alpha})` : `rgba(245, 108, 108, ${alpha})`
 }
 
-/** 读取 PDF 原件总页数；仅在老板查看带原件的 PDF 时请求一次。 */
-async function loadPdfMeta(): Promise<void> {
+/** 读取并渲染 Markdown 原件；仅在存在归档原件时请求一次。 */
+async function loadMarkdown(): Promise<void> {
   const document = detail.value
-  if (!document || document.mime_type !== 'application/pdf') return
-  if (!document.has_original || pdfTotal.value) return
+  if (!document || document.mime_type !== 'text/markdown' || !document.has_original) return
+  if (markdownReady.value) return
   const request = selection
   await action(async () => {
     try {
-      const page = await props.api<{ total: number }>(
-        '/documents/' + encodeURIComponent(document.id) + '/pages',
+      const response = await fetch(
+        '/api/documents/' + encodeURIComponent(document.id) + '/original',
+        { credentials: 'same-origin' },
       )
+      if (!response.ok) return
+      const text = await response.text()
       if (request !== selection || detail.value?.id !== document.id) return
-      pdfTotal.value = page.total
+      markdownHtml.value = renderMarkdownReport(text, 'document-md').html
+      markdownReady.value = true
     } catch {
-      pdfTotal.value = 0
+      markdownReady.value = false
     }
   })
 }
@@ -611,7 +618,7 @@ watch(
   () => [detail.value?.id, detailTab.value] as const,
   ([id, tab]) => {
     if (id && tab === 'original') {
-      void loadPdfMeta()
+      void loadMarkdown()
       void loadDocx()
     }
   },

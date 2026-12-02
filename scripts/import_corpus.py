@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MIME_BY_SUFFIX = {
     ".pdf": "application/pdf",
     ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    ".md": "text/markdown",
 }
 
 DEFAULT_POLICY = {"scope": "company", "level": 2, "ai_allowed": True}

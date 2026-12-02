@@ -195,23 +195,62 @@ def seed_users(conn, tenant_id, org):
     return ids
 
 
+def _seed_originals() -> dict[str, tuple[bytes, str]]:
+    """按 spec_v3 解析夹具重建 PDF/Word 原件字节，供文档版本归档。"""
+    import tempfile
+
+    from evals.dataset import parsing
+
+    parsing_path = SPEC / "parsing.yaml"
+    if not parsing_path.is_file():
+        return {}
+    entries = yaml.safe_load(parsing_path.read_text(encoding="utf-8")).get("documents", [])
+    originals: dict[str, tuple[bytes, str]] = {}
+    with tempfile.TemporaryDirectory(prefix="seed-originals-") as tmp:
+        for entry in entries:
+            path, _ = parsing.build(entry, Path(tmp))
+            mime = ("application/pdf" if entry.get("format") == "pdf"
+                    else "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+            originals[entry["doc_id"]] = (path.read_bytes(), mime)
+    return originals
+
+
 def seed_documents(conn, tenant_id, creator_id, docs, force: bool = False):
-    """写入文档/版本/切片/向量/ES。切片与入库口径一致：嵌入输入带标题前缀。"""
+    """写入文档/版本/切片/向量/ES，并为 Markdown 与解析夹具归档原件。"""
     from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages, embedding_input
+    from taozhi.infrastructure.knowledge.storage import get_blob_store
+    from taozhi.infrastructure.persistence import job_repo
     from taozhi.infrastructure.persistence.document_repo import index_mentions
     if not embed_available():
         print("嵌入服务不可用，终止（不留无向量文档）", file=sys.stderr)
         raise SystemExit(2)
     from taozhi.infrastructure.knowledge import es_index
+    originals = _seed_originals()
+    store = get_blob_store()
     stats = {"inserted": 0, "updated": 0, "chunks": 0}
     for d in docs:
         body = d["body"]
         content_hash = hashlib.sha256(body.encode("utf-8")).hexdigest()
         old = fetch_one(conn, "SELECT current_version FROM documents WHERE tenant_id=%s AND id=%s", (tenant_id, d["doc_id"]))
-        old_v = fetch_one(conn, "SELECT content_hash FROM document_versions WHERE document_id=%s AND version=1", (d["doc_id"],))
-        if not force and old and old_v and old_v["content_hash"] == content_hash:
+        old_v = fetch_one(conn, "SELECT content_hash, blob_name FROM document_versions WHERE document_id=%s AND version=1", (d["doc_id"],))
+        if not force and old and old_v and old_v["content_hash"] == content_hash and old_v["blob_name"]:
             stats["updated"] += 1
             continue
+        mime = d.get("mime_type") or "text/markdown"
+        original = originals.get(d["doc_id"])
+        if original is not None:
+            data, mime = original
+            suffix = ".pdf" if mime == "application/pdf" else ".docx"
+        elif mime == "text/markdown":
+            data = body.encode("utf-8")
+            suffix = ".md"
+        else:
+            data = None
+            suffix = ""
+        blob_name = None
+        if data is not None:
+            blob_name = job_repo.generate_id("blob") + suffix
+            store.put_blob(tenant_id, blob_name, data)
         conn.execute("DELETE FROM knowledge_mentions WHERE document_id=%s", (d["doc_id"],))
         conn.execute("DELETE FROM chunks WHERE document_id=%s", (d["doc_id"],))
         conn.execute("DELETE FROM document_versions WHERE document_id=%s", (d["doc_id"],))
@@ -222,10 +261,9 @@ def seed_documents(conn, tenant_id, creator_id, docs, force: bool = False):
             "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1)",
             (d["doc_id"], tenant_id, node_id, creator_id, d["title"], d["scope"], d["level"], d["ai_allowed"], d["state"]))
         conn.execute(
-            "INSERT INTO document_versions(tenant_id,document_id,version,title,body,content_hash,mime_type,created_by) "
-            "VALUES(%s,%s,1,%s,%s,%s,%s,%s)",
-            (tenant_id, d["doc_id"], d["title"], body, content_hash,
-             d.get("mime_type") or "text/markdown", creator_id))
+            "INSERT INTO document_versions(tenant_id,document_id,version,title,body,content_hash,blob_name,mime_type,created_by) "
+            "VALUES(%s,%s,1,%s,%s,%s,%s,%s,%s)",
+            (tenant_id, d["doc_id"], d["title"], body, content_hash, blob_name, mime, creator_id))
         chunks = split([(0, body)], d["doc_id"], 1)
         vecs = encode_passages([embedding_input(d["title"], c["text"]) for c in chunks])
         for c, v in zip(chunks, vecs):

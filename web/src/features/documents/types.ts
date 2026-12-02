@@ -57,9 +57,9 @@ export interface Grant {
 }
 
 /**
- * 文档切片及其向量化状态。
+ * 文档切片及数据库中的向量入库事实。
  * ordinal 为切片序号，page 为页码，chars 为字符数，text 为原文；
- * embedded 表示已写入向量库；dim、norm、preview 为向量维度、范数与预览分量。
+ * embedded 表示数据库已存向量；dim、preview 为实际向量维度与前若干维分量。
  */
 export interface DocumentChunk {
   id: string
@@ -69,21 +69,19 @@ export interface DocumentChunk {
   text: string
   embedded: boolean
   dim: number
-  norm: number
   preview: number[]
 }
 
 /**
  * 文档切片索引的当前版本信息。
  * version 为索引版本；state 为索引状态；
- * total 与 embedded 为切片总数与已向量化数量；model、dim 为向量模型与维度；items 为切片列表。
+ * total 与 embedded 为切片总数与已入库向量数量；dim 为实际向量维度；items 为切片列表。
  */
 export interface DocumentChunkIndex {
   version: number
   state: string
   total: number
   embedded: number
-  model: string
   dim: number
   items: DocumentChunk[]
 }

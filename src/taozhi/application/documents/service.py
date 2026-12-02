@@ -22,7 +22,7 @@ from taozhi.infrastructure.persistence.access_repo import (
     require_system,
 )
 from taozhi.infrastructure.knowledge import es_index
-from taozhi.infrastructure.knowledge.embedding import model_signature, to_vector
+from taozhi.infrastructure.knowledge.embedding import to_vector
 from taozhi.infrastructure.knowledge.docx_html import render_docx_html
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.infrastructure.knowledge.ingest import validate_upload
@@ -34,6 +34,7 @@ _LOG = logging.getLogger(__name__)
 _MIME_EXT_MAP = {
     "application/pdf": "pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+    "text/markdown": "md",
 }
 
 
@@ -176,7 +177,7 @@ def get_document_chunks(p: Principal, doc_id: str) -> dict[str, Any]:
     """读取文档当前版本的切片、页码与词嵌入摘要，供原文/向量对照查看。
 
     切片文本与正文遵循同一脱敏规则；向量对具备阅读权限的成员可见，
-    只返回维度、L2 范数和前若干维预览，避免整表 512 维数值撑大响应。
+    只返回实际向量维度与前若干维预览，不返回无法溯源的模型名或恒等范数。
     """
     with database_connection() as c:
         d = get_document(c, p, doc_id)
@@ -198,7 +199,6 @@ def get_document_chunks(p: Principal, doc_id: str) -> dict[str, Any]:
                 text=row["text"] if p.boss else redact(row["text"]),
                 embedded=has_vector,
                 dim=len(vector) if has_vector else 0,
-                norm=round(sum(float(v) * float(v) for v in vector) ** 0.5, 4) if has_vector else 0.0,
                 preview=(
                     [round(float(v), 4) for v in vector[:_VECTOR_PREVIEW_DIMS]] if has_vector else []
                 ),
@@ -210,7 +210,6 @@ def get_document_chunks(p: Principal, doc_id: str) -> dict[str, Any]:
         state=d["state"],
         total=len(items),
         embedded=embedded,
-        model=model_signature() if embedded else "",
         dim=dim,
         items=items,
     )
