@@ -1005,15 +1005,6 @@ defineExpose({ openDocument })
   font-family: var(--el-font-family-monospace, monospace);
 }
 
-.pdf-toolbar {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  margin-bottom: 8px;
-  font-size: 13px;
-  color: var(--el-text-color-secondary);
-}
-
 .document-render :deep(.docx-meta) {
   padding: 4px 0;
   margin-bottom: 8px;
@@ -1026,7 +1017,6 @@ defineExpose({ openDocument })
   display: block;
   width: 100%;
   height: 62vh;
-  object-fit: contain;
   background: var(--el-fill-color-light);
   border: 0;
 }

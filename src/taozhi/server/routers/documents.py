@@ -130,23 +130,6 @@ def original(doc_id: str, p=Depends(identity)):
     )
 
 
-@router.get("/{doc_id}/pages")
-def pages(doc_id: str, p=Depends(identity)):
-    """返回 PDF 原件总页数；非老板或无原件按统一错误返回。"""
-    return service.document_pdf_page_count(p, doc_id)
-
-
-@router.get("/{doc_id}/pages/{page_no}.png")
-def page_image(doc_id: str, page_no: int, p=Depends(identity)):
-    """把 PDF 原件某页渲染为 PNG，供页面内翻页查看。"""
-    spec = service.render_document_pdf_page(p, doc_id, page_no)
-    return Response(
-        spec["data"],
-        media_type="image/png",
-        headers={"Cache-Control": "private, max-age=300"},
-    )
-
-
 @router.get("/{doc_id}/docx")
 def docx_page(doc_id: str, p=Depends(identity)):
     """老板查看 DOCX 原件的 HTML 渲染结果；其他身份按统一错误返回。"""
