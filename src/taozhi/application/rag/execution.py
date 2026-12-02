@@ -105,7 +105,7 @@ def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
         answer_basis=state["answer_basis"],
         public_sources=state["public_sources"],
         guidance=state["guidance"],
-        citations=[{**{field: item[field] for field in citation_fields}, "cited": index in used}
+        citations=[{**{field: item.get(field, "") for field in citation_fields}, "cited": index in used}
                    for index, item in enumerate(state["evidence"])],
         specialists=[
             {"name": role, "count": finding_counts[role]}
