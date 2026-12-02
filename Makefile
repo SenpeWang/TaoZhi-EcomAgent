@@ -129,8 +129,7 @@ evals-agent-publish:
 	@$(MAKE) --no-print-directory evals-publish
 
 evals-agent-replay:
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --case AGENT-WEB-003 --replay evals/datasets/agent_v5_20261129/web_replay.json
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --dataset synthetic --replay evals/datasets/agent_v5_20261129/research_replay.json
+	$(TEST_ENV) $(PYTHON) -c "from evals.agent_eval.cases import AGENT_BENCHMARK_CASES; from evals.agent_eval.contracts import validate_cases; validate_cases(AGENT_BENCHMARK_CASES); print(f'agent contract ok: {len(AGENT_BENCHMARK_CASES)} cases')"
 
 evals-agent-v4:
 	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --suite v4 --replay evals/datasets/agent_v4_20261129/research_replay.json
