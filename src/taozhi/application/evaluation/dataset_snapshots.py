@@ -175,6 +175,10 @@ def validate_report_cases(rows: list[dict], cases: list[dict], eval_kind: str,
             row for row in expected_rows
             if (row["case_payload"] or {}).get("execution_mode", "live") == mode
         ]
+    expected_rows = [
+        row for row in expected_rows
+        if (row["case_payload"] or {}).get("track") != "heldout"
+    ]
     expected_ids = {row["case_id"] for row in expected_rows}
     missing = sorted(expected_ids - covered)
     if missing:

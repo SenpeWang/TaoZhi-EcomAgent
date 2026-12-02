@@ -51,6 +51,14 @@ def test_validate_rejects_unknown_case_and_sha_mismatch() -> None:
         snapshots.validate_report_cases([bad], [case], "rag", "quick", "live")
 
 
+def test_validate_skips_heldout_cases() -> None:
+    """heldout 用例不进入日常报告，full 覆盖校验不应把它们计为缺失。"""
+    keep = _case("rag_core", "A", {"case_id": "A", "track": "golden"})
+    heldout = _case("rag_core", "H", {"case_id": "H", "track": "heldout"})
+    stats = snapshots.validate_report_cases([_row(keep)], [keep, heldout], "rag", "full", "live")
+    assert stats["expected"] == 1 and stats["covered"] == 1
+
+
 def test_validate_agent_full_respects_execution_mode() -> None:
     """Agent full 只要求覆盖与本次执行方式一致的用例。"""
     live = _case("agent_research", "AGENT-1", {"id": "AGENT-1", "execution_mode": "live"})
