@@ -96,7 +96,7 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
 
 def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
     """将 RAG 问答工作流终态裁剪组装为前端与报告可消费的结果负载。"""
-    citation_fields = ("document_id", "version", "title", "quote", "page", "chunk_id")
+    citation_fields = ("document_id", "version", "title", "quote", "page", "chunk_id", "mime_type")
     finding_counts = Counter(finding["role"] for finding in state["findings"])
     used = {finding["evidence_index"] for finding in state["findings"]}
     used.update(state.get("excerpt_indices", ()))

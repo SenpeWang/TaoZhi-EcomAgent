@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { answerBasisLabel, citationGroups, publicSourceUrl } from './knowledgeAnswers'
+import { documentFormat } from '../../shared/documentFormat'
 import type { TaskResult } from './types'
 import MarkdownReport from '../../shared/MarkdownReport.vue'
 
@@ -110,6 +111,9 @@ function openCitation(number: number): void {
       >
         <summary>
           <strong>[{{ number }}] {{ citation.title }}</strong>
+          <el-tag size="small" :type="documentFormat(citation.mime_type).type">
+            {{ documentFormat(citation.mime_type).label }}
+          </el-tag>
           <span
             >V{{ citation.version
             }}<template v-if="citation.page"> · 第 {{ citation.page }} 页</template></span
@@ -117,7 +121,7 @@ function openCitation(number: number): void {
         </summary>
         <blockquote>{{ citation.quote }}</blockquote>
         <el-button link type="primary" @click="emit('openDoc', citation.document_id)"
-          >打开授权文档</el-button
+          >查看原件</el-button
         >
       </details>
     </section>

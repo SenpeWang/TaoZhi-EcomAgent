@@ -257,8 +257,8 @@ def seed_documents(conn, tenant_id, creator_id, docs, force: bool = False):
         conn.execute("DELETE FROM documents WHERE tenant_id=%s AND id=%s", (tenant_id, d["doc_id"]))
         node_id = resolve_node_id(conn, tenant_id, d["node"])
         conn.execute(
-            "INSERT INTO documents(id,tenant_id,node_id,creator_id,title,scope,level,ai_allowed,state,current_version) "
-            "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1)",
+            "INSERT INTO documents(id,tenant_id,node_id,creator_id,title,scope,level,ai_allowed,state,current_version,doc_kind) "
+            "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,1,'eval_fixture')",
             (d["doc_id"], tenant_id, node_id, creator_id, d["title"], d["scope"], d["level"], d["ai_allowed"], d["state"]))
         conn.execute(
             "INSERT INTO document_versions(tenant_id,document_id,version,title,body,content_hash,blob_name,mime_type,created_by) "

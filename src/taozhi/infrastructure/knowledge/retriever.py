@@ -180,6 +180,7 @@ def _finalize(query, chunks, fused, limit, allowed, p, trace_out: Optional[Dict[
                 acl_version=d["acl_version"],
                 chunk_id=c["id"],
                 title=d["title"],
+                mime_type=d.get("mime_type") or "",
                 quote=text,
                 page=c["page"],
                 level=d["level"],

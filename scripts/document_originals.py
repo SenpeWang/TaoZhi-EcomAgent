@@ -173,8 +173,9 @@ def main() -> int:
     parsing_map = parsing_originals()
     with database_connection() as conn:
         tenant = resolve_tenant(conn, args.tenant)
+        result: dict = {"tenant": tenant["code"]}
         rows = load_rows(conn, tenant["id"])
-        result: dict = {"tenant": tenant["code"], "total": len(rows)}
+        result["total"] = len(rows)
         if args.backfill:
             result["backfill"] = backfill_rows(conn, rows, store, tenant["id"], parsing_map, args.dry_run)
             if not args.dry_run:

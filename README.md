@@ -45,8 +45,7 @@
 
 ## 数据与语料
 
-- `data/accessory_pdfs/`：30 份公开原版 PDF，覆盖充电器、线材、耳机、充电宝、支架、手机壳膜等品类。清单采用 `schema_version=2`，登记品类、型号、版本、适用市场、页数、SHA-256 与署名许可，文件名统一为生产级 kebab-case。[资料清单](data/accessory_pdfs/manifest.json)
-- `data/corpus/`：446 份演示原件（408 份 PDF 与 38 份 Word），分布在 16 个品类目录，清单同样采用 `schema_version=2`。自行做词嵌入时，读取清单 `files` 所列路径，按原件页序切片并保留来源、型号和版本。
+- `data/consolidated/`：按业务域合并后的 17 份企业长文档（制度、SOP、售后、质检、通知、手册、兼容、SKU、培训、产品规格与标准资料），PDF 与 Word 原件随仓库提交；来源标题、编号、版本、文件摘要登记在 [合并清单](data/consolidated/manifest.json)。
 - 运行记录与派生索引由各环境保管，目录边界见 [数据目录说明](data/README.md)。
 
 ## 文档索引
@@ -66,4 +65,4 @@
 
 本项目代码以 **GNU Affero General Public License v3.0** 发布，全文见 [LICENSE](LICENSE)；网络提供服务时同样适用，需向使用者提供对应源码。
 
-第三方组件保留各自许可：PyMuPDF 采用 AGPL-3.0 或 Artifex 商业授权，RapidOCR 与 OpenCV 采用 Apache-2.0，onnxruntime、LangChain 与 FastAPI 采用 MIT。语料资料的署名与适用许可随条目登记，见 [PDF 署名与许可](data/accessory_pdfs/README.md)。
+第三方组件保留各自许可：PyMuPDF 采用 AGPL-3.0 或 Artifex 商业授权，RapidOCR 与 OpenCV 采用 Apache-2.0，onnxruntime、LangChain 与 FastAPI 采用 MIT。合并文档的来源与许可登记在 [合并清单](data/consolidated/manifest.json)。

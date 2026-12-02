@@ -2,6 +2,7 @@
 import type { User } from '../features/administration/types'
 import type { DocumentListItem } from '../features/documents/types'
 import { levelText } from '../shared/labels'
+import { documentFormat } from '../shared/documentFormat'
 import type { WorkspacePage } from './workspaceNavigation'
 import type { Dashboard } from './workspaceTypes'
 
@@ -82,6 +83,9 @@ const emit = defineEmits<{
           <span class="level-pill" :class="`level-${document.level}`">{{
             levelText(document.level)
           }}</span>
+          <el-tag size="small" :type="documentFormat(document.mime_type).type">
+            {{ documentFormat(document.mime_type).label }}
+          </el-tag>
           <strong>{{ document.title }}</strong>
           <small>{{
             document.scope === 'company' ? '全企业' : document.node_name || document.node_id

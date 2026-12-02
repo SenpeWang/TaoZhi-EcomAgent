@@ -11,7 +11,8 @@ from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetc
 
 
 _DOCUMENTS_WITH_USER_GRANT = (
-    "SELECT d.*,to_jsonb(g) AS user_grant FROM documents d "
+    "SELECT d.*,v.mime_type AS mime_type,to_jsonb(g) AS user_grant FROM documents d "
+    "LEFT JOIN document_versions v ON v.document_id=d.id AND v.version=d.current_version "
     "LEFT JOIN document_grants g ON g.tenant_id=d.tenant_id AND g.document_id=d.id AND g.user_id=%s "
     "AND (g.expires_at IS NULL OR g.expires_at>now()) WHERE d.tenant_id=%s"
 )
@@ -19,7 +20,7 @@ _DOCUMENTS_WITH_USER_GRANT = (
 
 def list_active_documents(conn: Any, p: Principal, title_query: str) -> list[dict]:
     """筛选标题包含查询文本的未删除资料，同时取回该用户的有效授权。"""
-    query = _DOCUMENTS_WITH_USER_GRANT + " AND d.state<>'deleted'"
+    query = _DOCUMENTS_WITH_USER_GRANT + " AND d.state<>'deleted' AND d.doc_kind='business'"
     params = (p.id, p.tenant_id)
     if title_query:
         query += " AND strpos(lower(d.title), lower(%s)) > 0"

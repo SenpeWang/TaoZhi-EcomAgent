@@ -35,6 +35,14 @@
         </template>
       </el-table-column>
 
+      <el-table-column label="格式" width="100">
+        <template #default="{ row }">
+          <el-tag size="small" :type="documentFormat(row.mime_type).type">
+            {{ documentFormat(row.mime_type).label }}
+          </el-tag>
+        </template>
+      </el-table-column>
+
       <el-table-column label="可见范围" min-width="150">
         <template #default="{ row }">
           <span class="org-chip">
@@ -376,6 +384,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch, watchEffect } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { levelText, stateTag, stateText } from '../../shared/labels'
+import { documentFormat } from '../../shared/documentFormat'
 import { renderMarkdownReport } from '../../shared/markdown'
 import { useWorkspaceAction } from '../../shared/useWorkspaceAction'
 import { isAdmin } from '../administration/types'

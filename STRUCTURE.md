@@ -70,7 +70,7 @@
 | `evals/reports/` | 运行产物不入库（.gitignore 全忽略） |
 | `evals/tests/` | 评估代码自身的单元测试，必须进 CI |
 | `tests/` | 单元与企业边界验收，测试事实自行构造 |
-| `data/` | 公开配件 PDF、演示原件（PDF/Word）与评测资产，以及各环境的数据存放位置 |
+| `data/` | 按业务域合并后的企业长文档（PDF/Word）与评测资产，以及各环境的数据存放位置 |
 | `web/` | 前端依赖、锁与构建配置 |
 | `web/src/` | Vue 工作台入口与前端源码 |
 | `web/src/app/` | 工作台装配、会话、导航及全局样式 |
@@ -93,10 +93,9 @@ AGENTS.md 是维护者的协作约定，随仓库版本化；本机个人学习�
 
 | 用途 | 本机位置 |
 | --- | --- |
-| 公开配件 PDF 与许可清单 | data/accessory_pdfs/ |
+| 合并后的企业知识文档与来源清单 | data/consolidated/ |
 | 厂商配件参考原件与内部清单 | data/private/accessory_pdfs/ |
 | 待授权入库资料 | data/incoming/<tenant_id>/ |
-| 本机演示原件（PDF/Word） | data/corpus/<category>/ |
 | 已入库私有原件 | data/private/<mode>/ |
 | 日志、验证截图与任务证据 | data/runtime/ |
 | 授权业务导出 | data/reports/<tenant_id>/ |
@@ -104,7 +103,7 @@ AGENTS.md 是维护者的协作约定，随仓库版本化；本机个人学习�
 | 旧业务数据库迁移来源 | data/archive/ |
 | 明确请求的备份 | data/backups/ |
 
-公开 PDF 随来源和许可清单提交。厂商参考资料的本机副本、企业附件、业务数据库和各环境生成物由对应环境保管。工作台中文档的阅读、下载和外部模型处理由应用权限控制。[数据用途与导入](data/README.md)
+合并文档及其来源清单随仓库提交。厂商参考资料的本机副本、企业附件、业务数据库和各环境生成物由对应环境保管。工作台中文档的阅读、下载和外部模型处理由应用权限控制。[数据用途与导入](data/README.md)
 
 ## 依赖与同步
 

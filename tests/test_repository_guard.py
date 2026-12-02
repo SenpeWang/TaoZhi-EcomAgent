@@ -33,9 +33,9 @@ def test_example_and_software_docs_are_allowed():
     """验证示例配置、软件文档与公开数据路径放行。"""
     assert guard.inspect_blob(".env.example", b'API_KEY=""\n') == []
     assert guard.blocked_path("docs/STRUCTURE.md") is None
-    assert guard.blocked_path("data/corpus/产品.pdf") is None
+    assert guard.blocked_path("data/consolidated/企业管理制度汇编.docx") is None
     assert guard.blocked_path("data/README.md") is None
-    assert guard.blocked_path("data/accessory_pdfs/manual.pdf") is None
+    assert guard.blocked_path("data/consolidated/充电器产品规格总表.pdf") is None
     assert guard.blocked_path("data/runtime/accounts.json") is None
     assert guard.blocked_path("AGENTS.md") is None
 

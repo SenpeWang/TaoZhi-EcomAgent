@@ -9,6 +9,7 @@ export interface Citation {
   title: string
   version: number
   quote: string
+  mime_type?: string
   cited?: boolean
   page?: number | null
 }

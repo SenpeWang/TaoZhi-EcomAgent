@@ -52,6 +52,7 @@ def list_documents(p: Principal, *, title_query: str = "") -> list[dict[str, Any
                 for key in (
                     "id", "title", "scope", "node_id", "level", "state", "current_version",
                     "acl_version", "ai_allowed", "download_allowed", "updated_at", "error",
+                    "mime_type", "doc_kind",
                 )
             }
             item.update(
