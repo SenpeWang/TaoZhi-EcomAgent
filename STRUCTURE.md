@@ -50,27 +50,17 @@
 | `evals/` | 评估模块（独立单元）：口径说明、数据集、指标、运行器、基线与报告 |
 | `evals/rag_eval/` | 企业知识库 RAG 三层评测运行器、质量门禁与实战测评记录（`测评记录.md`） |
 | `evals/agent_eval/` | 自治多智能体能力、工具调用、可观测评测体系与实战测评记录（`测评记录.md`） |
-| `evals/baseline/` | 基线演进快照：逐次跑批的基线数据记录，可修订，随代码进 Git |
 | `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线与历史回填（`cli.py` 提供 register/publish/baseline/backfill/check） |
 | `evals/dataset/` | 独立评测数据包：规格、契约校验、确定性生成与幂等灌库 |
 | `evals/dataset/spec/` | V2 数据包规格（组织/夹具/语料/模板） |
 | `evals/dataset/spec_v3/` | V3 数据包规格（6 大类 × 6 用途场景），唯一事实来源 |
 | `evals/datasets/` | 评测数据集按 `rag_<版本>` / `agent_<版本>` 目录管理，随代码进 Git 可 diff |
-| `evals/datasets/rag_v1_20261123/` | RAG V1 历史只读数据集（180 主集 + 18 对抗） |
-| `evals/datasets/agent_v1_20261123/` | Agent V1 历史只读数据集（12 合成回放） |
-| `evals/datasets/rag_v2_20261124/` | RAG V2 历史只读数据集（200 主集 + 30 对抗） |
-| `evals/datasets/agent_v2_20261124/` | Agent V2 历史只读数据集（190 合成回放） |
-| `evals/datasets/rag_v3_20261124/` | RAG V3 历史只读数据集（540 主集 + 60 红队、91 语料） |
-| `evals/datasets/rag_v4_20261202/` | RAG V4 当前数据集（200 主集 + 20 红队、91 语料，沿用 spec_v3 检查点） |
-| `evals/datasets/agent_v3_20261124/` | Agent V3 历史只读数据集（600 合成回放 + 10 实测，工具名旧契约） |
-| `evals/datasets/agent_v4_20261125/` | Agent V4 历史回归集（24 例合成回放，工具名旧契约，只读） |
-| `evals/datasets/agent_v4_20261129/` | Agent V4 回归集重切版（24 例，工具名 search_1688） |
-| `evals/datasets/agent_v5_20261129/` | Agent V5 主版本数据集（600 合成回放 + 10 实测，工具名 search_1688） |
-| `evals/datasets/agent_v5.1_20261130/` | Agent V5.1 次版本（minor）（内容同 V5，仅按 live 结果移动 track） |
-| `evals/reports/` | 运行产物不入库（.gitignore 全忽略） |
+| `evals/datasets/rag_v1_20261203/` | RAG 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
+| `evals/datasets/agent_v1_20261203/` | Agent 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
 | `evals/tests/` | 评估代码自身的单元测试，必须进 CI |
 | `tests/` | 单元与企业边界验收，测试事实自行构造 |
-| `data/` | 按业务域合并后的企业长文档（PDF/Word）与评测资产，以及各环境的数据存放位置 |
+| `data/` | 当前 50 份正式企业 PDF 文档、清单与评测/运行数据存放位置 |
+| `data/documents/` | 当前 50 份正式企业 PDF 文档、清单与正文 |
 | `web/` | 前端依赖、锁与构建配置 |
 | `web/src/` | Vue 工作台入口与前端源码 |
 | `web/src/app/` | 工作台装配、会话、导航及全局样式 |
@@ -93,7 +83,6 @@ AGENTS.md 是维护者的协作约定，随仓库版本化；本机个人学习�
 
 | 用途 | 本机位置 |
 | --- | --- |
-| 合并后的企业知识文档与来源清单 | data/consolidated/ |
 | 厂商配件参考原件与内部清单 | data/private/accessory_pdfs/ |
 | 待授权入库资料 | data/incoming/<tenant_id>/ |
 | 已入库私有原件 | data/private/<mode>/ |

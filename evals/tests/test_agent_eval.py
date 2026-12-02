@@ -81,7 +81,7 @@ def test_steering_judge():
 
 def test_error_recovery_case():
     """验证错误恢复用例声明必需工具且能通过恢复判定。"""
-    err_case = next(c for c in AGENT_BENCHMARK_CASES if c["id"] == "AGENT-ERR-005")
+    err_case = next(c for c in AGENT_BENCHMARK_CASES if c["category"] == "error_recovery")
     assert err_case["category"] == "error_recovery"
     assert "search_web" in err_case["required_tools"]
     judge = DeliverableJudge(required_sections=err_case["required_sections"], min_chars=err_case["min_chars"])

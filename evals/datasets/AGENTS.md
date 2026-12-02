@@ -27,8 +27,8 @@
 
 当前版本：
 
-- RAG：`rag_v4_20261202`（200 主集 + 20 红队；历史 `rag_v3_20261124` 只读）
-- Agent：`agent_v5.1_20261130`，`base_version = agent_v5_20261129`
+- RAG：`rag_v1_20261203`（180 主集 + 20 红队）
+- Agent：`agent_v1_20261203`（180 主集 + 20 红队）
 
 ## 2. 主版本（major）创建清单
 
@@ -60,8 +60,8 @@
 
 ```bash
 PYTHONPATH=.:src .venv/bin/python -m evals.agent_eval.derive_minor \
-  --from-version agent_v5_20261129 \
-  --to-version agent_v5.1_20261130 \
+  --from-version agent_v1_20261203 \
+  --to-version agent_v1_20261203 \
   --live-report <live-report.json> \
   --write
 ```

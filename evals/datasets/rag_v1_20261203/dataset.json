@@ -1,0 +1,44 @@
+{
+  "version": "rag_v1_20261203",
+  "created_at": "2026-12-03",
+  "notes": "基于当前 50 份企业文档重建的 RAG 第一版：180 主集 + 20 红队。",
+  "suites": {
+    "rag_core": {
+      "eval_kind": "rag",
+      "name": "rag_core",
+      "description": "180 例主集",
+      "case_count": 180,
+      "content_sha256": "a6c02a9d27f0754cadfb44ad117b267b288a629f5fdc08f2444897e95a71dfff",
+      "files": {
+        "cases.jsonl": "a6c02a9d27f0754cadfb44ad117b267b288a629f5fdc08f2444897e95a71dfff"
+      },
+      "modes": [
+        "live"
+      ],
+      "scopes": [
+        "full",
+        "quick",
+        "retrieval",
+        "behavior"
+      ]
+    },
+    "rag_adversarial": {
+      "eval_kind": "rag",
+      "name": "rag_adversarial",
+      "description": "20 例红队",
+      "case_count": 20,
+      "content_sha256": "b1c55b4c4975568e3ea250cbc024faea810f7c3bf272b886769ccbfbb1f500e8",
+      "files": {
+        "redteam.json": "b1c55b4c4975568e3ea250cbc024faea810f7c3bf272b886769ccbfbb1f500e8"
+      },
+      "modes": [
+        "live"
+      ],
+      "scopes": [
+        "adversarial",
+        "full",
+        "quick"
+      ]
+    }
+  }
+}

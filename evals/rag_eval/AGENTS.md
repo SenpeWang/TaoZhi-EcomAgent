@@ -63,5 +63,5 @@
 - **只改单变量**：同一轮评估实验聚焦明确假设，不混改数据集与评估器口径后再把分数变化全算给模型或检索优化。
 - **使用正式业务账号**：检索/行为/对抗层统一使用 `staff`、`leader`、`owner`、`admin` 正式业务账号；数据集逻辑身份由 seed 映射到这些账号，不创建独立登录账号。口令由 `ECOM_EVAL_PASSWORD`/`EVAL_PASSWORD` 统一，本地演示与快捷登录口令保持一致。
 - **100% 实证**：文档中出现的一切分数、耗时、Token 数、失败条数必须直接源自评测中心批次/原始报告、`evals/baseline/` 快照或运行器报告的真实输出。
-- **数据集版本与创建升级**：统一遵循 [`../datasets/AGENTS.md`](../datasets/AGENTS.md)、[`../datasets/VERSIONING.md`](../datasets/VERSIONING.md)。当前 RAG 版本为 `rag_v4_20261202`（200 主集 + 20 红队），历史 `rag_v3_20261124` 只读；主版本（major）才改用例，次版本（minor）只保存 `track_overrides.json`，禁止复制大文件。
+- **数据集版本与创建升级**：统一遵循 [`../datasets/AGENTS.md`](../datasets/AGENTS.md)、[`../datasets/VERSIONING.md`](../datasets/VERSIONING.md)。当前 RAG 版本为 `rag_v1_20261203`（180 主集 + 20 红队）；主版本（major）才改用例，次版本（minor）只保存 `track_overrides.json`，禁止复制大文件。
 - **入库入口唯一**：RAG 报告入库统一走 `python -m evals.rag_eval.publish`（内部委托 `evals/center`），按数据集版本 + `scope` + `mode` 落库；历史报告用 `--legacy` 归入 `v0_legacy`，不得另建写库入口。

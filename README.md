@@ -45,7 +45,7 @@
 
 ## 数据与语料
 
-- `data/consolidated/`：按业务域合并后的 17 份企业长文档（制度、SOP、售后、质检、通知、手册、兼容、SKU、培训、产品规格与标准资料），PDF 与 Word 原件随仓库提交；来源标题、编号、版本、文件摘要登记在 [合并清单](data/consolidated/manifest.json)。
+- `data/documents/`：50 份正式企业 PDF 文档（每份 50 页），清单、稳定文档 ID、页数与 sha256 登记在 [文档清单](data/documents/manifest.json)；知识库与 RAG/Agent 评测均基于这些文档。
 - 运行记录与派生索引由各环境保管，目录边界见 [数据目录说明](data/README.md)。
 
 ## 文档索引

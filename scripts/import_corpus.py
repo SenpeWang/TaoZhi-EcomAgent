@@ -21,7 +21,7 @@ from taozhi.infrastructure.persistence import job_repo
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 
 ROOT = Path(__file__).resolve().parents[1]
-CONSOLIDATED_MANIFEST = ROOT / "data" / "consolidated" / "manifest.json"
+CONSOLIDATED_MANIFEST = ROOT / "data" / "documents" / "manifest.json"
 
 MIME_BY_SUFFIX = {
     ".pdf": "application/pdf",
@@ -59,7 +59,13 @@ def read_pages(path: Path, data: bytes) -> tuple[str, list[tuple[int, str]]]:
     )
 
     mime = MIME_BY_SUFFIX[path.suffix.lower()]
+    meta = CONSOLIDATED_META.get(path.name) or {}
+    if meta.get("text_file"):
+        text_path = ROOT / "data" / meta["text_file"]
+        body = text_path.read_text(encoding="utf-8")
+        return body, [(0, body)]
     if path.parent.name != "consolidated":
+        from taozhi.infrastructure.knowledge.ingest import parse
         return parse(data, mime)
     if mime == "application/pdf":
         pages = extract_pdf_pages_bytes(data, enforce_limits=False)
@@ -104,7 +110,7 @@ def iter_sources(dirs: Iterable[Path]) -> Iterable[Path]:
 
 def purge_imported(conn, tenant_id: str) -> int:
     """删除旧批量导入文档及其切片、授权、版本记录。"""
-    rows = fetch_all(conn, "SELECT id, current_version FROM documents WHERE tenant_id=%s AND id LIKE 'IMP\\_%%'", (tenant_id,))
+    rows = fetch_all(conn, "SELECT id, current_version FROM documents WHERE tenant_id=%s AND doc_kind='business'", (tenant_id,))
     for row in rows:
         conn.execute("DELETE FROM knowledge_mentions WHERE document_id=%s", (row["id"],))
         conn.execute("DELETE FROM chunks WHERE document_id=%s", (row["id"],))
@@ -152,7 +158,7 @@ def import_files(dirs: list[Path], tenant_id: str, dry_run: bool = False, purge:
                     stats["skipped"] += 1
                     continue
                 digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-                doc_id = "IMP_" + digest[:16]
+                doc_id = (CONSOLIDATED_META.get(path.name) or {}).get("doc_id") or "IMP_" + digest[:16]
                 existing = fetch_one(
                     conn, "SELECT content_hash FROM document_versions WHERE document_id=%s AND version=1", (doc_id,))
                 if existing and existing["content_hash"] == digest:
@@ -216,7 +222,7 @@ def main() -> int:
     """命令行入口：解析参数并执行导入。"""
     global CONSOLIDATED_META
     parser = argparse.ArgumentParser(description="批量导入合并后的企业长文档并建立向量索引")
-    parser.add_argument("--dirs", nargs="*", default=["data/consolidated"])
+    parser.add_argument("--dirs", nargs="*", default=["data/documents"])
     parser.add_argument("--tenant", default="")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--purge", action="store_true")

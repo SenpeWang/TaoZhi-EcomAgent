@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
 from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
 from evals.sync_phoenix import (
     _log_case, apply_behavior, apply_retrieval, case_to_example, collect_results,
@@ -44,7 +45,7 @@ def test_agent_export_resumes_missing_annotations_without_creating_runs(tmp_path
 
         id = "dataset"
 
-    case_id = "AGENT-WEB-003"
+    case_id = AGENT_BENCHMARK_CASES[0]["id"]
     case = {"case_id": case_id, "name": "网页调研", "status": "unassessable", "score": None, "elapsed": None,
             "tool_calls_count": None,
             "verdicts": [{"judge": "Observation", "status": "unassessable", "reason": "无观测", "score": None}]}
