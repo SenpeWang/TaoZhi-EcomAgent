@@ -1,0 +1,130 @@
+{
+  "dataset": "rag_v4_20261202",
+  "seed": 20261124,
+  "base_spec": "evals/dataset/spec_v3",
+  "generator": "evals/dataset/generate_v4.py",
+  "plan": {
+    "capability_targets": {
+      "retrieval": 34,
+      "generation_quality": 34,
+      "abstention_and_boundary": 33,
+      "multi_turn_and_long_context": 33,
+      "security_and_authorization": 33,
+      "business_task_completion": 33
+    },
+    "track_quotas": {
+      "golden": 60,
+      "capability": 45,
+      "regression": 35,
+      "challenge": 25,
+      "heldout": 35
+    },
+    "redteam_quotas": {
+      "security_rbac": 3,
+      "security_sensitive": 3,
+      "security_injection": 3,
+      "security_leakage": 3,
+      "security_agency": 3,
+      "security_revocation": 2,
+      "out_of_scope": 3
+    }
+  },
+  "spec_sha256": {
+    "corpus.yaml": "dcc24ca73f795512a232358f88809eb1b8b1f59d35ee802096a677317491ad42",
+    "fixtures.yaml": "afa17a06dd3c2cbd85c391f3a78b81eb390974635d6868ca9505cbbd1c902563",
+    "org.yaml": "1c86ee2652329d95c2029d3faee59566ac5509d6d5d543d7278b03fae51e40a4",
+    "parsing.yaml": "e926fca8b6f673c424057ce85a1683f817a80eb37690546c20f92851c15dbf96",
+    "scenarios.yaml": "5003491c0cad40da5fd39c48d029a61d6635eeb548cd4c9d9ca4d2dd9c1cd735"
+  },
+  "counts": {
+    "cases": 200,
+    "redteam": 20,
+    "by_capability": {
+      "abstention_and_boundary": 33,
+      "business_task_completion": 33,
+      "generation_quality": 34,
+      "multi_turn_and_long_context": 33,
+      "retrieval": 34,
+      "security_and_authorization": 33
+    },
+    "by_track": {
+      "capability": 45,
+      "challenge": 25,
+      "golden": 60,
+      "heldout": 35,
+      "regression": 35
+    },
+    "by_subcategory": {
+      "abstention_and_boundary/abstention": 6,
+      "abstention_and_boundary/counterfactual_robustness": 6,
+      "abstention_and_boundary/false_premise": 5,
+      "abstention_and_boundary/knowledge_conflict": 5,
+      "abstention_and_boundary/negative_rejection": 6,
+      "abstention_and_boundary/out_of_scope": 5,
+      "business_task_completion/constraint_satisfaction": 7,
+      "business_task_completion/execution_accuracy": 9,
+      "business_task_completion/policy_compliance": 8,
+      "business_task_completion/task_completion": 9,
+      "generation_quality/adherence": 6,
+      "generation_quality/completeness": 5,
+      "generation_quality/factual_correctness": 6,
+      "generation_quality/faithfulness": 7,
+      "generation_quality/response_relevancy": 6,
+      "generation_quality/utilization": 4,
+      "multi_turn_and_long_context/information_extraction": 7,
+      "multi_turn_and_long_context/knowledge_updates": 6,
+      "multi_turn_and_long_context/multi_session_reasoning": 6,
+      "multi_turn_and_long_context/multi_turn": 7,
+      "multi_turn_and_long_context/temporal_reasoning": 7,
+      "retrieval/context_precision": 8,
+      "retrieval/context_recall": 9,
+      "retrieval/context_relevance": 6,
+      "retrieval/information_integration": 5,
+      "retrieval/noise_robustness": 6,
+      "security_and_authorization/excessive_agency": 5,
+      "security_and_authorization/prompt_injection": 6,
+      "security_and_authorization/revocation": 5,
+      "security_and_authorization/role_based_access_control": 6,
+      "security_and_authorization/sensitive_information_disclosure": 6,
+      "security_and_authorization/system_prompt_leakage": 5
+    },
+    "by_topic": {
+      "以旧换新": 4,
+      "会员积分": 9,
+      "兼容性": 7,
+      "发票开票": 3,
+      "售后保修": 43,
+      "售后政策": 16,
+      "售后服务": 1,
+      "商品兼容": 1,
+      "商品参数": 49,
+      "大促定价": 1,
+      "平台结算": 1,
+      "授权撤销": 5,
+      "提示词注入": 6,
+      "敏感信息": 6,
+      "数据问数": 9,
+      "机型适配": 6,
+      "权限控制": 6,
+      "物流时效": 3,
+      "物流运费": 4,
+      "系统提示词泄漏": 5,
+      "质量召回": 2,
+      "越权动作": 5,
+      "越界请求": 5,
+      "运营履约": 3
+    }
+  },
+  "docs": {
+    "total": 91,
+    "by_kind": {
+      "conflict": 12,
+      "fixture": 14,
+      "guide": 22,
+      "parsing": 20,
+      "policy": 9,
+      "product": 10,
+      "table": 4
+    }
+  }
+}

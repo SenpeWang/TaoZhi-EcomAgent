@@ -46,9 +46,9 @@ GEN = ROOT / "evals/datasets" / DATASET_VERSION
 
 
 def spec_dir(version: str) -> Path:
-    """返回与数据集版本匹配的规格目录；v3 起使用 spec_v3。"""
+    """返回与数据集版本匹配的规格目录；V3/V4 共用 spec_v3 夹具规格。"""
     spec_v3 = Path(__file__).resolve().parent / "spec_v3"
-    if version.startswith("rag_v3") and spec_v3.is_dir():
+    if version.startswith(("rag_v3", "rag_v4")) and spec_v3.is_dir():
         return spec_v3
     return Path(__file__).resolve().parent / "spec"
 

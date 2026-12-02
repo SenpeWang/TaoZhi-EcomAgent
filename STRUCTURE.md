@@ -60,7 +60,8 @@
 | `evals/datasets/agent_v1_20261123/` | Agent V1 历史只读数据集（12 合成回放） |
 | `evals/datasets/rag_v2_20261124/` | RAG V2 历史只读数据集（200 主集 + 30 对抗） |
 | `evals/datasets/agent_v2_20261124/` | Agent V2 历史只读数据集（190 合成回放） |
-| `evals/datasets/rag_v3_20261124/` | RAG V3 当前数据集（540 主集 + 60 红队、91 语料） |
+| `evals/datasets/rag_v3_20261124/` | RAG V3 历史只读数据集（540 主集 + 60 红队、91 语料） |
+| `evals/datasets/rag_v4_20261202/` | RAG V4 当前数据集（200 主集 + 20 红队、91 语料，沿用 spec_v3 检查点） |
 | `evals/datasets/agent_v3_20261124/` | Agent V3 历史只读数据集（600 合成回放 + 10 实测，工具名旧契约） |
 | `evals/datasets/agent_v4_20261125/` | Agent V4 历史回归集（24 例合成回放，工具名旧契约，只读） |
 | `evals/datasets/agent_v4_20261129/` | Agent V4 回归集重切版（24 例，工具名 search_1688） |

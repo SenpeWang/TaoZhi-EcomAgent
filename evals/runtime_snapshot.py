@@ -76,7 +76,7 @@ def dataset_versions(eval_kind: str | None = None) -> list[str]:
 
 
 def current_dataset_version(eval_kind: str = "rag") -> str:
-    """返回当前默认数据集版本；V4 仍只通过 --suite v4 显式运行。"""
+    """返回当前默认数据集版本（按日期与版本号排序取最新）。"""
     versions = dataset_versions(eval_kind)
     if not versions:
         raise RuntimeError(f"仓库内没有可用的 {eval_kind} 数据集版本描述符 dataset.json")

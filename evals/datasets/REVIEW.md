@@ -1,8 +1,8 @@
 # 当前评测数据集核对清单
 
-更新时间：2026-11-30
+更新时间：2026-12-02
 
-- RAG 当前版本：`rag_v3_20261124`
+- RAG 当前版本：`rag_v4_20261202`（历史 `rag_v3_20261124` 只读）
 - Agent 当前版本：`agent_v5.1_20261130`，内容引用 `agent_v5_20261129`，只保存 track 覆盖
 - 维护规则：[`AGENTS.md`](AGENTS.md)、[`VERSIONING.md`](VERSIONING.md)
 
@@ -10,12 +10,19 @@
 
 | 体系 | 版本 | 主集 | 红队 | live | 语料/观测 |
 |---|---|---|---:|---:|---|
-| RAG | `rag_v3_20261124` | 540 | 60 | 0 | 91 篇语料 |
+| RAG | `rag_v4_20261202` | 200 | 20 | 0 | 91 篇语料 |
+| RAG | `rag_v3_20261124` | 540 | 60 | 0 | 91 篇语料（历史只读） |
 | Agent | `agent_v5.1_20261130` | 600 合成 | 60 | 10 | 600 观测 + 600 反例 |
 
 ## 2. track 分布
 
-### RAG V3（540 主集）
+### RAG V4（200 主集）
+
+| 基准 | 能力 | 回归 | 挑战 | 留出 | 红队（独立） |
+|---:|---:|---:|---:|---:|---:|
+| 60 | 45 | 35 | 25 | 35 | 20 |
+
+### RAG V3（540 主集，历史只读）
 
 | 基准 | 能力 | 回归 | 挑战 | 留出 | 红队（独立） |
 |---:|---:|---:|---:|---:|---:|
@@ -53,7 +60,10 @@ make evals-center-check
 make evals-agent-replay
 make evals-agent-v4
 
-# RAG 生成快照
+# RAG 当前版本生成与比对
+python -m evals.dataset.generate_v4 --out evals/datasets/rag_v4_20261202 --check
+
+# RAG V3 历史版本快照（只读）
 python -m evals.dataset.generate_v3 --out evals/datasets/rag_v3_20261124 --check
 
 # Agent 主版本（major）生成快照（次版本（minor）不跑生成器）
