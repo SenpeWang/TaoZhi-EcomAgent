@@ -207,7 +207,7 @@ def list_document_versions(store: Any, p: Principal, doc_id: str) -> list[dict[s
         d = store.access.get_document(c, p, doc_id)
         grant = store.access.require_document_read(c, p, d)
         result = []
-        for v in store.document_repo.list_document_versions(store, c, p.tenant_id, d["id"]):
+        for v in store.document_repo.list_document_versions(c, p.tenant_id, d["id"]):
             historic = {**d, **v["policy"]}
             if v["version"] == d["current_version"] or evaluate_read_permission(p, historic, grant, include_draft=True):
                 item = {k: v[k] for k in ("version", "title", "body", "created_at", "content_hash")}

@@ -71,7 +71,8 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     monkeypatch.setenv("ECOM_SPECIALIST_CONCURRENCY", "1")
     monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: settings)
     monkeypatch.setattr(specialists, "validate_task_execution", lambda *_: (None, job))
-    guard_store = task_guard.get_guard_store()
+    from taozhi.domain.interfaces.guard import get_guard_store
+    guard_store = get_guard_store()
     monkeypatch.setattr(guard_store, "get_job_by_id", lambda *_: job)
     monkeypatch.setattr(guard_store, "load_principal", lambda *_: SimpleNamespace(version=1, boss=False))
     checks = Mock(side_effect=[True, False])

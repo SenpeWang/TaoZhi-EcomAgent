@@ -18,7 +18,7 @@ DATASETS = ROOT / "evals" / "datasets"
 PROMPT_MODULES = (
     "src/taozhi/application/research/prompts.py",
     "src/taozhi/application/rag/prompts.py",
-    "src/taozhi/orchestration/prompts.py",
+    "src/taozhi/application/orchestration/prompts.py",
     "evals/prompts.py",
     "evals/agent_eval/judges.py",
 )

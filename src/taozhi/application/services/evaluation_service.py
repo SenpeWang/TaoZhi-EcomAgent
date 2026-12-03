@@ -184,7 +184,7 @@ def get_run(store: Any, p: Principal, run_id: str) -> dict:
     }
 
 
-def store_report(conn, tenant_id: str, run_id: str, *, eval_kind: str, dataset_id: str | None,
+def store_report(store: Any, conn, tenant_id: str, run_id: str, *, eval_kind: str, dataset_id: str | None,
                  payload: bytes) -> bool:
     """把原始报告写入对象存储并登记校验摘要；重复写入内容不一致时拒绝。
 
@@ -192,8 +192,6 @@ def store_report(conn, tenant_id: str, run_id: str, *, eval_kind: str, dataset_i
     """
     if len(payload) > REPORT_MAX_BYTES:
         raise ValueError("原始报告超过单份大小上限，拒绝入库")
-    from taozhi.domain.interfaces.services import get_services_store
-    store = get_services_store()
     key = (f"evaluations/{eval_kind}/{dataset_id or 'unknown'}/{run_id}/report.json")
     digest = sha256(payload).hexdigest()
     store.blob_store.put_blob(tenant_id, key, payload)

@@ -17,6 +17,8 @@ from taozhi.application.evaluation.execution import process_evaluation_job
 from taozhi.application.rag.execution import process_question_job
 from taozhi.application.research.execution import process_research_job
 from taozhi.domain.interfaces.research import get_research_store
+from taozhi.domain.interfaces.guard import get_guard_store, use_guard_store
+from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 from taozhi.domain.interfaces.services import get_services_store
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
@@ -73,14 +75,15 @@ def run_job(job: dict) -> None:
             thread = threading.Thread(target=renew_job_lease, args=(job, done, otel_context.get_current()), daemon=True)
             thread.start()
             try:
-                if job["kind"] == "ingest":
-                    process_ingestion_job(get_document_store(), job)
-                elif job["kind"] == "research":
-                    process_research_job(get_research_store(), job, get_services_store())
-                elif job["kind"] == "evaluation":
-                    process_evaluation_job(job)
-                else:
-                    process_question_job(job)
+                with use_guard_store(get_guard_store()):
+                    if job["kind"] == "ingest":
+                        process_ingestion_job(get_document_store(), job)
+                    elif job["kind"] == "research":
+                        process_research_job(get_research_store(), job, get_services_store())
+                    elif job["kind"] == "evaluation":
+                        process_evaluation_job(get_evaluation_store(), job)
+                    else:
+                        process_question_job(job)
             finally:
                 done.set()
                 thread.join(timeout=2)

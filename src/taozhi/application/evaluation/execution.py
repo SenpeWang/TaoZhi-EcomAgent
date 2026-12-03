@@ -1,7 +1,6 @@
 """评测任务执行：Worker 内运行评测运行器、回报进度、取消与自动入库。"""
 from __future__ import annotations
 
-from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 
 import json
 import logging
@@ -295,10 +294,8 @@ def _run_process(repo: Any, command: list[str], *, env: dict[str, str], log_path
             stop.set()
 
 
-def process_evaluation_job(job: dict, *, repo: Any = None) -> None:
+def process_evaluation_job(repo: Any, job: dict) -> None:
     """执行一次评测任务：运行 → 校验 → 入库，并把终态写回任务表。"""
-    if repo is None:
-        repo = get_evaluation_store()
     cfg = load_config()
     job_id = job["id"]
     timeout_seconds = int(getattr(cfg, "eval_timeout_seconds", 3600))

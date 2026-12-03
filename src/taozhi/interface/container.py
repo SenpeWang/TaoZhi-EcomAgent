@@ -15,18 +15,21 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
     from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
     from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
+    from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
 
     telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
     configure_default_guard_store()
+    from taozhi.domain.interfaces.guard import configure_guard_store, get_guard_store
+    configure_guard_store(get_guard_store())
     configure_default_bi_store()
     configure_default_document_store()
     configure_default_evaluation_store()
     configure_default_services_store()
+    configure_default_research_store()
     if worker:
         from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
         from taozhi.infrastructure.llm.runtime import configure_default_model_runtime
         from taozhi.infrastructure.memory.interfaces import configure_default_conversation_memory
-        from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
         from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 
         configure_default_rag_ports()
@@ -34,7 +37,6 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         configure_default_conversation_memory()
         configure_default_model_runtime()
         configure_default_mcp_client()
-        configure_default_research_store()
 
 
 def _configure_agent_session() -> None:

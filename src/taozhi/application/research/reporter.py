@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from typing import Any, Dict, List
 
 
+from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
 from taozhi.domain.interfaces.model_runtime import ModelOutputDeliveryError
 from taozhi.application.agent.context import AgentContext, ArtifactMetadata

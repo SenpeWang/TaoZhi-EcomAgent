@@ -1,7 +1,9 @@
 """任务守卫端口：当前任务、主体与来源权限的数据访问。"""
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Iterator, Protocol, runtime_checkable
 
 
 @runtime_checkable
@@ -43,3 +45,23 @@ def get_guard_store() -> GuardStore:
     if _store is None:
         raise RuntimeError("Guard store 未配置；请在组合根调用 configure_guard_store")
     return _store
+
+_current: ContextVar["GuardStore | None"] = ContextVar("guard_store", default=None)
+
+
+@contextmanager
+def use_guard_store(store: "GuardStore") -> Iterator[None]:
+    """把任务守卫绑定到当前执行上下文。"""
+    token = _current.set(store)
+    try:
+        yield
+    finally:
+        _current.reset(token)
+
+
+def current_guard_store() -> "GuardStore":
+    """返回当前执行上下文的任务守卫。"""
+    store = _current.get() or _store
+    if store is None:
+        raise RuntimeError("GuardStore 未配置；请在组合根注入")
+    return store

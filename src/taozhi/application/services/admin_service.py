@@ -394,7 +394,7 @@ def get_system_status(store: Any, p: Principal) -> dict[str, Any]:
         counts=counts,
         model_configured=s.has_llm,
         business_configured=bool(s.business_api_url and s.business_api_token),
-        semantic_retrieval=embed_store.embedding.available(),
+        semantic_retrieval=store.embedding.available(),
         mode=load_config().mode,
     )
 

@@ -14,6 +14,7 @@ import time
 from fastapi.testclient import TestClient
 
 from taozhi.application.evaluation import execution
+from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 from taozhi.infrastructure.persistence import evaluation_repo, job_repo
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.interface.api import app
@@ -98,7 +99,6 @@ def _fake_materialize_cases(repo, conn, job, work_dir):
 def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
     """没有数据集快照时直接失败，不退回运行器默认数据集。"""
     store = SimpleNamespace(dataset_snapshot_row=lambda *args: None)
-    monkeypatch.setattr(execution, "get_evaluation_store", lambda: store)
     job = {"tenant_id": "tenant", "payload": {"dataset_snapshot_id": "", "dataset_version": "v1"}}
     with pytest.raises(execution.EvaluationFailed, match="缺少数据集快照"):
         execution._materialize_cases(store, object(), job, tmp_path)
@@ -123,7 +123,6 @@ def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> No
             {"case_payload": {"id": "B", "execution_mode": "live"}},
         ],
     )
-    monkeypatch.setattr(execution, "get_evaluation_store", lambda: store)
     job = {"tenant_id": "tenant",
            "payload": {"dataset_snapshot_id": "snap_1", "dataset_version": "agent_v3"}}
     path = execution._materialize_cases(store, object(), job, tmp_path)
@@ -227,7 +226,7 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
     monkeypatch.setattr(execution, "_materialize_cases", _fake_materialize_cases)
     monkeypatch.setattr(execution, "_runner_command", fake_runner)
     monkeypatch.setattr(execution, "_publish_command", fake_publish)
-    execution.process_evaluation_job(job)
+    execution.process_evaluation_job(get_evaluation_store(), job)
 
     state = _job_state(job["id"])
     assert state["state"] == "completed", (state["stage"], state["result"])
@@ -245,7 +244,7 @@ def test_process_evaluation_job_times_out(monkeypatch) -> None:
     monkeypatch.setattr(execution, "_materialize_cases", _fake_materialize_cases)
     monkeypatch.setattr(execution, "_runner_command",
                         lambda *args: [sys.executable, "-c", "import time; time.sleep(30)"])
-    execution.process_evaluation_job(job)
+    execution.process_evaluation_job(get_evaluation_store(), job)
 
     state = _job_state(job["id"])
     assert state["state"] == "failed", (state["stage"], state["result"])
@@ -262,7 +261,7 @@ def test_process_evaluation_job_cancel(monkeypatch) -> None:
                         lambda *args: [sys.executable, "-c", "import time; time.sleep(30)"])
     monkeypatch.setenv("ECOM_EVAL_TIMEOUT_SECONDS", "120")
 
-    worker = threading.Thread(target=execution.process_evaluation_job, args=(job,), daemon=True)
+    worker = threading.Thread(target=execution.process_evaluation_job, args=(get_evaluation_store(), job), daemon=True)
     worker.start()
     for _ in range(30):
         if _job_state(job["id"])["state"] == "running":
