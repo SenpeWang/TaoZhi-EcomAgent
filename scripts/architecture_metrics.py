@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""架构度量：分层依赖、服务定位器、接口/适配器规模。"""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src/taozhi"
+
+
+def _lines(paths) -> int:
+    """统计文件行数。"""
+    total = 0
+    for path in paths:
+        try:
+            total += len(path.read_text(encoding="utf-8").splitlines())
+        except OSError:
+            continue
+    return total
+
+
+def _imports(path: Path) -> list[str]:
+    """返回文件导入的 taozhi 模块名。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and node.module:
+            found.append(node.module)
+        elif isinstance(node, ast.Import):
+            found.extend(alias.name for alias in node.names)
+    return found
+
+
+def main() -> int:
+    """输出当前架构基线指标。"""
+    app = SRC / "application"
+    interface = SRC / "interface"
+    app_infra = []
+    store_calls = 0
+    for path in app.rglob("*.py"):
+        for module in _imports(path):
+            if module.startswith(("taozhi.infrastructure", "taozhi.ai", "taozhi.core")):
+                app_infra.append(f"{path.relative_to(ROOT)} -> {module}")
+        store_calls += path.read_text(encoding="utf-8").count("get_services_store(")
+        store_calls += path.read_text(encoding="utf-8").count("get_document_store(")
+        store_calls += path.read_text(encoding="utf-8").count("get_bi_store(")
+        store_calls += path.read_text(encoding="utf-8").count("get_guard_store(")
+        store_calls += path.read_text(encoding="utf-8").count("get_evaluation_store(")
+        store_calls += path.read_text(encoding="utf-8").count("get_research_store(")
+    interface_infra = []
+    for path in interface.rglob("*.py"):
+        if path.name == "container.py":
+            continue
+        for module in _imports(path):
+            if module.startswith(("taozhi.infrastructure", "taozhi.core", "taozhi.ai")):
+                interface_infra.append(f"{path.relative_to(ROOT)} -> {module}")
+    contracts = list((SRC / "domain" / "interfaces").glob("*.py"))
+    adapters = list((SRC / "infrastructure" / "persistence").glob("*_store_adapter.py"))
+    all_py = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "evals").rglob("*.py"))
+              + list((ROOT / "tests").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
+              if "__pycache__" not in str(p)]
+    print("application_infra_imports", len(app_infra))
+    for item in app_infra[:20]:
+        print("  ", item)
+    print("application_store_locators", store_calls)
+    print("interface_infra_imports", len(interface_infra))
+    for item in interface_infra[:20]:
+        print("  ", item)
+    print("domain_interface_lines", _lines(contracts))
+    print("store_adapter_files", len(adapters))
+    print("store_adapter_lines", _lines(adapters))
+    print("abstraction_lines", _lines(contracts) + _lines(adapters))
+    print("total_python_lines", _lines(all_py))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
