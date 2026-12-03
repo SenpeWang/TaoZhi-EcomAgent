@@ -9,6 +9,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from taozhi.application.bi.intent import detect_data_intent
 from taozhi.application.bi.state import BiState
 from taozhi.application.bi.workflow import build_bi_workflow
+from taozhi.domain.interfaces.bi import get_bi_store
 from taozhi.application.rag.state import State as RagState
 from taozhi.application.rag.workflow import build_rag_workflow
 
@@ -25,7 +26,7 @@ def test_rag_and_bi_graphs_are_structurally_decoupled():
     assert {"analyze_question", "retrieve_documents", "extract_claims", "verify_claims", "compose_answer"}.issubset(rag_nodes)
     assert "data_query" not in rag_nodes
 
-    bi_graph = build_bi_workflow(MemorySaver())
+    bi_graph = build_bi_workflow(MemorySaver(), get_bi_store())
     bi_nodes = set(bi_graph.get_graph().nodes.keys())
     assert {"bi_intent", "data_query", "bi_publish"}.issubset(bi_nodes)
     assert "retrieve_documents" not in bi_nodes
@@ -37,7 +38,7 @@ def test_detect_data_intent_skips_non_bi_and_flags_denied_metric():
     principal = SimpleNamespace(tenant_id="t1", id="u1")
     conn = MagicMock()
 
-    assert detect_data_intent(conn, principal, "这款切割机的切幅和材质说明是什么？") is None
+    assert detect_data_intent(get_bi_store(), conn, principal, "这款切割机的切幅和材质说明是什么？") is None
 
     restricted_metric = {
         "id": "m_profit",
@@ -52,8 +53,7 @@ def test_detect_data_intent_skips_non_bi_and_flags_denied_metric():
         list_published_metrics=lambda *args, **kwargs: [restricted_metric],
         list_metrics=lambda *args, **kwargs: [],
     )
-    with patch("taozhi.application.bi.intent.get_bi_store", return_value=store):
-        denied = detect_data_intent(conn, principal, "近7天毛利率是多少？")
+    denied = detect_data_intent(store, conn, principal, "近7天毛利率是多少？")
     assert denied is not None
     assert denied["denied"] is True
     assert "受限指标" in denied["reason"]
@@ -90,10 +90,9 @@ def test_bi_workflow_executes_independently_end_to_end():
         batch_sources_validity=lambda *args, **kwargs: {},
         get_latest_order_at=lambda *args, **kwargs: None,
     )
-    flow = build_bi_workflow(MemorySaver())
+    flow = build_bi_workflow(MemorySaver(), store)
     with (
         patch("taozhi.application.bi.workflow.validate_task_execution", return_value=(principal, job)),
-        patch("taozhi.application.bi.workflow.get_bi_store", return_value=store),
     ):
         final_state = flow.invoke(
             {

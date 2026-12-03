@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from taozhi.domain import telemetry
 
-from taozhi.domain.interfaces.bi import get_bi_store
 
+from functools import partial
 from typing import Any
 
 from taozhi.application.common.task_guard import empty_token_usage, traced_node, validate_task_execution
@@ -13,14 +13,14 @@ from .intent import detect_data_intent
 from .state import BiState
 
 
-def bi_intent_node(state: BiState) -> dict:
+def bi_intent_node(store: Any, state: BiState) -> dict:
     """解析或复用预识别的受控指标意图（零外部 LLM 调用）。"""
     p, job = validate_task_execution(state, "解析语义层指标意图", 15)
     q = state.get("question") or job["question"]
     di = state.get("data_intent")
     if not di:
-        with get_bi_store().connection() as c:
-            di = detect_data_intent(c, p, q) or {}
+        with store.connection() as c:
+            di = detect_data_intent(store, c, p, q) or {}
     return {
         "question": q,
         "data_intent": di,
@@ -29,7 +29,7 @@ def bi_intent_node(state: BiState) -> dict:
     }
 
 
-def data_query_node(state: BiState) -> dict:
+def data_query_node(store: Any, state: BiState) -> dict:
     """问数节点：受控执行语义层指标，SQL 永远由白名单模板组装。"""
     p, job = validate_task_execution(state, "执行受控指标查询（语义层）", 50)
     di = state.get("data_intent") or {}
@@ -37,20 +37,20 @@ def data_query_node(state: BiState) -> dict:
     level = 1
     sources = []
     if di.get("metric_key"):
-        with get_bi_store().connection() as c:
-            m = get_bi_store().get_published_metric_by_id(c, p.tenant_id, di["metric_id"])
-            if not m or not get_bi_store().can_read_metric(c, p, m):
+        with store.connection() as c:
+            m = store.get_published_metric_by_id(c, p.tenant_id, di["metric_id"])
+            if not m or not store.can_read_metric(c, p, m):
                 result = {"denied": True, "message": "该指标不存在，或您当前的角色与密级无权查看。"}
             else:
                 try:
                     with telemetry.node_span("bi.query_metric", "RETRIEVER") as span:
-                        cols, rows, meta = get_bi_store().execute_metric(c, p, m, di.get("intent") or {})
+                        cols, rows, meta = store.execute_metric(c, p, m, di.get("intent") or {})
                         if span is not None:
                             span.set_attribute("retrieval.result_count", len(rows))
                     result = {
                         "denied": False,
                         "columns": cols,
-                        "rows": get_bi_store().jsonable_rows(rows),
+                        "rows": store.jsonable_rows(rows),
                         "meta": meta,
                         "metric_key": m["metric_key"],
                         "metric_name": m["name"],
@@ -104,14 +104,14 @@ def bi_publish_node(state: BiState) -> dict:
     }
 
 
-def build_bi_workflow(checkpointer):
+def build_bi_workflow(checkpointer, store: Any):
     """构建 ChatBI 受控问数 LangGraph 执行图。"""
     from langgraph.graph import END, START, StateGraph
 
     builder = StateGraph(BiState)
     for name, func in (
-        ("bi_intent", bi_intent_node),
-        ("data_query", data_query_node),
+        ("bi_intent", partial(bi_intent_node, store)),
+        ("data_query", partial(data_query_node, store)),
         ("bi_publish", bi_publish_node),
     ):
         builder.add_node(name, traced_node(name, func, span_prefix="bi."))

@@ -135,7 +135,7 @@ def process_question_job(job: dict[str, Any]) -> None:
         try:
             with get_rag_ports().execution.connection() as c:
                 p_init = get_rag_ports().execution.load_principal(c, job["owner_id"])
-                data_intent = detect_data_intent(c, p_init, question)
+                data_intent = detect_data_intent(get_rag_ports().bi, c, p_init, question)
         except Exception as exc:
             cache_allowed = False
             telemetry.record_diagnostic("workflow.intent", "fallback", exc)
@@ -150,7 +150,7 @@ def process_question_job(job: dict[str, Any]) -> None:
     initial_state = {"job_id": job["id"], "run_version": job["run_version"]}
     with get_rag_ports().execution.checkpointer() as saver:
         if is_bi:
-            flow = build_bi_workflow(saver)
+            flow = build_bi_workflow(saver, get_rag_ports().bi)
             initial_state["data_intent"] = data_intent
         else:
             from taozhi.application.rag.workflow import build_rag_workflow
