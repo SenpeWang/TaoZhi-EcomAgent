@@ -48,10 +48,11 @@ def test_detect_data_intent_skips_non_bi_and_flags_denied_metric():
         "dimensions": [],
         "description": "毛利率指标",
     }
-    with (
-        patch("taozhi.application.bi.intent.list_published_metrics", return_value=[restricted_metric]),
-        patch("taozhi.application.bi.intent.metric_execution.list_metrics", return_value=[]),
-    ):
+    store = SimpleNamespace(
+        list_published_metrics=lambda *args, **kwargs: [restricted_metric],
+        list_metrics=lambda *args, **kwargs: [],
+    )
+    with patch("taozhi.application.bi.intent.get_bi_store", return_value=store):
         denied = detect_data_intent(conn, principal, "近7天毛利率是多少？")
     assert denied is not None
     assert denied["denied"] is True
@@ -74,16 +75,25 @@ def test_bi_workflow_executes_independently_end_to_end():
     dummy_conn.__enter__ = MagicMock(return_value=dummy_conn)
     dummy_conn.__exit__ = MagicMock(return_value=False)
 
+    store = SimpleNamespace(
+        connection=lambda: dummy_conn,
+        get_published_metric_by_id=lambda *args, **kwargs: metric,
+        can_read_metric=lambda *args, **kwargs: True,
+        execute_metric=lambda *args, **kwargs: (
+            ["日期", "销售额"], [["2026-11-19", 12800]],
+            {"unit": "元", "elapsed_ms": 12, "level": 1},
+        ),
+        jsonable_rows=lambda rows: rows,
+        list_metrics=lambda *args, **kwargs: [],
+        list_published_metrics=lambda *args, **kwargs: [],
+        load_bi_dimensions=lambda *args, **kwargs: [],
+        batch_sources_validity=lambda *args, **kwargs: {},
+        get_latest_order_at=lambda *args, **kwargs: None,
+    )
     flow = build_bi_workflow(MemorySaver())
     with (
         patch("taozhi.application.bi.workflow.validate_task_execution", return_value=(principal, job)),
-        patch("taozhi.application.bi.workflow.database_connection", return_value=dummy_conn),
-        patch("taozhi.application.bi.workflow.get_published_metric_by_id", return_value=metric),
-        patch("taozhi.application.bi.workflow.can_read_metric", return_value=True),
-        patch(
-            "taozhi.application.bi.workflow.metric_execution.execute_metric",
-            return_value=(["日期", "销售额"], [["2026-11-19", 12800]], {"unit": "元", "elapsed_ms": 12, "level": 1}),
-        ),
+        patch("taozhi.application.bi.workflow.get_bi_store", return_value=store),
     ):
         final_state = flow.invoke(
             {

@@ -1,12 +1,12 @@
 """ChatBI 自然语言指标意图识别与语义层维度解析。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.bi import get_bi_store
+
 import re
 from typing import Any
 
 from taozhi.domain.ranking import tokenize_zh
-from taozhi.infrastructure.persistence.bi_repo import list_published_metrics, load_bi_dimensions
-from taozhi.infrastructure.persistence import metric_execution
 
 _DATA_KEYWORDS = re.compile(
     "销售额|销量|GMV|营业额|成交|订单量|单量|退货率|退款率|售后率|售后工单|退换货数量"
@@ -37,7 +37,7 @@ def _intent_of(conn: Any, p: Any, m: dict, q: str) -> dict:
     """由命中指标构造受控执行意图（维度过滤从 DB 动态识别 + 时间范围）。"""
     dims = set(m["dimensions"])
     filters = {}
-    channels, categories = load_bi_dimensions(conn, p.tenant_id)
+    channels, categories = get_bi_store().load_bi_dimensions(conn, p.tenant_id)
     for word in sorted(channels, key=len, reverse=True):
         if word in q and "channel_name" in dims:
             filters["channel_name"] = channels[word]
@@ -64,10 +64,10 @@ def detect_data_intent(conn: Any, p: Any, q: str) -> dict | None:
     """识别问数意图：别名强匹配（含越权检测）→ 词重叠弱匹配（阈值门控）。"""
     if not may_request_metric(q):
         return None
-    all_m = list_published_metrics(conn, p.tenant_id)
+    all_m = get_bi_store().list_published_metrics(conn, p.tenant_id)
     if not all_m:
         return None
-    visible = metric_execution.list_metrics(conn, p)
+    visible = get_bi_store().list_metrics(conn, p)
     visible_ids = {m["id"] for m in visible}
     strong = []
     for m in all_m:

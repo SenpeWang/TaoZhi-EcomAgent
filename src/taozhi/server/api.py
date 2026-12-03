@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 
 from taozhi.config import ROOT
 from taozhi.domain.errors import Denied
+from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
 from taozhi.server.routers import admin, auth, documents, evaluations, system, tasks, traces
 
 if not logging.getLogger().handlers:
@@ -19,6 +20,7 @@ if not logging.getLogger().handlers:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
+configure_default_bi_store()
 app = FastAPI(title="企业智能协作工作台", docs_url=None, redoc_url=None)
 
 

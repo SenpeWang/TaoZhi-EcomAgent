@@ -1,6 +1,8 @@
 """工作台概览与经营指标看板的授权查询和结果汇总。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.bi import get_bi_store
+
 from datetime import datetime, timezone
 from typing import Any
 
@@ -8,19 +10,15 @@ from taozhi.application.documents.service import list_documents
 from taozhi.config import get_settings, load_config
 from taozhi.domain.access import can_task
 from taozhi.domain.entities import Principal
-from taozhi.infrastructure.persistence import bi_repo, job_repo
-from taozhi.infrastructure.persistence.access_repo import batch_sources_validity, can_read_metric
-from taozhi.infrastructure.persistence import metric_execution
-from taozhi.infrastructure.persistence.database import database_connection
 
 
 def get_dashboard_summary(p: Principal) -> dict[str, Any]:
     """汇总工作台文档、问答任务与模型/业务系统就绪度统计。"""
     docs = list_documents(p)
-    with database_connection() as c:
-        jobs = job_repo.list_ask_jobs(c, p.tenant_id)
+    with get_bi_store().connection() as c:
+        jobs = get_bi_store().list_ask_jobs(c, p.tenant_id)
         permitted = [r for r in jobs if can_task(p, r)]
-        validity = batch_sources_validity(c, p, permitted)
+        validity = get_bi_store().batch_sources_validity(c, p, permitted)
         visible = [r for r in permitted if validity.get(r["id"], False)]
     settings = get_settings()
     return dict(
@@ -48,15 +46,15 @@ def get_bi_dashboard(p: Principal, days: int) -> dict[str, Any]:
         Returns:
             含列、行、指标元信息与展示字段的卡片数据；无权限或查询失败时返回 None。
         """
-        with database_connection() as c:
-            m = bi_repo.get_published_metric_by_key(c, p.tenant_id, key)
-            if not m or not can_read_metric(c, p, m):
+        with get_bi_store().connection() as c:
+            m = get_bi_store().get_bi_store().get_published_metric_by_key(c, p.tenant_id, key)
+            if not m or not get_bi_store().can_read_metric(c, p, m):
                 return None
             try:
-                cols, rows, meta = metric_execution.execute_metric(c, p, m, intent or {})
+                cols, rows, meta = get_bi_store().execute_metric(c, p, m, intent or {})
                 return dict(
                     columns=cols,
-                    rows=metric_execution.jsonable_rows(rows),
+                    rows=get_bi_store().jsonable_rows(rows),
                     meta=meta,
                     name=m["name"],
                     unit=m["unit"],
@@ -88,8 +86,8 @@ def get_bi_dashboard(p: Principal, days: int) -> dict[str, Any]:
     low, aftersales = run("biz.low_stock_count"), run("biz.aftersales_count", window)
     trend = run("biz.gsv_daily", window)
 
-    with database_connection() as c:
-        latest_order_at = bi_repo.get_latest_order_at(c, p.tenant_id)
+    with get_bi_store().connection() as c:
+        latest_order_at = get_bi_store().get_bi_store().get_latest_order_at(c, p.tenant_id)
 
     cards: dict[str, Any] = dict(
         gsv_30d=total(gsv),

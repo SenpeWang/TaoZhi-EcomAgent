@@ -1744,7 +1744,8 @@ def test_metric_results_follow_current_grants(monkeypatch, clients):
             INSERT INTO metric_grants(tenant_id,metric_id,user_id,effect,granted_by)
             VALUES('tenant_test','sales_metric',%s,'allow',%s)
         """, (users["staff"], users["boss"]))
-    monkeypatch.setattr(workflow.metric_execution, "execute_metric", lambda *args: (["金额"], [[123]], {"unit": "元"}))
+    monkeypatch.setattr(workflow.get_bi_store(), "execute_metric",
+                        lambda *args: (["金额"], [[123]], {"unit": "元"}))
     monkeypatch.setattr(execution.get_rag_ports().execution, "semantic_cache",
                         lambda: pytest.fail("实时指标访问了问答缓存"))
     staff = clients["staff"]
