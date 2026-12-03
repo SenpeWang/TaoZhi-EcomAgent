@@ -8,9 +8,9 @@ from unittest.mock import Mock
 
 import pytest
 
-from taozhi.core.tools import search_amazon, search_1688, search_web, web_scraper
-from taozhi.core.tools.channels import ChannelResult
-from taozhi.core.tools.outcome import ToolInvocationError, execute_tool_with_outcome, raise_if_cancelled, result_items
+from taozhi.infrastructure.tools import search_amazon, search_1688, search_web, web_scraper
+from taozhi.infrastructure.tools.channels import ChannelResult
+from taozhi.infrastructure.tools.outcome import ToolInvocationError, execute_tool_with_outcome, raise_if_cancelled, result_items
 
 
 def test_search_web_falls_back_to_bing_when_duckduckgo_raises(monkeypatch):
@@ -269,7 +269,7 @@ def test_1688_local_scraper_uses_utf8_and_returns_stdout(monkeypatch):
 
 def test_1688_local_scraper_kills_process_on_cancel(monkeypatch):
     """取消信号到达时，本地采集子进程必须被 kill，不能继续运行。"""
-    from taozhi.core.tools.outcome import _CANCEL_EVENT, ToolCancelled
+    from taozhi.infrastructure.tools.outcome import _CANCEL_EVENT, ToolCancelled
 
     killed = {"count": 0}
 

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from taozhi.core.tools import channels
-from taozhi.core.tools.channels import ChannelResult, ChannelSpec, degrade
+from taozhi.infrastructure.tools import channels
+from taozhi.infrastructure.tools.channels import ChannelResult, ChannelSpec, degrade
 
 
 def _settings(**overrides):

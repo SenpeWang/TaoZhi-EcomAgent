@@ -8,10 +8,10 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from taozhi.core.agent.session import AgentSession
-from taozhi.core.tools import web_scraper
+from taozhi.application.agent.session import AgentSession
+from taozhi.infrastructure.tools import web_scraper
 
-search_amazon = importlib.import_module("taozhi.core.tools.search_amazon")
+search_amazon = importlib.import_module("taozhi.infrastructure.tools.search_amazon")
 from taozhi.domain.errors import Denied
 from taozhi.domain.roles import derive_role_level
 from taozhi.domain.url_guard import resolve_public_http_target, validate_public_http_url
@@ -116,7 +116,7 @@ def test_url_guard_and_web_scraper_block_ssrf_and_internal_redirects():
 
     with (
         patch("taozhi.domain.url_guard.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
-        patch("taozhi.core.tools.web_scraper.httpx.Client", return_value=_FakeClient()),
+        patch("taozhi.infrastructure.tools.web_scraper.httpx.Client", return_value=_FakeClient()),
     ):
         out = web_scraper.fetch_web_page("https://example.com/article")
 
@@ -324,8 +324,8 @@ def test_prune_expired_runtime_records_cleans_dead_rows():
 def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     """子智能体执行过程中发生异常时，finally 仍应清理临时 scratch 与 workspace。"""
     from taozhi.application.research import subagents
-    from taozhi.core.agent.context import AgentContext
-    from taozhi.core.agent.protocol import WorkspaceMode
+    from taozhi.application.agent.context import AgentContext
+    from taozhi.application.agent.protocol import WorkspaceMode
 
     sandbox = AgentContext(conversation_id="sub_err_gc", role="专员", workspace_mode=WorkspaceMode.BRANCH, root_dir=tmp_path)
     sandbox.write_scratch("tmp.json", "{}")

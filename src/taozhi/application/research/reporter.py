@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.ai.router import route_audit_scope
 from taozhi.ai.text_stream import OutputDeliveryError
-from taozhi.core.agent.context import AgentContext, ArtifactMetadata
+from taozhi.application.agent.context import AgentContext, ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason
 from taozhi.observability.tracing import node_span, record_diagnostic

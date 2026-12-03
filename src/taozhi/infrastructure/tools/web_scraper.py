@@ -14,8 +14,8 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from taozhi.core.tools.egress import PinnedTransport
-from taozhi.core.tools.outcome import ToolCancelled, raise_if_cancelled
+from taozhi.infrastructure.tools.egress import PinnedTransport
+from taozhi.infrastructure.tools.outcome import ToolCancelled, raise_if_cancelled
 from taozhi.domain.errors import Denied
 from taozhi.domain.url_guard import resolve_public_http_target
 from taozhi.infrastructure.mcp.remote_search import fetch_page_via_mcp

@@ -34,7 +34,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
 
 def _configure_agent_session() -> None:
     """把 core AgentSession 适配到领域会话接口。"""
-    from taozhi.core.agent.session import AgentSession
+    from taozhi.application.agent.session import AgentSession
     from taozhi.domain.interfaces.agent import AgentSessionPort, configure_agent_session_factory
 
     class _Factory:

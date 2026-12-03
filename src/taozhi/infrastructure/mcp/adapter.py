@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Sequence
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
 
-from taozhi.core.tools.outcome import (
+from taozhi.infrastructure.tools.outcome import (
     ToolOutcome,
     clamp_timeout_args,
     execute_tool_with_outcome,

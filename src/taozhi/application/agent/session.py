@@ -4,10 +4,9 @@ from __future__ import annotations
 import logging
 from typing import Any, List, Optional, Tuple
 
-from taozhi.core.agent.context import AgentContext
-from taozhi.core.agent.protocol import WorkspaceMode
-from taozhi.infrastructure.memory.service import get_memory_store
-from taozhi.infrastructure.memory.store import LongTermMemoryStore
+from taozhi.application.agent.context import AgentContext
+from taozhi.application.agent.protocol import WorkspaceMode
+from taozhi.domain.interfaces.memory import MemoryStore, get_conversation_memory
 from taozhi.domain.text_guard import detect_injection, sanitize
 from taozhi.observability.tracing import record_diagnostic
 
@@ -31,13 +30,13 @@ class AgentSession:
         """
         self.conversation_id = conversation_id or "default"
         self.tenant_id = str(tenant_id or "default").strip() or "default"
-        self._memory: Optional[LongTermMemoryStore] = None
+        self._memory: Optional[MemoryStore] = None
 
     @property
-    def memory(self) -> LongTermMemoryStore:
+    def memory(self) -> MemoryStore:
         """延迟绑定租户隔离的长效实体记忆库实例。"""
         if self._memory is None:
-            self._memory = get_memory_store(tenant_id=self.tenant_id)
+            self._memory = get_conversation_memory().store(tenant_id=self.tenant_id)
         return self._memory
 
     def open_agent_workspace(

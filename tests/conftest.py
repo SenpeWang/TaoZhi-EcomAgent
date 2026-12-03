@@ -31,7 +31,7 @@ os.environ.setdefault("AUDIT_DIR", str(Path(_TMP) / "audit"))
 @pytest.fixture(autouse=True)
 def reset_tool_channels():
     """每个用例前后清空通道熔断与并发状态。"""
-    from taozhi.core.tools.channels import reset_channels
+    from taozhi.infrastructure.tools.channels import reset_channels
 
     reset_channels()
     yield

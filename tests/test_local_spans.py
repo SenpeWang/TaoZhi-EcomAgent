@@ -60,7 +60,7 @@ def test_tool_pool_propagates_only_the_trace_and_cleans_it_on_error(monkeypatch)
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
-    from taozhi.core.tools import outcome
+    from taozhi.infrastructure.tools import outcome
 
     transaction = ContextVar("test.transaction", default=None)
     rows = []
@@ -345,7 +345,7 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
     from taozhi.infrastructure.mcp.adapter import McpClientAdapter
     from taozhi.infrastructure.mcp.server import EcommerceMcpServer
 
-    search = importlib.import_module("taozhi.core.tools.search_1688")
+    search = importlib.import_module("taozhi.infrastructure.tools.search_1688")
     rows = []
     monkeypatch.setattr(tracing, "submit_span", rows.append)
     monkeypatch.setenv("TAOZHI_TRACING", "1")

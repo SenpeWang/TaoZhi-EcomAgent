@@ -89,7 +89,7 @@ def test_quick_answer_can_use_one_web_tool():
     with (
         _patch_llm(mock),
         patch(
-            "taozhi.core.tools.search_web.search_web",
+            "taozhi.infrastructure.tools.search_web.search_web",
             return_value=[{"title": "价格行情", "snippet": "39.9 元", "url": "https://example.com/a", "source": "test"}],
         ),
     ):
@@ -132,7 +132,7 @@ def test_quick_answer_empty_tool_result_is_reported_as_gap():
     mock = _quick_llm(decision, answer_after_tool="")
     with (
         _patch_llm(mock),
-        patch("taozhi.core.tools.search_web.search_web", return_value=[]),
+        patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[]),
     ):
         result = execute_autonomous_agents(keyword="冷门配件", user_query="冷门配件多少钱？")
 

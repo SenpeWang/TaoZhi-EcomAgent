@@ -1,7 +1,7 @@
 """搜索总 deadline 回归：单一通道耗尽预算后不得继续串行挂起。"""
 from __future__ import annotations
 
-from taozhi.core.tools import search_web as sw
+from taozhi.infrastructure.tools import search_web as sw
 
 
 def test_search_reserves_budget_for_fallback(monkeypatch):

@@ -9,9 +9,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from taozhi.core.tools.search_amazon import AMAZON_BASE_URL, search_amazon
+from taozhi.infrastructure.tools.search_amazon import AMAZON_BASE_URL, search_amazon
 
-_search_amazon_mod = importlib.import_module("taozhi.core.tools.search_amazon")
+_search_amazon_mod = importlib.import_module("taozhi.infrastructure.tools.search_amazon")
 from taozhi.domain.research import classify_research_scope
 from taozhi.infrastructure.mcp.adapter import McpClientAdapter
 from taozhi.infrastructure.mcp.protocol import McpCallToolResult
@@ -63,7 +63,7 @@ def test_current_time_observes_the_requested_timezone(month, offset):
         offset: ``offset`` 参数化取值。
     """
     instant = datetime(2026, month, 1, 12, tzinfo=timezone.utc)
-    with patch("taozhi.core.tools.current_time.datetime") as clock:
+    with patch("taozhi.infrastructure.tools.current_time.datetime") as clock:
         clock.now.side_effect = instant.astimezone
         result = EcommerceMcpServer().call_tool("get_current_time", {"timezone": "America/New_York"})
     assert not result.isError
@@ -138,7 +138,7 @@ def test_mcp_server_enforces_canonical_tool_names_and_parameters():
     server = EcommerceMcpServer()
 
     with patch(
-        "taozhi.core.tools.search_amazon.search_amazon",
+        "taozhi.infrastructure.tools.search_amazon.search_amazon",
         return_value=[{"title": "Thermal Mug", "price": "$22.50", "asin": "B0MUG00001", "url": f"{AMAZON_BASE_URL}dp/B0MUG00001", "source": "amazon"}],
     ):
         res = server.call_tool("search_amazon", {"query": "thermal mug", "limit": 2})
@@ -153,7 +153,7 @@ def test_mcp_server_enforces_canonical_tool_names_and_parameters():
     assert parsed[0]["source"] == "amazon"
 
     with patch(
-        "taozhi.core.tools.search_1688.search_1688",
+        "taozhi.infrastructure.tools.search_1688.search_1688",
         return_value=[{"title": "东莞源头厂保温杯", "url": "https://detail.1688.com/offer/1.html", "price": 18.5}],
     ) as search:
         ws_res = server.call_tool("search_1688", {"keyword": "保温杯", "limit": 2})
@@ -187,7 +187,7 @@ def test_mcp_client_adapter_integration():
     assert "outputSchema" in specs[0]
 
     with patch(
-        "taozhi.core.tools.search_amazon.search_amazon",
+        "taozhi.infrastructure.tools.search_amazon.search_amazon",
         return_value=[{"title": "AMZ Mug", "price": "$19.99", "asin": "B001", "source": "amazon"}],
     ):
         outcome = adapter.call_tool("search_amazon", {"query": "screen protector", "limit": 2})
