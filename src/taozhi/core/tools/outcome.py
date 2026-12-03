@@ -23,11 +23,10 @@ import httpx
 from opentelemetry import context as otel_context
 
 from taozhi.domain.trace_diagnostic import CATALOG
+from taozhi.domain.tool_result import ToolOutcome, ToolStatus
 from .truncate import truncate_text
 
 _LOG = logging.getLogger(__name__)
-ToolStatus = Literal["ok", "empty", "error", "timeout", "cancelled"]
-
 _CANCEL_EVENT: ContextVar[threading.Event | None] = ContextVar("taozhi_tool_cancel", default=None)
 
 
@@ -143,20 +142,6 @@ def _shutdown_tool_pool() -> None:
 
 
 atexit.register(_shutdown_tool_pool)
-
-
-@dataclass(frozen=True)
-class ToolOutcome:
-    """工具执行的客观结构化回执。"""
-
-    tool_name: str
-    status: ToolStatus
-    dispatched: bool
-    items: List[Dict[str, Any]] = field(default_factory=list)
-    text_preview: str = ""
-    data_count: int = 0
-    elapsed: float = 0.0
-    error_reason: str = ""
 
 
 def _accepts_timeout(fn: Callable[..., Any]) -> bool:

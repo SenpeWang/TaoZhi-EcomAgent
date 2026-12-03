@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 LIMITS = {
-    "application_infra_imports": 23,
+    "application_infra_imports": 20,
     "application_store_locators": 384,
     "interface_infra_imports": 5,
     "abstraction_lines": 1242,

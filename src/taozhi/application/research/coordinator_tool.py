@@ -7,7 +7,7 @@ import time
 from typing import Any, Dict, List
 
 from taozhi.core.agent.session import AgentSession
-from taozhi.core.tools.outcome import ToolOutcome
+from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
     AgentRunState,

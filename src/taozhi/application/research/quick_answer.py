@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Tuple
 from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.ai.router import route_audit_scope
 from taozhi.core.agent.session import AgentSession
-from taozhi.core.tools.outcome import ToolOutcome
+from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
