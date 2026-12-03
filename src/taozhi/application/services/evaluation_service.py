@@ -174,7 +174,7 @@ def get_run(store: Any, p: Principal, run_id: str) -> dict:
     snapshot = None
     if current.get("dataset_snapshot_id"):
         with store.connection() as conn:
-            snapshot = snapshots.snapshot_row(conn, p.tenant_id, current["dataset_snapshot_id"])
+            snapshot = snapshots.snapshot_row(store.evaluation_repo, conn, p.tenant_id, current["dataset_snapshot_id"])
     return {
         "run": current,
         "comparison": comparison,
@@ -328,6 +328,7 @@ def get_case(store: Any, p: Principal, run_id: str, case_id: str) -> dict:
         dataset_case_sha256 = None
         if current.get("dataset_snapshot_id"):
             snapshot_cases = snapshots.snapshot_cases(
+                store.evaluation_repo,
                 conn, p.tenant_id, current["dataset_snapshot_id"])
             matched = snapshots.lookup_case(snapshot_cases, row["case_id"])
             if matched is not None:
@@ -375,6 +376,7 @@ def trigger(store: Any, p: Principal, payload: dict) -> dict:
             raise Denied("已有评测任务在排队或执行，请稍后再发起", "CONFLICT", 409)
         store.evaluation_repo.dataset_row_lock(conn, dataset["dataset_id"])
         snapshot = snapshots.ensure_snapshot(
+                store.evaluation_repo,
             conn, p.tenant_id, payload["eval_kind"], dataset["version"],
             dataset["dataset_id"], p.id)
         run_seq = store.evaluation_repo.next_run_seq(
@@ -492,8 +494,8 @@ def get_run_snapshot(store: Any, p: Principal, run_id: str, *, cursor: str | Non
         snapshot_id = current.get("dataset_snapshot_id")
         if not snapshot_id:
             raise Denied("该批次没有数据集内容快照", "NOT_FOUND", 404)
-        snapshot = snapshots.snapshot_row(conn, p.tenant_id, snapshot_id)
-        cases = snapshots.snapshot_cases(conn, p.tenant_id, snapshot_id)
+        snapshot = snapshots.snapshot_row(store.evaluation_repo, conn, p.tenant_id, snapshot_id)
+        cases = snapshots.snapshot_cases(store.evaluation_repo, conn, p.tenant_id, snapshot_id)
     offset = int(cursor) if cursor else 0
     page = cases[offset:offset + limit]
     following = str(offset + limit) if offset + limit < len(cases) else None

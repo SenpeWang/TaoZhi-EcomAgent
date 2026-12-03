@@ -7,7 +7,6 @@
 """
 from __future__ import annotations
 
-from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 
 from hashlib import sha256
 import json
@@ -41,17 +40,17 @@ def case_id_of(case: dict) -> str:
     return value
 
 
-def snapshot_row(conn: Any, tenant_id: str, snapshot_id: str) -> dict | None:
+def snapshot_row(repo: Any, conn: Any, tenant_id: str, snapshot_id: str) -> dict | None:
     """按主键读取快照元信息（委托评测仓储）。"""
-    return get_evaluation_store().dataset_snapshot_row(conn, tenant_id, snapshot_id)
+    return repo.dataset_snapshot_row(conn, tenant_id, snapshot_id)
 
 
-def snapshot_cases(conn: Any, tenant_id: str, snapshot_id: str) -> list[dict]:
+def snapshot_cases(repo: Any, conn: Any, tenant_id: str, snapshot_id: str) -> list[dict]:
     """读取快照下的全部原始用例（委托评测仓储，按套件与序号排序）。"""
-    return get_evaluation_store().dataset_snapshot_cases(conn, tenant_id, snapshot_id)
+    return repo.dataset_snapshot_cases(conn, tenant_id, snapshot_id)
 
 
-def ensure_snapshot(conn: Any, tenant_id: str, eval_kind: str, dataset_version: str,
+def ensure_snapshot(repo: Any, conn: Any, tenant_id: str, eval_kind: str, dataset_version: str,
                     primary_dataset_id: str, actor_id: str) -> dict:
     """创建或复用该版本内容快照，返回快照元信息。
 
@@ -69,7 +68,7 @@ def ensure_snapshot(conn: Any, tenant_id: str, eval_kind: str, dataset_version: 
     Raises:
         ValueError: 版本下没有已登记数据集时抛出。
     """
-    rows = get_evaluation_store().dataset_version_rows(conn, eval_kind, dataset_version)
+    rows = repo.dataset_version_rows(conn, eval_kind, dataset_version)
     if not rows:
         raise ValueError(f"数据集版本下没有已登记套件：{dataset_version}")
     if not any(row["dataset_id"] == primary_dataset_id for row in rows):
@@ -85,7 +84,7 @@ def ensure_snapshot(conn: Any, tenant_id: str, eval_kind: str, dataset_version: 
     ]
     bundle_sha256 = case_sha256({"eval_kind": eval_kind, "dataset_version": dataset_version,
                                  "suites": manifest})
-    existing = get_evaluation_store().dataset_snapshot_by_bundle(
+    existing = repo.dataset_snapshot_by_bundle(
         conn, tenant_id, eval_kind, dataset_version, bundle_sha256)
     if existing is not None:
         return existing
@@ -106,13 +105,13 @@ def ensure_snapshot(conn: Any, tenant_id: str, eval_kind: str, dataset_version: 
                 "ordinal": ordinal,
                 "case_payload": case,
             })
-    get_evaluation_store().insert_dataset_snapshot(
+    repo.insert_dataset_snapshot(
         conn, snapshot_id=snapshot_id, tenant_id=tenant_id, eval_kind=eval_kind,
         dataset_version=dataset_version, primary_dataset_id=primary_dataset_id,
         bundle_sha256=bundle_sha256, case_count=len(pending), files=files,
         metadata={"suites": manifest}, actor_id=actor_id)
-    get_evaluation_store().insert_dataset_snapshot_cases(conn, pending)
-    return snapshot_row(conn, tenant_id, snapshot_id) or {}
+    repo.insert_dataset_snapshot_cases(conn, pending)
+    return snapshot_row(repo, conn, tenant_id, snapshot_id) or {}
 
 
 _LAYER_PREFIXES = ("retrieval:", "behavior:", "adversarial:")
@@ -135,10 +134,10 @@ def lookup_case(cases: list[dict], case_id: str) -> dict | None:
     return None
 
 
-def next_run_seq(conn: Any, tenant_id: str, dataset_id: str, eval_kind: str, scope: str,
+def next_run_seq(repo: Any, conn: Any, tenant_id: str, dataset_id: str, eval_kind: str, scope: str,
                  mode: str) -> int:
     """读取同一分组内下一个运行序号（委托评测仓储，调用方保证事务与并发约束）。"""
-    return get_evaluation_store().next_run_seq(conn, tenant_id, dataset_id, eval_kind, scope, mode)
+    return repo.next_run_seq(conn, tenant_id, dataset_id, eval_kind, scope, mode)
 
 
 def validate_report_cases(rows: list[dict], cases: list[dict], eval_kind: str,
@@ -188,7 +187,7 @@ def validate_report_cases(rows: list[dict], cases: list[dict], eval_kind: str,
             "covered": len(covered), "covered_case_ids": sorted(covered)}
 
 
-def backfill_snapshots(conn: Any, tenant_id: str, actor_id: str, *, dry_run: bool = True) -> dict:
+def backfill_snapshots(repo: Any, conn: Any, tenant_id: str, actor_id: str, *, dry_run: bool = True) -> dict:
     """为缺少快照的存量批次补齐快照与运行序号。
 
     Args:
@@ -200,12 +199,12 @@ def backfill_snapshots(conn: Any, tenant_id: str, actor_id: str, *, dry_run: boo
     Returns:
         统计：{"runs": n, "snapshots": n, "skipped": n, "mismatched": n, "dry_run": bool}。
     """
-    rows = get_evaluation_store().runs_missing_snapshot(conn, tenant_id)
+    rows = repo.runs_missing_snapshot(conn, tenant_id)
     stats = {"runs": len(rows), "snapshots": 0, "skipped": 0, "mismatched": 0,
              "dry_run": dry_run}
     groups: dict[tuple, int] = {}
     for row in rows:
-        dataset = get_evaluation_store().dataset_row(conn, row["dataset_id"]) if row["dataset_id"] else None
+        dataset = repo.dataset_row(conn, row["dataset_id"]) if row["dataset_id"] else None
         if dataset is None or not row["dataset_version"]:
             stats["skipped"] += 1
             continue
@@ -216,18 +215,18 @@ def backfill_snapshots(conn: Any, tenant_id: str, actor_id: str, *, dry_run: boo
             print(f"跳过批次 {row['run_id']}：运行数据摘要与当前数据集不一致")
             continue
         snapshot = ensure_snapshot(
-            conn, tenant_id, row["eval_kind"], row["dataset_version"],
+            repo, conn, tenant_id, row["eval_kind"], row["dataset_version"],
             row["dataset_id"], actor_id)
         key = (row["dataset_id"], row["eval_kind"], row["scope"], row["mode"])
         if key not in groups:
-            groups[key] = get_evaluation_store().next_run_seq(
+            groups[key] = repo.next_run_seq(
                 conn, tenant_id, row["dataset_id"], row["eval_kind"], row["scope"], row["mode"])
         else:
             groups[key] += 1
         if not dry_run:
-            get_evaluation_store().set_run_snapshot(
+            repo.set_run_snapshot(
                 conn, tenant_id, row["run_id"], snapshot["snapshot_id"], groups[key])
-            get_evaluation_store().insert_audit_log(
+            repo.insert_audit_log(
                 conn, tenant_id, actor_id, "publish_run", row["run_id"],
                 {"backfill": "dataset_snapshot", "snapshot_id": snapshot["snapshot_id"],
                  "run_seq": groups[key]})
