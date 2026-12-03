@@ -7,6 +7,7 @@ from taozhi.application.bi.dashboard import get_bi_dashboard, get_dashboard_summ
 from taozhi.application.documents.service import list_knowledge_map
 from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.interfaces.document_store import get_document_store
+from taozhi.domain.interfaces.bi import get_bi_store
 from taozhi.application.services import admin_service
 from taozhi.interface.auth import identity
 
@@ -38,15 +39,15 @@ def audit_list(p=Depends(identity), store=Depends(get_services_store)):
 
 
 @router.get("/dashboard")
-def dashboard(p=Depends(identity), document_store=Depends(get_document_store)):
+def dashboard(p=Depends(identity), document_store=Depends(get_document_store), bi_store=Depends(get_bi_store)):
     """返回工作台首页聚合统计。"""
-    return get_dashboard_summary(document_store, p)
+    return get_dashboard_summary(bi_store, document_store, p)
 
 
 @router.get("/bi/dashboard")
-def bi_dashboard(days: int = Query(30, ge=7, le=365), p=Depends(identity), store=Depends(get_services_store)):
+def bi_dashboard(days: int = Query(30, ge=7, le=365), p=Depends(identity), bi_store=Depends(get_bi_store)):
     """数据中台经营看板：全部指标源自语义层受控执行。"""
-    return get_bi_dashboard(p, days)
+    return get_bi_dashboard(bi_store, p, days)
 
 
 @router.get("/knowledge-map")
