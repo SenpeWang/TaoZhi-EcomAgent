@@ -42,4 +42,7 @@ def pytest_configure(config):
     Args:
         config: pytest 配置对象。
     """
+    from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
+
+    configure_default_rag_ports()
     config.addinivalue_line("markers", "slow: 需要调用 LLM 的端到端测试")

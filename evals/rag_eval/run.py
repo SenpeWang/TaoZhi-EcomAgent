@@ -30,6 +30,9 @@ import hashlib
 import json
 import os
 import re
+
+from taozhi.domain.ports.rag import get_rag_ports
+from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 import subprocess
 import sys
 import time
@@ -497,7 +500,7 @@ def phase_retrieval():
                 top_rerank = max((r["rerank_score"] for r in rows if r.get("rerank_score") is not None), default=None)
                 if not rows or (top_rerank is not None and top_rerank < cfg.hyde_rerank_threshold):
                     adaptive_retry = True
-                    hyde = build_hyde_vector(case["question"], trace_out=hyde_tr)
+                    hyde = build_hyde_vector(case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr)
                     if hyde is not None:
                         with database_connection() as c:
                             supp = search_documents(
@@ -511,7 +514,7 @@ def phase_retrieval():
                                 seen_cids.add(r.get("chunk_id"))
                         rows = rows[:8]
             else:
-                hyde = build_hyde_vector(case["question"], trace_out=hyde_tr)
+                hyde = build_hyde_vector(case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr)
                 with database_connection() as c:
                     rows = search_documents(
                         c, principal, case["question"], limit=8, hyde_vector=hyde,
@@ -1950,6 +1953,7 @@ def gate_check(six: dict) -> tuple:
 
 def main():
     """命令行入口：按模式运行评测、对比基线并写报告。"""
+    configure_default_rag_ports()
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="快速冒烟（仅检索+对抗，跳过行为层）")
     ap.add_argument("--full", action="store_true", help="三层全跑（无特殊说明时的默认行为）")

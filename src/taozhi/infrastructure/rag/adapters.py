@@ -1,0 +1,108 @@
+"""RAG 端口适配器与组合根配置。"""
+from __future__ import annotations
+
+from typing import Any
+from contextlib import closing
+
+from taozhi.ai.client import LLMClient, ModelTier
+from taozhi.config import Config, load_config
+from taozhi.domain.ports.common import TraceSink
+from taozhi.domain.ports.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
+from taozhi.domain.ports.rag import HydeSettings, RagPorts, configure_rag_ports
+from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
+from taozhi.infrastructure.persistence.job_repo import count_model_calls, insert_model_call, update_model_call
+from taozhi.observability.tracing import record_diagnostic
+
+
+class DiagnosticTraceSink(TraceSink):
+    """把端口事件写入现有诊断通道。"""
+
+    def event(self, code: str, status: str, error: BaseException | None = None) -> None:
+        """记录诊断事件。"""
+        record_diagnostic(code, status, error)
+
+
+class JobUsageRecorder(UsageRecorder):
+    """按任务与事务连接记录模型调用预算与用量。"""
+
+    def __init__(self, conn: Any, tenant_id: str, job_id: str) -> None:
+        self._conn = conn
+        self._tenant_id = tenant_id
+        self._job_id = job_id
+
+    def remaining(self, job_id: str) -> int:
+        """返回任务剩余调用次数。"""
+        return int(load_config().max_model_calls) - int(count_model_calls(self._conn, job_id))
+
+    def record(self, tenant_id: str, job_id: str, role: str, elapsed_ms: int,
+               prompt_tokens: int, completion_tokens: int, outcome: str) -> None:
+        """写入模型调用记录。"""
+        with self._conn.transaction():
+            call_id = insert_model_call(self._conn, tenant_id, job_id, role)
+            if call_id is not None:
+                update_model_call(self._conn, call_id, elapsed_ms, prompt_tokens, completion_tokens, outcome)
+
+
+class JobUsageRecorderFactory(UsageRecorderFactory):
+    """按任务上下文创建用量记录器。"""
+
+    def for_job(self, conn: Any, principal: Any, job: dict[str, Any]) -> UsageRecorder:
+        """返回绑定任务上下文的记录器。"""
+        return JobUsageRecorder(conn, principal.tenant_id, job["id"])
+
+
+class LLMModelGateway(ModelGateway):
+    """通过现有 LLMClient 实现模型网关。"""
+
+    def chat(self, messages: list[dict[str, str]], *, tier: str = "fast",
+             system: str = "", max_tokens: int | None = None) -> str:
+        """调用模型并返回正文。"""
+        prompt = messages[-1]["content"] if messages else ""
+        try:
+            with closing(LLMClient(allow_overseas=False)) as client:
+                return client.chat(prompt, tier=ModelTier(tier), system=system,
+                                   max_tokens=max_tokens or int(Config.llm_output_cap))
+        except Exception as exc:
+            raise ModelUnavailable(str(exc)) from exc
+
+    def chat_json(self, messages: list[dict[str, str]], *, schema: Any,
+                  tier: str = "fast", system: str = "") -> dict[str, Any]:
+        """调用模型并返回结构化 JSON。"""
+        prompt = messages[-1]["content"] if messages else ""
+        try:
+            with closing(LLMClient(allow_overseas=False)) as client:
+                return client.chat_json(prompt, schema=schema, tier=ModelTier(tier), system=system)
+        except Exception as exc:
+            raise ModelUnavailable(str(exc)) from exc
+
+
+class SimpleEmbeddingEncoder:
+    """将嵌入服务适配为应用端口。"""
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        """返回批量向量。"""
+        if not embed_available():
+            from taozhi.domain.ports.documents import EmbeddingUnavailable
+            raise EmbeddingUnavailable("嵌入服务不可用")
+        return [list(map(float, vector)) for vector in encode_passages(texts)]
+
+
+def build_rag_ports() -> RagPorts:
+    """按运行配置构造 RAG 端口集合。"""
+    cfg = load_config()
+    return RagPorts(
+        hyde=HydeSettings(
+            enabled=bool(cfg.hyde_enabled),
+            max_tokens=int(getattr(cfg, "hyde_max_tokens", getattr(Config, "hyde_max_tokens", 256))),
+            passage_chars=int(getattr(cfg, "hyde_passage_chars", getattr(Config, "hyde_passage_chars", 600))),
+        ),
+        model=LLMModelGateway(),
+        embeddings=SimpleEmbeddingEncoder(),
+        usage=JobUsageRecorderFactory(),
+        trace=DiagnosticTraceSink(),
+    )
+
+
+def configure_default_rag_ports() -> None:
+    """组合根启动入口：配置生产 RAG 端口。"""
+    configure_rag_ports(build_rag_ports())

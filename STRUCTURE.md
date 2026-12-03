@@ -30,6 +30,7 @@
 | `src/taozhi/infrastructure/persistence/` | PostgreSQL 连接、业务仓储、受控指标 SQL 和工作流检查点 |
 | `src/taozhi/infrastructure/knowledge/` | 文档解析、附件存储、混合检索、索引与语义缓存 |
 | `src/taozhi/infrastructure/mcp/` | 电商与情报类标准 MCP 协议服务端（tools/list & tools/call）与智能体客户端适配器 |
+| `src/taozhi/infrastructure/rag/` | RAG 端口适配器与运行时配置 |
 | `src/taozhi/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |
 | `src/taozhi/ai/` | 大模型客户端、用量统计与结构化输出解析 |
 | `src/taozhi/core/` | 核心引擎与底层基础设施 |

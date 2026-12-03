@@ -43,3 +43,12 @@ class UsageRecorder(Protocol):
                prompt_tokens: int, completion_tokens: int, outcome: str) -> None:
         """记录一次调用事实。"""
         ...
+
+
+@runtime_checkable
+class UsageRecorderFactory(Protocol):
+    """按任务上下文创建用量记录器。"""
+
+    def for_job(self, conn: Any, principal: Any, job: dict[str, Any]) -> UsageRecorder:
+        """返回绑定到任务与事务连接的记录器。"""
+        ...
