@@ -1,6 +1,6 @@
 # 数据库模型
 
-部署版本的表结构以 Alembic 迁移为准。初始定义记载通用实体和约束，后续迁移增加向量索引、任务事件、轨迹与评测表。[基础表](../../src/taozhi/server/schema.sql) · [版本迁移](../../migrations/versions/)
+部署版本的表结构以 Alembic 迁移为准。初始定义记载通用实体和约束，后续迁移增加向量索引、任务事件、轨迹与评测表。[基础表](../../src/taozhi/interface/schema.sql) · [版本迁移](../../migrations/versions/)
 
 ## 数据归属
 

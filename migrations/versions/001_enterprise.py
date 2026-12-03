@@ -8,7 +8,7 @@ branch_labels=None
 depends_on=None
 def upgrade():
     """读取并逐条执行企业库基础结构 SQL，建立初始表结构。"""
-    source=Path(__file__).resolve().parents[2]/"src/taozhi/server/schema.sql"
+    source=Path(__file__).resolve().parents[2]/"src/taozhi/interface/schema.sql"
     for statement in source.read_text().split(";"):
         if statement.strip():op.get_bind().exec_driver_sql(statement)
 def downgrade():
