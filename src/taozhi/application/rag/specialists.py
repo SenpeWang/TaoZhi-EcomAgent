@@ -11,7 +11,7 @@ from opentelemetry import context as otel_context
 from opentelemetry.trace import StatusCode
 from pydantic import BaseModel, Field
 
-from taozhi.ai.client import LLMClient, ModelTier
+from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.ai.observability import usage_scope
 from taozhi import config as taozhi_config
 from taozhi.domain.agent_catalog import agent_display_name
@@ -118,7 +118,7 @@ def extract_claims(state: State) -> dict:
         outcome = "ok"
         with usage_scope() as specialist_usage:
             try:
-                with closing(LLMClient(client_settings, allow_overseas=False)) as client:
+                with get_model_runtime().client(settings=client_settings, allow_overseas=False) as client:
                     data = client.chat_json(prompt, system=system or "", tier=ModelTier.FAST, retries=3, schema=SpecialistOutput, max_tokens=config.specialist_max_tokens)
                 if isinstance(data, SpecialistOutput):
                     data = data.model_dump()

@@ -29,6 +29,7 @@
 | `src/taozhi/infrastructure/` | 基础设施层：数据库、知识、MCP、Kafka 队列及实时业务网关 |
 | `src/taozhi/infrastructure/persistence/` | PostgreSQL 连接、业务仓储、受控指标 SQL 和工作流检查点 |
 | `src/taozhi/infrastructure/knowledge/` | 文档解析、附件存储、混合检索、索引与语义缓存 |
+| `src/taozhi/infrastructure/llm/` | 模型运行期适配器：LLM 客户端、路由审计与流式异常 |
 | `src/taozhi/infrastructure/mcp/` | 电商与情报类标准 MCP 协议服务端（tools/list & tools/call）与智能体客户端适配器 |
 | `src/taozhi/infrastructure/rag/` | RAG 端口适配器与运行时配置 |
 | `src/taozhi/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |

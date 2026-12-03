@@ -76,7 +76,7 @@ def test_unavailable_specialists_publish_only_relevant_excerpts(monkeypatch, kno
     monkeypatch.setattr(specialists, "get_rag_ports", lambda: SimpleNamespace(tasks=tasks))
     client = Mock()
     client.chat_json.side_effect = TimeoutError("合成模型请求超时")
-    monkeypatch.setattr(specialists, "LLMClient", Mock(return_value=client))
+    monkeypatch.setattr(specialists, "get_model_runtime", lambda: SimpleNamespace(client=lambda **kwargs: nullcontext(client)))
     state = knowledge_state
     state.update(specialists.extract_claims(state))
     state.update(specialists.verify_claims(state))

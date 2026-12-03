@@ -89,7 +89,7 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     monkeypatch.setattr(specialists, "ThreadPoolExecutor", pool)
     client = Mock()
     client.chat_json.return_value = {"findings": [], "missing": []}
-    monkeypatch.setattr(specialists, "LLMClient", lambda *_args, **_kwargs: client)
+    monkeypatch.setattr(specialists, "get_model_runtime", lambda: SimpleNamespace(client=lambda **kwargs: nullcontext(client)))
 
     with pytest.raises(Denied) as denied:
         specialists.extract_claims(state)
