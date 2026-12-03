@@ -2,6 +2,7 @@
 
 from contextlib import nullcontext
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -63,14 +64,16 @@ def test_unavailable_specialists_publish_only_relevant_excerpts(monkeypatch, kno
     config = replace(specialists.taozhi_config.load_config(), max_model_calls=1)
     monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: settings)
     monkeypatch.setattr(specialists.taozhi_config, "load_config", lambda: config)
-    monkeypatch.setattr(specialists, "database_connection", nullcontext)
-    counts = {"budget_before": [1], "budget_locked": [0, 1]}.get(mode, [0, 0])
-    monkeypatch.setattr(specialists, "count_model_calls", Mock(side_effect=counts))
     monkeypatch.setattr(specialists, "authorized_running_task", Mock())
-    monkeypatch.setattr(specialists, "lock_running_job", Mock(return_value={"tenant_id": "tenant"}))
+    counts = {"budget_before": [1], "budget_locked": [0, 1]}.get(mode, [0, 0])
     reserve = Mock(return_value="call")
-    monkeypatch.setattr(specialists, "insert_model_call", reserve)
-    monkeypatch.setattr(specialists, "update_model_call", Mock())
+    tasks = Mock()
+    tasks.connection = nullcontext
+    tasks.count_model_calls = Mock(side_effect=counts)
+    tasks.lock_running_job = Mock(return_value={"tenant_id": "tenant"})
+    tasks.insert_model_call = reserve
+    tasks.update_model_call = Mock()
+    monkeypatch.setattr(specialists, "get_rag_ports", lambda: SimpleNamespace(tasks=tasks))
     client = Mock()
     client.chat_json.side_effect = TimeoutError("合成模型请求超时")
     monkeypatch.setattr(specialists, "LLMClient", Mock(return_value=client))
