@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from contextlib import closing
 
-from taozhi.ai.client import LLMClient, ModelTier
-from taozhi.ai.observability import usage_scope
+from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
+from taozhi.domain.observability import usage_scope
 from taozhi.application.common.task_guard import merge_token_usage, validate_task_execution
 from taozhi.config import get_settings
 from taozhi.domain.knowledge_answer import (
@@ -64,7 +64,7 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
     )
     with usage_scope() as usage:
         try:
-            with closing(LLMClient()) as llm:
+            with get_model_runtime().client() as llm:
                 reply = llm.chat(
                     redact(question),
                     tier=ModelTier.FAST,

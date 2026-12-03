@@ -1,6 +1,7 @@
 """验证知识问答在无内库依据时的通用能力补充与企业专有事项硬拦截。"""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 from taozhi.application.rag import execution, publication
@@ -92,7 +93,7 @@ def _patch_runtime(monkeypatch, *, allow_general_knowledge: bool, allow_external
             """模型桩的关闭方法，无需释放资源。"""
             pass
 
-    monkeypatch.setattr(publication, "LLMClient", FakeLLM)
+    monkeypatch.setattr(publication, "get_model_runtime", lambda: SimpleNamespace(client=lambda **kwargs: nullcontext(FakeLLM())))
     return calls
 
 

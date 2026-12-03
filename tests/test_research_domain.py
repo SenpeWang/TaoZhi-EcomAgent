@@ -586,7 +586,7 @@ def test_sensenova_router_failover_circuit_and_compliance():
     """测试商汤 sensenova-6.8-flash 国内多 Key 与海外版自动故障转移、熔断屏蔽及内密合规隔离。"""
     from types import SimpleNamespace
     from langchain_core.messages import AIMessage
-    from taozhi.ai import observability as obs
+    from taozhi.domain import observability as obs
     from taozhi.ai.client import LLMClient
     from taozhi.ai.router import CircuitBreakerRegistry, build_model_endpoints, route_audit_scope
     from taozhi.observability.tracing import job_trace
@@ -817,7 +817,7 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history():
 def test_usage_scope_isolates_concurrent_threads_and_tracks_json_retries():
     """验证 usage_scope() 在并发线程间严格隔离，并准确累计 chat_json 重试与 token 消耗。"""
     from concurrent.futures import ThreadPoolExecutor
-    from taozhi.ai import observability as obs
+    from taozhi.domain import observability as obs
     from taozhi.ai.client import LLMClient, ModelTier
 
     obs.reset()

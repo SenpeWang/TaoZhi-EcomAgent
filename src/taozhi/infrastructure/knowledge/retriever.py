@@ -20,7 +20,7 @@ from rank_bm25 import BM25Okapi
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from taozhi.ai.observability import record_retrieval
+from taozhi.domain.observability import record_retrieval
 from taozhi.domain.entity_extraction import extract_entities
 from taozhi.domain.privacy import redact
 from taozhi.domain.ranking import (

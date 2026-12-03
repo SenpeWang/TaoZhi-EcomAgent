@@ -383,7 +383,7 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
 
 def test_observed_rates_include_failures_and_empty_searches():
     """进程指标按真实结束的调用计算，只有失败时错误率也在零到一之间。"""
-    from taozhi.ai import observability
+    from taozhi.domain import observability
 
     observability.reset()
     try:

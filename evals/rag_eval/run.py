@@ -87,7 +87,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from taozhi.config import Config, load_config
-from taozhi.ai import observability as obs_metrics
+from taozhi.domain import observability as obs_metrics
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 from taozhi.infrastructure.persistence.access_repo import load_principal
 EVAL_PASSWORD = os.environ.get("ECOM_EVAL_PASSWORD", "taozhi2026eval")

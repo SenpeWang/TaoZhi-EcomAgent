@@ -12,7 +12,7 @@ from opentelemetry.trace import StatusCode
 from pydantic import BaseModel, Field
 
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
-from taozhi.ai.observability import usage_scope
+from taozhi.domain.observability import usage_scope
 from taozhi import config as taozhi_config
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.privacy import redact
