@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from taozhi.config import Config, load_config
 from taozhi.domain.entities import Principal
 from taozhi.domain.privacy import redact
+from taozhi.application.rag.prompts import RAG_PROMPTS
 from taozhi.infrastructure.persistence.job_repo import count_model_calls, insert_model_call, update_model_call
 from taozhi.observability.tracing import record_diagnostic
 
