@@ -25,8 +25,24 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 
         configure_default_rag_ports()
+        _configure_agent_session()
         configure_default_mcp_client()
         configure_default_research_store()
+
+
+def _configure_agent_session() -> None:
+    """把 core AgentSession 适配到领域会话接口。"""
+    from taozhi.core.agent.session import AgentSession
+    from taozhi.domain.interfaces.agent import AgentSessionPort, configure_agent_session_factory
+
+    class _Factory:
+        """AgentSession 工厂适配器。"""
+
+        def create(self, *, conversation_id: str, tenant_id: str = "default") -> AgentSessionPort:
+            """创建会话。"""
+            return AgentSession(conversation_id=conversation_id, tenant_id=tenant_id)
+
+    configure_agent_session_factory(_Factory())
 
 
 def build_document_import_service():

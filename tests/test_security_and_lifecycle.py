@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import importlib
 import threading
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -330,8 +331,13 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     sandbox.write_scratch("tmp.json", "{}")
     assert sandbox.scratch_dir.exists()
 
+    session = SimpleNamespace(
+        open_agent_workspace=lambda **_: sandbox,
+        after_tool_sanitize=lambda text: (text, []),
+    )
+    factory = SimpleNamespace(create=lambda **_: session)
     with (
-        patch("taozhi.application.research.subagents.AgentSession.open_agent_workspace", return_value=sandbox),
+        patch("taozhi.application.research.subagents.get_agent_session_factory", return_value=factory),
         patch("taozhi.application.research.subagents._plan_subagent_step", side_effect=RuntimeError("boom")),
         pytest.raises(RuntimeError, match="boom"),
     ):

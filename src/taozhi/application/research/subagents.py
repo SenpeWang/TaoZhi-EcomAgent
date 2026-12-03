@@ -10,7 +10,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.ai.router import route_audit_scope
-from taozhi.core.agent.session import AgentSession
+from taozhi.domain.interfaces.agent import get_agent_session_factory
+from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.errors import Denied
@@ -275,7 +276,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
     scope = classify_research_scope(query, steering)
     mcp_client = get_mcp_client()
     mcp_specs = mcp_client.list_tool_specs(tools_for_caller(ToolCaller.RESEARCH_WORKER, scope))
-    session = AgentSession(
+    session = get_agent_session_factory().create(
         conversation_id=task.task_id,
     )
     ctx = session.open_agent_workspace(role=task.role)
@@ -346,7 +347,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
                     preview = preview[:1500]
                     if span is not None:
                         span.set_attribute("context.output_chars", len(preview))
-            cleaned_preview, inj_hits = session.after_tool_sanitize(preview)
+            cleaned_preview, inj_hits = sanitize_tool_preview(preview)
             if inj_hits:
                 gaps_or_errors.append(f"{tool_name} 返回内容触发外部注入警告({','.join(inj_hits)})")
             react_observations.append(
@@ -415,7 +416,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             "channel": channel,
             "goal": task.goal,
             "status": ev_status,
-            "summary": session.after_tool_sanitize(final_summary)[0],
+            "summary": sanitize_tool_preview(final_summary)[0],
             "key_metrics": key_metrics,
             "gaps_or_errors": gaps_or_errors,
             "platform_items": {k: v[:20] for k, v in platform_buckets.items() if v},

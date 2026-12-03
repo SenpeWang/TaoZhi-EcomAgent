@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from taozhi.domain.interfaces.common import Clock, IdGenerator, TraceSink
 from taozhi.domain.interfaces.documents import DocumentParser, ParsedDocument
-from taozhi.domain.interfaces.evaluation import DatasetRegistry
 from taozhi.domain.interfaces.model import ModelGateway
 
 
@@ -39,4 +38,3 @@ def test_protocols_accept_structural_fakes():
     assert isinstance(_FakeClock(), IdGenerator) is False
     assert isinstance(_FakeParser(), DocumentParser)
     assert isinstance(_FakeModel(), ModelGateway)
-    assert isinstance(_FakeClock(), DatasetRegistry) is False

@@ -10,7 +10,7 @@ from langgraph.graph import END, START, StateGraph
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
 
-from taozhi.core.agent.session import AgentSession
+from taozhi.domain.interfaces.agent import AgentSessionPort, get_agent_session_factory
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import ResearchStatus, StopReason
 from taozhi.observability.tracing import current_trace_id, node_span, record_diagnostic
@@ -151,7 +151,7 @@ def _build_research_result_payload(
     keyword: str,
     conversation_id: str,
     total_elapsed: float,
-    session: AgentSession,
+    session: AgentSessionPort,
     hooks: RuntimeHooks,
 ) -> Dict[str, Any]:
     """聚合并发子智能体证据池与审计轨迹，同时沉淀 AgentSession 长效记忆。"""
@@ -318,7 +318,7 @@ def execute_autonomous_agents(
         emit_fn=emit_event_fn, model_call_fn=model_call_fn,
         result_delta_fn=result_delta_fn, result_reset_fn=result_reset_fn,
     )
-    session = AgentSession(
+    session = get_agent_session_factory().create(
         conversation_id=conversation_id or job_id or hook_run_id,
         tenant_id=tenant_id,
     )

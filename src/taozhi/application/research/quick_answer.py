@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Tuple
 
 from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.ai.router import route_audit_scope
-from taozhi.core.agent.session import AgentSession
+from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.errors import Denied
@@ -215,7 +215,7 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
                     gaps.append(f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}")
                 elif outcome.status == "empty":
                     gaps.append(f"{tool_name}: 未返回匹配结果。")
-                text_preview, injection_hits = AgentSession.after_tool_sanitize(outcome.text_preview)
+                text_preview, injection_hits = sanitize_tool_preview(outcome.text_preview)
                 if injection_hits:
                     gaps.append(f"{tool_name} 返回内容触发外部注入警告（{','.join(injection_hits)}）")
                 observation = json.dumps(
@@ -270,7 +270,7 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
         "channel": channel,
         "goal": query,
         "status": evidence_status,
-        "summary": AgentSession.after_tool_sanitize(answer)[0],
+        "summary": sanitize_tool_preview(answer)[0],
         "key_metrics": [],
         "gaps_or_errors": gaps,
         "platform_items": platform_items,

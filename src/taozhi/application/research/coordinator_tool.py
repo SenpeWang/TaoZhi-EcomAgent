@@ -6,7 +6,7 @@ from taozhi.domain.interfaces.mcp import get_mcp_client
 import time
 from typing import Any, Dict, List
 
-from taozhi.core.agent.session import AgentSession
+from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
@@ -116,7 +116,7 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         "channel": channel,
         "goal": f"协调员轻量核验：{tool_name}",
         "status": status if outcome is not None else "error",
-        "summary": AgentSession.after_tool_sanitize(summary)[0],
+        "summary": sanitize_tool_preview(summary)[0],
         "key_metrics": [],
         "gaps_or_errors": gaps,
         "platform_items": platform_items,
