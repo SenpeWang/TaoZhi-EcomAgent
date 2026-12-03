@@ -11,7 +11,7 @@ from evals.runtime_snapshot import algorithm_snapshot
 from taozhi.ai.prompting import PromptCatalog, PromptSpec, PromptVariableError
 from taozhi.application.rag.prompts import RAG_PROMPTS
 from taozhi.application.research.prompts import RESEARCH_PROMPTS
-from taozhi.orchestration.prompts import ORCHESTRATION_PROMPTS
+from taozhi.application.orchestration.prompts import ORCHESTRATION_PROMPTS
 
 ROOT = Path(__file__).resolve().parents[1]
 

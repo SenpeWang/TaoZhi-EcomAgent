@@ -15,7 +15,7 @@ from taozhi.domain.ranking import fuse_evidence_rounds
 from taozhi.domain.rag_verification import RetrievalDecision, fact_subjects, is_finance_evidence
 from taozhi.domain.text_guard import detect_injection
 from taozhi.observability.tracing import node_span
-from taozhi.orchestration.controller import DeterministicController
+from taozhi.application.orchestration.controller import DeterministicController
 from .phases import RagPhase
 from .query_expansion import build_hyde_vector
 from taozhi.domain.interfaces.rag import get_rag_ports

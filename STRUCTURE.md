@@ -46,7 +46,7 @@
 | `src/taozhi/application/rag/` | 知识问答工作流、受控问数分发、查询扩展与引文发布 |
 | `src/taozhi/application/research/` | 调研任务执行、会话查询与中途干预，包含协调器、并行子智能体和研报合成 |
 | `src/taozhi/application/services/` | 账号审批、任务生命周期、流式输出、工具调用、轨迹与评测查询 |
-| `src/taozhi/orchestration/` | 编排辅助层：知识问答确定性控制器与离散决策引擎 |
+| `src/taozhi/application/orchestration/` | 应用编排：知识问答确定性控制器与离散决策引擎 |
 | `src/taozhi/interface/schemas/` | 接口 DTO 层：Pydantic 请求验证模型（认证、管理、文档、任务与工具） |
 | `src/taozhi/interface/` | 接口适配层：FastAPI 应用装配、Worker 守护进程与组合根 |
 | `src/taozhi/interface/routers/` | 接口路由层：系统监控、认证、组织审批、文档与任务 SSE 分领域 HTTP 路由 |

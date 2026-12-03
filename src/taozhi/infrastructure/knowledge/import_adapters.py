@@ -15,7 +15,11 @@ from taozhi.domain.interfaces.documents import (
     UnsupportedFormat,
 )
 from taozhi.infrastructure.knowledge import es_index
-from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
+from taozhi.infrastructure.knowledge.embedding import (
+    available as embed_available,
+    encode_passages,
+    encode_query,
+)
 from taozhi.infrastructure.knowledge.ingest import parse as ingest_parse
 from taozhi.infrastructure.knowledge.storage import get_blob_store
 from taozhi.infrastructure.persistence import job_repo
@@ -42,9 +46,23 @@ class EmbeddingPassageEncoder(EmbeddingEncoder):
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         """返回与输入等长的向量。"""
+        return self.encode_passages(texts)
+
+    def available(self) -> bool:
+        """返回嵌入服务状态。"""
+        return bool(embed_available())
+
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        """编码段落文本。"""
         if not embed_available():
             raise EmbeddingUnavailable("嵌入服务不可用")
         return [list(map(float, vector)) for vector in encode_passages(texts)]
+
+    def encode_query(self, text: str) -> list[float]:
+        """编码查询文本。"""
+        if not embed_available():
+            raise EmbeddingUnavailable("嵌入服务不可用")
+        return [float(value) for value in encode_query(text)[0]]
 
 
 class ElasticLexicalIndex(LexicalIndex):

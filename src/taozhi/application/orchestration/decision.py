@@ -17,9 +17,9 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from pydantic import BaseModel, Field
 
-from taozhi.infrastructure.knowledge.embedding import available as embedding_available, encode_passages, encode_query
+from taozhi.domain.interfaces.rag import get_rag_ports
 
-logger = logging.getLogger("taozhi.orchestration.decision")
+logger = logging.getLogger("taozhi.application.orchestration.decision")
 
 
 class DecisionPath(str, Enum):
@@ -85,7 +85,7 @@ class DecisionEngine:
 
         keys = list(options.keys())
         descriptions = [f"{k}：{options[k]}" for k in keys]
-        vectors = encode_passages(descriptions)
+        vectors = get_rag_ports().embeddings.encode_passages(descriptions)
 
         with self._cache_lock:
             self._vector_cache[opt_hash] = (keys, vectors)
@@ -127,10 +127,10 @@ class DecisionEngine:
                 latency_ms=elapsed,
             )
 
-        if not force_llm and embedding_available():
+        if not force_llm and get_rag_ports().embeddings.available():
             try:
                 keys, opt_vecs = self._get_option_vectors(options)
-                q_vec = encode_query(context)[0]
+                q_vec = get_rag_ports().embeddings.encode_query(context)
                 sims = np.dot(opt_vecs, q_vec)
 
                 shifted_sims = (sims - np.max(sims)) / self.temperature

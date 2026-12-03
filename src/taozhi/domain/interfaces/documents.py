@@ -82,10 +82,22 @@ class BlobStore(Protocol):
 
 @runtime_checkable
 class EmbeddingEncoder(Protocol):
-    """文本批量向量化。"""
+    """文本嵌入与可用性契约。"""
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         """返回与输入等长的向量列表。"""
+        ...
+
+    def available(self) -> bool:
+        """返回嵌入服务是否可用。"""
+        ...
+
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        """把段落文本编码为向量。"""
+        ...
+
+    def encode_query(self, text: str) -> list[float]:
+        """把查询文本编码为向量。"""
         ...
 
 

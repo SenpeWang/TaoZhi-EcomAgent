@@ -9,7 +9,7 @@ import pytest
 from taozhi.application.common import task_guard
 from taozhi.application.rag import intent, specialists
 from taozhi.domain.errors import Denied
-from taozhi.orchestration.decision import DecisionPath
+from taozhi.application.orchestration.decision import DecisionPath
 
 
 @pytest.mark.parametrize(("question", "expected"), [
@@ -31,7 +31,6 @@ def test_question_routes_to_explicit_roles_without_embeddings(monkeypatch, quest
         expected: ``expected`` 参数化取值。
     """
     monkeypatch.setattr(intent, "validate_task_execution", lambda *_: (None, {"question": question, "input_level": 1}))
-    monkeypatch.setattr("taozhi.orchestration.decision.embedding_available", lambda: False)
     assert intent.analyze_question({})["selected_agents"] == expected
 
 

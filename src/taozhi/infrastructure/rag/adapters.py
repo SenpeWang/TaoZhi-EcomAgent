@@ -23,7 +23,11 @@ from taozhi.infrastructure.persistence import job_repo
 from taozhi.infrastructure.persistence.access_repo import get_tenant_epoch, load_principal, sources_valid
 from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
 from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
+from taozhi.infrastructure.knowledge.embedding import (
+    available as embed_available,
+    encode_passages,
+    encode_query,
+)
 from taozhi.infrastructure.persistence.job_repo import (
     count_model_calls,
     insert_model_call,
@@ -194,10 +198,25 @@ class SimpleEmbeddingEncoder:
 
     def encode(self, texts: list[str]) -> list[list[float]]:
         """返回批量向量。"""
+        return self.encode_passages(texts)
+
+    def available(self) -> bool:
+        """返回嵌入服务状态。"""
+        return bool(embed_available())
+
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        """编码段落文本。"""
+        from taozhi.domain.interfaces.documents import EmbeddingUnavailable
         if not embed_available():
-            from taozhi.domain.interfaces.documents import EmbeddingUnavailable
             raise EmbeddingUnavailable("嵌入服务不可用")
         return [list(map(float, vector)) for vector in encode_passages(texts)]
+
+    def encode_query(self, text: str) -> list[float]:
+        """编码查询文本。"""
+        from taozhi.domain.interfaces.documents import EmbeddingUnavailable
+        if not embed_available():
+            raise EmbeddingUnavailable("嵌入服务不可用")
+        return [float(value) for value in encode_query(text)[0]]
 
 
 def build_rag_ports() -> RagPorts:

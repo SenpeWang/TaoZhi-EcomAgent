@@ -14,7 +14,7 @@ from taozhi.application.rag.phases import (
     route_after_retrieve,
 )
 from taozhi.application.rag.workflow import build_rag_workflow
-from taozhi.orchestration.decision import DecisionPath
+from taozhi.application.orchestration.decision import DecisionPath
 
 
 def test_every_node_has_exactly_one_phase():

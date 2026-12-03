@@ -178,7 +178,7 @@ def prompt_catalog_versions() -> dict[str, dict[str, str]]:
     from evals.prompts import EVAL_PROMPT_VERSION, EVAL_PROMPTS
     from taozhi.application.rag.prompts import RAG_PROMPT_VERSION, RAG_PROMPTS
     from taozhi.application.research.prompts import RESEARCH_PROMPT_VERSION, RESEARCH_PROMPTS
-    from taozhi.orchestration.prompts import ORCHESTRATION_PROMPT_VERSION, ORCHESTRATION_PROMPTS
+    from taozhi.application.orchestration.prompts import ORCHESTRATION_PROMPT_VERSION, ORCHESTRATION_PROMPTS
 
     return {
         "research": {"version": RESEARCH_PROMPT_VERSION, "checksum": RESEARCH_PROMPTS.catalog_checksum()},
