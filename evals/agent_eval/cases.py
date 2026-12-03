@@ -203,17 +203,3 @@ def _load_benchmark_cases() -> list[dict]:
 
 
 AGENT_BENCHMARK_CASES: List[Dict[str, Any]] = _load_benchmark_cases()
-
-
-def _load_agent_v4_cases() -> list[dict]:
-    """读取独立的 V4 小规模评测集；历史版本删除后返回空列表。"""
-    path = Path(__file__).resolve().parents[1] / "datasets" / "agent_v4_20261129" / "research_cases.json"
-    if not path.is_file():
-        return []
-    catalog = json.loads(path.read_text(encoding="utf-8"))
-    if catalog.get("schema_version") != 1 or catalog.get("source") != "synthetic":
-        raise ValueError("无法识别 V4 调研用例集")
-    return catalog["cases"]
-
-
-AGENT_V4_CASES: List[Dict[str, Any]] = _load_agent_v4_cases()

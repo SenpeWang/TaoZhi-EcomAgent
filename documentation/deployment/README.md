@@ -81,7 +81,7 @@ curl -fsS http://127.0.0.1:18555/health
 | --- | --- |
 | 数据库已迁移到 `026_eval_dataset_snapshots` | `migrate` 容器退出码为 `0`，`eval_run_reports`、`eval_baselines`、`eval_dataset_snapshots` 表存在 |
 | API 与 Worker 在线 | `curl -fsS http://127.0.0.1:18080/api/health`；Worker 日志有任务认领与租约心跳 |
-| RAG 夹具已灌库 | `PYTHONPATH=src .venv/bin/python -m evals.dataset.seed`（`--verify` 只校验），语料、身份、权限与向量需与生产库一致 |
+| RAG 文档已导入 | 运行 `scripts/import_corpus.py`，当前 50 份企业 PDF 的切片、向量与 BM25 索引需与生产库一致 |
 | 检索与向量服务可用 | `curl -fsS http://127.0.0.1:18555/health`；启用 Elasticsearch 时对应实例健康 |
 | 对象存储可用 | MinIO 正常时原始报告写私有桶；不可用会告警并回退本地私有目录，仅适合临时排障 |
 | Worker 镜像含评测代码 | 镜像包含 `evals/`、`src/taozhi/application/evaluation/` 与 023 迁移；升级后 `make rebuild` 重建 API 与 Worker |

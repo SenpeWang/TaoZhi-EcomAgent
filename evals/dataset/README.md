@@ -63,11 +63,11 @@ PYTHONPATH=src .venv/bin/python -m evals.dataset.generate
 PYTHONPATH=src .venv/bin/python -m evals.dataset.schema
 
 # 3. 灌库（生产口径；幂等，可反复执行）
-PYTHONPATH=src .venv/bin/python -m evals.dataset.seed
+# 当前数据集由 data/documents 清单生成，导入使用 scripts/import_corpus.py
 
 # 4. 只校验不写入 / 清除全部夹具
-PYTHONPATH=src .venv/bin/python -m evals.dataset.seed --verify
-PYTHONPATH=src .venv/bin/python -m evals.dataset.seed --clean
+# 当前数据集由 data/documents 清单生成，导入使用 scripts/import_corpus.py --verify
+# 当前数据集由 data/documents 清单生成，导入使用 scripts/import_corpus.py --clean
 ```
 
 ## 设计约束

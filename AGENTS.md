@@ -47,8 +47,7 @@
 
 ## 7. 测试与评测一律使用现有正式账号（不区分测试/正式）
 - **没有独立测试账号**：本地演示、集成测试、评测与文档示例一律使用现有正式业务账号 `owner`（老板）、`admin`（系统管理员）、`leader`（组长）、`staff`（员工）；不得引入“测试账号/演示账号/测评账号”等第二套账号，不设置“测试账号”与“正式账号”的区分。
-- **评测逻辑身份不是账号**：`evals/dataset/spec/org.yaml` 中的 `SYN_A_*` 等只是数据集里的逻辑身份，注册与评测时映射到上述现有正式账号，不单独创建登录账号。
-- **统一口令**：本地内网演示由 `ECOM_QUICK_LOGIN_PASSWORD` 统一下发（当前 `123456`），评测登录用 `ECOM_EVAL_PASSWORD` 与之对齐；未开启快捷登录的正式环境使用 `EVAL_PASSWORD`（默认 `taozhi2026eval`，≥12 位，定义于 `evals/dataset/seed.py`），生产禁止演示弱口令。`python -m evals.dataset.seed` 校准口令与夹具权限。
+- **统一口令**：本地内网演示由 `ECOM_QUICK_LOGIN_PASSWORD` 统一下发（当前 `123456`），评测登录用 `ECOM_EVAL_PASSWORD` 与之对齐；未开启快捷登录的正式环境使用 `EVAL_PASSWORD`（默认 `taozhi2026eval`，≥12 位，定义于 `evals/dataset/seed.py`），生产禁止演示弱口令。评测账号使用现有正式业务账号，数据集使用 `data/documents` 的 50 份 PDF 与稳定 `DOC_*` 编号。
 
 ## 8. 代码注释规范（仅保留 Docstring，清理冗余注释）
 - **只写 Docstring**：Python 模块/类/函数与前端 TS/JS 导出的接口/函数统一只写规范 Docstring（Google Style / JSDoc），说明职责、参数与返回值。

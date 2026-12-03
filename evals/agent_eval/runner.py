@@ -16,7 +16,7 @@ from taozhi.domain.evaluation_comparison import pair_case_results
 
 from evals import runtime_snapshot
 
-from .cases import AGENT_BENCHMARK_CASES, AGENT_V4_CASES
+from .cases import AGENT_BENCHMARK_CASES
 from .contracts import REPORT_SCHEMA_VERSION, validate_cases
 from .harness import AgentEvalHarness, replay_transcript
 from .judges import evaluate_case
@@ -250,7 +250,6 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="调研 Agent 评测与合成轨迹重评")
     parser.add_argument("--case", help="只评估指定用例，缺少其录制会记为未判定")
     parser.add_argument("--dataset", choices=["synthetic"], help="只运行固定合成证据用例，须同时提供 --replay")
-    parser.add_argument("--suite", choices=["v3", "v4"], default="v3", help="选择 V3 默认集或 V4 小规模回归集")
     parser.add_argument("--cases-file", type=Path, metavar="PATH",
                         help="任务绑定的完整用例文件（JSON，含 cases 数组）")
     parser.add_argument("--dataset-version", help="报告归属的数据集版本；任务执行必须显式指定")
@@ -271,10 +270,8 @@ def main(argv: list[str] | None = None) -> int:
         if not args.dataset_version:
             parser.error("--cases-file 必须同时指定 --dataset-version")
     else:
-        catalog = AGENT_V4_CASES if args.suite == "v4" else AGENT_BENCHMARK_CASES
+        catalog = AGENT_BENCHMARK_CASES
     selected = list(catalog)
-    if args.suite == "v4" and args.replay is None:
-        parser.error("V4 合成集需要 --replay 执行记录")
     if args.case:
         selected = [case for case in selected if case["id"] == args.case]
     if args.dataset:
@@ -296,8 +293,7 @@ def main(argv: list[str] | None = None) -> int:
             compare_file=args.compare, counterexamples_file=args.counterexamples,
             publish_to=tuple(args.publish) if args.publish else None,
             trials=args.trials,
-            dataset_version=args.dataset_version or (
-                "agent_v4_20261129" if args.suite == "v4" else None),
+            dataset_version=args.dataset_version,
         )
     except (OSError, UnicodeError, json.JSONDecodeError):
         parser.error("无法读取评测文件或写入报告")

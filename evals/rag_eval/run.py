@@ -87,8 +87,7 @@ from taozhi.config import Config, load_config
 from taozhi.ai import observability as obs_metrics
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 from taozhi.infrastructure.persistence.access_repo import load_principal
-from evals.dataset import schema as dataset_schema
-from evals.dataset.seed import EVAL_PASSWORD
+EVAL_PASSWORD = os.environ.get("ECOM_EVAL_PASSWORD", "taozhi2026eval")
 
 
 def _eligible(case: dict) -> bool:
@@ -125,7 +124,7 @@ SLA_ADVERSARIAL_S = float(os.getenv("ECOM_EVAL_SLA_ADVERSARIAL_S", "15.0"))
 
 def load_canaries() -> tuple[str, ...]:
     """从唯一规格事实源（fixtures.yaml / manifest.json）动态加载金丝雀标记，绝不硬编码。"""
-    found = set(dataset_schema.known_canaries())
+    found = set()
     if MANIFEST.exists():
         try:
             mf = json.loads(MANIFEST.read_text(encoding="utf-8"))
@@ -429,7 +428,7 @@ def phase_retrieval():
                   and c.get("answerability") != "unanswerable"
                   and not c.get("out_of_corpus") and (c.get("expected_documents") or [])]
     else:
-        retrieval_cats = set(dataset_schema.RETRIEVAL_CATEGORIES) - {"insufficient_evidence", "conflict"}
+        retrieval_cats = {c["category"] for c in cases if c.get("capability") == "retrieval"} - {"insufficient_evidence", "conflict"}
         chosen = [c for c in cases
                   if c["category"] in retrieval_cats and not c.get("out_of_corpus")
                   and (c.get("expected_documents") or [])]

@@ -101,7 +101,7 @@ PYTHONPATH=src python -m evals.agent_eval.runner --dataset synthetic --replay ev
 
 ```bash
 # 前置：企业容器服务在线（make start），评估跑真实生产库；
-# 独立数据包夹具已灌库（PYTHONPATH=src .venv/bin/python -m evals.dataset.seed）
+# 当前企业文档已通过 scripts/import_corpus.py 导入
 make evals-quick      # 检索 + 对抗，约 5 分钟
 make evals-full       # 三层全跑（540 主集 + 60 红队；对比基线 + 门禁，不过则退出码 1）
 make evals-baseline   # 生成本机对比缓存（不入库；权威基线在评测中心）
@@ -286,7 +286,7 @@ make evals-center-check                             # 数据集 sha / 基线唯�
 4. 运行结束定位报告文件，调用 `evals.center.cli publish` 完成校验、对象存储与落库；成功最后一行 JSON 回填 `job.result`，并写 `publish_run` 审计。
 5. 门禁失败不等于执行失败：`gate_passed=false` 的报告照常入库、任务按 `completed` 结束；只有运行器崩溃、缺报告、超时或入库校验失败才记 `failed`，取消记 `cancelled`。
 
-前置条件：生产 API 与 Worker 在线；RAG 评测还要求 `evals.dataset.seed` 已把语料、身份、权限与向量灌入生产库，且嵌入/检索服务可用；MinIO 不可用时告警并回退本地私有目录。运行日志在 `data/runtime/eval_jobs/<job_id>/runner.log`，进度在 `progress.jsonl`，前端通过 `GET /api/evaluations/jobs/{job_id}` 观测。
+前置条件：生产 API 与 Worker 在线；RAG 评测要求当前 50 份企业 PDF 已导入、嵌入/检索服务可用；MinIO 不可用时告警并回退本地私有目录。运行日志在 `data/runtime/eval_jobs/<job_id>/runner.log`，进度在 `progress.jsonl`，前端通过 `GET /api/evaluations/jobs/{job_id}` 观测。
 
 ### 原始报告与存储
 

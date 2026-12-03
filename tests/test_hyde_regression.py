@@ -20,9 +20,11 @@ class _FakeClient:
         return False
 
     def chat(self, *args, **kwargs):
+        """返回假设性正文。"""
         return "这是一段用于检索的假设性商品资料正文，包含型号与参数。"
 
     def close(self):
+        """释放客户端桩。"""
         return None
 
 
@@ -36,6 +38,7 @@ class _FakeUsage:
         return False
 
     def to_dict(self):
+        """返回 usage 字典。"""
         return {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2,
                 "cost_usd": 0.0, "llm_attempts": 1, "failovers": 0}
 
