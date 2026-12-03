@@ -1,11 +1,11 @@
 """应用端口契约：协议可由 fake 与真实适配器共同满足。"""
 from __future__ import annotations
 
-from taozhi.application.ports.common import Clock, IdGenerator, TraceSink
-from taozhi.application.ports.documents import DocumentParser, ParsedDocument
-from taozhi.application.ports.evaluation import DatasetRegistry
-from taozhi.application.ports.model import ModelGateway
-from taozhi.application.ports.search import SearchResult, WebSearchProvider
+from taozhi.domain.ports.common import Clock, IdGenerator, TraceSink
+from taozhi.domain.ports.documents import DocumentParser, ParsedDocument
+from taozhi.domain.ports.evaluation import DatasetRegistry
+from taozhi.domain.ports.model import ModelGateway
+from taozhi.domain.ports.search import SearchResult, WebSearchProvider
 
 
 class _FakeClock:

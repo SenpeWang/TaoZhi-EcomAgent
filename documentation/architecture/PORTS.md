@@ -1,6 +1,6 @@
 # Application Ports 规格
 
-端口定义在 `src/taozhi/application/ports/`，全部使用 `typing.Protocol`。适配器在 `src/taozhi/infrastructure/`，组合根在 `src/taozhi/server/container.py`。
+端口定义在 `src/taozhi/domain/ports/`，全部使用 `typing.Protocol`。适配器在 `src/taozhi/infrastructure/`，组合根在 `src/taozhi/server/container.py`。
 
 ## 1. 通用
 
