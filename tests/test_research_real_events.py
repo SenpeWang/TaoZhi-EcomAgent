@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import ast
+from contextlib import nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from langchain_core.messages import AIMessageChunk
@@ -140,8 +142,8 @@ def test_pipeline_a_events_emitted_during_research():
     with (
         patch("taozhi.observability.tracing.submit_span", side_effect=spans.append),
         job_trace("tenant_test", "research_1", 1, "task.research"),
-        patch("taozhi.application.research.planner.LLMClient", return_value=mock_llm),
-        patch("taozhi.application.research.subagents.LLMClient", return_value=mock_llm),
+        patch("taozhi.application.research.planner.get_model_runtime", return_value=SimpleNamespace(client=lambda **_: nullcontext(mock_llm), route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")))),
+        patch("taozhi.application.research.subagents.get_model_runtime", return_value=SimpleNamespace(client=lambda **_: nullcontext(mock_llm), route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")))),
         patch.object(LLMClient, "_client_for_endpoint", return_value=report_model),
     ):
         with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "保温杯测评", "snippet": "主流69元" + "x" * 2000}]):

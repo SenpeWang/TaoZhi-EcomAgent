@@ -12,8 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from langgraph.types import Send
 
-from taozhi.ai.client import LLMClient, ModelTier
-from taozhi.ai.router import route_audit_scope
+from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
 from taozhi.domain.question_context import extract_search_keyword
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import (
@@ -186,7 +185,7 @@ def _decide_orchestrator_action(
     parsed: Optional[_OrchestratorDecisionSchema] = None
     route_events: List[Dict[str, Any]] = []
     last_ep = ""
-    with closing(LLMClient(on_attempt=hooks.model_call_observer("research.orchestrator"))) as llm, route_audit_scope(
+    with get_model_runtime().client(on_attempt=hooks.model_call_observer("research.orchestrator")) as llm, get_model_runtime().route_audit_scope(
         preferred_endpoint_id=str(state.get("active_llm_endpoint") or "") or None,
         on_failover=make_failover_emitter(hooks),
     ) as route_rec:

@@ -8,8 +8,7 @@ import time
 from contextlib import closing
 from typing import Any, Dict, List, Tuple
 
-from taozhi.ai.client import LLMClient, ModelTier
-from taozhi.ai.router import route_audit_scope
+from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
 from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.agent_catalog import agent_display_name
@@ -70,7 +69,7 @@ def _build_quick_prompt(query: str, keyword: str, specs: List[Dict[str, Any]]) -
 
 def _answer_from_observation(
     *,
-    llm: LLMClient,
+    llm: ModelClient,
     query: str,
     keyword: str,
     tool_name: str,
@@ -161,7 +160,7 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
     last_endpoint = ""
     tool_started = time.perf_counter()
 
-    with closing(LLMClient(on_attempt=hooks.model_call_observer("research.quick_answer"))) as llm, route_audit_scope(
+    with get_model_runtime().client(on_attempt=hooks.model_call_observer("research.quick_answer")) as llm, get_model_runtime().route_audit_scope(
         preferred_endpoint_id=str(state.get("active_llm_endpoint") or "") or None,
         on_failover=make_failover_emitter(hooks),
     ) as route_recorder:

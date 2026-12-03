@@ -8,8 +8,7 @@ import time
 from contextlib import ExitStack, closing
 from typing import Any, Dict, List, Optional, Tuple
 
-from taozhi.ai.client import LLMClient, ModelTier
-from taozhi.ai.router import route_audit_scope
+from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
 from taozhi.domain.interfaces.agent import get_agent_session_factory
 from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
@@ -134,7 +133,7 @@ def _execute_guarded_mcp_tool(
 
 def _plan_subagent_step(
     *,
-    llm: LLMClient,
+    llm: ModelClient,
     task: SubagentTaskSpec,
     keyword: str,
     user_query: str,
@@ -180,7 +179,7 @@ def _plan_subagent_step(
             span.set_attribute("context.output_chars", len(step_prompt))
     decision_error = None
     step_dec: Optional[_SubagentStepSchema] = None
-    with route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as step_rec:
+    with get_model_runtime().route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as step_rec:
         try:
             raw_step = llm.chat_json(
                 prompt=step_prompt,
@@ -214,7 +213,7 @@ def _plan_subagent_step(
 
 def _synthesize_subagent_summary(
     *,
-    llm: LLMClient,
+    llm: ModelClient,
     task: SubagentTaskSpec,
     react_observations: List[Dict[str, Any]],
     tools_records: List[Dict[str, Any]],
@@ -227,7 +226,7 @@ def _synthesize_subagent_summary(
     summary = ""
     next_ep = last_endpoint
     if react_observations:
-        with route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as synth_rec:
+        with get_model_runtime().route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as synth_rec:
             try:
                 system, synth_prompt = RESEARCH_PROMPTS.render(
                     "research.subagent.summary",
@@ -294,7 +293,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
 
     with ExitStack() as resources:
         resources.callback(ctx.cleanup)
-        llm = resources.enter_context(closing(LLMClient(on_attempt=hooks.model_call_observer(task.role))))
+        llm = resources.enter_context(get_model_runtime().client(on_attempt=hooks.model_call_observer(task.role)))
         emit_progress(hooks, f"[agent_start] 启动「{agent_display_name(task.role)}」· 目标：{task.goal}")
         for step_idx in range(1, max_steps + 1):
             if is_cancelled(hooks):

@@ -7,9 +7,8 @@ from collections.abc import Iterator
 from typing import Any, Dict, List
 
 
-from taozhi.ai.client import LLMClient, ModelTier
-from taozhi.ai.router import route_audit_scope
-from taozhi.ai.text_stream import OutputDeliveryError
+from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
+from taozhi.domain.interfaces.model_runtime import ModelOutputDeliveryError
 from taozhi.application.agent.context import AgentContext, ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason
@@ -79,11 +78,10 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
         if span is not None:
             span.set_attribute("context.output_chars", len(prompt))
 
-    llm = LLMClient(on_attempt=hooks.model_call_observer("research.synthesizer"))
     emit_progress(hooks, "[agent_start] 调研报告分析师开始撰写报告", 90)
     synth_route_events: List[Dict[str, Any]] = []
     synth_last_ep = ""
-    with route_audit_scope(
+    with get_model_runtime().client(on_attempt=hooks.model_call_observer("research.synthesizer")) as llm, get_model_runtime().route_audit_scope(
         preferred_endpoint_id=str(state.get("active_llm_endpoint") or "") or None,
         on_failover=make_failover_emitter(hooks),
     ) as synth_rec:
@@ -97,7 +95,7 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             )
             if not final_report:
                 raise ValueError("模型未返回报告正文")
-        except OutputDeliveryError:
+        except ModelOutputDeliveryError:
             raise
         except Exception as exc:
             record_diagnostic("workflow.report", "fallback", exc)

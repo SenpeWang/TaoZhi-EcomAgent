@@ -11,6 +11,17 @@ from taozhi.infrastructure.tools.search_web import search_web
 from taozhi.application.research.graph import execute_autonomous_agents
 
 
+def _fake_runtime(mock_llm):
+    """构造模型运行期桩。"""
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    return SimpleNamespace(
+        client=lambda **_: nullcontext(mock_llm),
+        route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")),
+        is_output_delivery_error=lambda exc: False,
+    )
+
+
 @contextmanager
 def _patch_llm(mock_llm):
     """替换研究编排与子智能体模型客户端为替身。
@@ -19,9 +30,9 @@ def _patch_llm(mock_llm):
         mock_llm: 替身模型客户端。
     """
     with (
-        patch("taozhi.application.research.planner.LLMClient", return_value=mock_llm),
-        patch("taozhi.application.research.subagents.LLMClient", return_value=mock_llm),
-        patch("taozhi.application.research.reporter.LLMClient", return_value=mock_llm),
+        patch("taozhi.application.research.planner.get_model_runtime", return_value=_fake_runtime(mock_llm)),
+        patch("taozhi.application.research.subagents.get_model_runtime", return_value=_fake_runtime(mock_llm)),
+        patch("taozhi.application.research.reporter.get_model_runtime", return_value=_fake_runtime(mock_llm)),
     ):
         yield
 
