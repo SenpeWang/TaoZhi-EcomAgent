@@ -1,5 +1,7 @@
 """市场调研的会话查询、记忆展示、中途干预和删除。"""
 from __future__ import annotations
+
+from taozhi.domain.ports.research import get_research_store
 from taozhi.domain.roles import is_system_admin
 
 import logging
@@ -11,18 +13,15 @@ from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
-from taozhi.infrastructure.persistence import job_repo
-from taozhi.infrastructure.persistence.access_repo import audit, batch_sources_validity
-from taozhi.infrastructure.persistence.database import database_connection
 
 _LOG = logging.getLogger(__name__)
 
 
 def list_research_conversations(p: Principal) -> list[dict[str, Any]]:
     """列出用户个人的多轮市场调研会话摘要清单。"""
-    with database_connection() as c:
-        rows = job_repo.list_research_conversation_summaries(c, p.tenant_id, p.id)
-        valid = batch_sources_validity(c, p, rows)
+    with get_research_store().connection() as c:
+        rows = get_research_store().list_research_conversation_summaries(c, p.tenant_id, p.id)
+        valid = get_research_store().batch_sources_validity(c, p, rows)
         return [
             {
                 "conversation_id": r["conversation_id"],
@@ -39,14 +38,14 @@ def list_research_conversations(p: Principal) -> list[dict[str, Any]]:
 
 def get_research_conversation(p: Principal, conversation_id: str) -> dict[str, Any]:
     """读取单个调研会话的全部轮次详情与长期记忆三元组。"""
-    with database_connection() as c:
-        rows = job_repo.list_research_conversation_turns(c, p.tenant_id, p.id, conversation_id)
+    with get_research_store().connection() as c:
+        rows = get_research_store().list_research_conversation_turns(c, p.tenant_id, p.id, conversation_id)
         if not rows:
             return {"conversation_id": conversation_id, "turns": [], "memory_facts": []}
         turns = []
         facts = {}
         for r in rows:
-            pj = job_repo.present_job(c, p, r, True)
+            pj = get_research_store().present_job(c, p, r, True)
             visible_result = pj["result"] or {}
             calc_elapsed = (
                 round((r["finished_at"] - r["started_at"]).total_seconds(), 1)
@@ -74,17 +73,17 @@ def get_research_conversation(p: Principal, conversation_id: str) -> dict[str, A
 
 def delete_research_conversation(p: Principal, conversation_id: str) -> dict[str, str]:
     """删除个人调研会话及其全部任务与事件流记录。"""
-    with database_connection() as c:
-        job_repo.delete_research_conversation_records(c, p.tenant_id, p.id, conversation_id)
-        audit(c, p, "删除调研对话", conversation_id, p.root, 1)
+    with get_research_store().connection() as c:
+        get_research_store().delete_research_conversation_records(c, p.tenant_id, p.id, conversation_id)
+        get_research_store().audit(c, p, "删除调研对话", conversation_id, p.root, 1)
     return {"message": "对话已成功删除"}
 
 
 def steer_task(p: Principal, task_id: str, *, text: str, request_id: str = "") -> dict[str, Any]:
     """向运行中的协同调研任务注入幂等中途干预指令。"""
     steer_id = request_id.strip() or f"steer_{secrets.token_hex(8)}"
-    with database_connection() as c:
-        r = job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
+    with get_research_store().connection() as c:
+        r = get_research_store().get_job(c, p.tenant_id, task_id, for_update=True)
         if not r:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
         if r["state"] not in ("queued", "running"):
@@ -95,14 +94,13 @@ def steer_task(p: Principal, task_id: str, *, text: str, request_id: str = "") -
         if any(isinstance(item, dict) and str(item.get("id") or "") == steer_id for item in existing_items):
             return {"message": "中途干预指令已受理（幂等命中）", "task_id": task_id, "input": text, "request_id": steer_id}
         run_ver = r.get("run_version") or 1
-        job_repo.append_steering_to_job(c, r, steer_id, text)
-        audit(c, p, "中途动态干预", task_id, r["node_id"], r["input_level"], detail={"request_id": steer_id})
+        get_research_store().append_steering_to_job(c, r, steer_id, text)
+        get_research_store().audit(c, p, "中途动态干预", task_id, r["node_id"], r["input_level"], detail={"request_id": steer_id})
 
     try:
         from taozhi.application.research.graph import build_autonomous_agent_graph
-        from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
 
-        with postgres_checkpointer() as saver:
+        with get_research_store().checkpointer() as saver:
             graph = build_autonomous_agent_graph(checkpointer=saver, require_checkpointer=True)
             thread_id = f"research_{task_id}_{run_ver}"
             cfg = {"configurable": {"thread_id": thread_id}}

@@ -544,16 +544,21 @@ def test_process_research_job_reads_budgets_from_settings():
         "conversation_id": "conversation_1",
         "payload": {"keyword": "蓝牙耳机"},
     }
+    store = MagicMock()
+    store.connection = _fake_db
+    store.checkpointer = _fake_saver
+    store.get_job_by_id.return_value = {
+        "state": "running", "run_version": 1, "cancel_requested": False,
+        "owner_id": "user_1", "owner_version": 1, "payload": job["payload"],
+    }
+    store.load_principal.return_value = SimpleNamespace(version=1)
+    store.lock_running_job.return_value = {
+        "owner_id": "user_1", "owner_version": 1, "tenant_id": "mofa",
+        "payload": job["payload"], "created_at": None,
+    }
     with (
         patch("taozhi.application.research.execution.get_settings", return_value=fake_settings),
-        patch("taozhi.application.research.execution.database_connection", _fake_db),
-        patch(
-            "taozhi.application.research.execution.job_repo.get_job_by_id",
-            return_value={"state": "running", "run_version": 1, "cancel_requested": False,
-                          "owner_id": "user_1", "owner_version": 1, "payload": job["payload"]},
-        ),
-        patch("taozhi.application.research.execution.load_principal", return_value=SimpleNamespace(version=1)),
-        patch("taozhi.application.research.execution.postgres_checkpointer", _fake_saver),
+        patch("taozhi.application.research.execution.get_research_store", return_value=store),
         patch("taozhi.application.research.execution.execute_autonomous_agents", side_effect=_fake_execute),
     ):
         process_research_job(job)

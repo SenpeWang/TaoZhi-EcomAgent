@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from types import SimpleNamespace
 
 from taozhi.application.research import task_board as board_module
 from taozhi.application.research.task_board import TaskBoard, current_task_board, use_task_board
@@ -37,8 +38,8 @@ def test_task_board_create_tasks_persists_brief(monkeypatch):
         captured.update(kwargs)
         return [{"id": "rt_1", "task_key": "t1"}]
 
-    monkeypatch.setattr(board_module, "database_connection", lambda: nullcontext(None))
-    monkeypatch.setattr(board_module.research_task_repo, "create_tasks", fake_create)
+    store = SimpleNamespace(connection=lambda: nullcontext(None), create_tasks=fake_create)
+    monkeypatch.setattr(board_module, "get_research_store", lambda: store)
     board = TaskBoard(tenant_id="tenant", job_id="job", run_version=3)
     rows = board.create_tasks([_spec()])
 
@@ -90,10 +91,13 @@ def test_task_board_start_and_complete_use_latest_revision(monkeypatch):
         calls.append(("finish", task_id, status, result, error))
         return {"id": task_id, "status": status}
 
-    monkeypatch.setattr(board_module, "database_connection", lambda: nullcontext(None))
-    monkeypatch.setattr(board_module.research_task_repo, "find_task", fake_find)
-    monkeypatch.setattr(board_module.research_task_repo, "claim_task", fake_claim)
-    monkeypatch.setattr(board_module.research_task_repo, "finish_task", fake_finish)
+    store = SimpleNamespace(
+        connection=lambda: nullcontext(None),
+        find_task=fake_find,
+        claim_task=fake_claim,
+        finish_task=fake_finish,
+    )
+    monkeypatch.setattr(board_module, "get_research_store", lambda: store)
     board = TaskBoard(tenant_id="tenant", job_id="job", run_version=1)
 
     assert board.start("t1", "research.market_intelligence")["status"] == "running"

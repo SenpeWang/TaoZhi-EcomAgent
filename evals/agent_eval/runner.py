@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
+from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
 
 import argparse
 from datetime import datetime, timezone
@@ -265,6 +266,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--include-heldout", action="store_true",
                         help="纳入 heldout 留出集（仅发布前复核；也可用 ECOM_EVAL_INCLUDE_HELDOUT=1）")
     configure_default_mcp_client()
+    configure_default_research_store()
     args = parser.parse_args(argv)
     if args.dataset and args.replay is None:
         parser.error("合成数据集需要 --replay 执行记录")

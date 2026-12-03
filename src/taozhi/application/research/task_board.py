@@ -1,14 +1,14 @@
 """调研任务板应用服务：把执行态写入持久任务板。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.research import get_research_store
+
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
 from typing import Any, Iterator, Sequence
 
 from taozhi.domain.research import SubagentTaskSpec
-from taozhi.infrastructure.persistence import research_task_repo
-from taozhi.infrastructure.persistence.database import database_connection
 
 _CURRENT: ContextVar["TaskBoard | None"] = ContextVar("research_task_board", default=None)
 
@@ -42,8 +42,8 @@ class TaskBoard:
 
     def create_tasks(self, specs: Sequence[SubagentTaskSpec]) -> list[dict[str, Any]]:
         """创建本次派工的任务行。"""
-        with database_connection() as conn:
-            return research_task_repo.create_tasks(
+        with get_research_store().connection() as conn:
+            return get_research_store().create_tasks(
                 conn,
                 tenant_id=self.tenant_id,
                 job_id=self.job_id,
@@ -53,13 +53,13 @@ class TaskBoard:
 
     def start(self, task_key: str, owner_agent: str) -> dict[str, Any] | None:
         """认领任务并置为 running；任务不存在或已开始返回 None。"""
-        with database_connection() as conn:
-            row = research_task_repo.find_task(
+        with get_research_store().connection() as conn:
+            row = get_research_store().find_task(
                 conn, job_id=self.job_id, run_version=self.run_version, task_key=task_key
             )
             if row is None:
                 return None
-            return research_task_repo.claim_task(conn, row["id"], owner_agent)
+            return get_research_store().claim_task(conn, row["id"], owner_agent)
 
     def complete(self, task_key: str, result: dict[str, Any]) -> dict[str, Any] | None:
         """把任务置为 done 并写入结果。"""
@@ -92,13 +92,13 @@ class TaskBoard:
         Returns:
             更新后的任务行；任务不存在时返回 None。
         """
-        with database_connection() as conn:
-            row = research_task_repo.find_task(
+        with get_research_store().connection() as conn:
+            row = get_research_store().find_task(
                 conn, job_id=self.job_id, run_version=self.run_version, task_key=task_key
             )
             if row is None:
                 return None
-            return research_task_repo.finish_task(
+            return get_research_store().finish_task(
                 conn, row["id"], status=status, result=result, error=error
             )
 
@@ -112,8 +112,8 @@ class TaskBoard:
     ) -> dict[str, Any] | None:
         """为速答/协调员等临时动作创建并立即认领一条任务。"""
         payload = {"task_id": task_key, "role": role, **brief, "write_scopes": []}
-        with database_connection() as conn:
-            rows = research_task_repo.create_tasks(
+        with get_research_store().connection() as conn:
+            rows = get_research_store().create_tasks(
                 conn,
                 tenant_id=self.tenant_id,
                 job_id=self.job_id,
@@ -127,27 +127,27 @@ class TaskBoard:
 
     def cancel_incomplete(self) -> int:
         """取消本次执行仍未结束的任务。"""
-        with database_connection() as conn:
-            return research_task_repo.cancel_incomplete(
+        with get_research_store().connection() as conn:
+            return get_research_store().cancel_incomplete(
                 conn, job_id=self.job_id, run_version=self.run_version
             )
 
     def list_tasks(self) -> list[dict[str, Any]]:
         """列出本次执行的任务板。"""
-        with database_connection() as conn:
-            return research_task_repo.list_tasks(
+        with get_research_store().connection() as conn:
+            return get_research_store().list_tasks(
                 conn, tenant_id=self.tenant_id, job_id=self.job_id, run_version=self.run_version
             )
 
     def comment(self, task_id: str, author_agent: str, body: str) -> dict[str, Any]:
         """追加任务评论。"""
-        with database_connection() as conn:
-            return research_task_repo.add_comment(conn, task_id=task_id, author_agent=author_agent, body=body)
+        with get_research_store().connection() as conn:
+            return get_research_store().add_comment(conn, task_id=task_id, author_agent=author_agent, body=body)
 
     def comments(self, task_id: str) -> list[dict[str, Any]]:
         """读取任务评论。"""
-        with database_connection() as conn:
-            return research_task_repo.list_comments(conn, task_id)
+        with get_research_store().connection() as conn:
+            return get_research_store().list_comments(conn, task_id)
 
 
 def current_task_board() -> TaskBoard | None:
