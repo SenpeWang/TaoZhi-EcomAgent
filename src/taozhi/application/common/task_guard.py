@@ -8,9 +8,7 @@ from typing import Any, Callable, Mapping
 from taozhi.config import load_config
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.infrastructure.persistence.access_repo import load_principal, sources_valid
-from taozhi.infrastructure.persistence.job_repo import get_job_by_id, update_job_stage
-from taozhi.infrastructure.persistence.database import database_connection
+from taozhi.domain.ports.guard import get_guard_store
 from taozhi.observability.tracing import node_span
 
 
@@ -68,7 +66,7 @@ def merge_token_usage(base: dict | None, role_key: str, u: dict) -> dict:
 
 def authorized_running_task(conn: Any, state: Mapping[str, Any], *, external: bool = False) -> tuple[Principal, dict]:
     """读取有效执行中的任务，复核主体、来源和当前外发权限。"""
-    job = get_job_by_id(conn, state["job_id"])
+    job = get_guard_store().get_job_by_id(conn, state["job_id"])
     if (
         not job
         or job["state"] != "running"
@@ -80,10 +78,10 @@ def authorized_running_task(conn: Any, state: Mapping[str, Any], *, external: bo
         raise Denied("任务已取消或执行租约失效", "TASK_STOPPED", 409)
     if time.time() - job["started_at"].timestamp() > load_config().task_timeout:
         raise Denied("任务处理超时，请重试", "TASK_TIMEOUT", 409)
-    p = load_principal(conn, job["owner_id"])
+    p = get_guard_store().load_principal(conn, job["owner_id"])
     if p.version != job["owner_version"]:
         raise Denied("人员权限已变化，请重新提交", "PERMISSION_CHANGED", 409)
-    if not sources_valid(conn, p, state.get("sources", []), external):
+    if not get_guard_store().sources_valid(conn, p, state.get("sources", []), external):
         raise Denied("资料来源或访问权限已变化", "SOURCE_CHANGED", 409)
     if external and (not job["payload"].get("allow_external", True) or job["input_level"] >= 3 and not p.boss):
         raise Denied("当前问题不允许发送外部模型", "EXTERNAL_BLOCKED", 409)
@@ -92,9 +90,9 @@ def authorized_running_task(conn: Any, state: Mapping[str, Any], *, external: bo
 
 def validate_task_execution(state: Mapping[str, Any], stage: str, progress: int, external: bool = False) -> tuple[Principal, dict]:
     """校验当前任务并推进节点执行进度。"""
-    with database_connection() as c:
+    with get_guard_store().connection() as c:
         p, job = authorized_running_task(c, state, external=external)
-        update_job_stage(c, p.tenant_id, job["id"], job["run_version"], stage, progress)
+        get_guard_store().update_job_stage(c, p.tenant_id, job["id"], job["run_version"], stage, progress)
         return p, job
 
 

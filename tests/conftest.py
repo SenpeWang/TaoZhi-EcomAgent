@@ -43,12 +43,14 @@ def pytest_configure(config):
         config: pytest 配置对象。
     """
     from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
+    from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
     from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
     from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
     from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 
     configure_default_rag_ports()
     configure_default_mcp_client()
+    configure_default_guard_store()
     configure_default_research_store()
     configure_default_bi_store()
     config.addinivalue_line("markers", "slow: 需要调用 LLM 的端到端测试")

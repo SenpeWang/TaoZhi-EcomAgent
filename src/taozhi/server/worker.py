@@ -21,6 +21,7 @@ from taozhi.infrastructure.persistence.database import close_pools, database_con
 from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
 from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
 from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
+from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
 from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 from taozhi.observability.span_writer import flush_spans
 from taozhi.observability.tracing import job_trace, record_diagnostic, setup_tracing
@@ -29,6 +30,7 @@ configure_default_rag_ports()
 configure_default_mcp_client()
 configure_default_research_store()
 configure_default_bi_store()
+configure_default_guard_store()
 
 _LOG = logging.getLogger(__name__)
 STOP = threading.Event()
