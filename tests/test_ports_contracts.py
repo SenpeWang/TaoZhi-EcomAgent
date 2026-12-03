@@ -5,7 +5,6 @@ from taozhi.domain.ports.common import Clock, IdGenerator, TraceSink
 from taozhi.domain.ports.documents import DocumentParser, ParsedDocument
 from taozhi.domain.ports.evaluation import DatasetRegistry
 from taozhi.domain.ports.model import ModelGateway
-from taozhi.domain.ports.search import SearchResult, WebSearchProvider
 
 
 class _FakeClock:
@@ -21,13 +20,6 @@ class _FakeParser:
     def parse(self, data: bytes, mime_type: str) -> ParsedDocument:
         """parse 测试桩。"""
         return ParsedDocument(body=data.decode("utf-8"), pages=[(0, data.decode("utf-8"))])
-
-
-class _FakeSearch:
-    """_FakeSearch 测试桩。"""
-    def search(self, query: str, limit: int, timeout: float) -> list[SearchResult]:
-        """search 测试桩。"""
-        return [SearchResult(title=query, url="https://example.invalid", snippet="", source="fake")][:limit]
 
 
 class _FakeModel:
@@ -46,12 +38,5 @@ def test_protocols_accept_structural_fakes():
     assert isinstance(_FakeClock(), Clock)
     assert isinstance(_FakeClock(), IdGenerator) is False
     assert isinstance(_FakeParser(), DocumentParser)
-    assert isinstance(_FakeSearch(), WebSearchProvider)
     assert isinstance(_FakeModel(), ModelGateway)
-    assert isinstance(_FakeSearch(), DatasetRegistry) is False
-
-
-def test_search_result_is_typed_value():
-    """搜索结果是冻结值对象，字段清晰。"""
-    result = SearchResult(title="t", url="https://example.invalid", snippet="s", source="mcp")
-    assert result.title == "t" and result.source == "mcp"
+    assert isinstance(_FakeClock(), DatasetRegistry) is False

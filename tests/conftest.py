@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from taozhi.server.container import bootstrap_runtime
+
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
@@ -42,21 +44,5 @@ def pytest_configure(config):
     Args:
         config: pytest 配置对象。
     """
-    from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
-    from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
-    from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
-    from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
-    from taozhi.infrastructure.persistence.document_store_adapter import configure_default_document_store
-    from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
-    from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
-    from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
-
-    configure_default_rag_ports()
-    configure_default_mcp_client()
-    configure_default_guard_store()
-    configure_default_research_store()
-    configure_default_bi_store()
-    configure_default_document_store()
-    configure_default_evaluation_store()
-    configure_default_services_store()
+    bootstrap_runtime(worker=True)
     config.addinivalue_line("markers", "slow: 需要调用 LLM 的端到端测试")

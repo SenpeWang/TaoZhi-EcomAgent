@@ -1,20 +1,51 @@
-"""组合根：唯一允许构造 infrastructure 适配器并注入 application 服务的位置。"""
+"""组合根：唯一负责构造/装配 infrastructure 适配器与进程运行期端口。"""
 from __future__ import annotations
 
-from taozhi.application.documents.import_service import DocumentImportService
-from taozhi.config import load_config
-from taozhi.infrastructure.knowledge.import_adapters import (
-    ElasticLexicalIndex,
-    EmbeddingPassageEncoder,
-    JobIdGenerator,
-    OriginalDocumentParser,
-    StorageBlobStore,
-)
-from taozhi.infrastructure.persistence.document_import_repo import DocumentImportRepository
+
+def bootstrap_runtime(*, worker: bool = False) -> None:
+    """按进程序型配置端口：接口进程不加载任务执行模块。
+
+    Args:
+        worker: 是否配置 Worker/评测所需的 RAG、Research 与 MCP 端口。
+    """
+    from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
+    from taozhi.infrastructure.persistence.document_store_adapter import configure_default_document_store
+    from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
+    from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
+    from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
+
+    configure_default_guard_store()
+    configure_default_bi_store()
+    configure_default_document_store()
+    configure_default_evaluation_store()
+    configure_default_services_store()
+    if worker:
+        from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
+        from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
+        from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
+
+        configure_default_rag_ports()
+        configure_default_mcp_client()
+        configure_default_research_store()
 
 
-def build_document_import_service() -> DocumentImportService:
-    """构造文档导入服务及其适配器。"""
+def build_document_import_service():
+    """构造文档导入服务及其适配器。
+
+    Returns:
+        已注入全部端口的文档导入应用服务。
+    """
+    from taozhi.application.documents.import_service import DocumentImportService
+    from taozhi.config import load_config
+    from taozhi.infrastructure.knowledge.import_adapters import (
+        ElasticLexicalIndex,
+        EmbeddingPassageEncoder,
+        JobIdGenerator,
+        OriginalDocumentParser,
+        StorageBlobStore,
+    )
+    from taozhi.infrastructure.persistence.document_import_repo import DocumentImportRepository
+
     cfg = load_config()
     return DocumentImportService(
         repository=DocumentImportRepository(),

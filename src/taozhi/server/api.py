@@ -1,6 +1,8 @@
 """FastAPI 应用装配入口：全局安全响应头、异常映射、分领域路由与前端静态托管。"""
 from __future__ import annotations
 
+from taozhi.server.container import bootstrap_runtime
+
 import logging
 import secrets
 
@@ -11,11 +13,6 @@ from fastapi.staticfiles import StaticFiles
 
 from taozhi.config import ROOT
 from taozhi.domain.errors import Denied
-from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
-from taozhi.infrastructure.persistence.document_store_adapter import configure_default_document_store
-from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
-from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
-from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
 from taozhi.server.routers import admin, auth, documents, evaluations, system, tasks, traces
 
 if not logging.getLogger().handlers:
@@ -24,11 +21,8 @@ if not logging.getLogger().handlers:
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
 
-configure_default_bi_store()
-configure_default_document_store()
-configure_default_evaluation_store()
-configure_default_services_store()
-configure_default_guard_store()
+bootstrap_runtime()
+
 app = FastAPI(title="企业智能协作工作台", docs_url=None, redoc_url=None)
 
 

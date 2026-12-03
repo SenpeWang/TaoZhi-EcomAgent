@@ -18,7 +18,7 @@
   python -m evals.rag_eval.run --behavior-only    # 只重跑行为层（LLM judge）
   python -m evals.rag_eval.run --adversarial-only  # 只重跑对抗层（规则判定，约 5 分钟）
 
-用例与语料来自独立数据包（evals/dataset/：spec → generate → seed 灌库，检索走 PG/ES）；
+用例来自当前已登记数据集，知识语料来自 data/documents 的 50 份 PDF，检索走 PG/ES；
 跑评测前先灌库：PYTHONPATH=src ECOM_ENV_FILE=.env .venv/bin/python -m evals.dataset.seed。
 结果落盘 evals/reports/<时间戳>-<git短SHA>.json；基线随代码进 Git。
 跑的过程中每完成一例就追加一行到 evals/reports/live.jsonl（不动报告本身），
@@ -32,11 +32,7 @@ import os
 import re
 
 from taozhi.domain.ports.rag import get_rag_ports
-from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
-from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
-from taozhi.infrastructure.persistence.document_store_adapter import configure_default_document_store
-from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
-from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
+from taozhi.server.container import bootstrap_runtime
 import subprocess
 import sys
 import time
@@ -1957,11 +1953,7 @@ def gate_check(six: dict) -> tuple:
 
 def main():
     """命令行入口：按模式运行评测、对比基线并写报告。"""
-    configure_default_rag_ports()
-    configure_default_evaluation_store()
-    configure_default_document_store()
-    configure_default_services_store()
-    configure_default_guard_store()
+    bootstrap_runtime(worker=True)
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="快速冒烟（仅检索+对抗，跳过行为层）")
     ap.add_argument("--full", action="store_true", help="三层全跑（无特殊说明时的默认行为）")

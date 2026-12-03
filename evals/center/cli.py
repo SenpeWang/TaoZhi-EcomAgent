@@ -1,6 +1,8 @@
 """评测中心命令行：数据集登记、报告发布、基线设置、历史版本迁移、历史回填与入库自检。"""
 from __future__ import annotations
 
+from taozhi.server.container import bootstrap_runtime
+
 from taozhi.config import DEFAULT_TENANT_CODE
 
 import argparse
@@ -15,7 +17,6 @@ from evals.center import backfill as backfill_module
 from evals.center import purge as purge_module
 from evals.center import baselines, datasets, publish, version_migration
 from taozhi.application.evaluation import dataset_snapshots as snapshots
-from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
 SCOPES = publish.SCOPE_VALUES
@@ -444,7 +445,7 @@ def _add_identity(parser: argparse.ArgumentParser, *, actor_name: str = "owner")
 
 def build_parser() -> argparse.ArgumentParser:
     """构造评测中心命令行参数解析器。"""
-    configure_default_evaluation_store()
+    bootstrap_runtime()
     parser = argparse.ArgumentParser(prog="evals.center.cli", description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
 
