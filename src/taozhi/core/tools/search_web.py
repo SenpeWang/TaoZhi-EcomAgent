@@ -235,14 +235,15 @@ def search_web(
         所有真实通道均无结果时返回空列表。
     """
     raise_if_cancelled()
-    deadline = time.monotonic() + max(float(timeout), 5.0)
+    total_budget = max(float(timeout), 5.0)
+    deadline = time.monotonic() + total_budget
 
     def remaining() -> float:
         """返回本次搜索剩余总预算。"""
         return max(0.0, deadline - time.monotonic())
 
     mcp_items = _normalize_items(
-        search_web_via_mcp(query, limit=limit, timeout=remaining()),
+        search_web_via_mcp(query, limit=limit, timeout=min(remaining(), max(2.0, total_budget * 0.4))),
         limit,
     )
     if mcp_items:

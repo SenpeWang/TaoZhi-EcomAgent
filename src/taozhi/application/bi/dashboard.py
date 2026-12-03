@@ -47,7 +47,7 @@ def get_bi_dashboard(p: Principal, days: int) -> dict[str, Any]:
             含列、行、指标元信息与展示字段的卡片数据；无权限或查询失败时返回 None。
         """
         with get_bi_store().connection() as c:
-            m = get_bi_store().get_bi_store().get_published_metric_by_key(c, p.tenant_id, key)
+            m = get_bi_store().get_published_metric_by_key(c, p.tenant_id, key)
             if not m or not get_bi_store().can_read_metric(c, p, m):
                 return None
             try:
@@ -87,7 +87,7 @@ def get_bi_dashboard(p: Principal, days: int) -> dict[str, Any]:
     trend = run("biz.gsv_daily", window)
 
     with get_bi_store().connection() as c:
-        latest_order_at = get_bi_store().get_bi_store().get_latest_order_at(c, p.tenant_id)
+        latest_order_at = get_bi_store().get_latest_order_at(c, p.tenant_id)
 
     cards: dict[str, Any] = dict(
         gsv_30d=total(gsv),
