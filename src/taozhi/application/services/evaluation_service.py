@@ -1,6 +1,8 @@
 """评测中心：数据集版本、算法版本、基线、原始报告、指标趋势与评测任务。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.services import get_services_store
+
 from hashlib import sha256
 from pathlib import Path
 from typing import Any
@@ -14,10 +16,7 @@ from taozhi.domain.errors import Denied
 from taozhi.domain.evaluation_comparison import pair_case_results
 from taozhi.domain.evaluation_modes import REAL_EVAL_MODES
 from taozhi.domain.roles import ROLE_LEVEL_BOSS
-from taozhi.infrastructure.knowledge.storage import get_blob_store
-from taozhi.infrastructure.persistence import evaluation_repo, job_repo
 from taozhi.application.evaluation import dataset_snapshots as snapshots
-from taozhi.infrastructure.persistence.database import database_connection
 
 REPORT_MAX_BYTES = 20 * 1024 * 1024
 _DATASET_CASE_PAGE = 50
@@ -43,7 +42,7 @@ def _require_run(conn, p: Principal, run_id: str) -> dict:
     Raises:
         Denied: 批次不存在或不可见时抛出。
     """
-    row = evaluation_repo.get_run(conn, p.tenant_id, visible_owner_id(p), run_id=run_id)
+    row = get_services_store().evaluation_repo.get_run(conn, p.tenant_id, visible_owner_id(p), run_id=run_id)
     if row is None:
         raise Denied("评测批次不存在", "NOT_FOUND", 404)
     return _decorate(row)
@@ -70,8 +69,8 @@ def _compare(conn, tenant_id: str, current: dict, baseline: dict | None) -> dict
         return None
     return {
         "baseline_sha256": baseline["report_sha256"],
-        **pair_case_results(evaluation_repo.comparison_rows(conn, tenant_id, current["run_id"]),
-                            evaluation_repo.comparison_rows(conn, tenant_id, baseline["run_id"])),
+        **pair_case_results(get_services_store().evaluation_repo.comparison_rows(conn, tenant_id, current["run_id"]),
+                            get_services_store().evaluation_repo.comparison_rows(conn, tenant_id, baseline["run_id"])),
     }
 
 
@@ -82,8 +81,8 @@ def list_runs(p: Principal, *, owner_id: str | None, eval_kind: str | None, mode
     """按可见范围筛选评测批次，返回游标分页。"""
     owner = visible_owner_id(p, owner_id)
     before = decode_time_cursor(cursor)
-    with database_connection() as conn:
-        rows = evaluation_repo.runs(conn, p.tenant_id, owner, eval_kind=eval_kind, mode=mode, gate=gate_passed,
+    with get_services_store().connection() as conn:
+        rows = get_services_store().evaluation_repo.runs(conn, p.tenant_id, owner, eval_kind=eval_kind, mode=mode, gate=gate_passed,
                                     dataset_id=dataset_id, dataset_version=dataset_version,
                                     profile_id=profile_id, scope=scope,
                                     algorithm_version=algorithm_version, baseline_only=baseline_only,
@@ -103,8 +102,8 @@ def real_modes(metadata: dict | None) -> list[str]:
 def list_datasets(p: Principal, *, eval_kind: str | None = None, version: str | None = None,
                   include_archived: bool = False) -> dict:
     """汇总当前账号可见范围内的数据集版本与批次指标。"""
-    with database_connection() as conn:
-        rows = evaluation_repo.datasets(conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
+    with get_services_store().connection() as conn:
+        rows = get_services_store().evaluation_repo.datasets(conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
                                         version=version, include_archived=include_archived)
     for row in rows:
         row["execution_modes"] = real_modes(row.get("metadata"))
@@ -114,8 +113,8 @@ def list_datasets(p: Principal, *, eval_kind: str | None = None, version: str | 
 def get_dataset(p: Principal, dataset_id: str, *, cursor: str | None, limit: int,
                 suite: str | None = None) -> dict:
     """读取数据集版本详情与用例清单，用例按 offset 游标分页。"""
-    with database_connection() as conn:
-        row = evaluation_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
+    with get_services_store().connection() as conn:
+        row = get_services_store().evaluation_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
     if row is None:
         raise Denied("评测数据集不存在", "NOT_FOUND", 404)
     row["execution_modes"] = real_modes(row.get("metadata"))
@@ -130,8 +129,8 @@ def get_dataset(p: Principal, dataset_id: str, *, cursor: str | None, limit: int
 
 def list_profiles(p: Principal, *, eval_kind: str | None = None, dataset_version: str | None = None) -> dict:
     """列出算法版本（技术栈 + 检索参数 + Prompt 快照）与关联批次聚合指标。"""
-    with database_connection() as conn:
-        rows = evaluation_repo.profiles(conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
+    with get_services_store().connection() as conn:
+        rows = get_services_store().evaluation_repo.profiles(conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
                                         dataset_version=dataset_version)
     return {"items": rows}
 
@@ -139,9 +138,9 @@ def list_profiles(p: Principal, *, eval_kind: str | None = None, dataset_version
 def create_profile(p: Principal, payload: dict) -> dict:
     """登记算法版本：同摘要自动复用已有版本号，显式版本标签重复则冲突。"""
     _require_eval_writer(p)
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         try:
-            return evaluation_repo.insert_profile(conn, p.tenant_id, p.id, payload)
+            return get_services_store().evaluation_repo.insert_profile(conn, p.tenant_id, p.id, payload)
         except ValueError as exc:
             raise Denied(str(exc), "CONFLICT", 409) from exc
 
@@ -149,8 +148,8 @@ def create_profile(p: Principal, payload: dict) -> dict:
 def list_baselines(p: Principal, *, eval_kind: str | None = None, dataset_version: str | None = None,
                    include_history: bool = True) -> dict:
     """列出 active 与历史基线（含原始基线），附带对应批次指标与算法版本。"""
-    with database_connection() as conn:
-        rows = evaluation_repo.baselines(conn, p.tenant_id, eval_kind=eval_kind,
+    with get_services_store().connection() as conn:
+        rows = get_services_store().evaluation_repo.baselines(conn, p.tenant_id, eval_kind=eval_kind,
                                          dataset_version=dataset_version, include_history=include_history)
     return {"items": rows}
 
@@ -158,24 +157,24 @@ def list_baselines(p: Principal, *, eval_kind: str | None = None, dataset_versio
 def set_baseline(p: Principal, run_id: str, note: str) -> dict:
     """把指定批次设为该数据集版本 + 口径 + 方式的 active 基线，旧基线保留历史。"""
     _require_eval_writer(p)
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         run = _require_run(conn, p, run_id)
         if not run["dataset_id"]:
             raise Denied("批次未关联数据集，无法设为基线", "INVALID_BASELINE", 422)
-        return evaluation_repo.set_baseline(conn, p.tenant_id, p.id, run=run, note=note)
+        return get_services_store().evaluation_repo.set_baseline(conn, p.tenant_id, p.id, run=run, note=note)
 
 
 def get_run(p: Principal, run_id: str) -> dict:
     """读取批次详情：主指标、原始报告可用性与报告自带基线对比。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         current = _require_run(conn, p, run_id)
         digest = current["baseline_sha256"]
-        baseline = evaluation_repo.get_run(conn, p.tenant_id, visible_owner_id(p),
+        baseline = get_services_store().evaluation_repo.get_run(conn, p.tenant_id, visible_owner_id(p),
                                            report_digest=digest) if digest else None
         comparison = _compare(conn, p.tenant_id, current, _decorate(baseline) if baseline else None)
     snapshot = None
     if current.get("dataset_snapshot_id"):
-        with database_connection() as conn:
+        with get_services_store().connection() as conn:
             snapshot = snapshots.snapshot_row(conn, p.tenant_id, current["dataset_snapshot_id"])
     return {
         "run": current,
@@ -196,19 +195,19 @@ def store_report(conn, tenant_id: str, run_id: str, *, eval_kind: str, dataset_i
         raise ValueError("原始报告超过单份大小上限，拒绝入库")
     key = (f"evaluations/{eval_kind}/{dataset_id or 'unknown'}/{run_id}/report.json")
     digest = sha256(payload).hexdigest()
-    get_blob_store().put_blob(tenant_id, key, payload)
-    return evaluation_repo.insert_run_report(conn, tenant_id, run_id, object_key=key, digest=digest,
+    get_services_store().blob_store.put_blob(tenant_id, key, payload)
+    return get_services_store().evaluation_repo.insert_run_report(conn, tenant_id, run_id, object_key=key, digest=digest,
                                              byte_size=len(payload))
 
 
 def get_run_report(p: Principal, run_id: str) -> dict:
     """读取批次原始报告（JSON 字节），按登记摘要校验后返回。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         _require_run(conn, p, run_id)
-        recorded = evaluation_repo.run_report(conn, p.tenant_id, run_id)
+        recorded = get_services_store().evaluation_repo.run_report(conn, p.tenant_id, run_id)
     if recorded is None:
         raise Denied("该批次未保存原始报告", "NOT_FOUND", 404)
-    payload = get_blob_store().open_blob(p.tenant_id, recorded["object_key"])
+    payload = get_services_store().blob_store.open_blob(p.tenant_id, recorded["object_key"])
     if sha256(payload).hexdigest() != recorded["sha256"]:
         raise Denied("原始报告校验失败，可能已被篡改", "CORRUPT_REPORT", 409)
     return {"run_id": run_id, "payload": payload, "sha256": recorded["sha256"],
@@ -218,8 +217,8 @@ def get_run_report(p: Principal, run_id: str) -> dict:
 def trends(p: Principal, *, eval_kind: str | None, dataset_version: str | None, scope: str | None,
            mode: str | None, limit: int) -> dict:
     """返回批次主指标时间序列、active 基线摘要与相对基线的差值。"""
-    with database_connection() as conn:
-        rows = [_decorate(row) for row in evaluation_repo.trend_runs(
+    with get_services_store().connection() as conn:
+        rows = [_decorate(row) for row in get_services_store().evaluation_repo.trend_runs(
             conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
             dataset_version=dataset_version, scope=scope, mode=mode, limit=limit)]
         latest = rows[-1] if rows else None
@@ -228,7 +227,7 @@ def trends(p: Principal, *, eval_kind: str | None, dataset_version: str | None, 
         resolved_mode = mode or (latest or {}).get("mode")
         baseline = None
         if eval_kind and resolved_version and resolved_scope and resolved_mode:
-            baseline = evaluation_repo.active_baseline(
+            baseline = get_services_store().evaluation_repo.active_baseline(
                 conn, p.tenant_id, eval_kind=eval_kind, dataset_version=resolved_version,
                 scope=resolved_scope, mode=resolved_mode)
     baseline_rate = baseline["pass_rate"] if baseline else None
@@ -270,7 +269,7 @@ def trends(p: Principal, *, eval_kind: str | None, dataset_version: str | None, 
 
 def layers(p: Principal, run_id: str) -> dict:
     """返回 RAG 分层指标（检索 / 对抗 / 行为 / 六项工程指标）；Agent 批次返回空集。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         run = _require_run(conn, p, run_id)
     metrics = run["metrics"] or {}
     names = ("retrieval", "adversarial", "behavior", "six_metrics")
@@ -280,7 +279,7 @@ def layers(p: Principal, run_id: str) -> dict:
 
 def compare(p: Principal, run_id: str, baseline_id: str) -> dict:
     """按逐例配对比较两个批次，口径或判定器不一致时明确拒绝。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         current = _require_run(conn, p, run_id)
         baseline = _require_run(conn, p, baseline_id)
         if run_id == baseline_id:
@@ -294,9 +293,9 @@ def compare(p: Principal, run_id: str, baseline_id: str) -> dict:
 def list_cases(p: Principal, run_id: str, *, status: str | None, suite: str | None,
                cursor: str | None, limit: int) -> dict:
     """按状态与用例分组读取批次逐例判定。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         _require_run(conn, p, run_id)
-        rows = evaluation_repo.cases(conn, p.tenant_id, run_id, status=status, suite=suite,
+        rows = get_services_store().evaluation_repo.cases(conn, p.tenant_id, run_id, status=status, suite=suite,
                                      after=cursor, limit=limit + 1)
     items = rows[:limit]
     return {"items": items, "next_cursor": items[-1]["case_id"] if len(rows) > limit else None}
@@ -316,13 +315,13 @@ def get_case(p: Principal, run_id: str, case_id: str) -> dict:
     Raises:
         Denied: 批次或用例不存在时抛出。
     """
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         current = _require_run(conn, p, run_id)
-        row = evaluation_repo.case_detail(conn, p.tenant_id, run_id, case_id)
+        row = get_services_store().evaluation_repo.case_detail(conn, p.tenant_id, run_id, case_id)
         if row is None:
             raise Denied("评测用例不存在", "NOT_FOUND", 404)
         trace_id = row.pop("trace_id")
-        link = (evaluation_repo.trace_link(conn, p.tenant_id, visible_owner_id(p), trace_id)
+        link = (get_services_store().evaluation_repo.trace_link(conn, p.tenant_id, visible_owner_id(p), trace_id)
                 if trace_id and current["mode"] == "live" else None)
         dataset_case = None
         dataset_case_sha256 = None
@@ -343,8 +342,8 @@ def list_audit_logs(p: Principal, *, action: str | None, cursor: str | None, lim
     """读取评测写入审计留痕（登记数据集/配置、触发、设基线）。"""
     _require_eval_writer(p)
     before = decode_time_cursor(cursor)
-    with database_connection() as conn:
-        rows = evaluation_repo.audit_logs(conn, p.tenant_id, action=action, before=before, limit=limit + 1)
+    with get_services_store().connection() as conn:
+        rows = get_services_store().evaluation_repo.audit_logs(conn, p.tenant_id, action=action, before=before, limit=limit + 1)
     items = rows[:limit]
     following = f"{items[-1]['created_at'].isoformat()}|{items[-1]['audit_id']}" if len(rows) > limit else None
     return {"items": items, "next_cursor": following}
@@ -353,8 +352,8 @@ def list_audit_logs(p: Principal, *, action: str | None, cursor: str | None, lim
 def trigger(p: Principal, payload: dict) -> dict:
     """校验数据集版本与算法版本后创建 evaluation 任务，由 Worker 真实执行。"""
     _require_eval_writer(p)
-    with database_connection() as conn:
-        dataset = evaluation_repo.dataset_row(conn, payload["dataset_id"])
+    with get_services_store().connection() as conn:
+        dataset = get_services_store().evaluation_repo.dataset_row(conn, payload["dataset_id"])
         if dataset is None or dataset["archived"]:
             raise Denied("所选评测数据集不存在或已归档", "NOT_FOUND", 404)
         if dataset["eval_kind"] != payload["eval_kind"]:
@@ -368,16 +367,16 @@ def trigger(p: Principal, payload: dict) -> dict:
             raise Denied("评测中心只接收真实执行（live）结果，合成/回放结果不进入评测中心",
                          "REAL_MODE_ONLY", 422)
         if payload.get("profile_id"):
-            profile = evaluation_repo.profile_by_id(conn, p.tenant_id, payload["profile_id"])
+            profile = get_services_store().evaluation_repo.profile_by_id(conn, p.tenant_id, payload["profile_id"])
             if profile is None or profile["eval_kind"] != payload["eval_kind"]:
                 raise Denied("所选算法版本不存在或类型不匹配", "NOT_FOUND", 404)
-        if job_repo.has_active_kind(conn, p.tenant_id, "evaluation"):
+        if get_services_store().job_repo.has_active_kind(conn, p.tenant_id, "evaluation"):
             raise Denied("已有评测任务在排队或执行，请稍后再发起", "CONFLICT", 409)
-        evaluation_repo.dataset_row_lock(conn, dataset["dataset_id"])
+        get_services_store().evaluation_repo.dataset_row_lock(conn, dataset["dataset_id"])
         snapshot = snapshots.ensure_snapshot(
             conn, p.tenant_id, payload["eval_kind"], dataset["version"],
             dataset["dataset_id"], p.id)
-        run_seq = evaluation_repo.next_run_seq(
+        run_seq = get_services_store().evaluation_repo.next_run_seq(
             conn, p.tenant_id, dataset["dataset_id"], payload["eval_kind"],
             payload["scope"], payload["mode"])
         job_payload = {
@@ -390,8 +389,8 @@ def trigger(p: Principal, payload: dict) -> dict:
             "parent_run_id": payload.get("parent_run_id") or "",
             "trigger_note": payload.get("note") or "",
         }
-        job = job_repo.create_job(conn, p, "evaluation", p.root, job_payload, question="", level=1)
-        audit_id = evaluation_repo.insert_audit_log(
+        job = get_services_store().job_repo.create_job(conn, p, "evaluation", p.root, job_payload, question="", level=1)
+        audit_id = get_services_store().evaluation_repo.insert_audit_log(
             conn, p.tenant_id, p.id, "trigger_run", job["id"],
             {"eval_kind": payload["eval_kind"], "dataset_id": dataset["dataset_id"],
              "dataset_version": dataset["version"], "scope": payload["scope"], "mode": payload["mode"],
@@ -417,7 +416,7 @@ def _require_job(p: Principal, conn, job_id: str) -> dict:
     Raises:
         Denied: 任务不存在、类型不符或无权查看时抛出。
     """
-    job = job_repo.get_job(conn, p.tenant_id, job_id)
+    job = get_services_store().job_repo.get_job(conn, p.tenant_id, job_id)
     if job is None or job["kind"] != "evaluation":
         raise Denied("评测任务不存在", "NOT_FOUND", 404)
     if job["owner_id"] != p.id and p.role_level < ROLE_LEVEL_BOSS:
@@ -427,7 +426,7 @@ def _require_job(p: Principal, conn, job_id: str) -> dict:
 
 def job_status(p: Principal, job_id: str) -> dict:
     """读取评测任务状态、阶段进度与终态结果。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         job = _require_job(p, conn, job_id)
     return {"job_id": job["id"], "state": job["state"], "stage": job["stage"], "progress": job["progress"],
             "result": job["result"], "error": job["error"], "created_at": job["created_at"],
@@ -436,11 +435,11 @@ def job_status(p: Principal, job_id: str) -> dict:
 
 def cancel_job(p: Principal, job_id: str) -> dict:
     """请求取消排队或执行中的评测任务；执行中由 Worker 终止评测子进程。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         job = _require_job(p, conn, job_id)
         if job["state"] not in ("queued", "running"):
             raise Denied("评测任务已经结束", "CONFLICT", 409)
-        job_repo.mark_job_cancelled(conn, job_id)
+        get_services_store().job_repo.mark_job_cancelled(conn, job_id)
     return {"message": "已请求取消"}
 
 
@@ -451,8 +450,8 @@ def catalog(p: Principal) -> dict:
 
 def get_dataset_raw(p: Principal, dataset_id: str) -> dict:
     """返回数据集登记的全部原始用例与文件摘要，用于链路透明展示与下载。"""
-    with database_connection() as conn:
-        row = evaluation_repo.dataset_row(conn, dataset_id)
+    with get_services_store().connection() as conn:
+        row = get_services_store().evaluation_repo.dataset_row(conn, dataset_id)
     if row is None:
         raise Denied("评测数据集不存在", "NOT_FOUND", 404)
     cases = row.pop("cases_payload") or []
@@ -466,8 +465,8 @@ def get_dataset_file(p: Principal, dataset_id: str, relative: str) -> dict:
     parts = Path(relative).parts
     if not relative or any(part in ("..", "") for part in parts) or Path(relative).is_absolute():
         raise Denied("数据集文件路径非法", "INVALID_PATH", 400)
-    with database_connection() as conn:
-        row = evaluation_repo.dataset_row(conn, dataset_id)
+    with get_services_store().connection() as conn:
+        row = get_services_store().evaluation_repo.dataset_row(conn, dataset_id)
     if row is None:
         raise Denied("评测数据集不存在", "NOT_FOUND", 404)
     files = (row.get("metadata") or {}).get("files") or {}
@@ -487,7 +486,7 @@ def get_dataset_file(p: Principal, dataset_id: str, relative: str) -> dict:
 
 def get_run_snapshot(p: Principal, run_id: str, *, cursor: str | None, limit: int) -> dict:
     """读取批次对应的数据集内容快照（元信息与原始用例分页）。"""
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         current = _require_run(conn, p, run_id)
         snapshot_id = current.get("dataset_snapshot_id")
         if not snapshot_id:

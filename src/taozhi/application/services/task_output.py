@@ -1,15 +1,14 @@
 """任务正文的受权增量发布、执行版本隔离与重连读取。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.services import get_services_store
+
 from dataclasses import dataclass
 
 from taozhi.domain.access import can_task
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
-from taozhi.infrastructure.persistence import job_repo
-from taozhi.infrastructure.persistence.access_repo import load_principal, sources_valid
-from taozhi.infrastructure.persistence.database import database_connection
 
 _PAGE_SIZE = 48
 _TERMINAL_STATES = {"completed", "review", "cancelled", "failed", "rejected", "legacy"}
@@ -19,18 +18,18 @@ def _publish(job_id: str, run_version: int, text: str | None, sources: list[dict
     """预验来源后再锁定当前执行写入，业务系统的实时核验不占用任务行锁。"""
     if text == "":
         return
-    with database_connection() as conn:
+    with get_services_store().connection() as conn:
         if sources:
-            job = job_repo.get_job_by_id(conn, job_id)
+            job = get_services_store().job_repo.get_job_by_id(conn, job_id)
             if not job or job["run_version"] != run_version or job["payload"].get("require_review"):
                 return
             try:
-                owner = load_principal(conn, job["owner_id"])
+                owner = get_services_store().access.load_principal(conn, job["owner_id"])
             except Denied:
                 return
-            if owner.version != job["owner_version"] or not sources_valid(conn, owner, sources):
+            if owner.version != job["owner_version"] or not get_services_store().access.sources_valid(conn, owner, sources):
                 return
-        job_repo.write_running_output(conn, job_id, run_version, text, sources)
+        get_services_store().job_repo.write_running_output(conn, job_id, run_version, text, sources)
 
 
 def publish_answer_delta(job_id: str, run_version: int, text: str, sources: list[dict]) -> None:
@@ -57,8 +56,8 @@ class StreamPage:
 
 def read_stream_page(p: Principal, task_id: str, cursor: int, *, draft_visible: bool, check_idle: bool = True) -> StreamPage:
     """在每次数据交付前复核当前执行、发布条件、来源和所有者权限代际。"""
-    with database_connection() as conn:
-        job = job_repo.get_stream_page(conn, p.tenant_id, task_id, cursor, _PAGE_SIZE + 1)
+    with get_services_store().connection() as conn:
+        job = get_services_store().job_repo.get_stream_page(conn, p.tenant_id, task_id, cursor, _PAGE_SIZE + 1)
         if not job or not can_task(p, job):
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
         rows = job["events"] or []
@@ -67,12 +66,12 @@ def read_stream_page(p: Principal, task_id: str, cursor: int, *, draft_visible: 
         publishable_state = job["state"] == "completed" or job["state"] == "running" and job["lease_valid"]
         allowed = bool(publishable_state and not job["cancel_requested"] and not job["require_review"])
         verify = bool(rows) or job["state"] in _TERMINAL_STATES or draft_visible and check_idle
-        source_ok = not verify or not job["sources"] or sources_valid(conn, p, job["sources"])
+        source_ok = not verify or not job["sources"] or get_services_store().access.sources_valid(conn, p, job["sources"])
         allowed = allowed and source_ok
         if verify and allowed and (draft_visible or any(row["event_type"] == "result_delta" for row in rows)):
             try:
-                owner = p if job["owner_id"] == p.id else load_principal(conn, job["owner_id"])
-                allowed = owner.version == job["owner_version"] and (owner.id == p.id or sources_valid(conn, owner, job["sources"]))
+                owner = p if job["owner_id"] == p.id else get_services_store().access.load_principal(conn, job["owner_id"])
+                allowed = owner.version == job["owner_version"] and (owner.id == p.id or get_services_store().access.sources_valid(conn, owner, job["sources"]))
             except Denied:
                 allowed = False
         events = []

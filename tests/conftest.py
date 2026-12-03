@@ -46,6 +46,7 @@ def pytest_configure(config):
     from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
     from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
     from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
+    from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
     from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 
     configure_default_rag_ports()
@@ -53,4 +54,5 @@ def pytest_configure(config):
     configure_default_guard_store()
     configure_default_research_store()
     configure_default_bi_store()
+    configure_default_services_store()
     config.addinivalue_line("markers", "slow: 需要调用 LLM 的端到端测试")
