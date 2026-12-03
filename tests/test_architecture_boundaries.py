@@ -36,7 +36,7 @@ def test_domain_has_no_application_or_infrastructure_dependency() -> None:
     assert not violations, violations
 
 
-def test_application_infrastructure_dependency_does_not_increase() -> None:
+def test_application_has_no_infrastructure_dependency() -> None:
     """application→infrastructure 依赖必须为 0。"""
     current = {path.relative_to(ROOT): _infra_imports(path) for path in APP.rglob("*.py")}
     total = sum(len(modules) for modules in current.values())
