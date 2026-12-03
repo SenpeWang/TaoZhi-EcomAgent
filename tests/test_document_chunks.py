@@ -1,4 +1,6 @@
 """验证知识文档「切片与词嵌入」视图的权限、脱敏与向量摘要。"""
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -46,6 +48,32 @@ def _document() -> dict:
             "current_version": 2, "state": "published"}
 
 
+def _patch_store(monkeypatch, *, rows=None, version=None, denied=False, blob_store=None):
+    """把文档服务替换为可控的 DocumentStore 端口桩。"""
+    def _denied(*_args):
+        """模拟权限拒绝服务桩。"""
+        raise Denied("没有阅读权限", "NOT_FOUND", 404)
+
+    access = SimpleNamespace(
+        get_document=lambda _c, _p, _doc_id: _document(),
+        require_document_read=_denied if denied else (lambda _c, _p, _d: None),
+        audit=lambda *_args, **_kwargs: None,
+    )
+    repo = SimpleNamespace(
+        list_version_chunks_with_vectors=lambda _c, _doc_id, _version: rows or [],
+        get_document_version=lambda _c, _doc_id, _version: version or {},
+    )
+    store = SimpleNamespace(
+        connection=lambda: _Connection(),
+        access=access,
+        document_repo=repo,
+        blob_store=blob_store,
+        embedding=SimpleNamespace(to_vector=lambda value: None if value is None else list(value)),
+    )
+    monkeypatch.setattr(service, "get_document_store", lambda: store)
+    return store
+
+
 def test_chunks_are_redacted_and_vectors_summarized(monkeypatch):
     """非老板视角切片文本脱敏，并返回实际维度与前若干维预览。"""
     rows = [
@@ -58,14 +86,7 @@ def test_chunks_are_redacted_and_vectors_summarized(monkeypatch):
         },
         {"id": "chunk_b", "ordinal": 1, "page": 4, "text": "尚未向量化", "embedding": None},
     ]
-    monkeypatch.setattr(service, "database_connection", lambda: _Connection())
-    monkeypatch.setattr(service, "get_document", lambda _c, _p, _doc_id: _document())
-    monkeypatch.setattr(service, "require_document_read", lambda _c, _p, _d: None)
-    monkeypatch.setattr(
-        service.document_repo,
-        "list_version_chunks_with_vectors",
-        lambda _c, _doc_id, _version: rows,
-    )
+    _patch_store(monkeypatch, rows=rows)
 
     result = service.get_document_chunks(_principal(boss=False), "doc_1")
 
@@ -96,14 +117,7 @@ def test_boss_reads_unredacted_chunk_text(monkeypatch):
             "embedding": np.array([1.0, 0.0], dtype="float32"),
         }
     ]
-    monkeypatch.setattr(service, "database_connection", lambda: _Connection())
-    monkeypatch.setattr(service, "get_document", lambda _c, _p, _doc_id: _document())
-    monkeypatch.setattr(service, "require_document_read", lambda _c, _p, _d: None)
-    monkeypatch.setattr(
-        service.document_repo,
-        "list_version_chunks_with_vectors",
-        lambda _c, _doc_id, _version: rows,
-    )
+    _patch_store(monkeypatch, rows=rows)
 
     result = service.get_document_chunks(_principal(boss=True), "doc_1")
 
@@ -112,18 +126,7 @@ def test_boss_reads_unredacted_chunk_text(monkeypatch):
 
 def test_chunks_require_read_permission(monkeypatch):
     """无阅读权限时不得返回切片或向量。"""
-    monkeypatch.setattr(service, "database_connection", lambda: _Connection())
-    monkeypatch.setattr(service, "get_document", lambda _c, _p, _doc_id: _document())
-
-    def _denied(*_args):
-        """模拟权限拒绝的服务桩，统一抛出 404 拒绝异常。
-
-        Args:
-            _args: 被忽略的位置参数。
-        """
-        raise Denied("没有阅读权限", "NOT_FOUND", 404)
-
-    monkeypatch.setattr(service, "require_document_read", _denied)
+    _patch_store(monkeypatch, denied=True)
 
     with pytest.raises(Denied):
         service.get_document_chunks(_principal(boss=False), "doc_1")
@@ -131,18 +134,7 @@ def test_chunks_require_read_permission(monkeypatch):
 
 def test_original_preview_requires_read_permission(monkeypatch):
     """无文档阅读权限时不得内联查看原件。"""
-    monkeypatch.setattr(service, "database_connection", lambda: _Connection())
-    monkeypatch.setattr(service, "get_document", lambda _c, _p, _doc_id: _document())
-
-    def _denied(*_args):
-        """模拟下载阶段的权限拒绝服务桩。
-
-        Args:
-            _args: 被忽略的位置参数。
-        """
-        raise Denied("没有阅读权限", "NOT_FOUND", 404)
-
-    monkeypatch.setattr(service, "require_document_read", _denied)
+    _patch_store(monkeypatch, denied=True)
 
     with pytest.raises(Denied) as error:
         service.prepare_original_preview(_principal(boss=False), "doc_1")
@@ -164,16 +156,8 @@ def test_original_preview_streams_blob_for_reader(monkeypatch):
             """
             return b"%PDF-1.4 demo"
 
-    monkeypatch.setattr(service, "database_connection", lambda: _Connection())
-    monkeypatch.setattr(service, "get_document", lambda _c, _p, _doc_id: _document())
-    monkeypatch.setattr(service, "require_document_read", lambda _c, _p, _d: None)
-    monkeypatch.setattr(
-        service.document_repo,
-        "get_document_version",
-        lambda _c, _doc_id, _version: {"blob_name": "blob_demo.pdf", "mime_type": "application/pdf"},
-    )
-    monkeypatch.setattr(service, "get_blob_store", lambda: _Store())
-    monkeypatch.setattr(service, "audit", lambda *_args, **_kwargs: None)
+    _patch_store(monkeypatch, version={"blob_name": "blob_demo.pdf", "mime_type": "application/pdf"},
+                 blob_store=_Store())
 
     spec = service.prepare_original_preview(_principal(boss=False), "doc_1")
 
