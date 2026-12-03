@@ -8,6 +8,7 @@ import base64
 import html
 import os
 import re
+import time
 from typing import Any, Dict, List
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -234,17 +235,23 @@ def search_web(
         所有真实通道均无结果时返回空列表。
     """
     raise_if_cancelled()
+    deadline = time.monotonic() + max(float(timeout), 5.0)
+
+    def remaining() -> float:
+        """返回本次搜索剩余总预算。"""
+        return max(0.0, deadline - time.monotonic())
+
     mcp_items = _normalize_items(
-        search_web_via_mcp(query, limit=limit, timeout=max(timeout, 20.0)),
+        search_web_via_mcp(query, limit=limit, timeout=remaining()),
         limit,
     )
     if mcp_items:
         return mcp_items
 
     custom_url = os.environ.get("ECOM_WEB_SEARCH_URL", "").strip()
-    if custom_url:
+    if custom_url and remaining() > 0:
         try:
-            with httpx.Client(timeout=timeout) as client:
+            with httpx.Client(timeout=remaining()) as client:
                 headers = {"Content-Type": "application/json"}
                 key = os.environ.get("ECOM_WEB_SEARCH_KEY", "").strip()
                 if key:
@@ -265,8 +272,11 @@ def search_web(
             record_diagnostic("tool.gateway", "fallback", exc)
 
     raise_if_cancelled()
+    if remaining() <= 0:
+        record_diagnostic("tool.search_budget", "fallback", None)
+        return []
     try:
-        duck_items = search_duckduckgo_html(query, limit=limit, timeout=timeout, source="duckduckgo")
+        duck_items = search_duckduckgo_html(query, limit=limit, timeout=remaining(), source="duckduckgo")
     except Exception as exc:
         record_diagnostic("tool.search_duckduckgo", "fallback", exc)
         duck_items = []
@@ -275,8 +285,11 @@ def search_web(
         return duck_items
 
     raise_if_cancelled()
+    if remaining() <= 0:
+        record_diagnostic("tool.search_budget", "fallback", None)
+        return []
     try:
-        bing_items = search_bing_html(query, limit=limit, timeout=timeout)
+        bing_items = search_bing_html(query, limit=limit, timeout=remaining())
     except Exception as exc:
         record_diagnostic("tool.search_bing", "fallback", exc)
         bing_items = []
