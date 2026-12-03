@@ -41,3 +41,9 @@ def test_application_infrastructure_dependency_does_not_increase() -> None:
     current = {path.relative_to(ROOT): _infra_imports(path) for path in APP.rglob("*.py")}
     total = sum(len(modules) for modules in current.values())
     assert total <= 70, {name: modules for name, modules in current.items() if modules}
+
+
+def test_rag_application_has_no_infrastructure_dependency() -> None:
+    """RAG application 已完成端口化，不得再新增 infrastructure 直连。"""
+    current = {path.relative_to(ROOT): _infra_imports(path) for path in (APP / "rag").rglob("*.py")}
+    assert not any(current.values()), {name: modules for name, modules in current.items() if modules}
