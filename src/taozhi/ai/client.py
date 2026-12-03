@@ -243,7 +243,7 @@ class LLMClient:
 
         effective_overseas = self.allow_overseas if allow_overseas is None else allow_overseas
         if max_tokens is not None:
-            output_token_limit = max(64, min(int(max_tokens), self.settings.llm_output_cap))
+            output_token_limit = max(96, min(int(max_tokens), self.settings.llm_output_cap))
         else:
             output_token_limit = max(2048, min(self.settings.llm_max_tokens, self.settings.llm_output_cap))
         sampling_temperature = temperature if temperature is not None else self.settings.llm_temperature
@@ -416,7 +416,7 @@ class LLMClient:
                     tier=tier,
                     system=system or "你是严谨的电商业务结构化信息抽取引擎。",
                     allow_overseas=allow_overseas,
-                    **({"max_tokens": max_tokens} if max_tokens else {}),
+                    **({"max_tokens": max(int(max_tokens), 1024)} if max_tokens else {}),
                 )
             except Exception as exc:
                 with node_span("llm.structured_output", "CHAIN"):

@@ -838,7 +838,7 @@ def test_usage_scope_isolates_concurrent_threads_and_tracks_json_retries():
 
 
 def test_llm_client_respects_explicit_small_max_tokens():
-    """显式传入小额 max_tokens（如 HyDE 220）不得被强拉高至 2048，缺省时才使用 2048 保底。"""
+    """显式小额 max_tokens 不低于 96，220 保持原值，缺省时才使用 2048 保底。"""
     from types import SimpleNamespace
     from langchain_core.messages import AIMessage
     from taozhi.ai.client import LLMClient, ModelTier
@@ -894,6 +894,7 @@ def test_llm_client_respects_explicit_small_max_tokens():
 
     with patch.object(client, "_client_for_endpoint", side_effect=_fake_client):
         client.chat("hyde query", tier=ModelTier.FAST, max_tokens=220)
+        client.chat("tiny query", tier=ModelTier.FAST, max_tokens=16)
         client.chat("normal query", tier=ModelTier.FAST)
 
-    assert bound_budgets == [220, 4096]
+    assert bound_budgets == [220, 96, 4096]
