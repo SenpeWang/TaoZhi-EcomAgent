@@ -14,11 +14,6 @@ from taozhi.domain.question_context import (
 from taozhi.domain.ranking import fuse_evidence_rounds
 from taozhi.domain.rag_verification import RetrievalDecision, fact_subjects, is_finance_evidence
 from taozhi.domain.text_guard import detect_injection
-from taozhi.infrastructure.persistence.access_repo import sources_valid
-from taozhi.infrastructure.persistence.job_repo import conversation_question_reference
-from taozhi.infrastructure.business_gateway import lookup
-from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.infrastructure.knowledge.retriever import search_documents
 from taozhi.observability.tracing import node_span
 from taozhi.orchestration.controller import DeterministicController
 from .phases import RagPhase
@@ -42,7 +37,7 @@ def _query_context(conn, p: Principal, job: dict, state: State, retry: bool) -> 
     reference_id = state.get("prior_question_id")
     if not refers_to_previous_question(question) or (retry and reference_id is None):
         return question, None, True
-    previous = conversation_question_reference(
+    previous = get_rag_ports().data.conversation_question_reference(
         conn, p.tenant_id, p.id, job.get("conversation_id") or "", (job["created_at"], job["id"]), reference_id if retry else None,
     )
     if not previous or not previous["question"] or previous["question"] == question:
@@ -64,7 +59,7 @@ def _collect_documents(conn, principal, query, hyde_vector, search_trace) -> lis
     Returns:
         通过注入检测的候选证据列表。
     """
-    candidates = search_documents(conn, principal, query, _EVIDENCE_LIMIT, hyde_vector=hyde_vector, trace_out=search_trace)
+    candidates = get_rag_ports().data.search_documents(conn, principal, query, _EVIDENCE_LIMIT, hyde_vector=hyde_vector, trace_out=search_trace)
     return [doc for doc in candidates if not detect_injection(doc["quote"])[0]]
 
 
@@ -113,7 +108,7 @@ def retrieve_documents(state: State) -> dict:
     principal, job = validate_task_execution(state, "检索授权资料", 25)
     cfg = load_config()
     search, hyde = {}, {}
-    with database_connection() as conn:
+    with get_rag_ports().data.connection() as conn:
         query, prior_id, can_use_hyde = _query_context(conn, principal, job, state, retry=False)
         vector = None
         if not cfg.adaptive_hyde and can_use_hyde:
@@ -139,7 +134,7 @@ def refine_query(state: State) -> dict:
     """按需用新 HyDE 信号或不同关键词补查一次，按两轮排名融合证据。"""
     principal, job = validate_task_execution(state, "补充检索授权资料", 32)
     search, hyde = {}, {}
-    with database_connection() as conn:
+    with get_rag_ports().data.connection() as conn:
         query, _, can_use_hyde = _query_context(conn, principal, job, state, retry=True)
         vector = None
         if load_config().adaptive_hyde and can_use_hyde:
@@ -177,7 +172,7 @@ def _business_record(principal, kind: str, identifier: str, fields: tuple[str, .
         message = ("查询实时库存或现价需要商品编号；未接入业务系统时不能提供实时数据" if kind == "stock"
                    else "查询真实订单需要订单编号，并接入企业订单系统")
         return {"available": False, "message": message}
-    item = lookup(principal, kind, identifier)
+    item = get_rag_ports().data.lookup(principal, kind, identifier)
     if not item.get("available"):
         return item
     row = item["record"]
@@ -234,7 +229,7 @@ def prepare_context(state: State) -> dict:
     p, job = validate_task_execution(state, "准备授权证据与业务快照", 38)
     question = state["question"]
     evidence = state["evidence"]
-    with database_connection() as conn:
+    with get_rag_ports().data.connection() as conn:
         with node_span("context.recall_conversation", "CHAIN") as span:
             recalled, recalled_sources = get_followup_context(
                 conn, p, question, job["input_level"], job.get("conversation_id") or "", before=(job["created_at"], job["id"]),
@@ -259,7 +254,7 @@ def prepare_context(state: State) -> dict:
             or any(not doc["ai_allowed"] for doc in evidence)
             or any(item.get("source", {}).get("level", 1) >= 3 for item in business)
             or (job["input_level"] >= 3 and not (p.boss and job["payload"].get("allow_external", False)))
-            or (bool(prior_sources) and not sources_valid(conn, p, prior_sources, external=True))
+            or (bool(prior_sources) and not get_rag_ports().data.sources_valid(conn, p, prior_sources, external=True))
         )
     hard_block = not evidence and not any(item.get("available") for item in business)
     decision: RetrievalDecision = "run_specialists"

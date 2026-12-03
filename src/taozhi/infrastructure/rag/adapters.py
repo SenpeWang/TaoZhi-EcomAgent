@@ -8,8 +8,11 @@ from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
 from taozhi.domain.ports.common import TraceSink
 from taozhi.domain.ports.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
-from taozhi.domain.ports.rag import HydeSettings, RagPorts, TaskExecutionStore, configure_rag_ports
+from taozhi.domain.ports.rag import HydeSettings, RagDataStore, RagPorts, TaskExecutionStore, configure_rag_ports
+from taozhi.infrastructure.business_gateway import lookup
+from taozhi.infrastructure.knowledge.retriever import search_documents
 from taozhi.infrastructure.persistence import job_repo
+from taozhi.infrastructure.persistence.access_repo import sources_valid
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
 from taozhi.infrastructure.persistence.job_repo import (
@@ -19,6 +22,35 @@ from taozhi.infrastructure.persistence.job_repo import (
     update_model_call,
 )
 from taozhi.observability.tracing import record_diagnostic
+
+
+class RagDataStoreAdapter(RagDataStore):
+    """RAG 检索数据访问适配器，复用现有检索、授权与业务网关实现。"""
+
+    def connection(self) -> Any:
+        """返回数据库事务上下文。"""
+        return database_connection()
+
+    def conversation_question_reference(self, conn: Any, tenant_id: str, owner_id: str,
+                                        conversation_id: str, before: Any,
+                                        reference_id: str | None = None) -> Any:
+        """返回会话中的问题引用。"""
+        return job_repo.conversation_question_reference(
+            conn, tenant_id, owner_id, conversation_id, before, reference_id,
+        )
+
+    def search_documents(self, conn: Any, principal: Any, query: str, limit: int,
+                         hyde_vector: Any = None, trace_out: dict | None = None) -> list[dict]:
+        """执行混合检索。"""
+        return search_documents(conn, principal, query, limit, hyde_vector=hyde_vector, trace_out=trace_out)
+
+    def sources_valid(self, conn: Any, principal: Any, sources: list[dict], external: bool) -> bool:
+        """校验来源可见性。"""
+        return bool(sources_valid(conn, principal, sources, external=external))
+
+    def lookup(self, principal: Any, kind: str, identifier: str) -> dict:
+        """读取业务记录。"""
+        return lookup(principal, kind, identifier)
 
 
 class JobTaskExecutionStore(TaskExecutionStore):
@@ -133,6 +165,7 @@ def build_rag_ports() -> RagPorts:
         usage=JobUsageRecorderFactory(),
         trace=DiagnosticTraceSink(),
         tasks=JobTaskExecutionStore(),
+        data=RagDataStoreAdapter(),
     )
 
 

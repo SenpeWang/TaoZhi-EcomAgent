@@ -11,6 +11,34 @@ from taozhi.domain.ports.model import ModelGateway, UsageRecorderFactory
 
 
 @runtime_checkable
+class RagDataStore(Protocol):
+    """RAG 检索所需的数据访问端口。"""
+
+    def connection(self) -> Any:
+        """返回数据库事务上下文。"""
+        ...
+
+    def conversation_question_reference(self, conn: Any, tenant_id: str, owner_id: str,
+                                         conversation_id: str, before: Any,
+                                         reference_id: str | None = None) -> Any:
+        """返回会话中此前的问题引用。"""
+        ...
+
+    def search_documents(self, conn: Any, principal: Any, query: str, limit: int,
+                         hyde_vector: Any = None, trace_out: dict | None = None) -> list[dict]:
+        """执行混合检索并返回候选证据。"""
+        ...
+
+    def sources_valid(self, conn: Any, principal: Any, sources: list[dict], external: bool) -> bool:
+        """校验证据来源仍对当前主体可见。"""
+        ...
+
+    def lookup(self, principal: Any, kind: str, identifier: str) -> dict:
+        """读取业务记录。"""
+        ...
+
+
+@runtime_checkable
 class TaskExecutionStore(Protocol):
     """RAG 任务执行所需的连接、锁与模型调用记录。"""
 
@@ -55,6 +83,7 @@ class RagPorts:
     usage: UsageRecorderFactory
     trace: TraceSink
     tasks: TaskExecutionStore
+    data: RagDataStore
 
 
 _ports: RagPorts | None = None

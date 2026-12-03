@@ -45,7 +45,11 @@ class _Tasks:
     """任务执行端口桩；HyDE 不使用。"""
 
 
+class _Data:
+    """RAG 数据访问端口桩；HyDE 不使用。"""
+
+
 def test_hyde_returns_vector_when_prompt_available():
     """Prompt 可用且模型返回正文时应生成 HyDE 向量。"""
-    ports = RagPorts(HydeSettings(True, 64, 200), _Model(), _Embedding(), _Usage(), _Trace(), _Tasks())
+    ports = RagPorts(HydeSettings(True, 64, 200), _Model(), _Embedding(), _Usage(), _Trace(), _Tasks(), _Data())
     assert query_expansion.build_hyde_vector("LX-21 支持多少瓦？", ports=ports, allowed=True) == [0.1, 0.2, 0.3]

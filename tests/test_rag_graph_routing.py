@@ -39,11 +39,26 @@ def rag(monkeypatch):
     monkeypatch.setattr(intent, "get_decision_engine", lambda: SimpleNamespace(choice=lambda **_: decision))
     cfg = SimpleNamespace(adaptive_hyde=True, hyde_rerank_threshold=0.65)
     monkeypatch.setattr(retrieval, "load_config", lambda: cfg)
-    monkeypatch.setattr(retrieval, "database_connection", nullcontext)
-    monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: SimpleNamespace(api_key=""))
     search = Mock(return_value=[_document()])
     hyde = Mock(return_value=None)
-    monkeypatch.setattr(retrieval, "search_documents", search)
+    data = SimpleNamespace(
+        connection=nullcontext,
+        search_documents=search,
+        sources_valid=lambda *args, **kwargs: True,
+        lookup=lambda *args, **kwargs: None,
+        conversation_question_reference=lambda *args, **kwargs: None,
+    )
+    tasks = SimpleNamespace(
+        connection=nullcontext,
+        count_model_calls=lambda *args, **kwargs: 0,
+        lock_running_job=lambda *args, **kwargs: job,
+        insert_model_call=lambda *args, **kwargs: "call",
+        update_model_call=lambda *args, **kwargs: None,
+    )
+    ports = SimpleNamespace(data=data, tasks=tasks)
+    monkeypatch.setattr(retrieval, "get_rag_ports", lambda: ports)
+    monkeypatch.setattr(specialists, "get_rag_ports", lambda: ports)
+    monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: SimpleNamespace(api_key=""))
     monkeypatch.setattr(retrieval, "build_hyde_vector", hyde)
     monkeypatch.setattr(retrieval, "get_followup_context", lambda *_, **kw: ([], []))
     monkeypatch.setattr(retrieval, "extract_search_keyword", lambda query: query)
@@ -55,7 +70,7 @@ def rag(monkeypatch):
         updates = list(graph.stream({"job_id": "job", "run_version": 1}, config, stream_mode="updates"))
         return {name: change for event in updates for name, change in event.items()}, graph.get_state(config).values
 
-    return SimpleNamespace(job=job, search=search, hyde=hyde, decision=decision, config=cfg, run=run)
+    return SimpleNamespace(job=job, search=search, hyde=hyde, decision=decision, config=cfg, data=data, run=run)
 
 
 def test_sufficient_evidence_skips_retry_and_handles_missing_model(rag):
@@ -112,7 +127,7 @@ def test_live_values_require_the_matching_business_field(rag, monkeypatch):
     rag.job.update(question="这个商品的实时库存和当前售价？", payload={"sku_id": "SKU-1"})
     source = {"kind": "business", "level": 1}
     record = {"sku_id": "SKU-1", "available": 0, "purchase_cost_minor": 120, "as_of": "2026-01-01"}
-    monkeypatch.setattr(retrieval, "lookup", lambda *_: {"available": True, "source": source, "record": record})
+    monkeypatch.setattr(rag.data, "lookup", lambda *_: {"available": True, "source": source, "record": record})
     updates, state = rag.run()
     result = _build_question_result(state)
     assert list(updates) == ["analyze_question", "fetch_live_data", "compose_answer"]
@@ -156,7 +171,7 @@ def test_current_snapshot_cannot_replace_historical_forecast_or_special_price(ra
     """
     rag.job.update(question=question, payload={"sku_id": "SKU-1", "allow_public_reference": True})
     lookup = Mock()
-    monkeypatch.setattr(retrieval, "lookup", lookup)
+    monkeypatch.setattr(rag.data, "lookup", lookup)
     updates, state = rag.run()
     assert list(updates) == ["analyze_question", "fetch_live_data", "compose_answer"]
     assert [change["phase"] for change in updates.values()] == ["question_analyzed", "live_data_loaded", "answer_composed"]
@@ -183,7 +198,7 @@ def test_live_price_reports_unanswered_policy_separately(rag, monkeypatch, polic
     rag.job.update(question=f"这款商品现在卖多少钱？{policy}", payload={"sku_id": "SKU-1"})
     record = {"sku_id": "SKU-1", "price_minor": 0, "currency": "CNY", "available": 55}
     snapshot = {"available": True, "record": record, "source": {"kind": "business", "level": 1}}
-    monkeypatch.setattr(retrieval, "lookup", lambda *_: snapshot)
+    monkeypatch.setattr(rag.data, "lookup", lambda *_: snapshot)
     updates, state = rag.run()
     assert list(updates) == ["analyze_question", "fetch_live_data", "compose_answer"]
     assert [change["phase"] for change in updates.values()] == ["question_analyzed", "live_data_loaded", "answer_composed"]
@@ -209,7 +224,7 @@ def test_snapshot_without_responsive_fields_is_not_an_answer(rag, monkeypatch, q
     rag.search.return_value = []
     snapshot = {"available": True, "record": record, "source": {"kind": "business", "level": 1}}
     lookup = Mock(return_value=snapshot)
-    monkeypatch.setattr(retrieval, "lookup", lookup)
+    monkeypatch.setattr(rag.data, "lookup", lookup)
     _, state = rag.run()
     assert state["answer_basis"] == "insufficient_evidence" and "实时业务数据" not in state["answer"]
     if "保修" in question:
@@ -356,7 +371,7 @@ def test_authorized_business_snapshot_is_evidence_with_no_documents(rag, monkeyp
     rag.search.return_value = []
     source = {"kind": "business", "level": 1}
     record = {"available": 7, "phone": "保密电话", "address": "保密地址", "purchase_cost_minor": 941}
-    monkeypatch.setattr(retrieval, "lookup", lambda *_: {"available": True, "source": source, "record": record})
+    monkeypatch.setattr(rag.data, "lookup", lambda *_: {"available": True, "source": source, "record": record})
     updates, state = rag.run()
     assert "extract_claims" in updates and not state["hard_block"] and state["review"]
     assert state["sources"] == [source] and "可用库存：7" in state["answer"]
@@ -377,7 +392,7 @@ def test_followup_pins_previous_question_and_keeps_its_external_policy(rag, monk
     rag.job["question"] = "它的规格呢"
     previous = dict(id="prior", question="合成内部提问", allow_external=allow_external, input_level=input_level)
     references = Mock(return_value=previous)
-    monkeypatch.setattr(retrieval, "conversation_question_reference", references)
+    monkeypatch.setattr(rag.data, "conversation_question_reference", references)
     rag.search.return_value = []
     _, state = rag.run()
     assert references.call_args_list[0].args[-1] is None and references.call_args_list[1].args[-1] == "prior"
@@ -396,7 +411,7 @@ def test_retained_conversation_source_checks_external_permission(rag, monkeypatc
     previous = {"kind": "metric", "metric_id": "internal", "tenant_id": "tenant"}
     monkeypatch.setattr(retrieval, "get_followup_context", lambda *_, **kw: ([], [previous]))
     check = Mock(return_value=False)
-    monkeypatch.setattr(retrieval, "sources_valid", check)
+    monkeypatch.setattr(rag.data, "sources_valid", check)
     updates, state = rag.run()
     assert state["retrieval_decision"] == "external_processing_blocked" and "extract_claims" not in updates
     assert previous in state["sources"] and check.call_args.args[2] == [previous]

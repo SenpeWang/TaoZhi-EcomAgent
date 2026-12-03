@@ -1,8 +1,10 @@
 """真实 PostgreSQL、会话、接口与 LangGraph 的企业边界验收。"""
 import json,time
 import subprocess
+from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from taozhi.config import load_config
@@ -1662,7 +1664,24 @@ def test_empty_knowledge_public_result_obeys_task_review(monkeypatch, clients):
     """空库通用题可采用公开出处，送审前提交人读不到答复正文。"""
     from taozhi.application.rag import retrieval
 
-    monkeypatch.setattr(retrieval, "search_documents", lambda *args, **kwargs: [])
+    data = SimpleNamespace(
+        connection=nullcontext,
+        search_documents=lambda *args, **kwargs: [],
+        sources_valid=lambda *args, **kwargs: True,
+        lookup=lambda *args, **kwargs: None,
+        conversation_question_reference=lambda *args, **kwargs: None,
+    )
+    tasks = SimpleNamespace(
+        connection=nullcontext,
+        count_model_calls=lambda *args, **kwargs: 0,
+        lock_running_job=lambda *args, **kwargs: {},
+        insert_model_call=lambda *args, **kwargs: "call",
+        update_model_call=lambda *args, **kwargs: None,
+    )
+    ports = SimpleNamespace(data=data, tasks=tasks)
+    monkeypatch.setattr(retrieval, "get_rag_ports", lambda: ports)
+    from taozhi.application.rag import specialists
+    monkeypatch.setattr(specialists, "get_rag_ports", lambda: ports)
     staff = clients["staff"]
     job = task_id(staff, "什么是 USB PD？", require_review=True, allow_external=False)
     assert process_next_job()

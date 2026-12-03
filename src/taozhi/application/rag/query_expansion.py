@@ -32,7 +32,9 @@ def build_hyde_vector(
         "outcome": "skipped",
     }
     try:
-        if not ports.hyde.enabled or not allowed:
+        if not allowed:
+            return None
+        if not ports.hyde.enabled:
             return None
         from taozhi.domain.privacy import redact
 
