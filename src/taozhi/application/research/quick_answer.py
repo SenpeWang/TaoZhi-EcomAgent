@@ -1,6 +1,8 @@
 """Supervisor 派发的速答 Worker：一次问答，最多一次工具调用，不生成完整研报。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.mcp import get_mcp_client
+
 import json
 import time
 from contextlib import closing
@@ -22,8 +24,6 @@ from taozhi.domain.research import (
     tools_for_caller,
 )
 from taozhi.domain.text_guard import sanitize
-from taozhi.infrastructure.mcp.adapter import McpClientAdapter
-from taozhi.infrastructure.mcp.server import default_mcp_server
 from taozhi.observability.tracing import record_diagnostic
 from .hooks import (
     attach_route_delta,
@@ -145,7 +145,7 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
             brief={"goal": query, "channel_hint": "direct", "output_format": "text"},
             owner_agent="research.quick_answer",
         )
-    adapter = McpClientAdapter(server=default_mcp_server)
+    adapter = get_mcp_client()
     specs = adapter.list_tool_specs(tools_for_caller(ToolCaller.QUICK_ANSWER, scope))
     emit_progress(hooks, f"[agent_start] 启动「{agent_display_name('research.quick_answer')}」· 直接回答一次提问")
 

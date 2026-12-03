@@ -1,6 +1,8 @@
 """专职子智能体并行 ReAct 循环执行节点。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.mcp import MCPClient, get_mcp_client
+
 import json
 import time
 from contextlib import ExitStack, closing
@@ -23,8 +25,6 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
-from taozhi.infrastructure.mcp.adapter import McpClientAdapter
-from taozhi.infrastructure.mcp.server import default_mcp_server
 from taozhi.observability.tracing import node_span, record_diagnostic
 from .hooks import (
     RuntimeHooks,
@@ -57,7 +57,7 @@ def _step_arguments(tool_name: str, decision: _SubagentStepSchema, seed: str) ->
 
 def _execute_guarded_mcp_tool(
     *,
-    mcp_client: McpClientAdapter,
+    mcp_client: MCPClient,
     task: SubagentTaskSpec,
     scope: ResearchScope,
     hooks: RuntimeHooks,
@@ -273,7 +273,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
     rationale = str(state.get("decision_reason") or "")
 
     scope = classify_research_scope(query, steering)
-    mcp_client = McpClientAdapter(server=default_mcp_server)
+    mcp_client = get_mcp_client()
     mcp_specs = mcp_client.list_tool_specs(tools_for_caller(ToolCaller.RESEARCH_WORKER, scope))
     session = AgentSession(
         conversation_id=task.task_id,

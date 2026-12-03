@@ -1,6 +1,8 @@
 """主协调代理（Lead Research Agent）规划与并行扇出路由。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.mcp import get_mcp_client
+
 from contextlib import closing
 
 import json
@@ -27,8 +29,6 @@ from taozhi.domain.research import (
     evaluate_hard_stop,
 )
 from taozhi.domain.text_guard import sanitize
-from taozhi.infrastructure.mcp.adapter import McpClientAdapter
-from taozhi.infrastructure.mcp.server import default_mcp_server
 from taozhi.observability.tracing import node_span, record_diagnostic
 from .hooks import (
     RuntimeHooks,
@@ -285,7 +285,7 @@ def lead_orchestrator_node(state: AutonomousAgentState) -> Dict[str, Any]:
         }
         return attach_steering_delta(res, steering_delta, steering_id_delta)
 
-    mcp_specs = McpClientAdapter(server=default_mcp_server).list_tool_specs(scope.allowed_tools)
+    mcp_specs = get_mcp_client().list_tool_specs(scope.allowed_tools)
     with node_span("context.prepare_coordinator", "CHAIN", {
         "context.evidence_count": len(active_ev), "context.tool_count": len(mcp_specs),
     }) as span:

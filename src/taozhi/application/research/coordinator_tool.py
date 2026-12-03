@@ -1,6 +1,8 @@
 """协调员直接工具节点：执行一次轻量核验，证据回写黑板后回到协调员。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.mcp import get_mcp_client
+
 import time
 from typing import Any, Dict, List
 
@@ -16,8 +18,6 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
-from taozhi.infrastructure.mcp.adapter import McpClientAdapter
-from taozhi.infrastructure.mcp.server import default_mcp_server
 from taozhi.observability.tracing import record_diagnostic
 from .hooks import emit_progress, get_hooks, is_cancelled
 from .task_board import current_task_board
@@ -61,7 +61,7 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             brief={"goal": f"协调员轻量核验：{tool_name}", "channel_hint": "web", "output_format": "evidence"},
             owner_agent="research.orchestrator",
         )
-    adapter = McpClientAdapter(server=default_mcp_server)
+    adapter = get_mcp_client()
     arguments = _arguments(state)
     outcome: ToolOutcome | None = None
     gaps: List[str] = []

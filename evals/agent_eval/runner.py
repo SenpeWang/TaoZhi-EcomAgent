@@ -1,6 +1,8 @@
 """运行调研评测或重评合成执行记录，生成分层报告和回归门禁结果。"""
 from __future__ import annotations
 
+from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
+
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -262,6 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=1, help="每个用例重复 trial 数（仅 live；用于 pass@k/pass^k）")
     parser.add_argument("--include-heldout", action="store_true",
                         help="纳入 heldout 留出集（仅发布前复核；也可用 ECOM_EVAL_INCLUDE_HELDOUT=1）")
+    configure_default_mcp_client()
     args = parser.parse_args(argv)
     if args.dataset and args.replay is None:
         parser.error("合成数据集需要 --replay 执行记录")
