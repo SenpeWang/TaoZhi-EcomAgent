@@ -37,7 +37,7 @@ class EvaluationFailed(RuntimeError):
     """评测执行失败（崩溃、超时或报告缺失）。"""
 
 
-def _python() -> str:
+def _python(repo: Any, ) -> str:
     """返回当前解释器路径，缺失时回退 python3。
 
     Returns:
@@ -46,7 +46,7 @@ def _python() -> str:
     return sys.executable or "python3"
 
 
-def _environment(progress_file: Path, report_dir: Path) -> dict[str, str]:
+def _environment(repo: Any, progress_file: Path, report_dir: Path) -> dict[str, str]:
     """组装子进程环境：进度文件、报告隔离目录与可导入路径。"""
     env = os.environ.copy()
     env["ECOM_EVAL_PROGRESS_FILE"] = str(progress_file)
@@ -59,7 +59,7 @@ def _environment(progress_file: Path, report_dir: Path) -> dict[str, str]:
     return env
 
 
-def _dataset_file(dataset: dict, name: str) -> Path | None:
+def _dataset_file(repo: Any, dataset: dict, name: str) -> Path | None:
     """按数据集登记的文件清单解析仓库内文件路径。"""
     files = (dataset.get("metadata") or {}).get("files") or {}
     relative = files.get(name)
@@ -69,7 +69,7 @@ def _dataset_file(dataset: dict, name: str) -> Path | None:
     return path if path.is_file() else None
 
 
-def _materialize_cases(conn, job: dict, work_dir: Path) -> Path:
+def _materialize_cases(repo: Any, conn, job: dict, work_dir: Path) -> Path:
     """把任务绑定的数据集快照物化为运行器用例文件。
 
     任务必须携带快照；缺少快照、快照版本不一致或快照为空时直接失败，
@@ -87,13 +87,13 @@ def _materialize_cases(conn, job: dict, work_dir: Path) -> Path:
     snapshot_id = payload.get("dataset_snapshot_id")
     if not snapshot_id:
         raise EvaluationFailed("评测任务缺少数据集快照，拒绝执行")
-    snapshot = get_evaluation_store().dataset_snapshot_row(conn, job["tenant_id"], snapshot_id)
+    snapshot = repo.dataset_snapshot_row(conn, job["tenant_id"], snapshot_id)
     if snapshot is None:
         raise EvaluationFailed(f"数据集快照不存在：{snapshot_id}")
     if snapshot["dataset_version"] != payload["dataset_version"]:
         raise EvaluationFailed(
             f"数据集快照版本不一致：{snapshot['dataset_version']} != {payload['dataset_version']}")
-    rows = get_evaluation_store().dataset_snapshot_cases(conn, job["tenant_id"], snapshot_id)
+    rows = repo.dataset_snapshot_cases(conn, job["tenant_id"], snapshot_id)
     cases = [row["case_payload"] for row in rows if isinstance(row.get("case_payload"), dict)]
     if not cases:
         raise EvaluationFailed(f"数据集快照为空：{snapshot_id}")
@@ -102,7 +102,7 @@ def _materialize_cases(conn, job: dict, work_dir: Path) -> Path:
     return path
 
 
-def _validate_report_binding(report_path: Path, job: dict, dataset: dict) -> None:
+def _validate_report_binding(repo: Any, report_path: Path, job: dict, dataset: dict) -> None:
     """校验运行器报告确实来自任务绑定的数据集版本与内容。
 
     Args:
@@ -133,7 +133,7 @@ def _validate_report_binding(report_path: Path, job: dict, dataset: dict) -> Non
             f"报告数据集摘要与登记版本不一致：{reported_sha} != {expected}")
 
 
-def _publish_failure_reason(publish: subprocess.CompletedProcess) -> str:
+def _publish_failure_reason(repo: Any, publish: subprocess.CompletedProcess) -> str:
     """从 publish 输出中提取真实失败原因，跳过 JSON 汇总行。"""
     stdout = (publish.stdout or "").strip()
     stderr = (publish.stderr or "").strip()
@@ -149,10 +149,10 @@ def _publish_failure_reason(publish: subprocess.CompletedProcess) -> str:
     return "入库失败（无错误输出）"
 
 
-def _runner_command(job: dict, dataset: dict, report_dir: Path, progress_file: Path,
+def _runner_command(repo: Any, job: dict, dataset: dict, report_dir: Path, progress_file: Path,
                     cases_file: Path) -> list[str]:
     """按评测类型、口径、执行方式与重复次数组装运行器命令。"""
-    python = _python()
+    python = _python(repo)
     report_arg = report_dir / "report.json"
     payload = job["payload"]
     repeat = int(payload.get("repeat") or 1)
@@ -163,7 +163,7 @@ def _runner_command(job: dict, dataset: dict, report_dir: Path, progress_file: P
         if payload["mode"] == "synthetic_trace_regrade":
             if repeat > 1:
                 raise EvaluationFailed("合成回放不支持重复次数大于 1")
-            replay = _dataset_file(dataset, "agent/research_replay.json") or (
+            replay = _dataset_file(repo, dataset, "agent/research_replay.json") or (
                 DATASETS / dataset["version"] / "agent/research_replay.json")
             command.extend(["--dataset", "synthetic", "--replay", str(replay)])
         elif repeat > 1:
@@ -177,7 +177,7 @@ def _runner_command(job: dict, dataset: dict, report_dir: Path, progress_file: P
     return command
 
 
-def _latest_report(report_dir: Path, eval_kind: str) -> Path:
+def _latest_report(repo: Any, report_dir: Path, eval_kind: str) -> Path:
     """定位运行器产出的报告文件；合成回放会写入子目录。"""
     candidates = sorted(
         (path for path in report_dir.rglob("*.json") if path.name != "report.json" or eval_kind == "rag"),
@@ -192,10 +192,10 @@ def _latest_report(report_dir: Path, eval_kind: str) -> Path:
     return candidates[-1]
 
 
-def _publish_command(job: dict, report_path: Path) -> list[str]:
+def _publish_command(repo: Any, job: dict, report_path: Path) -> list[str]:
     """组装入库命令，由评测中心 CLI 完成校验、对象存储与落库。"""
     payload = job["payload"]
-    command = [_python(), "-m", "evals.center.cli", "publish", "--kind", payload["eval_kind"],
+    command = [_python(repo), "-m", "evals.center.cli", "publish", "--kind", payload["eval_kind"],
                "--report", str(report_path), "--tenant-id", job["tenant_id"], "--owner-id", job["owner_id"],
                "--dataset-id", payload["dataset_id"], "--dataset-version", payload["dataset_version"],
                "--scope", payload["scope"], "--mode", payload["mode"]]
@@ -214,24 +214,24 @@ def _publish_command(job: dict, report_path: Path) -> list[str]:
     return command
 
 
-def _update_progress(tenant_id: str, job_id: str, run_version: int, stage: str, progress: int) -> None:
+def _update_progress(repo: Any, tenant_id: str, job_id: str, run_version: int, stage: str, progress: int) -> None:
     """把进度写回任务表；任务已取消或版本失效时停止更新。"""
     try:
-        with get_evaluation_store().connection() as conn:
-            get_evaluation_store().update_job_stage(conn, tenant_id, job_id, run_version, stage[:200], max(0, min(100, progress)))
+        with repo.connection() as conn:
+            repo.update_job_stage(conn, tenant_id, job_id, run_version, stage[:200], max(0, min(100, progress)))
     except Exception as exc:
         _LOG.warning("评测任务 %s 进度写回失败（%s）", job_id, type(exc).__name__)
         return
 
 
-def _cancel_requested(tenant_id: str, job_id: str) -> bool:
+def _cancel_requested(repo: Any, tenant_id: str, job_id: str) -> bool:
     """读取任务的取消标记。"""
-    with get_evaluation_store().connection() as conn:
-        current = get_evaluation_store().get_job_by_id(conn, job_id)
+    with repo.connection() as conn:
+        current = repo.get_job_by_id(conn, job_id)
     return bool(current and current["cancel_requested"])
 
 
-def _terminate(process: subprocess.Popen) -> None:
+def _terminate(repo: Any, process: subprocess.Popen) -> None:
     """终止评测子进程组，先礼后兵。"""
     if process.poll() is not None:
         return
@@ -248,7 +248,7 @@ def _terminate(process: subprocess.Popen) -> None:
             process.kill()
 
 
-def _tail_progress(path: Path, tenant_id: str, job_id: str, run_version: int, stop: threading.Event) -> None:
+def _tail_progress(repo: Any, path: Path, tenant_id: str, job_id: str, run_version: int, stop: threading.Event) -> None:
     """尾随进度 JSONL 并回写任务阶段与百分比。"""
     offset = 0
     while not stop.is_set():
@@ -264,13 +264,13 @@ def _tail_progress(path: Path, tenant_id: str, job_id: str, run_version: int, st
                     stage = str(record.get("stage") or "")
                     progress = int(record.get("progress") or 0)
                     if stage:
-                        _update_progress(tenant_id, job_id, run_version, stage, progress)
+                        _update_progress(repo, tenant_id, job_id, run_version, stage, progress)
         except FileNotFoundError:
             pass
         time.sleep(POLL_SECONDS)
 
 
-def _run_process(command: list[str], *, env: dict[str, str], log_path: Path, tenant_id: str, job_id: str,
+def _run_process(repo: Any, command: list[str], *, env: dict[str, str], log_path: Path, tenant_id: str, job_id: str,
                  run_version: int, timeout_seconds: int, progress_file: Path) -> int:
     """运行为器子进程：尾随进度、响应取消与超时。"""
     with log_path.open("wb") as log:
@@ -278,16 +278,16 @@ def _run_process(command: list[str], *, env: dict[str, str], log_path: Path, ten
                                    start_new_session=True)
         stop = threading.Event()
         tail = threading.Thread(target=_tail_progress,
-                                args=(progress_file, tenant_id, job_id, run_version, stop), daemon=True)
+                                args=(repo, progress_file, tenant_id, job_id, run_version, stop), daemon=True)
         tail.start()
         deadline = time.monotonic() + timeout_seconds
         try:
             while process.poll() is None:
-                if _cancel_requested(tenant_id, job_id):
-                    _terminate(process)
+                if _cancel_requested(repo, tenant_id, job_id):
+                    _terminate(repo, process)
                     raise EvaluationCancelled("评测任务已取消")
                 if time.monotonic() >= deadline:
-                    _terminate(process)
+                    _terminate(repo, process)
                     raise EvaluationFailed(f"评测执行超过 {timeout_seconds} 秒未完成")
                 time.sleep(POLL_SECONDS)
             return process.returncode
@@ -295,8 +295,10 @@ def _run_process(command: list[str], *, env: dict[str, str], log_path: Path, ten
             stop.set()
 
 
-def process_evaluation_job(job: dict) -> None:
+def process_evaluation_job(job: dict, *, repo: Any = None) -> None:
     """执行一次评测任务：运行 → 校验 → 入库，并把终态写回任务表。"""
+    if repo is None:
+        repo = get_evaluation_store()
     cfg = load_config()
     job_id = job["id"]
     timeout_seconds = int(getattr(cfg, "eval_timeout_seconds", 3600))
@@ -308,28 +310,28 @@ def process_evaluation_job(job: dict) -> None:
     progress_file.write_text("", encoding="utf-8")
     log_path = work_dir / "runner.log"
     try:
-        with get_evaluation_store().connection() as conn:
-            dataset = get_evaluation_store().dataset_row(conn, job["payload"]["dataset_id"])
+        with repo.connection() as conn:
+            dataset = repo.dataset_row(conn, job["payload"]["dataset_id"])
             if dataset is None:
                 raise EvaluationFailed("评测数据集不存在")
-            cases_file = _materialize_cases(conn, job, work_dir)
-        command = _runner_command(job, dataset, report_dir, progress_file, cases_file)
+            cases_file = _materialize_cases(repo, conn, job, work_dir)
+        command = _runner_command(repo, job, dataset, report_dir, progress_file, cases_file)
         _LOG.info("评测任务 %s 开始执行（%s/%s/%s）", job_id, job["payload"]["eval_kind"],
                   job["payload"]["scope"], job["payload"]["mode"])
-        _update_progress(job["tenant_id"], job_id, job["run_version"], "启动评测运行器", 3)
-        exit_code = _run_process(command, env=_environment(progress_file, report_dir), log_path=log_path,
+        _update_progress(repo, job["tenant_id"], job_id, job["run_version"], "启动评测运行器", 3)
+        exit_code = _run_process(repo, command, env=_environment(repo, progress_file, report_dir), log_path=log_path,
                                  tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                  timeout_seconds=timeout_seconds, progress_file=progress_file)
-        report_path = _latest_report(report_dir, job["payload"]["eval_kind"])
-        _validate_report_binding(report_path, job, dataset)
-        _update_progress(job["tenant_id"], job_id, job["run_version"], "校验并入库评测报告", 93)
-        publish = subprocess.run(_publish_command(job, report_path),
-                                 cwd=str(ROOT), env=_environment(progress_file, report_dir),
+        report_path = _latest_report(repo, report_dir, job["payload"]["eval_kind"])
+        _validate_report_binding(repo, report_path, job, dataset)
+        _update_progress(repo, job["tenant_id"], job_id, job["run_version"], "校验并入库评测报告", 93)
+        publish = subprocess.run(_publish_command(repo, job, report_path),
+                                 cwd=str(ROOT), env=_environment(repo, progress_file, report_dir),
                                  capture_output=True, text=True, timeout=600)
         if publish.returncode != 0:
             output = "\n".join(part for part in (publish.stderr, publish.stdout) if part)
             _LOG.error("评测任务 %s 入库失败，publish 输出：\n%s", job_id, output[:8000])
-            raise EvaluationFailed(f"评测报告入库失败：{_publish_failure_reason(publish)}")
+            raise EvaluationFailed(f"评测报告入库失败：{_publish_failure_reason(repo, publish)}")
         result = {}
         for line in reversed((publish.stdout or "").strip().splitlines()):
             try:
@@ -337,18 +339,18 @@ def process_evaluation_job(job: dict) -> None:
                 break
             except json.JSONDecodeError:
                 continue
-        with get_evaluation_store().connection() as conn:
-            get_evaluation_store().complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
+        with repo.connection() as conn:
+            repo.complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                   state="completed", stage="评测完成",
                                   result={**result, "exit_code": exit_code}, sources=[])
         _LOG.info("评测任务 %s 完成：批次 %s", job_id, result.get("run_id"))
     except EvaluationCancelled:
-        with get_evaluation_store().connection() as conn:
-            get_evaluation_store().complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
+        with repo.connection() as conn:
+            repo.complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                   state="cancelled", stage="评测已取消", result={"reason": "已取消"}, sources=[])
     except Exception as exc:
         message = str(exc) if isinstance(exc, EvaluationFailed) else f"评测执行失败（{type(exc).__name__}）"
         _LOG.error("评测任务 %s 失败：%s", job_id, type(exc).__name__)
-        with get_evaluation_store().connection() as conn:
-            get_evaluation_store().complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
+        with repo.connection() as conn:
+            repo.complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                   state="failed", stage=message[:200], result={"error": message[:500]}, sources=[])

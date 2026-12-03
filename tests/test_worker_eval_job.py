@@ -78,7 +78,7 @@ def _admin() -> TestClient:
     return client
 
 
-def _fake_materialize_cases(conn, job, work_dir):
+def _fake_materialize_cases(repo, conn, job, work_dir):
     """替身快照物化：写入最小用例文件。
 
     Args:
@@ -101,7 +101,7 @@ def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(execution, "get_evaluation_store", lambda: store)
     job = {"tenant_id": "tenant", "payload": {"dataset_snapshot_id": "", "dataset_version": "v1"}}
     with pytest.raises(execution.EvaluationFailed, match="缺少数据集快照"):
-        execution._materialize_cases(object(), job, tmp_path)
+        execution._materialize_cases(store, object(), job, tmp_path)
 
 
 def test_validate_report_binding_rejects_other_dataset(tmp_path) -> None:
@@ -111,7 +111,7 @@ def test_validate_report_binding_rejects_other_dataset(tmp_path) -> None:
                                   "dataset_sha256": "b" * 64}), encoding="utf-8")
     job = {"payload": {"dataset_version": "agent_v3"}}
     with pytest.raises(execution.EvaluationFailed, match="错误的数据集版本"):
-        execution._validate_report_binding(report, job, {"content_sha256": "a" * 64})
+        execution._validate_report_binding(object(), report, job, {"content_sha256": "a" * 64})
 
 
 def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> None:
@@ -126,7 +126,7 @@ def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> No
     monkeypatch.setattr(execution, "get_evaluation_store", lambda: store)
     job = {"tenant_id": "tenant",
            "payload": {"dataset_snapshot_id": "snap_1", "dataset_version": "agent_v3"}}
-    path = execution._materialize_cases(object(), job, tmp_path)
+    path = execution._materialize_cases(store, object(), job, tmp_path)
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert [case["id"] for case in payload["cases"]] == ["A", "B"]
 
@@ -137,7 +137,7 @@ def test_runner_command_binds_cases_file_and_dataset_version(tmp_path) -> None:
                        "dataset_version": "agent_v3"}}
     dataset = {"version": "agent_v3", "metadata": {"files": {}}}
     cases_file = tmp_path / "cases.json"
-    command = execution._runner_command(job, dataset, tmp_path / "report",
+    command = execution._runner_command(object(), job, dataset, tmp_path / "report",
                                         tmp_path / "progress.jsonl", cases_file)
     assert "--cases-file" in command
     assert str(cases_file) in command
@@ -154,7 +154,7 @@ def test_publish_failure_reason_skips_json_summary() -> None:
         stdout='失败 report.json（报告内嵌数据集摘要与登记版本不一致）\n{"total":1,"failed":1}',
         stderr="",
     )
-    assert "报告内嵌数据集摘要与登记版本不一致" in execution._publish_failure_reason(publish)
+    assert "报告内嵌数据集摘要与登记版本不一致" in execution._publish_failure_reason(object(), publish)
 
 
 def _queue_job(client: TestClient) -> dict:
@@ -187,7 +187,7 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
     _register_dataset()
     job = _queue_job(_admin())
 
-    def fake_runner(job, dataset, report_dir, progress_file, cases_file):
+    def fake_runner(repo, job, dataset, report_dir, progress_file, cases_file):
         """替身评测执行器，写出包含数据集归属的报告与进度文件。
 
         Args:
@@ -212,7 +212,7 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
         )
         return [sys.executable, "-c", script, str(report_dir), str(progress_file), json.dumps(report)]
 
-    def fake_publish(job, report_path):
+    def fake_publish(repo, job, report_path):
         """替身报告归档入口，返回固定回执。
 
         Args:
@@ -285,7 +285,7 @@ def _repeat_job(eval_kind: str, repeat: int, mode: str = "live") -> dict:
 def _repeat_command(tmp_path: Path, eval_kind: str, repeat: int, mode: str = "live") -> list[str]:
     """调用命令组装函数并返回命令参数列表。"""
     return execution._runner_command(
-        _repeat_job(eval_kind, repeat, mode), {"version": "v1"}, tmp_path,
+        object(), _repeat_job(eval_kind, repeat, mode), {"version": "v1"}, tmp_path,
         tmp_path / "progress.jsonl", tmp_path / "cases.json")
 
 
