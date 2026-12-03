@@ -1,7 +1,7 @@
 """调研任务板应用服务：把执行态写入持久任务板。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.research import get_research_store
+from taozhi.domain.interfaces.research import get_research_store
 
 from contextlib import contextmanager
 from contextvars import ContextVar

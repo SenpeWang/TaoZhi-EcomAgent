@@ -18,7 +18,7 @@ from taozhi.observability.tracing import node_span
 from taozhi.orchestration.controller import DeterministicController
 from .phases import RagPhase
 from .query_expansion import build_hyde_vector
-from taozhi.domain.ports.rag import get_rag_ports
+from taozhi.domain.interfaces.rag import get_rag_ports
 from .state import State
 
 

@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "src"))
 
-from taozhi.domain.ports.documents import DocumentSpec
-from taozhi.server.container import build_document_import_service
+from taozhi.domain.interfaces.documents import DocumentSpec
+from taozhi.interface.container import build_document_import_service
 
 
 def load_manifest(path: Path) -> list[tuple[DocumentSpec, bytes]]:

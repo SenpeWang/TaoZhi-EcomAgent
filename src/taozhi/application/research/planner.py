@@ -1,7 +1,7 @@
 """主协调代理（Lead Research Agent）规划与并行扇出路由。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.mcp import get_mcp_client
+from taozhi.domain.interfaces.mcp import get_mcp_client
 
 from contextlib import closing
 

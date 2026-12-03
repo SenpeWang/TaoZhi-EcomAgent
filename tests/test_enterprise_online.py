@@ -9,10 +9,10 @@ import pytest
 from fastapi.testclient import TestClient
 from taozhi.config import load_config
 from taozhi.infrastructure.persistence.database import database_connection,fetch_one,fetch_all,as_jsonb
-from taozhi.server.api import app
+from taozhi.interface.api import app
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence.access_repo import load_principal, can_read
-from taozhi.server.worker import process_next_job
+from taozhi.interface.worker import process_next_job
 from taozhi.application.common.task_guard import validate_task_execution
 from taozhi.application.rag.execution import process_question_job
 from taozhi.infrastructure.persistence.job_repo import claim_next_job, create_job
@@ -1075,7 +1075,7 @@ def test_report_output_before_completion_resets_and_resumes(clients):
     """读到运行中的正文，模型回退移除旧稿，浏览器按 Last-Event-ID 精确接续。"""
     from taozhi.application.services.task_output import publish_report_delta, read_stream_page
     from taozhi.infrastructure.persistence.job_repo import claim_job_by_id, complete_job
-    from taozhi.server.routers.tasks import events
+    from taozhi.interface.routers.tasks import events
     from unittest.mock import AsyncMock
     import asyncio
 
@@ -1398,7 +1398,7 @@ def test_canonical_api_cannot_use_legacy_identity(monkeypatch,clients):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         clients: 按 admin/staff/leader/boss 四种正式账号登录并带 CSRF 头的测试客户端映射。
     """
-    from taozhi.server.api import app as canonical_app
+    from taozhi.interface.api import app as canonical_app
     assert canonical_app.title=="企业智能协作工作台"
     c=TestClient(canonical_app)
     assert c.get("/api/documents",headers={"Authorization":"Bearer arbitrary-legacy-token"}).status_code==401

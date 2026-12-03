@@ -5,9 +5,9 @@ from dataclasses import dataclass
 from typing import Any
 from typing import Protocol, runtime_checkable
 
-from taozhi.domain.ports.common import TraceSink
-from taozhi.domain.ports.documents import EmbeddingEncoder
-from taozhi.domain.ports.model import ModelGateway, UsageRecorderFactory
+from taozhi.domain.interfaces.common import TraceSink
+from taozhi.domain.interfaces.documents import EmbeddingEncoder
+from taozhi.domain.interfaces.model import ModelGateway, UsageRecorderFactory
 
 
 @runtime_checkable

@@ -1,7 +1,7 @@
 """评测任务执行：Worker 内运行评测运行器、回报进度、取消与自动入库。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.evaluation_store import get_evaluation_store
+from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 
 import json
 import logging

@@ -5,8 +5,8 @@ import time
 from typing import TYPE_CHECKING, Any
 
 from taozhi.application.rag.prompts import RAG_PROMPTS
-from taozhi.domain.ports.model import ModelError
-from taozhi.domain.ports.rag import RagPorts
+from taozhi.domain.interfaces.model import ModelError
+from taozhi.domain.interfaces.rag import RagPorts
 
 if TYPE_CHECKING:
     import numpy as np

@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from taozhi.application.documents.import_service import DocumentImportService
-from taozhi.domain.ports.documents import ChunkSpec, DocumentSpec, ParsedDocument
+from taozhi.domain.interfaces.documents import ChunkSpec, DocumentSpec, ParsedDocument
 
 
 class _Repo:

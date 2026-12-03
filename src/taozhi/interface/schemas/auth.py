@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pydantic import Field
 
-from taozhi.schemas.common import Input
+from taozhi.interface.schemas.common import Input
 
 
 class Login(Input):

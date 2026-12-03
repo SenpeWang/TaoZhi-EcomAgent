@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Response
 
 from taozhi.application.services import evaluation_service
-from taozhi.schemas.evaluation import (
+from taozhi.interface.schemas.evaluation import (
     CreateEvalProfileInput, EvaluationAuditPage, EvaluationBaselinePage, EvaluationCaseDetail,
     EvaluationCasePage, EvaluationComparison, EvaluationDatasetDetail, EvaluationDatasetPage,
     EvaluationDatasetRaw, EvaluationMetricCatalog, EvaluationRunSnapshotPage,
@@ -12,7 +12,7 @@ from taozhi.schemas.evaluation import (
     EvaluationProfilePage, EvaluationRunDetail, EvaluationRunPage, EvaluationScope, EvaluationStatus,
     EvaluationTrends, SetBaselineInput, TriggerEvaluationInput, TriggerReceipt,
 )
-from taozhi.server.auth import identity
+from taozhi.interface.auth import identity
 
 
 router = APIRouter(prefix="/api/evaluations/runs", tags=["evaluations"])

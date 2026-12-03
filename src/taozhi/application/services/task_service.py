@@ -1,7 +1,7 @@
 """任务提交、查询、取消、重试和人工审核。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.services import get_services_store
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.roles import is_system_admin
 
 from typing import Any

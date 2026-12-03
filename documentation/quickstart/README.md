@@ -35,7 +35,7 @@ docker exec taozhi-demo-db pg_isready -h 127.0.0.1 -U ecom_test -d ecom_test
 ```bash
 make migrate-test
 ECOM_MODE=test .venv/bin/python -c 'from scripts.manage_database import seed_test; seed_test()'
-ECOM_MODE=test .venv/bin/python -m uvicorn taozhi.server.api:app --host 127.0.0.1 --port 18080
+ECOM_MODE=test .venv/bin/python -m uvicorn taozhi.interface.api:app --host 127.0.0.1 --port 18080
 ```
 
 **3. 启动 Worker 并体验第一条轨迹**
@@ -43,7 +43,7 @@ ECOM_MODE=test .venv/bin/python -m uvicorn taozhi.server.api:app --host 127.0.0.
 在第二个终端进入同一仓库根目录，启动处理异步任务的进程。
 
 ```bash
-ECOM_MODE=test .venv/bin/python -m taozhi.server.worker
+ECOM_MODE=test .venv/bin/python -m taozhi.interface.worker
 ```
 
 打开 [本机工作台](http://127.0.0.1:18080)。使用演示租户 `mofa` 的现有正式业务账号 `staff` 和本地演示口令 `123456` 登录（`owner`/`admin`/`leader` 是同一套现有账号、同口令，由演示夹具统一下发；不存在测试专用账号），在知识问答中提交「店铺运营组负责什么工作？」随后打开「轨迹中心」，选择这次提问，查看「执行记录」。切换为同一租户的 `admin` 账号，可按发起人查到员工的这次提问。未配置模型凭据时仍可查看检索步骤。要观察一次真实模型调用，在私有配置中填入 `BASE_URL`、`API_KEY` 和 `MODEL`，重启 API、Worker 后重新提问。[测试夹具](../../scripts/manage_database.py) · [配置示例](../../.env.example)

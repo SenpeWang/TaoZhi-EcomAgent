@@ -32,7 +32,7 @@ def test_api_and_worker_start_through_dependency_gate() -> None:
     assert SERVICES["api"]["command"][: len(GATE)] == GATE
     assert SERVICES["api"]["command"][len(GATE):] == [
         "uvicorn",
-        "taozhi.server.api:app",
+        "taozhi.interface.api:app",
         "--host",
         "127.0.0.1",
         "--port",
@@ -43,7 +43,7 @@ def test_api_and_worker_start_through_dependency_gate() -> None:
     assert SERVICES["worker"]["command"][len(GATE):] == [
         "python",
         "-m",
-        "taozhi.server.worker",
+        "taozhi.interface.worker",
     ]
 
 

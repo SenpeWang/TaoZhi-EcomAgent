@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from taozhi.application.bi.dashboard import get_bi_dashboard, get_dashboard_summary
 from taozhi.application.documents.service import list_knowledge_map
 from taozhi.application.services import admin_service
-from taozhi.server.auth import identity
+from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api", tags=["system"])
 

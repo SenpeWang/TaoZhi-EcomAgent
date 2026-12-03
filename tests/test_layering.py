@@ -30,8 +30,7 @@ LAYER_ORDER = {
 
 LAYER_MAP = {
     "interface": [
-        "server/",
-        "schemas/",
+        "interface/",
     ],
     "application": [
         "application/",
@@ -211,7 +210,7 @@ def test_domain_layer_does_not_read_config():
 
 def test_interface_routers_do_not_access_db_directly():
     """HTTP 路由与装配入口不得直接打开数据库连接或执行原始 SQL。"""
-    targets = [ROOT / "server" / "api.py"] + sorted((ROOT / "server" / "routers").glob("*.py"))
+    targets = [ROOT / "interface" / "api.py"] + sorted((ROOT / "interface" / "routers").glob("*.py"))
     violations = []
     for p in targets:
         rel = p.relative_to(ROOT)
@@ -234,10 +233,10 @@ def test_application_does_not_import_fastapi_or_schemas():
             lineno = getattr(n, "lineno", 0)
             if isinstance(n, ast.Import):
                 for a in n.names:
-                    if a.name.split(".")[0] in forbidden_roots or a.name.startswith("taozhi.schemas"):
+                    if a.name.split(".")[0] in forbidden_roots or a.name.startswith("taozhi.interface.schemas"):
                         violations.append(f"{p.relative_to(ROOT)}:{lineno} 引入 {a.name}")
             elif isinstance(n, ast.ImportFrom) and n.module:
-                if n.module.split(".")[0] in forbidden_roots or n.module.startswith("taozhi.schemas"):
+                if n.module.split(".")[0] in forbidden_roots or n.module.startswith("taozhi.interface.schemas"):
                     violations.append(f"{p.relative_to(ROOT)}:{lineno} 引入 {n.module}")
     assert not violations, "应用层违规依赖 Web/DTO：\n" + "\n".join(violations)
 
@@ -246,7 +245,7 @@ def test_http_startup_does_not_load_task_execution():
     """在新解释器装配真实 HTTP 路由，避免普通请求预加载工作流或全文检索引擎。"""
     script = """
 import sys
-import taozhi.server.api
+import taozhi.interface.api
 
 execution_modules = {
     'taozhi.application.documents.ingestion',
@@ -284,9 +283,9 @@ assert not loaded, f'底层模块加载了无关适配 {sorted(loaded)}'
 def test_legacy_monolith_files_stay_deleted():
     """防止已重构清理的旧混合单体与兼容别名文件回流。"""
     legacy_paths = [
-        "server/pipeline.py",
-        "server/services.py",
-        "server/passwords.py",
+        "interface/pipeline.py",
+        "interface/services.py",
+        "interface/passwords.py",
         "application/services/document_service.py",
         "knowledge/__init__.py",
         "orchestration/agent_system.py",

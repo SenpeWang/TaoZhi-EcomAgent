@@ -1,7 +1,7 @@
 """后台异步任务守护进程：队列认领、租约续期、优雅停机与任务分发执行。"""
 from __future__ import annotations
 
-from taozhi.server.container import bootstrap_runtime
+from taozhi.interface.container import bootstrap_runtime
 
 import logging
 import secrets

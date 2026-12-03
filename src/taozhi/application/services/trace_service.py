@@ -1,7 +1,7 @@
 """按当前成员或管理员选择的发起人查看提问及执行轨迹。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.services import get_services_store
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.roles import is_system_admin
 
 import re

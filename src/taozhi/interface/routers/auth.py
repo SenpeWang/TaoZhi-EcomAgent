@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, Request, Response
 
 from taozhi.application.services import admin_service
 from taozhi.config import load_config
-from taozhi.schemas.auth import Login, Password
-from taozhi.server.auth import CSRF_COOKIE, SESSION_COOKIE, hash_token, identity, login
+from taozhi.interface.schemas.auth import Login, Password
+from taozhi.interface.auth import CSRF_COOKIE, SESSION_COOKIE, hash_token, identity, login
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 

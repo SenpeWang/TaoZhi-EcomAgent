@@ -6,9 +6,9 @@ from contextlib import closing
 
 from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
-from taozhi.domain.ports.common import TraceSink
-from taozhi.domain.ports.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
-from taozhi.domain.ports.rag import (
+from taozhi.domain.interfaces.common import TraceSink
+from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
+from taozhi.domain.interfaces.rag import (
     HydeSettings,
     RagDataStore,
     RagExecutionStore,
@@ -195,7 +195,7 @@ class SimpleEmbeddingEncoder:
     def encode(self, texts: list[str]) -> list[list[float]]:
         """返回批量向量。"""
         if not embed_available():
-            from taozhi.domain.ports.documents import EmbeddingUnavailable
+            from taozhi.domain.interfaces.documents import EmbeddingUnavailable
             raise EmbeddingUnavailable("嵌入服务不可用")
         return [list(map(float, vector)) for vector in encode_passages(texts)]
 

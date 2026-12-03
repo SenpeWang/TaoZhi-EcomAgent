@@ -172,7 +172,7 @@ services:
       - scripts/wait_for_startup.py
       - "--"
       - uvicorn
-      - taozhi.server.api:app
+      - taozhi.interface.api:app
       - "--host"
       - "127.0.0.1"
       - "--port"
@@ -204,7 +204,7 @@ services:
       - "--"
       - python
       - "-m"
-      - taozhi.server.worker
+      - taozhi.interface.worker
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from taozhi.application.evaluation import execution
 from taozhi.infrastructure.persistence import evaluation_repo, job_repo
 from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.server.api import app
+from taozhi.interface.api import app
 
 PROJECT = Path(__file__).resolve().parents[1]
 DATASET_ID = "agent_research-v1_20261123"

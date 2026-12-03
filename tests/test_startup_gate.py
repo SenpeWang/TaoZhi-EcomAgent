@@ -108,7 +108,7 @@ def test_wait_times_out_with_pending_detail() -> None:
 def test_parse_target_requires_separator_and_command() -> None:
     """缺少分隔符或分隔符后没有命令时返回 None。"""
     assert gate.parse_target([]) is None
-    assert gate.parse_target(["uvicorn", "taozhi.server.api:app"]) is None
+    assert gate.parse_target(["uvicorn", "taozhi.interface.api:app"]) is None
     assert gate.parse_target(["--"]) is None
     assert gate.parse_target(["--", "uvicorn", "app"]) == ["uvicorn", "app"]
 
@@ -129,8 +129,8 @@ def test_main_executes_target_after_dependencies_ready(monkeypatch) -> None:
     monkeypatch.setattr(
         gate.os, "execvp", lambda program, argv: executed.append(list(argv))
     )
-    assert gate.main(["--", "uvicorn", "taozhi.server.api:app"]) == 0
-    assert executed == [["uvicorn", "taozhi.server.api:app"]]
+    assert gate.main(["--", "uvicorn", "taozhi.interface.api:app"]) == 0
+    assert executed == [["uvicorn", "taozhi.interface.api:app"]]
 
 
 def test_database_probe_does_not_expose_dsn_password() -> None:

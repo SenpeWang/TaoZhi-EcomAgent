@@ -8,7 +8,7 @@ from typing import Any, Callable, Mapping
 from taozhi.config import load_config
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.domain.ports.guard import get_guard_store
+from taozhi.domain.interfaces.guard import get_guard_store
 from taozhi.observability.tracing import node_span
 
 

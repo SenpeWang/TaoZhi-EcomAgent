@@ -1,7 +1,7 @@
 """ChatBI 自然语言指标意图识别与语义层维度解析。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.bi import get_bi_store
+from taozhi.domain.interfaces.bi import get_bi_store
 
 import re
 from typing import Any

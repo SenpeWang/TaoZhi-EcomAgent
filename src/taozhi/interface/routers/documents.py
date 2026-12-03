@@ -9,8 +9,8 @@ from pydantic import ValidationError
 
 from taozhi.application.documents import service
 from taozhi.domain.errors import Denied
-from taozhi.schemas.document import Doc, DocPolicy, EditDoc, Grant
-from taozhi.server.auth import identity
+from taozhi.interface.schemas.document import Doc, DocPolicy, EditDoc, Grant
+from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 

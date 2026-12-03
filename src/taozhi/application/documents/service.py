@@ -1,7 +1,7 @@
 """资料上传、版本编辑、权限策略与知识地图应用服务。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.document_store import get_document_store
+from taozhi.domain.interfaces.document_store import get_document_store
 
 import logging
 from datetime import datetime, timezone

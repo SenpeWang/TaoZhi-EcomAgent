@@ -28,7 +28,7 @@ def test_domain_has_no_application_or_infrastructure_dependency() -> None:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith(
-                    ("taozhi.application", "taozhi.infrastructure", "taozhi.server")):
+                    ("taozhi.application", "taozhi.infrastructure", "taozhi.interface")):
                 violations.append(f"{path.relative_to(ROOT)}:{node.lineno}")
             elif isinstance(node, ast.Import):
                 violations.extend(f"{path.relative_to(ROOT)}:{node.lineno}" for alias in node.names

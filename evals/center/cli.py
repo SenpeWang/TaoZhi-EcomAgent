@@ -1,7 +1,7 @@
 """评测中心命令行：数据集登记、报告发布、基线设置、历史版本迁移、历史回填与入库自检。"""
 from __future__ import annotations
 
-from taozhi.server.container import bootstrap_runtime
+from taozhi.interface.container import bootstrap_runtime
 
 from taozhi.config import DEFAULT_TENANT_CODE
 

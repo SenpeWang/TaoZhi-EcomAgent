@@ -11,9 +11,9 @@ from fastapi.responses import StreamingResponse
 from taozhi.application.research import conversations
 from taozhi.application.services import task_output, task_service, tool_service
 from taozhi.domain.errors import Denied
-from taozhi.schemas.common import Decision
-from taozhi.schemas.task import Question, SteerInput, Tool
-from taozhi.server.auth import identity
+from taozhi.interface.schemas.common import Decision
+from taozhi.interface.schemas.task import Question, SteerInput, Tool
+from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api", tags=["tasks"])
 

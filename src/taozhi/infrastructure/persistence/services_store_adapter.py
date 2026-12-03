@@ -5,7 +5,7 @@ from typing import Any
 
 from types import SimpleNamespace
 
-from taozhi.domain.ports.services import ServicesStore, configure_services_store
+from taozhi.domain.interfaces.services import ServicesStore, configure_services_store
 from taozhi.infrastructure.knowledge import es_index
 from taozhi.infrastructure.knowledge.embedding import available as embedding_available
 from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache

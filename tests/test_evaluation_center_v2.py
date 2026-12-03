@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 from taozhi.infrastructure.persistence.evaluation_repo import insert_report
-from taozhi.server.api import app
+from taozhi.interface.api import app
 
 
 def _login(username: str) -> TestClient:

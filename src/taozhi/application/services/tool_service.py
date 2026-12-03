@@ -1,7 +1,7 @@
 """面向当前用户的库存、订单和企业资料查询工具。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.services import get_services_store
+from taozhi.domain.interfaces.services import get_services_store
 
 from typing import Any
 

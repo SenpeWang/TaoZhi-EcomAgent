@@ -1,7 +1,7 @@
 """市场调研的会话查询、记忆展示、中途干预和删除。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.research import get_research_store
+from taozhi.domain.interfaces.research import get_research_store
 from taozhi.domain.roles import is_system_admin
 
 import logging

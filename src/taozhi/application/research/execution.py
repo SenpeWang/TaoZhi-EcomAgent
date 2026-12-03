@@ -1,7 +1,7 @@
 """执行市场调研任务并将进度、正文和中途干预关联到当前执行版本。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.research import get_research_store
+from taozhi.domain.interfaces.research import get_research_store
 
 from typing import Any
 

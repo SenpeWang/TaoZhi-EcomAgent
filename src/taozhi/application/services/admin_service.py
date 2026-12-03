@@ -1,7 +1,7 @@
 """账号、组织架构、审批工作流、系统状态与审计应用服务。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.services import get_services_store
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.roles import is_system_admin
 from taozhi import __version__ as APP_VERSION
 

@@ -1,8 +1,8 @@
 """文档导入基础设施适配器：解析、嵌入、索引、原件归档与编号。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.common import IdGenerator
-from taozhi.domain.ports.documents import (
+from taozhi.domain.interfaces.common import IdGenerator
+from taozhi.domain.interfaces.documents import (
     BlobStore,
     ChunkSpec,
     DocumentParser,

@@ -1,7 +1,7 @@
 """评测中心：数据集版本、算法版本、基线、原始报告、指标趋势与评测任务。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.services import get_services_store
+from taozhi.domain.interfaces.services import get_services_store
 
 from hashlib import sha256
 from pathlib import Path

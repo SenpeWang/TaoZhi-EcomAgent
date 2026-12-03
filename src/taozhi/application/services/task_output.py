@@ -1,7 +1,7 @@
 """任务正文的受权增量发布、执行版本隔离与重连读取。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.services import get_services_store
+from taozhi.domain.interfaces.services import get_services_store
 
 from dataclasses import dataclass
 

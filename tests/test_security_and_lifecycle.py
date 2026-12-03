@@ -17,7 +17,7 @@ from taozhi.domain.url_guard import resolve_public_http_target, validate_public_
 from taozhi.infrastructure.persistence import job_repo
 from taozhi.infrastructure import task_queue
 from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.schemas.task import Tool
+from taozhi.interface.schemas.task import Tool
 
 
 def test_membership_role_names_cannot_grant_undeclared_privileges():

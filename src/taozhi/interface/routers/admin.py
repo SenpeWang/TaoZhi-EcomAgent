@@ -4,9 +4,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from taozhi.application.services import admin_service
-from taozhi.schemas.admin import Membership, NewUser, Org, OrgChange, UserChange
-from taozhi.schemas.common import Decision
-from taozhi.server.auth import identity
+from taozhi.interface.schemas.admin import Membership, NewUser, Org, OrgChange, UserChange
+from taozhi.interface.schemas.common import Decision
+from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api", tags=["admin"])
 

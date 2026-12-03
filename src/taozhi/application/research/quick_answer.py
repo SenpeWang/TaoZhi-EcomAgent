@@ -1,7 +1,7 @@
 """Supervisor 派发的速答 Worker：一次问答，最多一次工具调用，不生成完整研报。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.mcp import get_mcp_client
+from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import json
 import time

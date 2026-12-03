@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from taozhi.application.rag import query_expansion
-from taozhi.domain.ports.rag import HydeSettings, RagPorts
+from taozhi.domain.interfaces.rag import HydeSettings, RagPorts
 
 
 class _Model:

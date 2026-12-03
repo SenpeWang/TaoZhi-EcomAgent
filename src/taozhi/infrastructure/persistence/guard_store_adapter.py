@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.domain.ports.guard import GuardStore, configure_guard_store
+from taozhi.domain.interfaces.guard import GuardStore, configure_guard_store
 from taozhi.infrastructure.persistence.access_repo import load_principal, sources_valid
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.infrastructure.persistence.job_repo import get_job_by_id, update_job_stage

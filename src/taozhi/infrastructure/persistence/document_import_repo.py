@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.domain.ports.documents import ChunkSpec, DocumentRepository, DocumentSpec
+from taozhi.domain.interfaces.documents import ChunkSpec, DocumentRepository, DocumentSpec
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 from taozhi.infrastructure.persistence.document_repo import index_mentions
 

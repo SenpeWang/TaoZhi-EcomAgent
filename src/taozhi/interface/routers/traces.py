@@ -8,8 +8,8 @@ from fastapi import APIRouter, Depends, Path, Query
 from taozhi.application.services import trace_service
 from taozhi.domain.trace_activity import ActivityCategory, SpanKind
 from taozhi.domain.trace_diagnostic import DiagnosticCategory
-from taozhi.schemas.trace import TraceActivityPage, TraceDetail, TraceKind, TraceOwnerPage, TracePage, TraceRunPage, TraceSpanPage, TraceState
-from taozhi.server.auth import identity
+from taozhi.interface.schemas.trace import TraceActivityPage, TraceDetail, TraceKind, TraceOwnerPage, TracePage, TraceRunPage, TraceSpanPage, TraceState
+from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api/admin/traces", tags=["traces"])
 TaskId = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[^\x00]+$")]

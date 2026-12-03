@@ -1,7 +1,7 @@
 """FastAPI 应用装配入口：全局安全响应头、异常映射、分领域路由与前端静态托管。"""
 from __future__ import annotations
 
-from taozhi.server.container import bootstrap_runtime
+from taozhi.interface.container import bootstrap_runtime
 
 import logging
 import secrets
@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from taozhi.config import ROOT
 from taozhi.domain.errors import Denied
-from taozhi.server.routers import admin, auth, documents, evaluations, system, tasks, traces
+from taozhi.interface.routers import admin, auth, documents, evaluations, system, tasks, traces
 
 if not logging.getLogger().handlers:
     logging.basicConfig(

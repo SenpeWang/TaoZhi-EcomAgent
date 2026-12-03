@@ -1,7 +1,7 @@
 """运行调研评测或重评合成执行记录，生成分层报告和回归门禁结果。"""
 from __future__ import annotations
 
-from taozhi.server.container import bootstrap_runtime
+from taozhi.interface.container import bootstrap_runtime
 
 
 import argparse

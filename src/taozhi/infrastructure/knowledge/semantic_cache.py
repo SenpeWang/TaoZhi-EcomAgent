@@ -20,7 +20,7 @@ from taozhi.domain.entity_extraction import extract_entities
 from taozhi.domain.privacy import redact
 from taozhi.observability.tracing import record_diagnostic
 
-logger = logging.getLogger("taozhi.server.semantic_cache")
+logger = logging.getLogger("taozhi.interface.semantic_cache")
 
 
 @dataclass

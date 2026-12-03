@@ -46,7 +46,7 @@ ENV ECOM_GIT_SHA=${GIT_SHA}
 USER appuser
 
 EXPOSE 18080
-CMD ["uvicorn", "taozhi.server.api:app", "--host", "0.0.0.0", "--port", "18080", "--no-access-log"]
+CMD ["uvicorn", "taozhi.interface.api:app", "--host", "0.0.0.0", "--port", "18080", "--no-access-log"]
 
 FROM python:3.10-slim AS embedding
 ARG APP_UID=1000

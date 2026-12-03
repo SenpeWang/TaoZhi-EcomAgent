@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.domain.ports.bi import BiStore, configure_bi_store
+from taozhi.domain.interfaces.bi import BiStore, configure_bi_store
 from taozhi.infrastructure.persistence import bi_repo, job_repo, metric_execution
 from taozhi.infrastructure.persistence.access_repo import batch_sources_validity, can_read_metric
 from taozhi.infrastructure.persistence.database import database_connection

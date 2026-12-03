@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from fastapi.testclient import TestClient
 from taozhi.infrastructure.persistence.database import database_connection, fetch_one
-from taozhi.server.api import app
+from taozhi.interface.api import app
 from taozhi.infrastructure.persistence.job_repo import present_job
 from taozhi.infrastructure.persistence.access_repo import load_principal
 

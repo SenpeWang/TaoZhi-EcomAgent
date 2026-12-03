@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from taozhi.server.container import bootstrap_runtime
+from taozhi.interface.container import bootstrap_runtime
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"

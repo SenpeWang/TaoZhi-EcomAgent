@@ -7,7 +7,7 @@
 """
 from __future__ import annotations
 
-from taozhi.domain.ports.evaluation_store import get_evaluation_store
+from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 
 from hashlib import sha256
 import json

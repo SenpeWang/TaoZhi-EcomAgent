@@ -1,7 +1,7 @@
 """ChatBI 受控问数 LangGraph 工作流组装。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.bi import get_bi_store
+from taozhi.domain.interfaces.bi import get_bi_store
 
 from typing import Any
 

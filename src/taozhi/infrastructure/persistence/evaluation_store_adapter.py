@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.domain.ports.evaluation_store import EvaluationStore, configure_evaluation_store
+from taozhi.domain.interfaces.evaluation_store import EvaluationStore, configure_evaluation_store
 from taozhi.infrastructure.persistence import evaluation_repo, job_repo
 from taozhi.infrastructure.persistence.database import database_connection
 

@@ -14,4 +14,4 @@
 | `ai/` | 大模型客户端与用量统计 |
 | `orchestration/` | 确定性控制器与决策引擎 |
 
-入口为 `taozhi.server.api:app` 与 `taozhi.server.worker`。
+入口为 `taozhi.interface.api:app` 与 `taozhi.interface.worker`。

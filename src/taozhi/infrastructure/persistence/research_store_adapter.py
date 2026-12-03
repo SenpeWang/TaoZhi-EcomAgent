@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.domain.ports.research import ResearchStore
+from taozhi.domain.interfaces.research import ResearchStore
 from taozhi.infrastructure.persistence import job_repo, research_task_repo
 from taozhi.infrastructure.persistence import access_repo
 from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
@@ -112,6 +112,6 @@ class ResearchStoreAdapter(ResearchStore):
 
 def configure_default_research_store() -> None:
     """配置默认 Research 数据端口。"""
-    from taozhi.domain.ports.research import configure_research_store
+    from taozhi.domain.interfaces.research import configure_research_store
 
     configure_research_store(ResearchStoreAdapter())

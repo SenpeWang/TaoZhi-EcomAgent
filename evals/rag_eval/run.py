@@ -31,8 +31,8 @@ import json
 import os
 import re
 
-from taozhi.domain.ports.rag import get_rag_ports
-from taozhi.server.container import bootstrap_runtime
+from taozhi.domain.interfaces.rag import get_rag_ports
+from taozhi.interface.container import bootstrap_runtime
 import subprocess
 import sys
 import time

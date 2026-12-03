@@ -1,7 +1,7 @@
 """协调员直接工具节点：执行一次轻量核验，证据回写黑板后回到协调员。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.mcp import get_mcp_client
+from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import time
 from typing import Any, Dict, List

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.domain.ports.document_store import DocumentStore, configure_document_store
+from taozhi.domain.interfaces.document_store import DocumentStore, configure_document_store
 from taozhi.infrastructure.knowledge import es_index, index_cache, ingest
 from taozhi.infrastructure.knowledge.docx_html import render_docx_html
 from taozhi.infrastructure.knowledge.embedding import to_vector

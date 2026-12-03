@@ -1,7 +1,7 @@
 """专职子智能体并行 ReAct 循环执行节点。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.mcp import MCPClient, get_mcp_client
+from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
 
 import json
 import time

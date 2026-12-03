@@ -11,7 +11,7 @@ from taozhi.application.common.task_guard import empty_token_usage, validate_tas
 from taozhi.application.rag.phases import RAG_GRAPH_VERSION
 from taozhi.domain.errors import Denied
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question, requested_business_resources
-from taozhi.domain.ports.rag import get_rag_ports
+from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.observability.tracing import current_trace_id, node_span, record_diagnostic
 
 

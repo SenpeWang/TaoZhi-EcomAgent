@@ -1,7 +1,7 @@
 """按任务租约解析授权原件、保存版本切片并提交发布审批。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.document_store import get_document_store
+from taozhi.domain.interfaces.document_store import get_document_store
 
 from typing import Any
 

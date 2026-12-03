@@ -4,8 +4,8 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from taozhi.domain.ports.common import IdGenerator
-from taozhi.domain.ports.documents import (
+from taozhi.domain.interfaces.common import IdGenerator
+from taozhi.domain.interfaces.documents import (
     BlobStore,
     ChunkSpec,
     DocumentParser,

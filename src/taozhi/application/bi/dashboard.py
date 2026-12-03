@@ -1,7 +1,7 @@
 """工作台概览与经营指标看板的授权查询和结果汇总。"""
 from __future__ import annotations
 
-from taozhi.domain.ports.bi import get_bi_store
+from taozhi.domain.interfaces.bi import get_bi_store
 
 from datetime import datetime, timezone
 from typing import Any

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import Field, model_validator
 
-from taozhi.schemas.common import Input
+from taozhi.interface.schemas.common import Input
 
 
 class SteerInput(Input):
