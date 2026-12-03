@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request, Response
 
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.application.services import admin_service
 from taozhi.config import load_config
 from taozhi.interface.schemas.auth import Login, Password
@@ -27,21 +28,21 @@ def signin(payload: Login, request: Request, response: Response):
 
 
 @router.get("/me")
-def me(p=Depends(identity)):
+def me(p=Depends(identity), store=Depends(get_services_store)):
     """返回当前登录主体公开权限视图。"""
     return p.public()
 
 
 @router.post("/logout")
-def logout(request: Request, response: Response, p=Depends(identity)):
+def logout(request: Request, response: Response, p=Depends(identity), store=Depends(get_services_store)):
     """吊销服务端会话并清除客户端 Cookie。"""
-    result = admin_service.revoke_user_session(p, hash_token(request.cookies.get(SESSION_COOKIE, "")))
+    result = admin_service.revoke_user_session(store, p, hash_token(request.cookies.get(SESSION_COOKIE, "")))
     response.delete_cookie(SESSION_COOKIE)
     response.delete_cookie(CSRF_COOKIE)
     return result
 
 
 @router.post("/password")
-def password(payload: Password, p=Depends(identity)):
+def password(payload: Password, p=Depends(identity), store=Depends(get_services_store)):
     """修改当前登录用户本人密码。"""
-    return admin_service.change_own_password(p, payload.current_password, payload.new_password)
+    return admin_service.change_own_password(store, p, payload.current_password, payload.new_password)
