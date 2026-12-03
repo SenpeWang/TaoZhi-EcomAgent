@@ -1,7 +1,7 @@
 """调研智能体运行期 Prompt 目录。"""
 from __future__ import annotations
 
-from taozhi.ai.prompting import PromptCatalog, PromptSpec
+from taozhi.domain.prompting import PromptCatalog, PromptSpec
 
 RESEARCH_PROMPT_VERSION = "v1"
 

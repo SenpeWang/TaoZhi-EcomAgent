@@ -1,7 +1,7 @@
 """通用编排决策 Prompt 目录。"""
 from __future__ import annotations
 
-from taozhi.ai.prompting import PromptCatalog, PromptSpec
+from taozhi.domain.prompting import PromptCatalog, PromptSpec
 
 ORCHESTRATION_PROMPT_VERSION = "v1"
 

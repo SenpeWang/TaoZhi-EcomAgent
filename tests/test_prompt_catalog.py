@@ -8,7 +8,7 @@ import pytest
 
 from evals.prompts import EVAL_PROMPTS
 from evals.runtime_snapshot import algorithm_snapshot
-from taozhi.ai.prompting import PromptCatalog, PromptSpec, PromptVariableError
+from taozhi.domain.prompting import PromptCatalog, PromptSpec, PromptVariableError
 from taozhi.application.rag.prompts import RAG_PROMPTS
 from taozhi.application.research.prompts import RESEARCH_PROMPTS
 from taozhi.application.orchestration.prompts import ORCHESTRATION_PROMPTS

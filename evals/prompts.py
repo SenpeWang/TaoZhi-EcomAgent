@@ -1,7 +1,7 @@
 """测评中心 Prompt 目录：RAG Judge 与 Agent 盲审。"""
 from __future__ import annotations
 
-from taozhi.ai.prompting import PromptCatalog, PromptSpec
+from taozhi.domain.prompting import PromptCatalog, PromptSpec
 
 EVAL_PROMPT_VERSION = "v1"
 

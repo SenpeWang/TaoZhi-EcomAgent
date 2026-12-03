@@ -213,7 +213,6 @@ class DecisionEngine:
         start_time: float,
     ) -> ChoiceResult:
         """调用结构化 Fast LLM 进行约束型离散决策。"""
-        from taozhi.ai.client import LLMClient, ModelTier
         from langchain_core.output_parsers import JsonOutputParser
 
         options_desc = "\n".join([f"- {k}: {v}" for k, v in options.items()])
@@ -226,8 +225,10 @@ class DecisionEngine:
             {"options_desc": options_desc, "select_mode": select_mode, "context": context},
         )
         try:
-            client = LLMClient()
-            raw = client.chat(user_prompt or "", system=system_prompt or "", tier=ModelTier.FAST, max_tokens=250)
+            raw = get_rag_ports().model.chat(
+                [{"role": "user", "content": user_prompt or ""}],
+                system=system_prompt or "", tier="fast", max_tokens=250,
+            )
             try:
                 data = JsonOutputParser().parse(raw)
             except Exception as exc:
