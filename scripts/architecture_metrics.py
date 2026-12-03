@@ -40,7 +40,7 @@ def main() -> int:
     store_calls = 0
     for path in app.rglob("*.py"):
         for module in _imports(path):
-            if module.startswith(("taozhi.infrastructure", "taozhi.ai", "taozhi.core")):
+            if module.startswith(("taozhi.infrastructure", "taozhi.infrastructure.llm", "taozhi.core")):
                 app_infra.append(f"{path.relative_to(ROOT)} -> {module}")
         store_calls += path.read_text(encoding="utf-8").count("get_services_store(")
         store_calls += path.read_text(encoding="utf-8").count("get_document_store(")
@@ -53,7 +53,7 @@ def main() -> int:
         if path.name == "container.py":
             continue
         for module in _imports(path):
-            if module.startswith(("taozhi.infrastructure", "taozhi.core", "taozhi.ai")):
+            if module.startswith(("taozhi.infrastructure", "taozhi.core", "taozhi.infrastructure.llm")):
                 interface_infra.append(f"{path.relative_to(ROOT)} -> {module}")
     contracts = list((SRC / "domain" / "interfaces").glob("*.py"))
     adapters = list((SRC / "infrastructure" / "persistence").glob("*_store_adapter.py"))

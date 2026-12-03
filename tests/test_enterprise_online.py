@@ -81,7 +81,7 @@ def fake_model(monkeypatch,seen=None):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         seen: 收集提示词的列表。
     """
-    from taozhi.ai.client import LLMClient
+    from taozhi.infrastructure.llm.client import LLMClient
     import taozhi.config as cfg
     settings=cfg.get_settings().model_copy(update={"api_key":"offline-test-placeholder"})
     monkeypatch.setattr(cfg,"get_settings",lambda:settings)
@@ -1252,7 +1252,7 @@ def test_active_revocation_stops_publication_and_events(monkeypatch,clients):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         clients: 按 admin/staff/leader/boss 四种正式账号登录并带 CSRF 头的测试客户端映射。
     """
-    from taozhi.ai.client import LLMClient
+    from taozhi.infrastructure.llm.client import LLMClient
     fake_model(monkeypatch)
     original=LLMClient.chat
     users,_=ids()

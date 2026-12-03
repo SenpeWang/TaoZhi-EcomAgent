@@ -4,9 +4,9 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Any, Iterator
 
-from taozhi.ai.client import LLMClient, ModelTier as AITier
-from taozhi.ai.router import route_audit_scope
-from taozhi.ai.text_stream import OutputDeliveryError
+from taozhi.infrastructure.llm.client import LLMClient, ModelTier as AITier
+from taozhi.infrastructure.llm.router import route_audit_scope
+from taozhi.infrastructure.llm.text_stream import OutputDeliveryError
 from taozhi.domain.interfaces.model_runtime import (
     ModelClient,
     ModelOutputDeliveryError,

@@ -20,9 +20,9 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
-from ..config import Settings
-from ..observability.diagnostics import http_status_of
-from ..observability.tracing import record_diagnostic
+from ...config import Settings
+from ...observability.diagnostics import http_status_of
+from ...observability.tracing import record_diagnostic
 
 RegionType = Literal["domestic", "overseas"]
 

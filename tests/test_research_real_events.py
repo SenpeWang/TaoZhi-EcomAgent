@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from langchain_core.messages import AIMessageChunk
 
-from taozhi.ai.client import LLMClient
+from taozhi.infrastructure.llm.client import LLMClient
 from taozhi.application.research.graph import execute_autonomous_agents
 from taozhi.application.research.schemas import (
     _OrchestratorDecisionSchema,

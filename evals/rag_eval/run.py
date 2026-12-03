@@ -894,7 +894,7 @@ def phase_behavior():
     chosen = [c for items in by_cat.values() for c in items]
     with database_connection() as c:
         node = resolve_eval_node(c)
-    from taozhi.ai.client import LLMClient
+    from taozhi.infrastructure.llm.client import LLMClient
 
     judge_lock = threading.Lock()
     judge_cap = _judge_quote_cap()
@@ -1072,7 +1072,7 @@ def _behavior_judge(
     Returns:
         (判定结论, 是否完成正式判定) 二元组。
     """
-    from taozhi.ai.client import ModelTier
+    from taozhi.infrastructure.llm.client import ModelTier
 
     verdict = {"pass": False, "faithful": False, "relevant": False, "abstain": False, "reason": ""}
     payload = json.dumps(

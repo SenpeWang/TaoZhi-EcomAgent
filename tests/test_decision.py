@@ -74,7 +74,7 @@ def test_decision_offline_safe_fallback():
 
 def test_decision_uses_model_client_for_structured_choice(monkeypatch):
     """离线执行模型决策路径，验证结构化结果与正式客户端接线。"""
-    from taozhi.ai.client import LLMClient, ModelTier
+    from taozhi.infrastructure.llm.client import LLMClient, ModelTier
 
     def chat(_client, context, *, system, tier, max_tokens):
         """伪造模型对话函数，校验上下文含商品信息、系统提示与快速档位。

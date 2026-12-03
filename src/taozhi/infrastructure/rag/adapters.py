@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any
 from contextlib import closing
 
-from taozhi.ai.client import LLMClient, ModelTier
+from taozhi.infrastructure.llm.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable

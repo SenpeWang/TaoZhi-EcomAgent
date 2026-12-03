@@ -199,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         human_path.write_text(json.dumps(sheet, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"人工盲审表 {human_path}")
         if args.model_review:
-            from taozhi.ai.client import LLMClient
+            from taozhi.infrastructure.llm.client import LLMClient
 
             models = set()
 

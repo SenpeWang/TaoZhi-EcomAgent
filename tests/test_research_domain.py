@@ -587,8 +587,8 @@ def test_sensenova_router_failover_circuit_and_compliance():
     from types import SimpleNamespace
     from langchain_core.messages import AIMessage
     from taozhi.domain import observability as obs
-    from taozhi.ai.client import LLMClient
-    from taozhi.ai.router import CircuitBreakerRegistry, build_model_endpoints, route_audit_scope
+    from taozhi.infrastructure.llm.client import LLMClient
+    from taozhi.infrastructure.llm.router import CircuitBreakerRegistry, build_model_endpoints, route_audit_scope
     from taozhi.observability.tracing import job_trace
     obs.reset()
 
@@ -743,8 +743,8 @@ def test_sensenova_router_failover_circuit_and_compliance():
 
     ledger.clear()
     with (
-        patch("taozhi.ai.client.build_model_endpoints", return_value=[eps[-1]]),
-        patch("taozhi.ai.client.time.sleep"),
+        patch("taozhi.infrastructure.llm.client.build_model_endpoints", return_value=[eps[-1]]),
+        patch("taozhi.infrastructure.llm.client.time.sleep"),
         patch.object(client, "_client_for_endpoint", side_effect=_make_failing_domestic),
         pytest.raises(RuntimeError, match="429"),
     ):
@@ -818,7 +818,7 @@ def test_usage_scope_isolates_concurrent_threads_and_tracks_json_retries():
     """验证 usage_scope() 在并发线程间严格隔离，并准确累计 chat_json 重试与 token 消耗。"""
     from concurrent.futures import ThreadPoolExecutor
     from taozhi.domain import observability as obs
-    from taozhi.ai.client import LLMClient, ModelTier
+    from taozhi.infrastructure.llm.client import LLMClient, ModelTier
 
     obs.reset()
 
@@ -852,8 +852,8 @@ def test_llm_client_respects_explicit_small_max_tokens():
     """显式小额 max_tokens 不低于 96，220 保持原值，缺省时才使用 2048 保底。"""
     from types import SimpleNamespace
     from langchain_core.messages import AIMessage
-    from taozhi.ai.client import LLMClient, ModelTier
-    from taozhi.ai.router import CircuitBreakerRegistry
+    from taozhi.infrastructure.llm.client import LLMClient, ModelTier
+    from taozhi.infrastructure.llm.router import CircuitBreakerRegistry
 
     fake_settings = SimpleNamespace(
         base_url="https://api.sensenova.cn/v1",

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from taozhi.ai.router import build_model_endpoints
+from taozhi.infrastructure.llm.router import build_model_endpoints
 
 
 def _settings(**overrides):

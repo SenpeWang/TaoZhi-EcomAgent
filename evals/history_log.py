@@ -8,7 +8,7 @@ from typing import Any
 
 def _collect_tech_stack() -> dict[str, str]:
     """从当前运行配置动态读取技术栈、实际主通道与故障转移顺序。"""
-    from taozhi.ai.router import build_model_endpoints
+    from taozhi.infrastructure.llm.router import build_model_endpoints
     from taozhi.config import get_settings, load_config
 
     settings = get_settings()
