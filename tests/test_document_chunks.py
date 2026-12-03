@@ -70,7 +70,6 @@ def _patch_store(monkeypatch, *, rows=None, version=None, denied=False, blob_sto
         blob_store=blob_store,
         embedding=SimpleNamespace(to_vector=lambda value: None if value is None else list(value)),
     )
-    monkeypatch.setattr(service, "get_document_store", lambda: store)
     return store
 
 
@@ -86,9 +85,9 @@ def test_chunks_are_redacted_and_vectors_summarized(monkeypatch):
         },
         {"id": "chunk_b", "ordinal": 1, "page": 4, "text": "尚未向量化", "embedding": None},
     ]
-    _patch_store(monkeypatch, rows=rows)
+    store = _patch_store(monkeypatch, rows=rows)
 
-    result = service.get_document_chunks(_principal(boss=False), "doc_1")
+    result = service.get_document_chunks(store, _principal(boss=False), "doc_1")
 
     assert result["version"] == 2
     assert result["total"] == 2
@@ -117,27 +116,27 @@ def test_boss_reads_unredacted_chunk_text(monkeypatch):
             "embedding": np.array([1.0, 0.0], dtype="float32"),
         }
     ]
-    _patch_store(monkeypatch, rows=rows)
+    store = _patch_store(monkeypatch, rows=rows)
 
-    result = service.get_document_chunks(_principal(boss=True), "doc_1")
+    result = service.get_document_chunks(store, _principal(boss=True), "doc_1")
 
     assert result["items"][0]["text"] == "联系电话 13800138000"
 
 
 def test_chunks_require_read_permission(monkeypatch):
     """无阅读权限时不得返回切片或向量。"""
-    _patch_store(monkeypatch, denied=True)
+    store = _patch_store(monkeypatch, denied=True)
 
     with pytest.raises(Denied):
-        service.get_document_chunks(_principal(boss=False), "doc_1")
+        service.get_document_chunks(store, _principal(boss=False), "doc_1")
 
 
 def test_original_preview_requires_read_permission(monkeypatch):
     """无文档阅读权限时不得内联查看原件。"""
-    _patch_store(monkeypatch, denied=True)
+    store = _patch_store(monkeypatch, denied=True)
 
     with pytest.raises(Denied) as error:
-        service.prepare_original_preview(_principal(boss=False), "doc_1")
+        service.prepare_original_preview(store, _principal(boss=False), "doc_1")
 
     assert error.value.status == 404
 
@@ -156,10 +155,10 @@ def test_original_preview_streams_blob_for_reader(monkeypatch):
             """
             return b"%PDF-1.4 demo"
 
-    _patch_store(monkeypatch, version={"blob_name": "blob_demo.pdf", "mime_type": "application/pdf"},
+    store = _patch_store(monkeypatch, version={"blob_name": "blob_demo.pdf", "mime_type": "application/pdf"},
                  blob_store=_Store())
 
-    spec = service.prepare_original_preview(_principal(boss=False), "doc_1")
+    spec = service.prepare_original_preview(store, _principal(boss=False), "doc_1")
 
     assert spec["media_type"] == "application/pdf"
     assert spec["data"] == b"%PDF-1.4 demo"

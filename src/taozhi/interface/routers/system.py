@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query
 from taozhi.application.bi.dashboard import get_bi_dashboard, get_dashboard_summary
 from taozhi.application.documents.service import list_knowledge_map
 from taozhi.domain.interfaces.services import get_services_store
+from taozhi.domain.interfaces.document_store import get_document_store
 from taozhi.application.services import admin_service
 from taozhi.interface.auth import identity
 
@@ -37,9 +38,9 @@ def audit_list(p=Depends(identity), store=Depends(get_services_store)):
 
 
 @router.get("/dashboard")
-def dashboard(p=Depends(identity), store=Depends(get_services_store)):
+def dashboard(p=Depends(identity), document_store=Depends(get_document_store)):
     """返回工作台首页聚合统计。"""
-    return get_dashboard_summary(p)
+    return get_dashboard_summary(document_store, p)
 
 
 @router.get("/bi/dashboard")
@@ -49,6 +50,6 @@ def bi_dashboard(days: int = Query(30, ge=7, le=365), p=Depends(identity), store
 
 
 @router.get("/knowledge-map")
-def knowledge_map(p=Depends(identity), store=Depends(get_services_store)):
+def knowledge_map(p=Depends(identity), document_store=Depends(get_document_store)):
     """查询用户可见的已发布文档实体关系图谱。"""
-    return {"items": list_knowledge_map(p)}
+    return {"items": list_knowledge_map(document_store, p)}

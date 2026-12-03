@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from opentelemetry import context as otel_context
 
 from taozhi.application.documents.ingestion import process_ingestion_job
+from taozhi.domain.interfaces.document_store import get_document_store
 from taozhi.application.evaluation.execution import process_evaluation_job
 from taozhi.application.rag.execution import process_question_job
 from taozhi.application.research.execution import process_research_job
@@ -71,7 +72,7 @@ def run_job(job: dict) -> None:
             thread.start()
             try:
                 if job["kind"] == "ingest":
-                    process_ingestion_job(job)
+                    process_ingestion_job(get_document_store(), job)
                 elif job["kind"] == "research":
                     process_research_job(job)
                 elif job["kind"] == "evaluation":

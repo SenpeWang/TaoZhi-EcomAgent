@@ -38,8 +38,11 @@ def test_docx_html_keeps_layout_and_escapes_text():
 
 def test_render_document_docx_uses_original_bytes(monkeypatch):
     """渲染入口直接消费原件字节，不重新回落到解析正文。"""
-    monkeypatch.setattr(service, "_load_docx_original", lambda _p, _doc_id: _docx_bytes())
+    from types import SimpleNamespace
 
-    result = service.render_document_docx(object(), "doc_1")
+    store = SimpleNamespace(docx_html=SimpleNamespace(render_docx_html=render_docx_html))
+    monkeypatch.setattr(service, "_load_docx_original", lambda *_args: _docx_bytes())
+
+    result = service.render_document_docx(store, object(), "doc_1")
 
     assert "<h2>售后政策</h2>" in result["html"]

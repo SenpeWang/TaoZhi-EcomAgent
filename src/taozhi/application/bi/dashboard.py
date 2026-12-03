@@ -12,9 +12,9 @@ from taozhi.domain.access import can_task
 from taozhi.domain.entities import Principal
 
 
-def get_dashboard_summary(p: Principal) -> dict[str, Any]:
+def get_dashboard_summary(store: Any, p: Principal) -> dict[str, Any]:
     """汇总工作台文档、问答任务与模型/业务系统就绪度统计。"""
-    docs = list_documents(p)
+    docs = list_documents(store, p)
     with get_bi_store().connection() as c:
         jobs = get_bi_store().list_ask_jobs(c, p.tenant_id)
         permitted = [r for r in jobs if can_task(p, r)]

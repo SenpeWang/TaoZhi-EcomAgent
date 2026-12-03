@@ -8,6 +8,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
 from taozhi.application.documents import service
+from taozhi.domain.interfaces.document_store import get_document_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.document import Doc, DocPolicy, EditDoc, Grant
 from taozhi.interface.auth import identity
@@ -16,15 +17,15 @@ router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 
 @router.get("")
-def documents(p=Depends(identity), q: str = Query("", max_length=200, pattern=r"^[^\x00]*$")):
+def documents(p=Depends(identity), q: str = Query("", max_length=200, pattern=r"^[^\x00]*$"), store=Depends(get_document_store)):
     """按标题查询当前用户有权阅读的文档。"""
-    return {"items": service.list_documents(p, title_query=q.strip())}
+    return {"items": service.list_documents(store, p, title_query=q.strip())}
 
 
 @router.post("", status_code=201)
-def add_document(payload: Doc, p=Depends(identity)):
+def add_document(payload: Doc, p=Depends(identity), store=Depends(get_document_store)):
     """创建文本草稿资料并提交解析入库任务。"""
-    return service.create_document_draft(p, **payload.model_dump())
+    return service.create_document_draft(store, p, **payload.model_dump())
 
 
 @router.post("/upload", status_code=201)
@@ -35,6 +36,7 @@ async def upload(
     scope: str = Form("org"),
     level: int = Form(2),
     p=Depends(identity),
+    store=Depends(get_document_store),
 ):
     """接收 PDF/DOCX/TXT 附件上传并入队解析索引。"""
     content = await file.read(20 * 1024 * 1024 + 1)
@@ -42,7 +44,7 @@ async def upload(
         parsed = Doc(title=title, body="待解析附件", node_id=node_id, scope=scope, level=level)
     except ValidationError:
         raise Denied("资料名称、范围或密级格式不正确", "INVALID_INPUT", 422) from None
-    return service.upload_document_blob(
+    return service.upload_document_blob(store,
         p,
         filename=file.filename or "",
         content=content,
@@ -54,57 +56,57 @@ async def upload(
 
 
 @router.get("/{doc_id}")
-def get_doc(doc_id: str, p=Depends(identity)):
+def get_doc(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """读取文档详情与按主体脱敏后的正文。"""
-    return service.get_document_detail(p, doc_id)
+    return service.get_document_detail(store, p, doc_id)
 
 
 @router.get("/{doc_id}/versions")
-def versions(doc_id: str, p=Depends(identity)):
+def versions(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """读取用户有权查阅的文档历史版本记录。"""
-    return {"items": service.list_document_versions(p, doc_id)}
+    return {"items": service.list_document_versions(store, p, doc_id)}
 
 
 @router.get("/{doc_id}/chunks")
-def chunks(doc_id: str, p=Depends(identity)):
+def chunks(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """读取文档当前版本的切片与词嵌入摘要，供原文/向量对照查看。"""
-    return service.get_document_chunks(p, doc_id)
+    return service.get_document_chunks(store, p, doc_id)
 
 
 @router.put("/{doc_id}")
-def edit(doc_id: str, payload: EditDoc, p=Depends(identity)):
+def edit(doc_id: str, payload: EditDoc, p=Depends(identity), store=Depends(get_document_store)):
     """提交新修订版本并重新触发切片解析与发布审批。"""
-    return service.edit_document(p, doc_id, **payload.model_dump())
+    return service.edit_document(store, p, doc_id, **payload.model_dump())
 
 
 @router.delete("/{doc_id}")
-def remove(doc_id: str, p=Depends(identity)):
+def remove(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """逻辑删除资料并立即撤回检索可见性。"""
-    return service.delete_document(p, doc_id)
+    return service.delete_document(store, p, doc_id)
 
 
 @router.post("/{doc_id}/policy", status_code=202)
-def policy_change(doc_id: str, payload: DocPolicy, p=Depends(identity)):
+def policy_change(doc_id: str, payload: DocPolicy, p=Depends(identity), store=Depends(get_document_store)):
     """提交文档密级、可见范围与 AI/下载策略调整申请。"""
-    return service.request_policy_change(p, doc_id, payload.model_dump(exclude_none=True))
+    return service.request_policy_change(store, p, doc_id, payload.model_dump(exclude_none=True))
 
 
 @router.get("/{doc_id}/permission-status")
-def permission_status(doc_id: str, p=Depends(identity)):
+def permission_status(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """系统管理员/老板查询文档实时权限状态。"""
-    return service.get_permission_status(p, doc_id)
+    return service.get_permission_status(store, p, doc_id)
 
 
 @router.get("/{doc_id}/grants")
-def grants(doc_id: str, p=Depends(identity)):
+def grants(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """查看单文档个人特例授权列表。"""
-    return {"items": service.list_grants(p, doc_id)}
+    return {"items": service.list_grants(store, p, doc_id)}
 
 
 @router.post("/{doc_id}/grants", status_code=202)
-def grant_change(doc_id: str, payload: Grant, p=Depends(identity)):
+def grant_change(doc_id: str, payload: Grant, p=Depends(identity), store=Depends(get_document_store)):
     """发起单文档个人特例授权或撤销审批。"""
-    return service.request_grant_change(
+    return service.request_grant_change(store,
         p,
         doc_id,
         user_id=payload.user_id,
@@ -114,15 +116,15 @@ def grant_change(doc_id: str, payload: Grant, p=Depends(identity)):
 
 
 @router.post("/{doc_id}/request-access", status_code=202)
-def request_access(doc_id: str, p=Depends(identity)):
+def request_access(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """员工自助发起已发布文档阅读权限申请。"""
-    return service.request_document_access(p, doc_id)
+    return service.request_document_access(store, p, doc_id)
 
 
 @router.get("/{doc_id}/original")
-def original(doc_id: str, p=Depends(identity)):
+def original(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """老板在浏览器内联查看归档原件；其他身份与无原件资料按统一错误返回。"""
-    spec = service.prepare_original_preview(p, doc_id)
+    spec = service.prepare_original_preview(store, p, doc_id)
     return Response(
         spec["data"],
         media_type=spec["media_type"],
@@ -131,16 +133,16 @@ def original(doc_id: str, p=Depends(identity)):
 
 
 @router.get("/{doc_id}/docx")
-def docx_page(doc_id: str, p=Depends(identity)):
+def docx_page(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """老板查看 DOCX 原件的 HTML 渲染结果；其他身份按统一错误返回。"""
-    spec = service.render_document_docx(p, doc_id)
+    spec = service.render_document_docx(store, p, doc_id)
     return HTMLResponse(spec["html"], headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.get("/{doc_id}/download")
-def download(doc_id: str, p=Depends(identity)):
+def download(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """受控下载脱敏文本或（老板视角）预签名/代理直出原生附件文件。"""
-    spec = service.prepare_download(p, doc_id)
+    spec = service.prepare_download(store, p, doc_id)
     if spec["kind"] == "redirect":
         return RedirectResponse(spec["url"], status_code=302)
     if spec["kind"] == "blob":
