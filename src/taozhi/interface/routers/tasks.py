@@ -10,6 +10,7 @@ from fastapi.responses import StreamingResponse
 
 from taozhi.application.research import conversations
 from taozhi.application.services import task_output, task_service, tool_service
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.common import Decision
 from taozhi.interface.schemas.task import Question, SteerInput, Tool
@@ -23,10 +24,11 @@ def ask(
     payload: Question,
     idempotency_key: str | None = Header(default=None, max_length=128),
     p=Depends(identity),
+    store=Depends(get_services_store),
 ):
     """提交智能问答或协同调研任务，内容密级由当前登录主体权限自动确定。"""
     data = payload.model_dump(exclude={"question", "node_id", "input_level", "conversation_id"})
-    return task_service.submit_task(
+    return task_service.submit_task(store,
         p,
         question=payload.question,
         kind=payload.kind,
@@ -38,63 +40,63 @@ def ask(
 
 
 @router.get("/tasks")
-def tasks(kind: str = Query(default=""), p=Depends(identity)):
+def tasks(kind: str = Query(default=""), p=Depends(identity), store=Depends(get_services_store)):
     """列出用户有权查看的问答与协同调研任务摘要。"""
-    return {"items": task_service.list_tasks(p, kind=kind)}
+    return {"items": task_service.list_tasks(store, p, kind=kind)}
 
 
 @router.get("/research/conversations")
-def research_conversations(p=Depends(identity)):
+def research_conversations(p=Depends(identity), store=Depends(get_services_store)):
     """列出个人协同调研多轮对话会话清单。"""
     return {"items": conversations.list_research_conversations(p)}
 
 
 @router.get("/research/conversation/{conversation_id}")
-def research_conversation(conversation_id: str, p=Depends(identity)):
+def research_conversation(conversation_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """加载单个协同调研会话的历史轮次、摘要及记忆事实。"""
     return conversations.get_research_conversation(p, conversation_id)
 
 
 @router.delete("/research/conversation/{conversation_id}")
-def delete_research_conversation(conversation_id: str, p=Depends(identity)):
+def delete_research_conversation(conversation_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """删除个人协同调研会话及关联任务与事件流水。"""
     return conversations.delete_research_conversation(p, conversation_id)
 
 
 @router.get("/tasks/{task_id}/research-tasks")
-def research_tasks(task_id: str, p=Depends(identity)):
+def research_tasks(task_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """读取调研任务板的任务、结果与评论。"""
-    return task_service.list_research_tasks(p, task_id)
+    return task_service.list_research_tasks(store, p, task_id)
 
 
 @router.get("/tasks/{task_id}")
-def task(task_id: str, p=Depends(identity)):
+def task(task_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """获取单个任务详情与完整阶段事件。"""
-    return task_service.get_task(p, task_id)
+    return task_service.get_task(store, p, task_id)
 
 
 @router.post("/tasks/{task_id}/cancel")
-def cancel(task_id: str, p=Depends(identity)):
+def cancel(task_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """请求取消排队、执行或待审核中的任务。"""
-    return task_service.cancel_task(p, task_id)
+    return task_service.cancel_task(store, p, task_id)
 
 
 @router.post("/tasks/{task_id}/steer")
-def steer(task_id: str, payload: SteerInput, p=Depends(identity)):
+def steer(task_id: str, payload: SteerInput, p=Depends(identity), store=Depends(get_services_store)):
     """向进行中的协同调研任务下发幂等动态干预指令。"""
     return conversations.steer_task(p, task_id, text=payload.input, request_id=payload.request_id)
 
 
 @router.post("/tasks/{task_id}/retry")
-def retry_task(task_id: str, p=Depends(identity)):
+def retry_task(task_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """递增执行版本并重新入队重试失败或已取消任务。"""
-    return task_service.retry_task(p, task_id)
+    return task_service.retry_task(store, p, task_id)
 
 
 @router.post("/tasks/{task_id}/review")
-def review(task_id: str, payload: Decision, p=Depends(identity)):
+def review(task_id: str, payload: Decision, p=Depends(identity), store=Depends(get_services_store)):
     """人工审核待确认的业务答案。"""
-    return task_service.review_task(p, task_id, approve=payload.approve, comment=payload.comment)
+    return task_service.review_task(store, p, task_id, approve=payload.approve, comment=payload.comment)
 
 
 @router.get("/tasks/{task_id}/events")
@@ -166,6 +168,6 @@ async def events(
 
 
 @router.post("/tools")
-def tool(payload: Tool, p=Depends(identity)):
+def tool(payload: Tool, p=Depends(identity), store=Depends(get_services_store)):
     """前端直接调用的受控业务查询或文档检索工具端点。"""
-    return tool_service.execute_tool(p, name=payload.name, query=payload.query, identifier=payload.identifier)
+    return tool_service.execute_tool(store, p, name=payload.name, query=payload.query, identifier=payload.identifier)

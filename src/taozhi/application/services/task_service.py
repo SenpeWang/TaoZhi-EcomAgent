@@ -1,7 +1,6 @@
 """任务提交、查询、取消、重试和人工审核。"""
 from __future__ import annotations
 
-from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.roles import is_system_admin
 
 from typing import Any
@@ -11,7 +10,7 @@ from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 
 
-def submit_task(
+def submit_task(store: Any,
     p: Principal,
     *,
     question: str,
@@ -24,8 +23,8 @@ def submit_task(
     """提交智能问答或自主协同调研任务，强制由服务端判定密级上限。"""
     node = node_id or next((m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root)
     input_level = 3 if p.boss else (2 if p.leader else 1)
-    with get_services_store().connection() as c:
-        job = get_services_store().job_repo.create_job(
+    with store.connection() as c:
+        job = store.job_repo.create_job(
             c,
             p,
             kind,
@@ -39,67 +38,67 @@ def submit_task(
         return {"id": job["id"], "task_id": job["id"], "state": job["state"], "message": "任务已提交"}
 
 
-def list_tasks(p: Principal, kind: str = "") -> list[dict[str, Any]]:
+def list_tasks(store: Any, p: Principal, kind: str = "") -> list[dict[str, Any]]:
     """列出当前用户有权限查看的问答与调研任务（批量预检验来源以消除 N+1 查询）。"""
-    with get_services_store().connection() as c:
-        rows = get_services_store().job_repo.list_ask_and_research_jobs(c, p.tenant_id, kind=kind)
+    with store.connection() as c:
+        rows = store.job_repo.list_ask_and_research_jobs(c, p.tenant_id, kind=kind)
         permitted = [r for r in rows if can_task(p, r)]
-        validity = get_services_store().access.batch_sources_validity(c, p, permitted)
+        validity = store.access.batch_sources_validity(c, p, permitted)
         return [
-            get_services_store().job_repo.present_job(c, p, r, False, valid_override=validity.get(r["id"], False))
+            store.job_repo.present_job(c, p, r, False, valid_override=validity.get(r["id"], False))
             for r in permitted
             if r["owner_id"] == p.id or validity.get(r["id"], False)
         ]
 
 
-def get_task(p: Principal, task_id: str) -> dict[str, Any]:
+def get_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
     """按编号读取任务详情及完整事件流。"""
-    with get_services_store().connection() as c:
-        r = get_services_store().job_repo.get_job(c, p.tenant_id, task_id)
+    with store.connection() as c:
+        r = store.job_repo.get_job(c, p.tenant_id, task_id)
         if not r:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        data = get_services_store().job_repo.present_job(c, p, r)
+        data = store.job_repo.present_job(c, p, r)
         if r.get("kind") == "research" and isinstance(data.get("result"), dict):
-            rows = get_services_store().research_task_repo.list_tasks(
+            rows = store.research_task_repo.list_tasks(
                 c, tenant_id=p.tenant_id, job_id=task_id, run_version=int(r["run_version"])
             )
             for row in rows:
-                row["comments"] = get_services_store().research_task_repo.list_comments(c, row["id"])
+                row["comments"] = store.research_task_repo.list_comments(c, row["id"])
             data["result"]["research_tasks"] = rows
         return data
 
 
-def list_research_tasks(p: Principal, task_id: str) -> dict[str, Any]:
+def list_research_tasks(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
     """读取某次调研执行的持久任务板与评论。"""
-    with get_services_store().connection() as c:
-        r = get_services_store().job_repo.get_job(c, p.tenant_id, task_id)
+    with store.connection() as c:
+        r = store.job_repo.get_job(c, p.tenant_id, task_id)
         if not r or not can_task(p, r):
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        rows = get_services_store().research_task_repo.list_tasks(
+        rows = store.research_task_repo.list_tasks(
             c, tenant_id=p.tenant_id, job_id=task_id, run_version=int(r["run_version"])
         )
         for row in rows:
-            row["comments"] = get_services_store().research_task_repo.list_comments(c, row["id"])
+            row["comments"] = store.research_task_repo.list_comments(c, row["id"])
         return {"items": rows}
 
 
-def cancel_task(p: Principal, task_id: str) -> dict[str, str]:
+def cancel_task(store: Any, p: Principal, task_id: str) -> dict[str, str]:
     """请求取消正在排队、执行或待审核中的任务。"""
-    with get_services_store().connection() as c:
-        r = get_services_store().job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
+    with store.connection() as c:
+        r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
         if not r or not (r["owner_id"] == p.id or p.boss):
             raise Denied()
         if r["state"] not in ("queued", "running", "review"):
             raise Denied("任务已经结束", "CONFLICT", 409)
-        get_services_store().job_repo.mark_job_cancelled(c, task_id)
-        get_services_store().access.audit(c, p, "取消任务", task_id, r["node_id"], r["input_level"])
+        store.job_repo.mark_job_cancelled(c, task_id)
+        store.access.audit(c, p, "取消任务", task_id, r["node_id"], r["input_level"])
     return {"message": "已请求取消"}
 
 
-def retry_task(p: Principal, task_id: str) -> dict[str, Any]:
+def retry_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
     """递增执行版本号并重新投递任务入队。"""
-    with get_services_store().connection() as c:
-        r = get_services_store().job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
+    with store.connection() as c:
+        r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
         if not r:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
         if not (r["owner_id"] == p.id or p.boss or is_system_admin(p.role_level)):
@@ -107,26 +106,26 @@ def retry_task(p: Principal, task_id: str) -> dict[str, Any]:
         if r["state"] == "running":
             raise Denied("任务正在执行中，无需重复发起", "CONFLICT", 409)
         new_ver = (r["run_version"] or 1) + 1
-        get_services_store().job_repo.requeue_job(c, p.tenant_id, task_id, new_ver)
-        get_services_store().access.audit(c, p, "重新发起任务", task_id, r["node_id"], r["input_level"])
+        store.job_repo.requeue_job(c, p.tenant_id, task_id, new_ver)
+        store.access.audit(c, p, "重新发起任务", task_id, r["node_id"], r["input_level"])
     return {"message": "任务已重新排队执行", "task_id": task_id, "run_version": new_ver}
 
 
-def review_task(p: Principal, task_id: str, *, approve: bool, comment: str) -> dict[str, str]:
+def review_task(store: Any, p: Principal, task_id: str, *, approve: bool, comment: str) -> dict[str, str]:
     """审核待人工复核的业务答案并校验双方权限及来源时效。"""
-    with get_services_store().connection() as c:
-        r = get_services_store().job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
+    with store.connection() as c:
+        r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
         if not r or r["state"] != "review":
             raise Denied("任务不在待审核状态", "CONFLICT", 409)
         if not can_review(p, r) or (r["owner_id"] == p.id and not p.boss):
             raise Denied("需要对应范围的另一位负责人审核")
-        owner = get_services_store().access.load_principal(c, r["owner_id"])
-        if not get_services_store().access.sources_valid(c, p, r["sources"]) or not get_services_store().access.sources_valid(c, owner, r["sources"]):
+        owner = store.access.load_principal(c, r["owner_id"])
+        if not store.access.sources_valid(c, p, r["sources"]) or not store.access.sources_valid(c, owner, r["sources"]):
             raise Denied("来源或权限已变化，请重新查询", "STALE", 409)
         if approve and (r["result"] or {}).get("hard_block"):
             raise Denied("缺少可靠来源，不能审核为事实", "QUALITY_BLOCK", 409)
-        get_services_store().job_repo.save_task_review(c, p.tenant_id, r["id"], p.id, approve, comment)
-        get_services_store().access.audit(
+        store.job_repo.save_task_review(c, p.tenant_id, r["id"], p.id, approve, comment)
+        store.access.audit(
             c,
             p,
             "审核业务答案",
