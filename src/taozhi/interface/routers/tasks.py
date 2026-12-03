@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from taozhi.application.research import conversations
 from taozhi.application.services import task_output, task_service, tool_service
 from taozhi.domain.interfaces.services import get_services_store
+from taozhi.domain.interfaces.research import get_research_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.common import Decision
 from taozhi.interface.schemas.task import Question, SteerInput, Tool
@@ -48,19 +49,19 @@ def tasks(kind: str = Query(default=""), p=Depends(identity), store=Depends(get_
 @router.get("/research/conversations")
 def research_conversations(p=Depends(identity), store=Depends(get_services_store)):
     """列出个人协同调研多轮对话会话清单。"""
-    return {"items": conversations.list_research_conversations(p)}
+    return {"items": conversations.list_research_conversations(get_research_store(), p)}
 
 
 @router.get("/research/conversation/{conversation_id}")
 def research_conversation(conversation_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """加载单个协同调研会话的历史轮次、摘要及记忆事实。"""
-    return conversations.get_research_conversation(p, conversation_id)
+    return conversations.get_research_conversation(get_research_store(), p, conversation_id)
 
 
 @router.delete("/research/conversation/{conversation_id}")
 def delete_research_conversation(conversation_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """删除个人协同调研会话及关联任务与事件流水。"""
-    return conversations.delete_research_conversation(p, conversation_id)
+    return conversations.delete_research_conversation(get_research_store(), p, conversation_id)
 
 
 @router.get("/tasks/{task_id}/research-tasks")
@@ -84,7 +85,7 @@ def cancel(task_id: str, p=Depends(identity), store=Depends(get_services_store))
 @router.post("/tasks/{task_id}/steer")
 def steer(task_id: str, payload: SteerInput, p=Depends(identity), store=Depends(get_services_store)):
     """向进行中的协同调研任务下发幂等动态干预指令。"""
-    return conversations.steer_task(p, task_id, text=payload.input, request_id=payload.request_id)
+    return conversations.steer_task(get_research_store(), p, task_id, text=payload.input, request_id=payload.request_id)
 
 
 @router.post("/tasks/{task_id}/retry")

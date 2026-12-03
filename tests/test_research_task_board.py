@@ -39,8 +39,7 @@ def test_task_board_create_tasks_persists_brief(monkeypatch):
         return [{"id": "rt_1", "task_key": "t1"}]
 
     store = SimpleNamespace(connection=lambda: nullcontext(None), create_tasks=fake_create)
-    monkeypatch.setattr(board_module, "get_research_store", lambda: store)
-    board = TaskBoard(tenant_id="tenant", job_id="job", run_version=3)
+    board = TaskBoard(store=store, tenant_id="tenant", job_id="job", run_version=3)
     rows = board.create_tasks([_spec()])
 
     assert rows[0]["id"] == "rt_1"
@@ -97,8 +96,7 @@ def test_task_board_start_and_complete_use_latest_revision(monkeypatch):
         claim_task=fake_claim,
         finish_task=fake_finish,
     )
-    monkeypatch.setattr(board_module, "get_research_store", lambda: store)
-    board = TaskBoard(tenant_id="tenant", job_id="job", run_version=1)
+    board = TaskBoard(store=store, tenant_id="tenant", job_id="job", run_version=1)
 
     assert board.start("t1", "research.market_intelligence")["status"] == "running"
     board.complete("t1", {"summary": "ok"})
@@ -108,7 +106,8 @@ def test_task_board_start_and_complete_use_latest_revision(monkeypatch):
 
 def test_task_board_context_binds_per_execution():
     """任务板上下文在退出后必须恢复，避免跨任务串板。"""
-    board = TaskBoard(tenant_id="a", job_id="job", run_version=1)
+    store = SimpleNamespace()
+    board = TaskBoard(store=store, tenant_id="a", job_id="job", run_version=1)
     assert current_task_board() is None
     with use_task_board(board):
         assert current_task_board() is board

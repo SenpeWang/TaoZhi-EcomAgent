@@ -569,10 +569,9 @@ def test_process_research_job_reads_budgets_from_settings():
     }
     with (
         patch("taozhi.application.research.execution.get_settings", return_value=fake_settings),
-        patch("taozhi.application.research.execution.get_research_store", return_value=store),
         patch("taozhi.application.research.execution.execute_autonomous_agents", side_effect=_fake_execute),
     ):
-        process_research_job(job)
+        process_research_job(store, job)
 
     assert captured["timeout_seconds"] == 240.0
     assert captured["max_turns"] == 4
