@@ -39,6 +39,47 @@ class RagDataStore(Protocol):
 
 
 @runtime_checkable
+class RagExecutionStore(Protocol):
+    """RAG 任务执行端口：连接、任务终态、缓存、检查点与权限。"""
+
+    def connection(self) -> Any:
+        """返回数据库事务上下文。"""
+        ...
+
+    def lock_running_job(self, conn: Any, job_id: str, run_version: int) -> dict[str, Any]:
+        """锁定并返回运行中任务。"""
+        ...
+
+    def complete_job(self, conn: Any, **kwargs: Any) -> None:
+        """写入任务终态。"""
+        ...
+
+    def delete_checkpoint_threads(self, conn: Any, patterns: list[str]) -> None:
+        """删除任务检查点线程。"""
+        ...
+
+    def load_principal(self, conn: Any, user_id: str) -> Any:
+        """加载主体权限。"""
+        ...
+
+    def tenant_epoch(self, conn: Any, tenant_id: str) -> int:
+        """返回租户权限代际。"""
+        ...
+
+    def sources_valid(self, conn: Any, principal: Any, sources: list[dict]) -> bool:
+        """校验来源可见性。"""
+        ...
+
+    def semantic_cache(self) -> Any:
+        """返回语义缓存实例。"""
+        ...
+
+    def checkpointer(self) -> Any:
+        """返回检查点上下文。"""
+        ...
+
+
+@runtime_checkable
 class TaskExecutionStore(Protocol):
     """RAG 任务执行所需的连接、锁与模型调用记录。"""
 
@@ -84,6 +125,7 @@ class RagPorts:
     trace: TraceSink
     tasks: TaskExecutionStore
     data: RagDataStore
+    execution: RagExecutionStore
 
 
 _ports: RagPorts | None = None

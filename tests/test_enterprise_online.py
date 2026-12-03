@@ -1605,7 +1605,8 @@ def test_contextual_questions_bypass_shared_cache(monkeypatch, clients):
     from taozhi.application.rag import execution
 
     fake_model(monkeypatch)
-    monkeypatch.setattr(execution, "get_semantic_cache", lambda: pytest.fail("上下文问答访问了共享缓存"))
+    monkeypatch.setattr(execution.get_rag_ports().execution, "semantic_cache",
+                        lambda: pytest.fail("上下文问答访问了共享缓存"))
     for question, payload in [
         ("查询状态", {"order_id": "order_1"}), ("查询状态", {"order_id": "order_2"}),
         ("查询状态", {"sku_id": "sku_1"}), ("查询状态", {"conversation_id": "conversation_a"}),
@@ -1744,7 +1745,8 @@ def test_metric_results_follow_current_grants(monkeypatch, clients):
             VALUES('tenant_test','sales_metric',%s,'allow',%s)
         """, (users["staff"], users["boss"]))
     monkeypatch.setattr(workflow.metric_execution, "execute_metric", lambda *args: (["金额"], [[123]], {"unit": "元"}))
-    monkeypatch.setattr(execution, "get_semantic_cache", lambda: pytest.fail("实时指标访问了问答缓存"))
+    monkeypatch.setattr(execution.get_rag_ports().execution, "semantic_cache",
+                        lambda: pytest.fail("实时指标访问了问答缓存"))
     staff = clients["staff"]
     complete = task_id(staff, "测试销售额是多少")
     assert process_next_job()

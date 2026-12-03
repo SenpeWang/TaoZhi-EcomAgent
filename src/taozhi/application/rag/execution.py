@@ -11,11 +11,7 @@ from taozhi.application.common.task_guard import empty_token_usage, validate_tas
 from taozhi.application.rag.phases import RAG_GRAPH_VERSION
 from taozhi.domain.errors import Denied
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question, requested_business_resources
-from taozhi.infrastructure.persistence import job_repo
-from taozhi.infrastructure.persistence.access_repo import get_tenant_epoch, load_principal, sources_valid
-from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
-from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache
+from taozhi.domain.ports.rag import get_rag_ports
 from taozhi.observability.tracing import current_trace_id, node_span, record_diagnostic
 
 
@@ -29,9 +25,9 @@ def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> in
 
 def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_ms: int) -> bool:
     """检索语义缓存并在来源权限实时有效时直接回填问答终态（同步租户跨进程代际水位）。"""
-    with node_span("knowledge.cache_lookup", "CHAIN"), database_connection() as c:
-        p = load_principal(c, job["owner_id"])
-        epoch = get_tenant_epoch(c, job["tenant_id"])
+    with node_span("knowledge.cache_lookup", "CHAIN"), get_rag_ports().execution.connection() as c:
+        p = get_rag_ports().execution.load_principal(c, job["owner_id"])
+        epoch = get_rag_ports().execution.tenant_epoch(c, job["tenant_id"])
         cached = None
         for _ in range(5):
             cand = cache.get(
@@ -43,7 +39,7 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
             )
             if not cand:
                 break
-            if cand.get("sources") and sources_valid(c, p, cand.get("sources", [])):
+            if cand.get("sources") and get_rag_ports().execution.sources_valid(c, p, cand.get("sources", [])):
                 cached = cand
                 break
             if cand.get("entry_id"):
@@ -51,12 +47,12 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
     if not cached:
         return False
 
-    with node_span("worker.semantic_cache_hit", "CHAIN"), database_connection() as c:
-        row = job_repo.lock_running_job(c, job["id"], job["run_version"])
-        p = load_principal(c, row["owner_id"])
+    with node_span("worker.semantic_cache_hit", "CHAIN"), get_rag_ports().execution.connection() as c:
+        row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
+        p = get_rag_ports().execution.load_principal(c, row["owner_id"])
         if p.version != row["owner_version"]:
             raise Denied("人员权限已变化，请重新提交", "PERMISSION_CHANGED", 409)
-        if get_tenant_epoch(c, p.tenant_id) != epoch or not sources_valid(c, p, cached["sources"]):
+        if get_rag_ports().execution.tenant_epoch(c, p.tenant_id) != epoch or not get_rag_ports().execution.sources_valid(c, p, cached["sources"]):
             return False
         e2e_ms = _elapsed_ms(job.get("created_at"))
         result = dict(
@@ -80,7 +76,7 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
         trace_id = current_trace_id()
         if trace_id:
             result["trace_id"] = trace_id
-        job_repo.complete_job(
+        get_rag_ports().execution.complete_job(
             c,
             tenant_id=p.tenant_id,
             job_id=job["id"],
@@ -136,22 +132,22 @@ def process_question_job(job: dict[str, Any]) -> None:
     data_intent: dict[str, Any] | None = None
     if not business and may_request_metric(question):
         try:
-            with database_connection() as c:
-                p_init = load_principal(c, job["owner_id"])
+            with get_rag_ports().execution.connection() as c:
+                p_init = get_rag_ports().execution.load_principal(c, job["owner_id"])
                 data_intent = detect_data_intent(c, p_init, question)
         except Exception as exc:
             cache_allowed = False
             record_diagnostic("workflow.intent", "fallback", exc)
 
     is_bi = bool(data_intent)
-    cache = get_semantic_cache() if cache_allowed and not is_bi else None
+    cache = get_rag_ports().execution.semantic_cache() if cache_allowed and not is_bi else None
     queue_wait_ms = _elapsed_ms(job.get("created_at"), job.get("started_at"))
     if cache is not None and _try_answer_from_semantic_cache(job, cache, queue_wait_ms):
         return
 
     thread_id = f"{job['id']}:{job['run_version']}"
     initial_state = {"job_id": job["id"], "run_version": job["run_version"]}
-    with postgres_checkpointer() as saver:
+    with get_rag_ports().execution.checkpointer() as saver:
         if is_bi:
             flow = build_bi_workflow(saver)
             initial_state["data_intent"] = data_intent
@@ -164,11 +160,11 @@ def process_question_job(job: dict[str, Any]) -> None:
             state = flow.invoke(initial_state, {"configurable": {"thread_id": thread_id}})
             trace_id = current_trace_id()
     validate_task_execution(state, "最终权限核验", 98)
-    with database_connection() as c:
-        row = job_repo.lock_running_job(c, job["id"], job["run_version"])
-        p = load_principal(c, row["owner_id"])
+    with get_rag_ports().execution.connection() as c:
+        row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
+        p = get_rag_ports().execution.load_principal(c, row["owner_id"])
         sources = state["sources"]
-        if p.version != row["owner_version"] or not sources_valid(c, p, sources):
+        if p.version != row["owner_version"] or not get_rag_ports().execution.sources_valid(c, p, sources):
             raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
         if is_bi:
             result = build_bi_result(state)
@@ -184,7 +180,7 @@ def process_question_job(job: dict[str, Any]) -> None:
         if trace_id:
             result["trace_id"] = trace_id
         status = "review" if requires_review else "completed"
-        job_repo.complete_job(
+        get_rag_ports().execution.complete_job(
             c,
             tenant_id=p.tenant_id,
             job_id=job["id"],
@@ -196,9 +192,9 @@ def process_question_job(job: dict[str, Any]) -> None:
             input_level=state["input_level"],
         )
         if cache is not None:
-            epoch = get_tenant_epoch(c, p.tenant_id)
+            epoch = get_rag_ports().execution.tenant_epoch(c, p.tenant_id)
         if status == "completed":
-            job_repo.delete_checkpoint_threads(c, [thread_id])
+            get_rag_ports().execution.delete_checkpoint_threads(c, [thread_id])
 
     if cache is not None and status == "completed" and state["findings"] and not state["missing"]:
         try:

@@ -8,11 +8,20 @@ from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
 from taozhi.domain.ports.common import TraceSink
 from taozhi.domain.ports.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
-from taozhi.domain.ports.rag import HydeSettings, RagDataStore, RagPorts, TaskExecutionStore, configure_rag_ports
+from taozhi.domain.ports.rag import (
+    HydeSettings,
+    RagDataStore,
+    RagExecutionStore,
+    RagPorts,
+    TaskExecutionStore,
+    configure_rag_ports,
+)
 from taozhi.infrastructure.business_gateway import lookup
 from taozhi.infrastructure.knowledge.retriever import search_documents
+from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache
 from taozhi.infrastructure.persistence import job_repo
-from taozhi.infrastructure.persistence.access_repo import sources_valid
+from taozhi.infrastructure.persistence.access_repo import get_tenant_epoch, load_principal, sources_valid
+from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
 from taozhi.infrastructure.persistence.job_repo import (
@@ -22,6 +31,46 @@ from taozhi.infrastructure.persistence.job_repo import (
     update_model_call,
 )
 from taozhi.observability.tracing import record_diagnostic
+
+
+class RagExecutionStoreAdapter(RagExecutionStore):
+    """RAG 任务执行适配器，复用任务、权限、缓存与检查点实现。"""
+
+    def connection(self) -> Any:
+        """返回数据库事务上下文。"""
+        return database_connection()
+
+    def lock_running_job(self, conn: Any, job_id: str, run_version: int) -> dict[str, Any]:
+        """锁定并返回运行中任务。"""
+        return job_repo.lock_running_job(conn, job_id, run_version)
+
+    def complete_job(self, conn: Any, **kwargs: Any) -> None:
+        """写入任务终态。"""
+        job_repo.complete_job(conn, **kwargs)
+
+    def delete_checkpoint_threads(self, conn: Any, patterns: list[str]) -> None:
+        """删除检查点线程。"""
+        job_repo.delete_checkpoint_threads(conn, patterns)
+
+    def load_principal(self, conn: Any, user_id: str) -> Any:
+        """加载主体权限。"""
+        return load_principal(conn, user_id)
+
+    def tenant_epoch(self, conn: Any, tenant_id: str) -> int:
+        """返回租户权限代际。"""
+        return get_tenant_epoch(conn, tenant_id)
+
+    def sources_valid(self, conn: Any, principal: Any, sources: list[dict]) -> bool:
+        """校验来源可见性。"""
+        return bool(sources_valid(conn, principal, sources))
+
+    def semantic_cache(self) -> Any:
+        """返回语义缓存。"""
+        return get_semantic_cache()
+
+    def checkpointer(self) -> Any:
+        """返回检查点上下文。"""
+        return postgres_checkpointer()
 
 
 class RagDataStoreAdapter(RagDataStore):
@@ -166,6 +215,7 @@ def build_rag_ports() -> RagPorts:
         trace=DiagnosticTraceSink(),
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),
+        execution=RagExecutionStoreAdapter(),
     )
 
 
