@@ -20,7 +20,7 @@ from pydantic import BaseModel
 
 from ...config import Settings, get_settings
 from opentelemetry.trace import StatusCode
-from ...observability.tracing import node_span, record_diagnostic
+from ..observability.tracing import node_span, record_diagnostic
 from taozhi.domain.observability import get_active_usage, record_llm_call, record_llm_error
 from .parsers import _JSON_RULES, clean_model_output, get_pydantic_parser
 from .router import (

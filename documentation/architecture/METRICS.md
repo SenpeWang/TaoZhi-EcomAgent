@@ -12,7 +12,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | --- | --- | --- |
 | application 直接导入 ai/core/infrastructure | 0 | 0 |
 | application `get_*_store()` 服务定位调用 | 384 | 0 |
-| interface 直接导入 infrastructure（container 除外） | 5 | 0 |
+| interface 直接导入 infrastructure（container 除外） | 7 | 0 |
 | domain/interfaces 行数 | 845 | — |
 | `*_store_adapter.py` 文件数 | 6 | 0 |
 | store adapter 行数 | 397 | 0 |

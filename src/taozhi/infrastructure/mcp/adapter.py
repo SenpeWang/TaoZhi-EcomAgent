@@ -18,8 +18,8 @@ from taozhi.infrastructure.tools.outcome import (
     clamp_timeout_args,
     execute_tool_with_outcome,
 )
-from taozhi.observability.diagnostics import EVENT_NAME
-from taozhi.observability.tracing import node_span, record_diagnostic
+from taozhi.infrastructure.observability.diagnostics import EVENT_NAME
+from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 from .schema import apply_defaults
 from .server import EcommerceMcpServer, default_mcp_server
 

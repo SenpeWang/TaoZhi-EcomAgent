@@ -82,7 +82,7 @@ def test_empty_model_output_is_diagnosed_on_the_attempt(monkeypatch):
     """空答重试归入返回空正文的模型节点，第二次请求保留独立结果。"""
     from langchain_core.messages import AIMessage
     from taozhi.config import get_settings
-    from taozhi.observability import tracing
+    from taozhi.infrastructure.observability import tracing
 
     rows = []
     monkeypatch.setattr(tracing, "submit_span", rows.append)

@@ -15,7 +15,7 @@ from opentelemetry.trace import StatusCode
 
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.observability.tracing import node_span, record_diagnostic
+from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 
 _ALLOWED_FIELDS = {
     "tenant_id",

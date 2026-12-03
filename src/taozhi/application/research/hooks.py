@@ -1,7 +1,8 @@
 """市场调研多智能体运行时回调注册表、进度推送与 Steering 状态增量化助手。"""
 from __future__ import annotations
 
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.domain import telemetry
+
 
 import hashlib
 import threading
@@ -77,7 +78,7 @@ def emit_progress(hooks: RuntimeHooks, stage: str, target_pct: Optional[int] = N
         try:
             hooks.emit_fn(stage, pct)
         except Exception as exc:
-            record_diagnostic("workflow.progress", "skipped", exc)
+            telemetry.record_diagnostic("workflow.progress", "skipped", exc)
 
 
 def bump_progress(hooks: RuntimeHooks, delta: int, cap: int, stage: str) -> None:
@@ -90,7 +91,7 @@ def bump_progress(hooks: RuntimeHooks, delta: int, cap: int, stage: str) -> None
         try:
             hooks.emit_fn(stage, pct)
         except Exception as exc:
-            record_diagnostic("workflow.progress", "skipped", exc)
+            telemetry.record_diagnostic("workflow.progress", "skipped", exc)
 
 
 def is_cancelled(hooks: RuntimeHooks, state_cancelled: bool = False) -> bool:
@@ -104,7 +105,7 @@ def is_cancelled(hooks: RuntimeHooks, state_cancelled: bool = False) -> bool:
                 hooks.cancel_event.set()
                 return True
         except Exception as exc:
-            record_diagnostic("workflow.control", "skipped", exc)
+            telemetry.record_diagnostic("workflow.control", "skipped", exc)
     return False
 
 
@@ -146,7 +147,7 @@ def collect_new_steering(state: AutonomousAgentState, hooks: RuntimeHooks) -> tu
                 delta_texts.append(text)
                 delta_ids.append(eid)
         except Exception as exc:
-            record_diagnostic("workflow.control", "skipped", exc)
+            telemetry.record_diagnostic("workflow.control", "skipped", exc)
             return [], [], existing
     return delta_texts, delta_ids, existing + delta_texts
 

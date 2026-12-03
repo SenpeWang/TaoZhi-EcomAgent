@@ -1,6 +1,8 @@
 """Supervisor 派发的速答 Worker：一次问答，最多一次工具调用，不生成完整研报。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import json
@@ -23,7 +25,6 @@ from taozhi.domain.research import (
     tools_for_caller,
 )
 from taozhi.domain.text_guard import sanitize
-from taozhi.observability.tracing import record_diagnostic
 from .hooks import (
     attach_route_delta,
     emit_progress,
@@ -94,7 +95,7 @@ def _answer_from_observation(
             max_tokens=800,
         ).strip()
     except Exception as exc:
-        record_diagnostic("workflow.summary", "fallback", exc)
+        telemetry.record_diagnostic("workflow.summary", "fallback", exc)
         gaps.append("速答模型暂时不可用。")
         return ""
 
@@ -179,7 +180,7 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
                 else _QuickAnswerSchema.model_validate(raw)
             )
         except Exception as exc:
-            record_diagnostic("workflow.plan", "fallback", exc)
+            telemetry.record_diagnostic("workflow.plan", "fallback", exc)
             decision = _QuickAnswerSchema(action="answer", thought="速答模型不可用", answer="", gaps=["速答模型暂时不可用。"])
 
         if decision.action == "answer":
@@ -244,11 +245,11 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
                 )
             except Denied as exc:
                 gaps.append(exc.message)
-                record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
+                telemetry.record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
                 evidence_status = "error"
             except Exception as exc:
                 gaps.append(f"{tool_name or '速答工具'} 调用失败：{type(exc).__name__}")
-                record_diagnostic("tool.error", "failed", exc)
+                telemetry.record_diagnostic("tool.error", "failed", exc)
                 evidence_status = "error"
 
         route_events = route_recorder.snapshot()

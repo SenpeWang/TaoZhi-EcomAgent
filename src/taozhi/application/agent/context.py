@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 import json
 import shutil
 import uuid
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from taozhi.observability.tracing import record_diagnostic
 
 from .protocol import WorkspaceMode
 
@@ -182,4 +183,4 @@ class AgentContext:
             except FileNotFoundError:
                 continue
             except OSError as exc:
-                record_diagnostic("storage.cleanup", "skipped", exc)
+                telemetry.record_diagnostic("storage.cleanup", "skipped", exc)

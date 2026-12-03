@@ -1,6 +1,8 @@
 """专职智能体并发推理与事实/数字/引文核验节点。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -19,7 +21,6 @@ from taozhi.domain.privacy import redact
 from taozhi.domain.rag_verification import SPECIALIST_AGENTS, cited_paragraphs, conflicting_findings, fact_subjects, is_finance_evidence, missing_models, norm_text, supported_finding_text
 from taozhi.domain.text_guard import detect_injection
 from taozhi.domain.interfaces.rag import get_rag_ports
-from taozhi.observability.tracing import node_span, record_diagnostic
 from taozhi.application.common.task_guard import authorized_running_task, empty_token_usage, merge_token_usage, validate_task_execution
 from taozhi.application.services.task_output import publish_answer_delta
 from .phases import RagPhase
@@ -89,7 +90,7 @@ def extract_claims(state: State) -> dict:
             }
 
         quote_cap = config.quote_max_chars
-        with node_span("context.prepare_specialist", "CHAIN", {"context.evidence_count": len(indices)}) as span:
+        with telemetry.node_span("context.prepare_specialist", "CHAIN", {"context.evidence_count": len(indices)}) as span:
             prompt = json.dumps(
                 {
                     "问题": redact(state["question"]),
@@ -133,7 +134,7 @@ def extract_claims(state: State) -> dict:
                 if data.get("missing"):
                     agent_missing.append(f"{specialist_name}所获资料未覆盖该角色的全部子问。")
             except Exception as exc:
-                record_diagnostic("workflow.summary", "fallback", exc)
+                telemetry.record_diagnostic("workflow.summary", "fallback", exc)
                 agent_missing.append(specialist_name + "模型暂时不可用。")
                 outcome = "failed"
 
@@ -144,7 +145,7 @@ def extract_claims(state: State) -> dict:
                 with tasks.connection() as c:
                     tasks.update_model_call(c, call_id, elapsed, usage_totals["prompt_tokens"], usage_totals["completion_tokens"], outcome)
             except Exception as exc:
-                record_diagnostic("storage.write", "skipped", exc)
+                telemetry.record_diagnostic("storage.write", "skipped", exc)
         return {
             "findings": agent_findings,
             "missing": agent_missing,
@@ -175,7 +176,7 @@ def extract_claims(state: State) -> dict:
             该专家的核验结果。
         """
         attrs = {SpanAttributes.AGENT_NAME: specialist_id}
-        with node_span("rag.specialist", "AGENT", attrs, context=parent_context) as span:
+        with telemetry.node_span("rag.specialist", "AGENT", attrs, context=parent_context) as span:
             result = _run_specialist_agent(specialist_id)
             if span is not None and result["usage"]["outcome"] == "failed":
                 span.set_attribute("error.type", "SpecialistFailure")

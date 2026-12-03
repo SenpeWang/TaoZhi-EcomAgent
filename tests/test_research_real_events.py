@@ -16,7 +16,7 @@ from taozhi.application.research.schemas import (
     _ProposedSubtaskSchema,
     _SubagentStepSchema,
 )
-from taozhi.observability.tracing import job_trace
+from taozhi.infrastructure.observability.tracing import job_trace
 
 
 def test_zero_fake_copy_in_research_workflow():
@@ -140,7 +140,7 @@ def test_pipeline_a_events_emitted_during_research():
     spans = []
 
     with (
-        patch("taozhi.observability.tracing.submit_span", side_effect=spans.append),
+        patch("taozhi.infrastructure.observability.tracing.submit_span", side_effect=spans.append),
         job_trace("tenant_test", "research_1", 1, "task.research"),
         patch("taozhi.application.research.planner.get_model_runtime", return_value=SimpleNamespace(client=lambda **_: nullcontext(mock_llm), route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")))),
         patch("taozhi.application.research.subagents.get_model_runtime", return_value=SimpleNamespace(client=lambda **_: nullcontext(mock_llm), route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")))),

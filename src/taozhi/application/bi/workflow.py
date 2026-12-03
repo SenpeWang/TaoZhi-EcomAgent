@@ -1,13 +1,14 @@
 """ChatBI 受控问数 LangGraph 工作流组装。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.domain.interfaces.bi import get_bi_store
 
 from typing import Any
 
 from taozhi.application.common.task_guard import empty_token_usage, traced_node, validate_task_execution
 from taozhi.domain.errors import Denied
-from taozhi.observability.tracing import node_span
 from .intent import detect_data_intent
 from .state import BiState
 
@@ -42,7 +43,7 @@ def data_query_node(state: BiState) -> dict:
                 result = {"denied": True, "message": "该指标不存在，或您当前的角色与密级无权查看。"}
             else:
                 try:
-                    with node_span("bi.query_metric", "RETRIEVER") as span:
+                    with telemetry.node_span("bi.query_metric", "RETRIEVER") as span:
                         cols, rows, meta = get_bi_store().execute_metric(c, p, m, di.get("intent") or {})
                         if span is not None:
                             span.set_attribute("retrieval.result_count", len(rows))

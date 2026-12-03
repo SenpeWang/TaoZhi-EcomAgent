@@ -1,6 +1,8 @@
 """主协调代理（Lead Research Agent）规划与并行扇出路由。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.domain.interfaces.mcp import get_mcp_client
 
 from contextlib import closing
@@ -28,7 +30,6 @@ from taozhi.domain.research import (
     evaluate_hard_stop,
 )
 from taozhi.domain.text_guard import sanitize
-from taozhi.observability.tracing import node_span, record_diagnostic
 from .hooks import (
     RuntimeHooks,
     attach_route_delta,
@@ -207,7 +208,7 @@ def _decide_orchestrator_action(
         last_ep = route_rec.last_active_endpoint
 
     if parsed is None:
-        record_diagnostic("workflow.plan", "fallback", planning_error)
+        telemetry.record_diagnostic("workflow.plan", "fallback", planning_error)
         if not active_ev:
             parsed = _OrchestratorDecisionSchema(
                 action="spawn_subagents",
@@ -285,7 +286,7 @@ def lead_orchestrator_node(state: AutonomousAgentState) -> Dict[str, Any]:
         return attach_steering_delta(res, steering_delta, steering_id_delta)
 
     mcp_specs = get_mcp_client().list_tool_specs(scope.allowed_tools)
-    with node_span("context.prepare_coordinator", "CHAIN", {
+    with telemetry.node_span("context.prepare_coordinator", "CHAIN", {
         "context.evidence_count": len(active_ev), "context.tool_count": len(mcp_specs),
     }) as span:
         system, prompt = _build_orchestrator_prompt(
@@ -423,7 +424,7 @@ def lead_orchestrator_node(state: AutonomousAgentState) -> Dict[str, Any]:
         try:
             board.create_tasks(authorized_tasks)
         except Exception as exc:
-            record_diagnostic("storage.write", "failed", exc)
+            telemetry.record_diagnostic("storage.write", "failed", exc)
             new_rejections.append("任务板写入失败，本轮停止派发")
             authorized_tasks = []
 

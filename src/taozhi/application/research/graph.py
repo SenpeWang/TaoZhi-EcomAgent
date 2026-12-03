@@ -1,6 +1,8 @@
 """市场调研自治多智能体 LangGraph 编排图组装与执行入口。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 import time
 import uuid
 from functools import wraps
@@ -13,7 +15,6 @@ from opentelemetry.trace import StatusCode
 from taozhi.domain.interfaces.agent import AgentSessionPort, get_agent_session_factory
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import ResearchStatus, StopReason
-from taozhi.observability.tracing import current_trace_id, node_span, record_diagnostic
 from .hooks import RuntimeHooks, emit_progress, normalize_steering_item, register_hooks, unregister_hooks
 from .planner import lead_orchestrator_node, orchestrator_router
 from .reporter import archive_research, synthesizer_node
@@ -37,7 +38,7 @@ def _traced_research_node(name: str, func: Callable) -> Callable:
         """
         operation = f"research.{name}"
         if name == "archive_research":
-            with node_span(operation, "CHAIN"):
+            with telemetry.node_span(operation, "CHAIN"):
                 return func(state)
         if name == "subagent_worker":
             role = state["current_task"]["role"]
@@ -47,7 +48,7 @@ def _traced_research_node(name: str, func: Callable) -> Callable:
             role = "research.orchestrator"
         else:
             role = operation
-        with node_span(operation, "AGENT", {SpanAttributes.AGENT_NAME: role}) as span:
+        with telemetry.node_span(operation, "AGENT", {SpanAttributes.AGENT_NAME: role}) as span:
             result = func(state)
             if span is not None and name == "orchestrator":
                 next_action = result.get("next_action")
@@ -124,7 +125,7 @@ def _resume_from_prior_checkpoint(
             snap = graph.get_state({"configurable": {"thread_id": f"research_{job_id}_{prev_ver}"}})
             vals = (snap.values or {}) if snap else {}
         except Exception as exc:
-            record_diagnostic("storage.checkpoint", "skipped", exc)
+            telemetry.record_diagnostic("storage.checkpoint", "skipped", exc)
             vals = {}
         if vals and (vals.get("evidence_pool") or vals.get("outline") or vals.get("llm_route_history")):
             for list_k in ("evidence_pool", "invalidated_evidence_ids", "outline", "audit_trail", "artifacts", "llm_route_history"):
@@ -388,7 +389,7 @@ def execute_autonomous_agents(
     for list_key in list_fields:
         merged_state[list_key] = list(init_state[list_key])
 
-    with node_span("worker.research", "CHAIN"):
+    with telemetry.node_span("worker.research", "CHAIN"):
         register_hooks(hook_run_id, hooks)
         try:
             for chunk in graph.stream(init_state, config=config, stream_mode="updates"):
@@ -411,7 +412,7 @@ def execute_autonomous_agents(
             session=session,
             hooks=hooks,
         )
-        trace_id = current_trace_id()
+        trace_id = telemetry.current_trace_id()
         if trace_id:
             result["trace_id"] = trace_id
         return result

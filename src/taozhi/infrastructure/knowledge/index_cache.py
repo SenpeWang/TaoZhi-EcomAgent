@@ -33,7 +33,7 @@ import numpy as np
 from taozhi.infrastructure.persistence.database import fetch_all
 from taozhi.infrastructure.knowledge.embedding import digest, embedding_input, encode_passages, model_signature, to_vector
 
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 
 def _lookup(conn, tenant_id: str, tag: str, digests: Sequence[str],

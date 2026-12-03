@@ -589,7 +589,7 @@ def test_sensenova_router_failover_circuit_and_compliance():
     from taozhi.domain import observability as obs
     from taozhi.infrastructure.llm.client import LLMClient
     from taozhi.infrastructure.llm.router import CircuitBreakerRegistry, build_model_endpoints, route_audit_scope
-    from taozhi.observability.tracing import job_trace
+    from taozhi.infrastructure.observability.tracing import job_trace
     obs.reset()
 
     fake_settings = SimpleNamespace(
@@ -675,7 +675,7 @@ def test_sensenova_router_failover_circuit_and_compliance():
     spans = []
     with (
         patch.object(client, "_client_for_endpoint", side_effect=_make_fake_chat_openai),
-        patch("taozhi.observability.tracing.submit_span", side_effect=spans.append),
+        patch("taozhi.infrastructure.observability.tracing.submit_span", side_effect=spans.append),
         job_trace("test_tenant", "test_job", 1, "task.ask"),
         route_audit_scope() as rec,
     ):

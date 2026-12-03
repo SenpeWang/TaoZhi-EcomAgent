@@ -9,7 +9,7 @@ from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context, trace
 from opentelemetry.trace import StatusCode
 
-from taozhi.observability import span_writer, tracing
+from taozhi.infrastructure.observability import span_writer, tracing
 
 
 def test_attempt_context_crosses_selected_threads_without_crossing_jobs(monkeypatch):

@@ -32,7 +32,7 @@
 | `src/taozhi/infrastructure/llm/` | 模型运行期适配器：LLM 客户端、路由审计与流式异常 |
 | `src/taozhi/infrastructure/mcp/` | 电商与情报类标准 MCP 协议服务端（tools/list & tools/call）与智能体客户端适配器 |
 | `src/taozhi/infrastructure/rag/` | RAG 端口适配器与运行时配置 |
-| `src/taozhi/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |
+| `src/taozhi/infrastructure/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |
 | `src/taozhi/application/agent/` | 智能体运行时核心：Piagent `AgentSession` 会话组合根、隔离沙箱（Scratch / Artifacts）与工作区通信协议 |
 | `src/taozhi/infrastructure/tools/` | 原子工具集与统一结构化 ToolOutcome / 行边界截断工具 |
 | `src/taozhi/infrastructure/memory/` | 租户物理隔离长效记忆库与上下文检索服务 |

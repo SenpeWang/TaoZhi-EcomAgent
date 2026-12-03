@@ -46,7 +46,7 @@ class AgentRunResult:
 def _run_research(*, observe_trace: Callable[[str], None], **kwargs: Any) -> dict:
     """按需加载在线依赖，将本次执行关联到独立的评测轨迹。"""
     from taozhi.application.research import graph
-    from taozhi.observability.tracing import current_trace_id, node_span
+    from taozhi.infrastructure.observability.tracing import current_trace_id, node_span
 
     with node_span("eval.agent_run", "CHAIN"):
         observe_trace(current_trace_id())

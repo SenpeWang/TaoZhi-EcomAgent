@@ -310,7 +310,7 @@ def test_search_documents_fast_path_runs_hyde_pg_ann_and_title_rerank(monkeypatc
     monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.9])
 
     hyde_vec = np.full(512, 2.0, dtype="float32")
-    from taozhi.observability import tracing
+    from taozhi.infrastructure.observability import tracing
 
     snapshots = []
     monkeypatch.setattr(tracing, "submit_span", snapshots.append)

@@ -10,7 +10,7 @@ import httpx
 from taozhi.infrastructure.tools import current_time, search_1688, search_amazon, search_web, web_scraper
 from taozhi.infrastructure.tools.outcome import ToolInvocationError
 from taozhi.domain.trace_diagnostic import CATALOG
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 from .protocol import McpCallToolResult, McpContentItem, McpToolDefinition
 from .schema import apply_defaults, validate_arguments
 

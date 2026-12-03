@@ -34,7 +34,7 @@ from taozhi.infrastructure.persistence.job_repo import (
     lock_running_job,
     update_model_call,
 )
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 
 class RagExecutionStoreAdapter(RagExecutionStore):

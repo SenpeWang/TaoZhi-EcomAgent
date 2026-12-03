@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
 
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 from .outcome import dedupe_items, is_http_url, raise_if_cancelled, result_items
 from taozhi.infrastructure.mcp.remote_search import search_web_via_mcp
 

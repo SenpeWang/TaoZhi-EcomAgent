@@ -1,6 +1,8 @@
 """管理单次调研的子任务工作区、工具结果校验与事实存储。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 import logging
 from typing import Any, List, Optional, Tuple
 
@@ -8,7 +10,6 @@ from taozhi.application.agent.context import AgentContext
 from taozhi.application.agent.protocol import WorkspaceMode
 from taozhi.domain.interfaces.memory import MemoryStore, get_conversation_memory
 from taozhi.domain.text_guard import detect_injection, sanitize
-from taozhi.observability.tracing import record_diagnostic
 
 _LOG = logging.getLogger(__name__)
 
@@ -106,4 +107,4 @@ class AgentSession:
                 source=source,
             )
         except Exception as exc:
-            record_diagnostic("storage.memory", "skipped", exc)
+            telemetry.record_diagnostic("storage.memory", "skipped", exc)

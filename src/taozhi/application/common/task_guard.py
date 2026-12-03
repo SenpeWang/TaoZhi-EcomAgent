@@ -1,6 +1,8 @@
 """工作流公共节点守卫、Token 用量聚合与 OpenTelemetry 节点级埋点包装。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 import functools
 import time
 from typing import Any, Callable, Mapping
@@ -9,7 +11,6 @@ from taozhi.config import load_config
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.guard import get_guard_store
-from taozhi.observability.tracing import node_span
 
 
 def empty_token_usage() -> dict:
@@ -109,7 +110,7 @@ def traced_node(name: str, func: Callable[[Any], Any], span_prefix: str = "pipel
         Returns:
             节点函数返回值；字典结果会附加本次节点耗时。
         """
-        with node_span(f"{span_prefix}{name}", "CHAIN") as span:
+        with telemetry.node_span(f"{span_prefix}{name}", "CHAIN") as span:
             t0 = time.perf_counter()
             result = func(state)
             node_ms = int((time.perf_counter() - t0) * 1000)

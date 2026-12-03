@@ -32,7 +32,7 @@ from taozhi.domain.ranking import (
     tokenize_zh,
 )
 from taozhi.infrastructure.persistence.document_repo import readable_published_documents
-from taozhi.observability.tracing import node_span, record_diagnostic
+from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 from taozhi.config import Config, load_config
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 from taozhi.infrastructure.knowledge.embedding import to_vector

@@ -19,7 +19,7 @@ from taozhi.infrastructure.tools.outcome import ToolCancelled, raise_if_cancelle
 from taozhi.domain.errors import Denied
 from taozhi.domain.url_guard import resolve_public_http_target
 from taozhi.infrastructure.mcp.remote_search import fetch_page_via_mcp
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 _MAX_REDIRECTS = 3
 _MAX_BYTES = 2 * 1024 * 1024

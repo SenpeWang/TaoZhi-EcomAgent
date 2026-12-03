@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 _HEADERS = {
     "Content-Type": "application/json",

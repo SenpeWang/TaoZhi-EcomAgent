@@ -1,6 +1,8 @@
 """终审研报合成专家与长效知识库沉淀节点。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 import json
 import time
 from collections.abc import Iterator
@@ -12,7 +14,6 @@ from taozhi.domain.interfaces.model_runtime import ModelOutputDeliveryError
 from taozhi.application.agent.context import AgentContext, ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason
-from taozhi.observability.tracing import node_span, record_diagnostic
 from .hooks import attach_route_delta, emit_progress, get_hooks, make_failover_emitter
 from .prompts import RESEARCH_PROMPTS
 from .task_board import current_task_board
@@ -46,7 +47,7 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
     emit_progress(hooks, "[agent_handoff] 整合已核验黑板证据，转入终审研报合成", 85)
     ctx = AgentContext(conversation_id=f"rep_{state.get('job_id', 'task')}_{int(time.time())}", role=agent_display_name("research.synthesizer"))
 
-    with node_span("context.prepare_report", "CHAIN", {"context.evidence_count": len(active_ev)}) as span:
+    with telemetry.node_span("context.prepare_report", "CHAIN", {"context.evidence_count": len(active_ev)}) as span:
         evidence_payload = [
             {
                 "evidence_id": ev.get("evidence_id"),
@@ -98,7 +99,7 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
         except ModelOutputDeliveryError:
             raise
         except Exception as exc:
-            record_diagnostic("workflow.report", "fallback", exc)
+            telemetry.record_diagnostic("workflow.report", "fallback", exc)
             parts = []
             for section in _evidence_report(keyword, active_ev, type(exc).__name__):
                 parts.append(section)
@@ -162,6 +163,6 @@ def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:
         if keyword and report:
             mem.remember_fact(subject=keyword, predicate="全景调研报告摘要", object_val=report[:250], confidence=0.95)
     except Exception as exc:
-        record_diagnostic("storage.memory", "skipped", exc)
+        telemetry.record_diagnostic("storage.memory", "skipped", exc)
 
     return {"system_status": final_status}

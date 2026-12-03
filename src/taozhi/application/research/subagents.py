@@ -1,6 +1,8 @@
 """专职子智能体并行 ReAct 循环执行节点。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
 
 import json
@@ -25,7 +27,6 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
-from taozhi.observability.tracing import node_span, record_diagnostic
 from .hooks import (
     RuntimeHooks,
     attach_route_delta,
@@ -74,7 +75,7 @@ def _execute_guarded_mcp_tool(
     """在领域白名单与超时保护下调用 MCP 工具、落盘 Scratch 并采集结构化轨迹。"""
     remaining = (timeout_seconds - (time.time() - started_at)) if timeout_seconds > 0 else None
     try:
-        with node_span("research.authorize_tool", "CHAIN"):
+        with telemetry.node_span("research.authorize_tool", "CHAIN"):
             enforce_tool_allowed(tool_name, scope, caller=ToolCaller.RESEARCH_WORKER)
     except Denied as exc:
         outcome = ToolOutcome(tool_name=tool_name, status="error", dispatched=False, error_reason=exc.message)
@@ -147,7 +148,7 @@ def _plan_subagent_step(
     route_events_out: List[Dict[str, Any]],
 ) -> Tuple[_SubagentStepSchema, str]:
     """决策子智能体当前 ReAct 步是继续调用工具还是收敛输出结论。"""
-    with node_span("context.prepare_subagent", "CHAIN", {
+    with telemetry.node_span("context.prepare_subagent", "CHAIN", {
         "context.observation_count": len(react_observations), "context.tool_count": len(mcp_specs),
     }) as span:
         queries_seen = [
@@ -198,7 +199,7 @@ def _plan_subagent_step(
         next_endpoint = step_rec.last_active_endpoint or last_endpoint
 
     if step_dec is None:
-        record_diagnostic("workflow.subagent", "fallback", decision_error)
+        telemetry.record_diagnostic("workflow.subagent", "fallback", decision_error)
         available = list(task.suggested_tools) or [spec["name"] for spec in mcp_specs]
         if not tools_records and available:
             step_dec = _SubagentStepSchema(
@@ -243,7 +244,7 @@ def _synthesize_subagent_summary(
                     max_tokens=800,
                 ).strip()
             except Exception as exc:
-                record_diagnostic("workflow.summary", "fallback", exc)
+                telemetry.record_diagnostic("workflow.summary", "fallback", exc)
                 summary = ""
             route_events_out.extend(synth_rec.snapshot())
             if synth_rec.last_active_endpoint:
@@ -342,7 +343,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             )
             preview = outcome.text_preview
             if len(preview) > 1500:
-                with node_span("context.trim_observation", "CHAIN", {"context.input_chars": len(preview)}) as span:
+                with telemetry.node_span("context.trim_observation", "CHAIN", {"context.input_chars": len(preview)}) as span:
                     preview = preview[:1500]
                     if span is not None:
                         span.set_attribute("context.output_chars", len(preview))

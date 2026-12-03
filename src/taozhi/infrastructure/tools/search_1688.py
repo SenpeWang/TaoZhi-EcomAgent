@@ -17,7 +17,7 @@ from typing import Any, Dict, List
 import httpx
 
 from taozhi.config import resolve_runtime_dir
-from taozhi.observability.tracing import record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 from .channels import ChannelResult, ChannelSpec, degrade
 from .outcome import ToolCancelled, ToolInvocationError, is_http_url, raise_if_cancelled
 

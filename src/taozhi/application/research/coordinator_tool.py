@@ -1,6 +1,8 @@
 """协调员直接工具节点：执行一次轻量核验，证据回写黑板后回到协调员。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import time
@@ -18,7 +20,6 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
-from taozhi.observability.tracing import record_diagnostic
 from .hooks import emit_progress, get_hooks, is_cancelled
 from .task_board import current_task_board
 from .schemas import AutonomousAgentState, AuditableAgentTransition, EvidenceRecord
@@ -82,10 +83,10 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             gaps.append(f"{tool_name}: 未返回匹配结果。")
     except Denied as exc:
         gaps.append(exc.message)
-        record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
+        telemetry.record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
     except Exception as exc:
         gaps.append(f"{tool_name or '协调工具'} 调用失败：{type(exc).__name__}")
-        record_diagnostic("tool.error", "failed", exc)
+        telemetry.record_diagnostic("tool.error", "failed", exc)
 
     elapsed = round(time.perf_counter() - started, 2)
     channel = "clock" if tool_name == "get_current_time" else "web"

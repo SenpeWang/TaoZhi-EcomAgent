@@ -1,6 +1,8 @@
 """运行企业问答任务，调度知识问答或经营指标工作流并校验结果发布权限。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from collections import Counter
 from datetime import datetime, timezone
 from typing import Any
@@ -12,7 +14,6 @@ from taozhi.application.rag.phases import RAG_GRAPH_VERSION
 from taozhi.domain.errors import Denied
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question, requested_business_resources
 from taozhi.domain.interfaces.rag import get_rag_ports
-from taozhi.observability.tracing import current_trace_id, node_span, record_diagnostic
 
 
 def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
@@ -25,7 +26,7 @@ def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> in
 
 def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_ms: int) -> bool:
     """检索语义缓存并在来源权限实时有效时直接回填问答终态（同步租户跨进程代际水位）。"""
-    with node_span("knowledge.cache_lookup", "CHAIN"), get_rag_ports().execution.connection() as c:
+    with telemetry.node_span("knowledge.cache_lookup", "CHAIN"), get_rag_ports().execution.connection() as c:
         p = get_rag_ports().execution.load_principal(c, job["owner_id"])
         epoch = get_rag_ports().execution.tenant_epoch(c, job["tenant_id"])
         cached = None
@@ -47,7 +48,7 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
     if not cached:
         return False
 
-    with node_span("worker.semantic_cache_hit", "CHAIN"), get_rag_ports().execution.connection() as c:
+    with telemetry.node_span("worker.semantic_cache_hit", "CHAIN"), get_rag_ports().execution.connection() as c:
         row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
         p = get_rag_ports().execution.load_principal(c, row["owner_id"])
         if p.version != row["owner_version"]:
@@ -73,7 +74,7 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
             token_usage=empty_token_usage(),
             degraded={},
         )
-        trace_id = current_trace_id()
+        trace_id = telemetry.current_trace_id()
         if trace_id:
             result["trace_id"] = trace_id
         get_rag_ports().execution.complete_job(
@@ -137,7 +138,7 @@ def process_question_job(job: dict[str, Any]) -> None:
                 data_intent = detect_data_intent(c, p_init, question)
         except Exception as exc:
             cache_allowed = False
-            record_diagnostic("workflow.intent", "fallback", exc)
+            telemetry.record_diagnostic("workflow.intent", "fallback", exc)
 
     is_bi = bool(data_intent)
     cache = get_rag_ports().execution.semantic_cache() if cache_allowed and not is_bi else None
@@ -156,9 +157,9 @@ def process_question_job(job: dict[str, Any]) -> None:
 
             thread_id = f"{thread_id}:{RAG_GRAPH_VERSION}"
             flow = build_rag_workflow(saver)
-        with node_span("worker.bi" if is_bi else "worker.question", "CHAIN"):
+        with telemetry.node_span("worker.bi" if is_bi else "worker.question", "CHAIN"):
             state = flow.invoke(initial_state, {"configurable": {"thread_id": thread_id}})
-            trace_id = current_trace_id()
+            trace_id = telemetry.current_trace_id()
     validate_task_execution(state, "最终权限核验", 98)
     with get_rag_ports().execution.connection() as c:
         row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
@@ -209,4 +210,4 @@ def process_question_job(job: dict[str, Any]) -> None:
                 epoch=epoch,
             )
         except Exception as exc:
-            record_diagnostic("storage.write", "skipped", exc)
+            telemetry.record_diagnostic("storage.write", "skipped", exc)

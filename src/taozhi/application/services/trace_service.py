@@ -1,6 +1,8 @@
 """按当前成员或管理员选择的发起人查看提问及执行轨迹。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.roles import is_system_admin
 
@@ -14,8 +16,6 @@ from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
 from taozhi.domain.trace_activity import CHAIN_CATEGORY_BY_NAME, CHAIN_OPERATIONS, activity_category
-from taozhi.observability.diagnostics import safe_diagnostic
-from taozhi.observability.span_attributes import safe_attributes
 
 _SPAN_FLUSH_GRACE = timedelta(seconds=10)
 _TRACE_OPERATIONS = {
@@ -210,7 +210,7 @@ def _span_display_name(kind: str, operation: str, attributes: dict) -> str:
 
 def _display_span(row: dict, job: dict) -> dict:
     """为节点详情和活动记录提供一致的状态、名称与可展示属性。"""
-    attributes = safe_attributes(row["attributes"])
+    attributes = telemetry.safe_attributes(row["attributes"])
     fields = ("trace_id", "span_id", "parent_span_id", "name", "kind", "started_at", "ended_at", "duration_ms", "error_type")
     return {
         **{key: row[key] for key in fields},
@@ -218,7 +218,7 @@ def _display_span(row: dict, job: dict) -> dict:
         "category": activity_category(row["kind"], row["name"]),
         "attributes": attributes,
         "diagnostics": [safe for item in row["diagnostics"]
-                        if isinstance(item, dict) and (safe := safe_diagnostic(item, item.get("timestamp"))) is not None],
+                        if isinstance(item, dict) and (safe := telemetry.safe_diagnostic(item, item.get("timestamp"))) is not None],
         "display_name": _span_display_name(row["kind"], row["name"], attributes),
     }
 
@@ -254,7 +254,7 @@ def _activity_actor(row: dict) -> dict | None:
     if row["actor_span_id"] is None:
         return None
     kind = row["actor_kind"]
-    attributes = safe_attributes({"agent.name": row["actor_role"]})
+    attributes = telemetry.safe_attributes({"agent.name": row["actor_role"]})
     return {
         "kind": "agent" if kind == "AGENT" else "workflow",
         "span_id": row["actor_span_id"],

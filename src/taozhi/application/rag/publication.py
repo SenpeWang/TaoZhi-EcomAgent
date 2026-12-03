@@ -1,6 +1,8 @@
 """按授权原文、已核验结论或公开参考发布知识答复。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from contextlib import closing
 
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
@@ -17,7 +19,6 @@ from taozhi.domain.knowledge_answer import (
 from taozhi.domain.privacy import redact
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
 from taozhi.domain.rag_verification import cited_paragraphs, document_addresses_question
-from taozhi.observability.tracing import record_diagnostic
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
@@ -73,7 +74,7 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
                     allow_overseas=False,
                 ).strip()
         except Exception as exc:
-            record_diagnostic("model.general_fallback", "skipped", exc)
+            telemetry.record_diagnostic("model.general_fallback", "skipped", exc)
             return None
     if not reply:
         return None

@@ -1,6 +1,8 @@
 """知识问答的首轮检索、单次补查及发布前证据分流。"""
 from __future__ import annotations
 
+from taozhi.domain import telemetry
+
 from taozhi.application.common.task_guard import merge_token_usage, validate_task_execution
 from taozhi.config import load_config
 from taozhi.domain.entities import Principal
@@ -13,7 +15,6 @@ from taozhi.domain.question_context import (
 from taozhi.domain.ranking import fuse_evidence_rounds
 from taozhi.domain.rag_verification import RetrievalDecision, fact_subjects, is_finance_evidence
 from taozhi.domain.text_guard import detect_injection
-from taozhi.observability.tracing import node_span
 from taozhi.application.orchestration.controller import DeterministicController
 from .phases import RagPhase
 from .query_expansion import build_hyde_vector
@@ -230,7 +231,7 @@ def prepare_context(state: State) -> dict:
     question = state["question"]
     evidence = state["evidence"]
     with get_rag_ports().data.connection() as conn:
-        with node_span("context.recall_conversation", "CHAIN") as span:
+        with telemetry.node_span("context.recall_conversation", "CHAIN") as span:
             recalled, recalled_sources = get_conversation_memory().get_followup_context(
                 conn, p, question, job["input_level"], job.get("conversation_id") or "", before=(job["created_at"], job["id"]),
             )
