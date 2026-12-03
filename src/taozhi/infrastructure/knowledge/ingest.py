@@ -56,12 +56,12 @@ def _ocr_available() -> bool:
     return importlib.util.find_spec("rapidocr_onnxruntime") is not None
 
 
-def _ocr_pdf_pages(data: bytes, pages: int) -> List[Tuple[int, str]]:
-    """对无文本层的 PDF 逐页渲染并识别文字。
+def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]]:
+    """只对无文本层的指定页渲染并识别文字。
 
     Args:
         data: PDF 字节流。
-        pages: 需要识别的页数上限。
+        page_numbers: 1-based 待识别页码列表。
 
     Returns:
         按页的识别文本；识别库不可用时返回空列表。
@@ -72,11 +72,13 @@ def _ocr_pdf_pages(data: bytes, pages: int) -> List[Tuple[int, str]]:
     engine = RapidOCR()
     results: List[Tuple[int, str]] = []
     with fitz.open(stream=data, filetype="pdf") as pdf:
-        for index in range(min(pages, len(pdf))):
-            pixmap = pdf[index].get_pixmap(dpi=OCR_DPI)
+        for number in page_numbers:
+            if number < 1 or number > len(pdf):
+                continue
+            pixmap = pdf[number - 1].get_pixmap(dpi=OCR_DPI)
             outcome, _ = engine(pixmap.tobytes("png"))
             text = "\n".join(item[1] for item in (outcome or []))
-            results.append((index + 1, text))
+            results.append((number, text))
     return results
 
 
@@ -99,7 +101,7 @@ def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tu
     empty_pages = [number for number, text in pages if len(text.strip()) < OCR_PAGE_MIN_CHARS]
     if not empty_pages or not _ocr_available():
         return pages
-    ocr_pages = {number: text for number, text in _ocr_pdf_pages(data, len(pages))}
+    ocr_pages = {number: text for number, text in _ocr_pdf_pages(data, empty_pages)}
     merged = [(number, ocr_pages.get(number, text) if number in empty_pages else text)
               for number, text in pages]
     if not any(text.strip() for _, text in merged):

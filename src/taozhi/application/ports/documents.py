@@ -69,13 +69,13 @@ class DocumentParser(Protocol):
 
 @runtime_checkable
 class BlobStore(Protocol):
-    """归档原件。"""
+    """归档原件；租户隔离由调用参数显式传入。"""
 
-    def put(self, blob_name: str, data: bytes) -> None:
+    def put(self, tenant_id: str, blob_name: str, data: bytes) -> None:
         """写入原件。"""
         ...
 
-    def open(self, blob_name: str) -> bytes:
+    def open(self, tenant_id: str, blob_name: str) -> bytes:
         """读取原件。"""
         ...
 
@@ -93,11 +93,11 @@ class EmbeddingEncoder(Protocol):
 class LexicalIndex(Protocol):
     """BM25/ES 文本索引适配器。"""
 
-    def replace(self, doc_id: str, version: int, chunks: list[ChunkSpec]) -> None:
+    def replace(self, tenant_id: str, doc_id: str, version: int, chunks: list[ChunkSpec]) -> None:
         """替换一份文档的索引。"""
         ...
 
-    def delete(self, doc_id: str, version: int) -> None:
+    def delete(self, tenant_id: str, doc_id: str, version: int) -> None:
         """删除一份文档的索引。"""
         ...
 
@@ -122,12 +122,4 @@ class DocumentRepository(Protocol):
 
     def admin_creator(self, tenant_id: str) -> str:
         """返回管理员账号编号。"""
-        ...
-
-    def root_node(self, tenant_id: str) -> str:
-        """返回企业根节点编号。"""
-        ...
-
-    def chunk_stats(self) -> dict[str, Any]:
-        """返回切片统计。"""
         ...
