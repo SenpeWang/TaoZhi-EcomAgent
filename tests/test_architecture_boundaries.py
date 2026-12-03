@@ -40,7 +40,7 @@ def test_application_infrastructure_dependency_does_not_increase() -> None:
     """迁移期间 application→infrastructure 依赖数只允许下降，最终必须为 0。"""
     current = {path.relative_to(ROOT): _infra_imports(path) for path in APP.rglob("*.py")}
     total = sum(len(modules) for modules in current.values())
-    assert total <= 18, {name: modules for name, modules in current.items() if modules}
+    assert total <= 15, {name: modules for name, modules in current.items() if modules}
 
 
 def test_rag_application_has_no_infrastructure_dependency() -> None:

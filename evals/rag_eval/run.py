@@ -34,6 +34,7 @@ import re
 from taozhi.domain.ports.rag import get_rag_ports
 from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
 from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
+from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
 from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 import subprocess
 import sys
@@ -1956,6 +1957,7 @@ def gate_check(six: dict) -> tuple:
 def main():
     """命令行入口：按模式运行评测、对比基线并写报告。"""
     configure_default_rag_ports()
+    configure_default_evaluation_store()
     configure_default_services_store()
     configure_default_guard_store()
     ap = argparse.ArgumentParser()

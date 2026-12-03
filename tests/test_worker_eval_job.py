@@ -4,6 +4,7 @@ from __future__ import annotations
 import importlib.util
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import sys
@@ -96,7 +97,8 @@ def _fake_materialize_cases(conn, job, work_dir):
 
 def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
     """没有数据集快照时直接失败，不退回运行器默认数据集。"""
-    monkeypatch.setattr(execution.evaluation_repo, "dataset_snapshot_row", lambda *args: None)
+    store = SimpleNamespace(dataset_snapshot_row=lambda *args: None)
+    monkeypatch.setattr(execution, "get_evaluation_store", lambda: store)
     job = {"tenant_id": "tenant", "payload": {"dataset_snapshot_id": "", "dataset_version": "v1"}}
     with pytest.raises(execution.EvaluationFailed, match="缺少数据集快照"):
         execution._materialize_cases(object(), job, tmp_path)
@@ -114,13 +116,14 @@ def test_validate_report_binding_rejects_other_dataset(tmp_path) -> None:
 
 def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> None:
     """任务快照用例被完整写入运行器 cases 文件。"""
-    monkeypatch.setattr(execution.evaluation_repo, "dataset_snapshot_row",
-                        lambda *args: {"dataset_version": "agent_v3"})
-    monkeypatch.setattr(execution.evaluation_repo, "dataset_snapshot_cases",
-                        lambda *args: [
-                            {"case_payload": {"id": "A", "execution_mode": "live"}},
-                            {"case_payload": {"id": "B", "execution_mode": "live"}},
-                        ])
+    store = SimpleNamespace(
+        dataset_snapshot_row=lambda *args: {"dataset_version": "agent_v3"},
+        dataset_snapshot_cases=lambda *args: [
+            {"case_payload": {"id": "A", "execution_mode": "live"}},
+            {"case_payload": {"id": "B", "execution_mode": "live"}},
+        ],
+    )
+    monkeypatch.setattr(execution, "get_evaluation_store", lambda: store)
     job = {"tenant_id": "tenant",
            "payload": {"dataset_snapshot_id": "snap_1", "dataset_version": "agent_v3"}}
     path = execution._materialize_cases(object(), job, tmp_path)

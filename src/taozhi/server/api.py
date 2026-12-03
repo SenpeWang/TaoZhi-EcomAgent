@@ -12,6 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from taozhi.config import ROOT
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
+from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
 from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
 from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
 from taozhi.server.routers import admin, auth, documents, evaluations, system, tasks, traces
@@ -23,6 +24,7 @@ if not logging.getLogger().handlers:
     )
 
 configure_default_bi_store()
+configure_default_evaluation_store()
 configure_default_services_store()
 configure_default_guard_store()
 app = FastAPI(title="企业智能协作工作台", docs_url=None, redoc_url=None)

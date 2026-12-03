@@ -1,6 +1,8 @@
 """评测任务执行：Worker 内运行评测运行器、回报进度、取消与自动入库。"""
 from __future__ import annotations
 
+from taozhi.domain.ports.evaluation_store import get_evaluation_store
+
 import json
 import logging
 import os
@@ -12,8 +14,6 @@ import threading
 import time
 
 from taozhi.config import load_config
-from taozhi.infrastructure.persistence import evaluation_repo, job_repo
-from taozhi.infrastructure.persistence.database import database_connection
 
 _LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[4]
@@ -87,13 +87,13 @@ def _materialize_cases(conn, job: dict, work_dir: Path) -> Path:
     snapshot_id = payload.get("dataset_snapshot_id")
     if not snapshot_id:
         raise EvaluationFailed("评测任务缺少数据集快照，拒绝执行")
-    snapshot = evaluation_repo.dataset_snapshot_row(conn, job["tenant_id"], snapshot_id)
+    snapshot = get_evaluation_store().dataset_snapshot_row(conn, job["tenant_id"], snapshot_id)
     if snapshot is None:
         raise EvaluationFailed(f"数据集快照不存在：{snapshot_id}")
     if snapshot["dataset_version"] != payload["dataset_version"]:
         raise EvaluationFailed(
             f"数据集快照版本不一致：{snapshot['dataset_version']} != {payload['dataset_version']}")
-    rows = evaluation_repo.dataset_snapshot_cases(conn, job["tenant_id"], snapshot_id)
+    rows = get_evaluation_store().dataset_snapshot_cases(conn, job["tenant_id"], snapshot_id)
     cases = [row["case_payload"] for row in rows if isinstance(row.get("case_payload"), dict)]
     if not cases:
         raise EvaluationFailed(f"数据集快照为空：{snapshot_id}")
@@ -217,8 +217,8 @@ def _publish_command(job: dict, report_path: Path) -> list[str]:
 def _update_progress(tenant_id: str, job_id: str, run_version: int, stage: str, progress: int) -> None:
     """把进度写回任务表；任务已取消或版本失效时停止更新。"""
     try:
-        with database_connection() as conn:
-            job_repo.update_job_stage(conn, tenant_id, job_id, run_version, stage[:200], max(0, min(100, progress)))
+        with get_evaluation_store().connection() as conn:
+            get_evaluation_store().update_job_stage(conn, tenant_id, job_id, run_version, stage[:200], max(0, min(100, progress)))
     except Exception as exc:
         _LOG.warning("评测任务 %s 进度写回失败（%s）", job_id, type(exc).__name__)
         return
@@ -226,8 +226,8 @@ def _update_progress(tenant_id: str, job_id: str, run_version: int, stage: str, 
 
 def _cancel_requested(tenant_id: str, job_id: str) -> bool:
     """读取任务的取消标记。"""
-    with database_connection() as conn:
-        current = job_repo.get_job_by_id(conn, job_id)
+    with get_evaluation_store().connection() as conn:
+        current = get_evaluation_store().get_job_by_id(conn, job_id)
     return bool(current and current["cancel_requested"])
 
 
@@ -308,8 +308,8 @@ def process_evaluation_job(job: dict) -> None:
     progress_file.write_text("", encoding="utf-8")
     log_path = work_dir / "runner.log"
     try:
-        with database_connection() as conn:
-            dataset = evaluation_repo.dataset_row(conn, job["payload"]["dataset_id"])
+        with get_evaluation_store().connection() as conn:
+            dataset = get_evaluation_store().dataset_row(conn, job["payload"]["dataset_id"])
             if dataset is None:
                 raise EvaluationFailed("评测数据集不存在")
             cases_file = _materialize_cases(conn, job, work_dir)
@@ -337,18 +337,18 @@ def process_evaluation_job(job: dict) -> None:
                 break
             except json.JSONDecodeError:
                 continue
-        with database_connection() as conn:
-            job_repo.complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
+        with get_evaluation_store().connection() as conn:
+            get_evaluation_store().complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                   state="completed", stage="评测完成",
                                   result={**result, "exit_code": exit_code}, sources=[])
         _LOG.info("评测任务 %s 完成：批次 %s", job_id, result.get("run_id"))
     except EvaluationCancelled:
-        with database_connection() as conn:
-            job_repo.complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
+        with get_evaluation_store().connection() as conn:
+            get_evaluation_store().complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                   state="cancelled", stage="评测已取消", result={"reason": "已取消"}, sources=[])
     except Exception as exc:
         message = str(exc) if isinstance(exc, EvaluationFailed) else f"评测执行失败（{type(exc).__name__}）"
         _LOG.error("评测任务 %s 失败：%s", job_id, type(exc).__name__)
-        with database_connection() as conn:
-            job_repo.complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
+        with get_evaluation_store().connection() as conn:
+            get_evaluation_store().complete_job(conn, tenant_id=job["tenant_id"], job_id=job_id, run_version=job["run_version"],
                                   state="failed", stage=message[:200], result={"error": message[:500]}, sources=[])

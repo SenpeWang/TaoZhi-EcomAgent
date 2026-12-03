@@ -4,6 +4,7 @@ from __future__ import annotations
 from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
 from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
 from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
+from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
 from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
 from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
 
@@ -271,6 +272,7 @@ def main(argv: list[str] | None = None) -> int:
     configure_default_mcp_client()
     configure_default_research_store()
     configure_default_bi_store()
+    configure_default_evaluation_store()
     configure_default_services_store()
     configure_default_guard_store()
     args = parser.parse_args(argv)
