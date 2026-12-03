@@ -104,10 +104,11 @@ def review(task_id: str, payload: Decision, p=Depends(identity), store=Depends(g
 async def events(
     task_id: str, request: Request, after: int = Query(0, ge=0, le=2**63 - 1),
     last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0, le=2**63 - 1), p=Depends(identity),
+    store=Depends(get_services_store),
 ):
     """按稳定游标实时投递阶段和正文，支持浏览器重连后续读及终态回源。"""
     start = max(after, last_event_id or 0)
-    initial = await asyncio.to_thread(task_output.read_stream_page, p, task_id, start, draft_visible=start > 0)
+    initial = await asyncio.to_thread(task_output.read_stream_page, store, p, task_id, start, draft_visible=start > 0)
 
     def frame(event: str, data: dict) -> str:
         """把事件记录编码为 SSE 帧。
@@ -156,7 +157,7 @@ async def events(
             try:
                 current = await asyncio.to_thread(identity, request)
                 check_idle = time.monotonic() - checked_at >= 5
-                page = await asyncio.to_thread(task_output.read_stream_page, current, task_id, page.cursor,
+                page = await asyncio.to_thread(task_output.read_stream_page, store, current, task_id, page.cursor,
                                                draft_visible=displayed, check_idle=check_idle)
                 if check_idle or page.events:
                     checked_at = time.monotonic()

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from taozhi.config import load_config
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.infrastructure.persistence.database import database_connection,fetch_one,fetch_all,as_jsonb
 from taozhi.interface.api import app
 from taozhi.domain.errors import Denied
@@ -1085,13 +1086,13 @@ def test_report_output_before_completion_resets_and_resumes(clients):
     version = job["run_version"]
     with database_connection() as conn:
         owner = load_principal(conn, job["owner_id"])
-    publish_report_delta(task, version, "已放弃的候选")
-    first = read_stream_page(owner, task, 0, draft_visible=False)
+    publish_report_delta(get_services_store(), task, version, "已放弃的候选")
+    first = read_stream_page(get_services_store(), owner, task, 0, draft_visible=False)
     assert first.terminal is None
     assert first.events[-1][0] == "result_delta" and first.events[-1][1]["text"] == "已放弃的候选"
-    publish_report_delta(task, version, None)
-    publish_report_delta(task, version, "# 市场报告\n")
-    resumed = read_stream_page(owner, task, first.cursor, draft_visible=True)
+    publish_report_delta(get_services_store(), task, version, None)
+    publish_report_delta(get_services_store(), task, version, "# 市场报告\n")
+    resumed = read_stream_page(get_services_store(), owner, task, first.cursor, draft_visible=True)
     assert [kind for kind, _ in resumed.events] == ["result_reset", "result_delta"]
     assert resumed.events[1][1] == {"id": resumed.cursor, "run_version": version, "text": "# 市场报告\n"}
 
@@ -1099,7 +1100,7 @@ def test_report_output_before_completion_resets_and_resumes(clients):
         """在任务运行中带游标重连事件流，验证续传行为。"""
         request = AsyncMock()
         request.is_disconnected.return_value = False
-        response = await events(task, request, after=0, last_event_id=resumed.cursor, p=owner)
+        response = await events(task, request, after=0, last_event_id=resumed.cursor, p=owner, store=get_services_store())
         try:
             return await anext(response.body_iterator)
         finally:
@@ -1107,7 +1108,7 @@ def test_report_output_before_completion_resets_and_resumes(clients):
 
     resume = asyncio.run(reconnect_while_running())
     assert resume.startswith("event: result_resume\n") and json.loads(resume.split("data: ")[1]) == {"run_version": version}
-    publish_report_delta(task, version, "第二段")
+    publish_report_delta(get_services_store(), task, version, "第二段")
     with database_connection() as conn:
         complete_job(conn, tenant_id=owner.tenant_id, job_id=task, run_version=version, state="completed",
                      stage="完成", result={"report": "# 市场报告\n第二段"}, sources=[])
@@ -1137,12 +1138,12 @@ def test_live_output_obeys_source_grant_review_and_worker_generation(clients):
         doc = next(d for d in fetch_all(conn, "SELECT * FROM documents WHERE state='published'") if can_read(conn, owner, d))
     sources = [{"kind": "document", "document_id": doc["id"], "version": doc["current_version"],
                 "acl_version": doc["acl_version"], "tenant_id": owner.tenant_id}]
-    publish_answer_delta(task, version, "已核验引用正文", sources)
-    page = read_stream_page(owner, task, 0, draft_visible=False)
+    publish_answer_delta(get_services_store(), task, version, "已核验引用正文", sources)
+    page = read_stream_page(get_services_store(), owner, task, 0, draft_visible=False)
     assert page.output_allowed and page.events[-1][1]["text"] == "已核验引用正文"
     with database_connection() as conn:
         conn.execute("UPDATE documents SET acl_version=acl_version+1 WHERE id=%s", (doc["id"],))
-    revoked = read_stream_page(owner, task, page.cursor, draft_visible=True)
+    revoked = read_stream_page(get_services_store(), owner, task, page.cursor, draft_visible=True)
     assert not revoked.output_allowed and not revoked.events
     with database_connection() as conn:
         conn.execute("UPDATE jobs SET state='failed' WHERE id=%s", (task,))
@@ -1151,11 +1152,11 @@ def test_live_output_obeys_source_grant_review_and_worker_generation(clients):
     assert "已核验引用正文" not in staff.get(f"/api/tasks/{task}/events").text
     assert staff.post(f"/api/tasks/{task}/retry").status_code == 200
     next_job = claim_job_by_id(task, "second-worker")
-    publish_answer_delta(task, version, "迟到旧草稿", [])
+    publish_answer_delta(get_services_store(), task, version, "迟到旧草稿", [])
     with database_connection() as conn:
         conn.execute("UPDATE jobs SET payload=payload || '{\"require_review\": true}'::jsonb WHERE id=%s", (task,))
-    publish_answer_delta(task, next_job["run_version"], "待审核正文", [])
-    retried = read_stream_page(owner, task, 0, draft_visible=False)
+    publish_answer_delta(get_services_store(), task, next_job["run_version"], "待审核正文", [])
+    retried = read_stream_page(get_services_store(), owner, task, 0, draft_visible=False)
     assert not retried.output_allowed and all(kind == "stage" for kind, _ in retried.events)
     with database_connection() as conn:
         stored = fetch_all(conn, "SELECT output_text FROM task_events WHERE job_id=%s AND event_type='result_delta'", (task,))

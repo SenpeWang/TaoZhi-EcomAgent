@@ -9,9 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 LIMITS = {
     "application_infra_imports": 0,
-    "application_store_locators": 17,
+    "application_store_locators": 7,
     "interface_infra_imports": 7,
-    "abstraction_lines": 1322,
+    "abstraction_lines": 1323,
 }
 
 

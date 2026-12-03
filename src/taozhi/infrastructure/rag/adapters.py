@@ -8,6 +8,7 @@ from taozhi.infrastructure.llm.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.bi import get_bi_store
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable
 from taozhi.domain.interfaces.rag import (
     HydeSettings,
@@ -204,6 +205,7 @@ def build_rag_ports() -> RagPorts:
         embeddings=SimpleEmbeddingEncoder(),
         trace=DiagnosticTraceSink(),
         bi=get_bi_store(),
+        services=get_services_store(),
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),
         execution=RagExecutionStoreAdapter(),

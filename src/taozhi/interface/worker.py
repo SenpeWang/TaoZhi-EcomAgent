@@ -17,6 +17,7 @@ from taozhi.application.evaluation.execution import process_evaluation_job
 from taozhi.application.rag.execution import process_question_job
 from taozhi.application.research.execution import process_research_job
 from taozhi.domain.interfaces.research import get_research_store
+from taozhi.domain.interfaces.services import get_services_store
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence import document_repo, job_repo
@@ -75,7 +76,7 @@ def run_job(job: dict) -> None:
                 if job["kind"] == "ingest":
                     process_ingestion_job(get_document_store(), job)
                 elif job["kind"] == "research":
-                    process_research_job(get_research_store(), job)
+                    process_research_job(get_research_store(), job, get_services_store())
                 elif job["kind"] == "evaluation":
                     process_evaluation_job(job)
                 else:

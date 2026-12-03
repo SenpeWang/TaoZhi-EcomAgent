@@ -1,9 +1,9 @@
 """任务正文的受权增量发布、执行版本隔离与重连读取。"""
 from __future__ import annotations
 
-from taozhi.domain.interfaces.services import get_services_store
 
 from dataclasses import dataclass
+from typing import Any
 
 from taozhi.domain.access import can_task
 from taozhi.domain.entities import Principal
@@ -14,32 +14,32 @@ _PAGE_SIZE = 48
 _TERMINAL_STATES = {"completed", "review", "cancelled", "failed", "rejected", "legacy"}
 
 
-def _publish(job_id: str, run_version: int, text: str | None, sources: list[dict]) -> None:
+def _publish(store: Any, job_id: str, run_version: int, text: str | None, sources: list[dict]) -> None:
     """预验来源后再锁定当前执行写入，业务系统的实时核验不占用任务行锁。"""
     if text == "":
         return
-    with get_services_store().connection() as conn:
+    with store.connection() as conn:
         if sources:
-            job = get_services_store().job_repo.get_job_by_id(conn, job_id)
+            job = store.job_repo.get_job_by_id(conn, job_id)
             if not job or job["run_version"] != run_version or job["payload"].get("require_review"):
                 return
             try:
-                owner = get_services_store().access.load_principal(conn, job["owner_id"])
+                owner = store.access.load_principal(conn, job["owner_id"])
             except Denied:
                 return
-            if owner.version != job["owner_version"] or not get_services_store().access.sources_valid(conn, owner, sources):
+            if owner.version != job["owner_version"] or not store.access.sources_valid(conn, owner, sources):
                 return
-        get_services_store().job_repo.write_running_output(conn, job_id, run_version, text, sources)
+        store.job_repo.write_running_output(conn, job_id, run_version, text, sources)
 
 
-def publish_answer_delta(job_id: str, run_version: int, text: str, sources: list[dict]) -> None:
+def publish_answer_delta(store: Any, job_id: str, run_version: int, text: str, sources: list[dict]) -> None:
     """发布通过问答质量核验的正文片段及该回答依赖的完整来源集合。"""
-    _publish(job_id, run_version, text, sources)
+    _publish(store, job_id, run_version, text, sources)
 
 
-def publish_report_delta(job_id: str, run_version: int, text: str | None) -> None:
+def publish_report_delta(store: Any, job_id: str, run_version: int, text: str | None) -> None:
     """发布市场调研报告的实际文本块；模型回退用空值显式撤回上一份草稿。"""
-    _publish(job_id, run_version, text, [])
+    _publish(store, job_id, run_version, text, [])
 
 
 @dataclass
@@ -54,10 +54,10 @@ class StreamPage:
     terminal: dict | None
 
 
-def read_stream_page(p: Principal, task_id: str, cursor: int, *, draft_visible: bool, check_idle: bool = True) -> StreamPage:
+def read_stream_page(store: Any, p: Principal, task_id: str, cursor: int, *, draft_visible: bool, check_idle: bool = True) -> StreamPage:
     """在每次数据交付前复核当前执行、发布条件、来源和所有者权限代际。"""
-    with get_services_store().connection() as conn:
-        job = get_services_store().job_repo.get_stream_page(conn, p.tenant_id, task_id, cursor, _PAGE_SIZE + 1)
+    with store.connection() as conn:
+        job = store.job_repo.get_stream_page(conn, p.tenant_id, task_id, cursor, _PAGE_SIZE + 1)
         if not job or not can_task(p, job):
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
         rows = job["events"] or []
@@ -66,12 +66,12 @@ def read_stream_page(p: Principal, task_id: str, cursor: int, *, draft_visible: 
         publishable_state = job["state"] == "completed" or job["state"] == "running" and job["lease_valid"]
         allowed = bool(publishable_state and not job["cancel_requested"] and not job["require_review"])
         verify = bool(rows) or job["state"] in _TERMINAL_STATES or draft_visible and check_idle
-        source_ok = not verify or not job["sources"] or get_services_store().access.sources_valid(conn, p, job["sources"])
+        source_ok = not verify or not job["sources"] or store.access.sources_valid(conn, p, job["sources"])
         allowed = allowed and source_ok
         if verify and allowed and (draft_visible or any(row["event_type"] == "result_delta" for row in rows)):
             try:
-                owner = p if job["owner_id"] == p.id else get_services_store().access.load_principal(conn, job["owner_id"])
-                allowed = owner.version == job["owner_version"] and (owner.id == p.id or get_services_store().access.sources_valid(conn, owner, job["sources"]))
+                owner = p if job["owner_id"] == p.id else store.access.load_principal(conn, job["owner_id"])
+                allowed = owner.version == job["owner_version"] and (owner.id == p.id or store.access.sources_valid(conn, owner, job["sources"]))
             except Denied:
                 allowed = False
         events = []

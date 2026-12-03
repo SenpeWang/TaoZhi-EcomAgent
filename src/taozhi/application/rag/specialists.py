@@ -249,7 +249,7 @@ def verify_claims(state: State) -> dict:
     can_stream = not (review or hard or state["external_blocked"])
     if can_stream:
         for paragraph in cited_paragraphs(state["question"], state["evidence"], findings):
-            publish_answer_delta(state["job_id"], state["run_version"], paragraph, state["sources"])
+            publish_answer_delta(get_rag_ports().services, state["job_id"], state["run_version"], paragraph, state["sources"])
     subjects = fact_subjects(state["question"])
     if len(subjects) > 1:
         covered = fact_subjects("\n".join(f["claim"] for f in findings))

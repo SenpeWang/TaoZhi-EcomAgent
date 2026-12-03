@@ -126,6 +126,7 @@ class RagPorts:
     data: RagDataStore
     execution: RagExecutionStore
     bi: Any = None
+    services: Any = None
 
 
 _ports: RagPorts | None = None

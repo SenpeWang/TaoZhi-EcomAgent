@@ -11,7 +11,7 @@ from taozhi.config import get_settings
 from taozhi.domain.errors import Denied
 
 
-def process_research_job(store: Any, job: dict[str, Any]) -> None:
+def process_research_job(store: Any, job: dict[str, Any], services: Any) -> None:
     """运行多智能体市场调研主副协作图并回传终态报告。"""
 
     def emit(stage: str, progress: int) -> None:
@@ -69,8 +69,8 @@ def process_research_job(store: Any, job: dict[str, Any]) -> None:
             checkpointer=saver,
             require_checkpointer=True,
             emit_event_fn=emit,
-            result_delta_fn=lambda text: task_output.publish_report_delta(job["id"], job["run_version"], text),
-            result_reset_fn=lambda: task_output.publish_report_delta(job["id"], job["run_version"], None),
+            result_delta_fn=lambda text: task_output.publish_report_delta(services, job["id"], job["run_version"], text),
+            result_reset_fn=lambda: task_output.publish_report_delta(services, job["id"], job["run_version"], None),
             model_call_fn=record_model_call,
             initial_steering=payload.get("steering_inputs", []),
             timeout_seconds=max(240.0, float(settings.llm_timeout or 90.0) * 2.5),

@@ -119,7 +119,7 @@ def test_only_verified_answer_paragraphs_are_streamed(monkeypatch, review, hard,
                  external_blocked=False, sources=source, evidence=evidence, findings=findings, business=[])
     monkeypatch.setattr(specialists, "validate_task_execution", lambda *_: (None, {"payload": {"require_review": review}}))
     deltas = []
-    def publish(job_id, version, text, sources):
+    def publish(store, job_id, version, text, sources):
         """替身发布函数，记录增量文本并校验任务版本与来源。
 
         Args:
