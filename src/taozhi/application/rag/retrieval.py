@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from taozhi.application.common.task_guard import merge_token_usage, validate_task_execution
 from taozhi.config import load_config
-from taozhi.core.memory.service import get_followup_context
 from taozhi.domain.entities import Principal
 from taozhi.domain.question_context import (
     extract_search_keyword,
@@ -18,6 +17,7 @@ from taozhi.observability.tracing import node_span
 from taozhi.application.orchestration.controller import DeterministicController
 from .phases import RagPhase
 from .query_expansion import build_hyde_vector
+from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.rag import get_rag_ports
 from .state import State
 
@@ -231,7 +231,7 @@ def prepare_context(state: State) -> dict:
     evidence = state["evidence"]
     with get_rag_ports().data.connection() as conn:
         with node_span("context.recall_conversation", "CHAIN") as span:
-            recalled, recalled_sources = get_followup_context(
+            recalled, recalled_sources = get_conversation_memory().get_followup_context(
                 conn, p, question, job["input_level"], job.get("conversation_id") or "", before=(job["created_at"], job["id"]),
             )
             if span is not None:

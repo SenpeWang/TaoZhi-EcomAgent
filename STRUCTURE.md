@@ -36,7 +36,7 @@
 | `src/taozhi/core/` | 核心引擎与底层基础设施 |
 | `src/taozhi/core/agent/` | 智能体运行时核心：Piagent `AgentSession` 会话组合根、隔离沙箱（Scratch / Artifacts）与工作区通信协议 |
 | `src/taozhi/core/tools/` | 原子工具集与统一结构化 ToolOutcome / 行边界截断工具 |
-| `src/taozhi/core/memory/` | 租户物理隔离长效记忆库与上下文检索服务 |
+| `src/taozhi/infrastructure/memory/` | 租户物理隔离长效记忆库与上下文检索服务 |
 | `src/taozhi/application/` | 应用层：业务用例服务、RAG 问答工作流与多智能体自主调研执行图 |
 | `src/taozhi/domain/interfaces/` | 领域接口：文档、模型、搜索、评测与通用契约 |
 | `src/taozhi/application/bi/` | 指标意图识别、受控问数工作流、工作台概览与经营看板查询 |

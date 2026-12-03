@@ -21,11 +21,13 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     configure_default_services_store()
     if worker:
         from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
+        from taozhi.infrastructure.memory.interfaces import configure_default_conversation_memory
         from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
         from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 
         configure_default_rag_ports()
         _configure_agent_session()
+        configure_default_conversation_memory()
         configure_default_mcp_client()
         configure_default_research_store()
 

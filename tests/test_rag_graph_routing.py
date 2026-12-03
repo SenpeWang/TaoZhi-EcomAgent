@@ -9,7 +9,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from taozhi.application.rag import intent, publication, retrieval, specialists, workflow
 from taozhi.application.rag.execution import _build_question_result
-from taozhi.core.memory import service as memory_service
+from taozhi.infrastructure.memory import service as memory_service
 from taozhi.infrastructure.persistence.job_repo import conversation_question_reference
 from taozhi.infrastructure.persistence.database import database_connection
 
@@ -60,7 +60,7 @@ def rag(monkeypatch):
     monkeypatch.setattr(specialists, "get_rag_ports", lambda: ports)
     monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: SimpleNamespace(api_key=""))
     monkeypatch.setattr(retrieval, "build_hyde_vector", hyde)
-    monkeypatch.setattr(retrieval, "get_followup_context", lambda *_, **kw: ([], []))
+    monkeypatch.setattr(retrieval, "get_conversation_memory", lambda: SimpleNamespace(get_followup_context=lambda *_, **kw: ([], [])))
     monkeypatch.setattr(retrieval, "extract_search_keyword", lambda query: query)
 
     def run():
@@ -409,7 +409,7 @@ def test_retained_conversation_source_checks_external_permission(rag, monkeypatc
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
     previous = {"kind": "metric", "metric_id": "internal", "tenant_id": "tenant"}
-    monkeypatch.setattr(retrieval, "get_followup_context", lambda *_, **kw: ([], [previous]))
+    monkeypatch.setattr(retrieval, "get_conversation_memory", lambda: SimpleNamespace(get_followup_context=lambda *_, **kw: ([], [previous])))
     check = Mock(return_value=False)
     monkeypatch.setattr(rag.data, "sources_valid", check)
     updates, state = rag.run()

@@ -11,7 +11,6 @@ from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.ai.router import route_audit_scope
 from taozhi.ai.text_stream import OutputDeliveryError
 from taozhi.core.agent.context import AgentContext, ArtifactMetadata
-from taozhi.core.memory.service import get_memory_store
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason
 from taozhi.observability.tracing import node_span, record_diagnostic
@@ -159,7 +158,7 @@ def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:
         return {"system_status": final_status}
     outline = state.get("outline") or []
     try:
-        mem = get_memory_store(tenant_id=tenant_id)
+        mem = get_conversation_memory().store(tenant_id=tenant_id)
         if keyword and outline:
             mem.remember_fact(subject=keyword, predicate="全景调研大纲", object_val="；".join(outline), confidence=1.0)
         if keyword and report:

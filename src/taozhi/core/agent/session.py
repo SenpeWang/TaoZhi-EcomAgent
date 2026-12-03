@@ -6,8 +6,8 @@ from typing import Any, List, Optional, Tuple
 
 from taozhi.core.agent.context import AgentContext
 from taozhi.core.agent.protocol import WorkspaceMode
-from taozhi.core.memory.service import get_memory_store
-from taozhi.core.memory.store import LongTermMemoryStore
+from taozhi.infrastructure.memory.service import get_memory_store
+from taozhi.infrastructure.memory.store import LongTermMemoryStore
 from taozhi.domain.text_guard import detect_injection, sanitize
 from taozhi.observability.tracing import record_diagnostic
 

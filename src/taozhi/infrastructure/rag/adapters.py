@@ -7,7 +7,7 @@ from contextlib import closing
 from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
 from taozhi.domain.interfaces.common import TraceSink
-from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
+from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable
 from taozhi.domain.interfaces.rag import (
     HydeSettings,
     RagDataStore,
@@ -139,35 +139,6 @@ class DiagnosticTraceSink(TraceSink):
         record_diagnostic(code, status, error)
 
 
-class JobUsageRecorder(UsageRecorder):
-    """按任务与事务连接记录模型调用预算与用量。"""
-
-    def __init__(self, conn: Any, tenant_id: str, job_id: str) -> None:
-        self._conn = conn
-        self._tenant_id = tenant_id
-        self._job_id = job_id
-
-    def remaining(self, job_id: str) -> int:
-        """返回任务剩余调用次数。"""
-        return int(load_config().max_model_calls) - int(count_model_calls(self._conn, job_id))
-
-    def record(self, tenant_id: str, job_id: str, role: str, elapsed_ms: int,
-               prompt_tokens: int, completion_tokens: int, outcome: str) -> None:
-        """写入模型调用记录。"""
-        with self._conn.transaction():
-            call_id = insert_model_call(self._conn, tenant_id, job_id, role)
-            if call_id is not None:
-                update_model_call(self._conn, call_id, elapsed_ms, prompt_tokens, completion_tokens, outcome)
-
-
-class JobUsageRecorderFactory(UsageRecorderFactory):
-    """按任务上下文创建用量记录器。"""
-
-    def for_job(self, conn: Any, principal: Any, job: dict[str, Any]) -> UsageRecorder:
-        """返回绑定任务上下文的记录器。"""
-        return JobUsageRecorder(conn, principal.tenant_id, job["id"])
-
-
 class LLMModelGateway(ModelGateway):
     """通过现有 LLMClient 实现模型网关。"""
 
@@ -230,7 +201,6 @@ def build_rag_ports() -> RagPorts:
         ),
         model=LLMModelGateway(),
         embeddings=SimpleEmbeddingEncoder(),
-        usage=JobUsageRecorderFactory(),
         trace=DiagnosticTraceSink(),
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),

@@ -1,17 +1,9 @@
 """应用端口契约：协议可由 fake 与真实适配器共同满足。"""
 from __future__ import annotations
 
-from taozhi.domain.interfaces.common import Clock, IdGenerator, TraceSink
+from taozhi.domain.interfaces.common import IdGenerator, TraceSink
 from taozhi.domain.interfaces.documents import DocumentParser, ParsedDocument
 from taozhi.domain.interfaces.model import ModelGateway
-
-
-class _FakeClock:
-    """_FakeClock 测试桩。"""
-    def now(self):
-        """now 测试桩。"""
-        from datetime import datetime, timezone
-        return datetime(2026, 12, 3, tzinfo=timezone.utc)
 
 
 class _FakeParser:
@@ -34,7 +26,6 @@ class _FakeModel:
 
 def test_protocols_accept_structural_fakes():
     """端口是可运行时检查的 Protocol，fake 适配器无需继承。"""
-    assert isinstance(_FakeClock(), Clock)
-    assert isinstance(_FakeClock(), IdGenerator) is False
+    assert isinstance(_FakeParser(), IdGenerator) is False
     assert isinstance(_FakeParser(), DocumentParser)
     assert isinstance(_FakeModel(), ModelGateway)

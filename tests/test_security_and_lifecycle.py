@@ -354,7 +354,7 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
 def test_concurrent_memory_updates_preserve_facts_and_stable_ids(tmp_path):
     """不同调研执行同时归档时保留所有事实，更新仍指向初次写入的编号。"""
     from concurrent.futures import ThreadPoolExecutor
-    from taozhi.core.memory.store import LongTermMemoryStore
+    from taozhi.infrastructure.memory.store import LongTermMemoryStore
 
     def store_fact(index):
         """在临时目录中写入一条带来源的长期记忆事实。

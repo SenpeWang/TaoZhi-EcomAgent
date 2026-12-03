@@ -1414,7 +1414,7 @@ def test_personal_memory_revocation_and_no_cross_user(monkeypatch,clients):
     fake_model(monkeypatch)
     task_id(clients["staff"]);process_next_job()
     users,_=ids()
-    from taozhi.core.memory.service import get_followup_context
+    from taozhi.infrastructure.memory.service import get_followup_context
     with database_connection() as c:
         recalled,refs=get_followup_context(c,load_principal(c,users["staff"]),"它的参数是什么？",1)
         assert recalled and refs

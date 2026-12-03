@@ -25,14 +25,6 @@ class _Embedding:
         return [[0.1, 0.2, 0.3] for _ in texts]
 
 
-class _Usage:
-    """用量记录器工厂桩。"""
-
-    def for_job(self, conn, principal, job):
-        """返回空用量记录器。"""
-        return None
-
-
 class _Trace:
     """诊断端口桩。"""
 
@@ -55,6 +47,6 @@ class _Execution:
 
 def test_hyde_returns_vector_when_prompt_available():
     """Prompt 可用且模型返回正文时应生成 HyDE 向量。"""
-    ports = RagPorts(HydeSettings(True, 64, 200), _Model(), _Embedding(), _Usage(), _Trace(),
+    ports = RagPorts(HydeSettings(True, 64, 200), _Model(), _Embedding(), _Trace(),
                      _Tasks(), _Data(), _Execution())
     assert query_expansion.build_hyde_vector("LX-21 支持多少瓦？", ports=ports, allowed=True) == [0.1, 0.2, 0.3]

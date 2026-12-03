@@ -7,7 +7,7 @@ from typing import Protocol, runtime_checkable
 
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.documents import EmbeddingEncoder
-from taozhi.domain.interfaces.model import ModelGateway, UsageRecorderFactory
+from taozhi.domain.interfaces.model import ModelGateway
 
 
 @runtime_checkable
@@ -121,7 +121,6 @@ class RagPorts:
     hyde: HydeSettings
     model: ModelGateway
     embeddings: EmbeddingEncoder
-    usage: UsageRecorderFactory
     trace: TraceSink
     tasks: TaskExecutionStore
     data: RagDataStore
