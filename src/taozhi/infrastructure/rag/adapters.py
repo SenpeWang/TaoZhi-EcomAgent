@@ -8,10 +8,42 @@ from taozhi.ai.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
 from taozhi.domain.ports.common import TraceSink
 from taozhi.domain.ports.model import ModelGateway, ModelUnavailable, UsageRecorder, UsageRecorderFactory
-from taozhi.domain.ports.rag import HydeSettings, RagPorts, configure_rag_ports
+from taozhi.domain.ports.rag import HydeSettings, RagPorts, TaskExecutionStore, configure_rag_ports
+from taozhi.infrastructure.persistence import job_repo
+from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
-from taozhi.infrastructure.persistence.job_repo import count_model_calls, insert_model_call, update_model_call
+from taozhi.infrastructure.persistence.job_repo import (
+    count_model_calls,
+    insert_model_call,
+    lock_running_job,
+    update_model_call,
+)
 from taozhi.observability.tracing import record_diagnostic
+
+
+class JobTaskExecutionStore(TaskExecutionStore):
+    """任务执行端口适配器，复用现有数据库与 job_repo。"""
+
+    def connection(self) -> Any:
+        """返回数据库事务上下文。"""
+        return database_connection()
+
+    def count_model_calls(self, conn: Any, job_id: str) -> int:
+        """返回任务模型调用次数。"""
+        return int(count_model_calls(conn, job_id))
+
+    def lock_running_job(self, conn: Any, job_id: str, run_version: int) -> dict[str, Any]:
+        """锁定并返回运行中任务。"""
+        return lock_running_job(conn, job_id, run_version)
+
+    def insert_model_call(self, conn: Any, tenant_id: str, job_id: str, role: str) -> str | None:
+        """插入模型调用占位记录。"""
+        return insert_model_call(conn, tenant_id, job_id, role)
+
+    def update_model_call(self, conn: Any, call_id: str, elapsed_ms: int, prompt_tokens: int,
+                          completion_tokens: int, outcome: str) -> None:
+        """更新模型调用结果。"""
+        update_model_call(conn, call_id, elapsed_ms, prompt_tokens, completion_tokens, outcome)
 
 
 class DiagnosticTraceSink(TraceSink):
@@ -100,6 +132,7 @@ def build_rag_ports() -> RagPorts:
         embeddings=SimpleEmbeddingEncoder(),
         usage=JobUsageRecorderFactory(),
         trace=DiagnosticTraceSink(),
+        tasks=JobTaskExecutionStore(),
     )
 
 

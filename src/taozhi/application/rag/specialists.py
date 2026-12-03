@@ -18,8 +18,7 @@ from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.privacy import redact
 from taozhi.domain.rag_verification import SPECIALIST_AGENTS, cited_paragraphs, conflicting_findings, fact_subjects, is_finance_evidence, missing_models, norm_text, supported_finding_text
 from taozhi.domain.text_guard import detect_injection
-from taozhi.infrastructure.persistence.job_repo import count_model_calls, insert_model_call, lock_running_job, update_model_call
-from taozhi.infrastructure.persistence.database import database_connection
+from taozhi.domain.ports.rag import get_rag_ports
 from taozhi.observability.tracing import node_span, record_diagnostic
 from taozhi.application.common.task_guard import authorized_running_task, empty_token_usage, merge_token_usage, validate_task_execution
 from taozhi.application.services.task_output import publish_answer_delta
@@ -42,6 +41,8 @@ class SpecialistOutput(BaseModel):
 
 
 def extract_claims(state: State) -> dict:
+    """执行 extract_claims 步骤。"""
+    tasks = get_rag_ports().tasks
     """并发调度专家，从各自获准使用的资料中选取待核验的候选结论。"""
     validate_task_execution(state, "专业智能体多角色协同核验", 45)
     evidence = state["evidence"]
@@ -52,8 +53,8 @@ def extract_claims(state: State) -> dict:
 
     config = taozhi_config.load_config()
     selected_agents = state["selected_agents"]
-    with database_connection() as c:
-        spent = count_model_calls(c, state["job_id"])
+    with tasks.connection() as c:
+        spent = tasks.count_model_calls(c, state["job_id"])
     if spent >= config.max_model_calls:
         return {"findings": [], "missing": ["本任务已达到模型调用预算。"], "model_calls": 0,
                 "usage": [], "verification_issue": "budget_exhausted",
@@ -106,12 +107,12 @@ def extract_claims(state: State) -> dict:
             },
         )
 
-        with database_connection() as c:
+        with tasks.connection() as c:
             authorized_running_task(c, state, external=True)
-            current = lock_running_job(c, state["job_id"], state["run_version"])
-            if count_model_calls(c, state["job_id"]) >= config.max_model_calls:
+            current = tasks.lock_running_job(c, state["job_id"], state["run_version"])
+            if tasks.count_model_calls(c, state["job_id"]) >= config.max_model_calls:
                 return {"findings": [], "missing": ["本任务已达到模型调用预算。"], "usage": {"role": specialist_id, "elapsed_ms": 0, "outcome": "budget_exhausted"}}
-            call_id = insert_model_call(c, current["tenant_id"], state["job_id"], specialist_id)
+            call_id = tasks.insert_model_call(c, current["tenant_id"], state["job_id"], specialist_id)
 
         started = time.monotonic()
         outcome = "ok"
@@ -140,8 +141,8 @@ def extract_claims(state: State) -> dict:
         usage_totals = specialist_usage.to_dict()
         if call_id:
             try:
-                with database_connection() as c:
-                    update_model_call(c, call_id, elapsed, usage_totals["prompt_tokens"], usage_totals["completion_tokens"], outcome)
+                with tasks.connection() as c:
+                    tasks.update_model_call(c, call_id, elapsed, usage_totals["prompt_tokens"], usage_totals["completion_tokens"], outcome)
             except Exception as exc:
                 record_diagnostic("storage.write", "skipped", exc)
         return {
