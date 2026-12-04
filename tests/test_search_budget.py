@@ -34,3 +34,26 @@ def test_search_stops_after_total_deadline(monkeypatch):
     items = sw.search_web("测试查询", timeout=5.0)
     assert items == []
     assert called == {"duck": False, "bing": False}
+
+def test_search_still_tries_bing_after_duckduckgo_uses_reserved_window(monkeypatch):
+    """DuckDuckGo 返回空且消耗主要预算后，仍必须尝试 Bing 兜底。"""
+    clock = [0.0]
+    monkeypatch.setattr(sw.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sw, "search_web_via_mcp", lambda *args, **kwargs: [])
+
+    def empty_duck(*args, **kwargs):
+        """模拟 DuckDuckGo 反爬空页并推进时钟。"""
+        clock[0] += float(kwargs.get("timeout") or 0.0)
+        return []
+
+    calls = {"bing": False}
+    monkeypatch.setattr(sw, "search_duckduckgo_html", empty_duck)
+    monkeypatch.setattr(
+        sw, "search_bing_html",
+        lambda *args, **kwargs: calls.__setitem__("bing", True) or [
+            {"title": "结果", "snippet": "摘要", "url": "https://example.com", "source": "bing"}
+        ],
+    )
+    items = sw.search_web("测试查询", timeout=5.0)
+    assert calls["bing"] is True
+    assert items[0]["url"] == "https://example.com"

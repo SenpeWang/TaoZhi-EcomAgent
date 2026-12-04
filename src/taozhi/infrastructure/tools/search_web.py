@@ -277,24 +277,26 @@ def search_web(
         record_diagnostic("tool.search_budget", "fallback", None)
         return []
     try:
-        duck_items = search_duckduckgo_html(query, limit=limit, timeout=remaining(), source="duckduckgo")
+        bing_items = search_bing_html(query, limit=limit, timeout=max(0.5, min(8.0, remaining())))
+    except Exception as exc:
+        record_diagnostic("tool.search_bing", "fallback", exc)
+        bing_items = []
+    bing_items = _normalize_items(bing_items, limit)
+    if bing_items:
+        return bing_items
+
+    raise_if_cancelled()
+    if remaining() <= 0:
+        record_diagnostic("tool.search_budget", "fallback", None)
+        return []
+    fallback_budget = max(1.0, min(2.0, total_budget * 0.2))
+    try:
+        duck_items = search_duckduckgo_html(query, limit=limit, timeout=max(1.0, remaining() - fallback_budget), source="duckduckgo")
     except Exception as exc:
         record_diagnostic("tool.search_duckduckgo", "fallback", exc)
         duck_items = []
     duck_items = _normalize_items(duck_items, limit)
     if duck_items:
         return duck_items
-
-    raise_if_cancelled()
-    if remaining() <= 0:
-        record_diagnostic("tool.search_budget", "fallback", None)
-        return []
-    try:
-        bing_items = search_bing_html(query, limit=limit, timeout=remaining())
-    except Exception as exc:
-        record_diagnostic("tool.search_bing", "fallback", exc)
-        bing_items = []
-    bing_items = _normalize_items(bing_items, limit)
-    if not bing_items:
-        record_diagnostic("tool.search_empty", "fallback", None)
-    return bing_items
+    record_diagnostic("tool.search_empty", "fallback", None)
+    return []

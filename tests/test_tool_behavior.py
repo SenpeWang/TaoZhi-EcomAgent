@@ -31,6 +31,7 @@ def test_search_web_drops_invalid_urls_and_dedupes(monkeypatch):
     """搜索结果只保留 http/https 链接，并按 URL 去重。"""
     monkeypatch.delenv("ECOM_WEB_SEARCH_URL", raising=False)
     monkeypatch.setattr(search_web, "search_web_via_mcp", lambda *_a, **_k: [])
+    monkeypatch.setattr(search_web, "search_bing_html", lambda *_a, **_k: [])
     monkeypatch.setattr(
         search_web,
         "search_duckduckgo_html",
