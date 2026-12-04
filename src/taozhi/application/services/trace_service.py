@@ -1,6 +1,8 @@
 """按当前成员或管理员选择的发起人查看提问及执行轨迹。"""
 from __future__ import annotations
 
+from typing import Any
+
 from taozhi.domain import telemetry
 
 from taozhi.domain.roles import is_system_admin

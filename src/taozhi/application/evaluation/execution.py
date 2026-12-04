@@ -1,6 +1,8 @@
 """评测任务执行：Worker 内运行评测运行器、回报进度、取消与自动入库。"""
 from __future__ import annotations
 
+from typing import Any
+
 
 import json
 import logging

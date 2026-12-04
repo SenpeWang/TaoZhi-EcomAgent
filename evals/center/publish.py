@@ -603,13 +603,13 @@ def _resolve_report_snapshot(conn: Any, tenant_id: str, owner_id: str, run: dict
     if run.get("dataset_version") == datasets.LEGACY_VERSION:
         return {"dataset_snapshot_id": None, "run_seq": run_seq}
     if snapshot_id:
-        snapshot = snapshots.snapshot_row(conn, tenant_id, snapshot_id)
+        snapshot = snapshots.snapshot_row(evaluation_repo, conn, tenant_id, snapshot_id)
         if snapshot is None:
             raise ValueError(f"数据集内容快照不存在：{snapshot_id}")
     else:
         try:
             snapshot = snapshots.ensure_snapshot(
-                conn, tenant_id, run["eval_kind"], run["dataset_version"],
+                evaluation_repo, conn, tenant_id, run["eval_kind"], run["dataset_version"],
                 run["dataset_id"], owner_id)
         except ValueError as exc:
             raise ValueError(
@@ -621,7 +621,7 @@ def _resolve_report_snapshot(conn: Any, tenant_id: str, owner_id: str, run: dict
         raise ValueError(f"数据集快照缺少 {run['dataset_id']} 的内容摘要，无法校验批次归属")
     if run.get("dataset_sha256") and run["dataset_sha256"] != expected_sha:
         raise ValueError("报告数据集摘要与快照不一致，可能使用了不同版本的数据集内容")
-    snapshot_cases = snapshots.snapshot_cases(conn, tenant_id, snapshot["snapshot_id"])
+    snapshot_cases = snapshots.snapshot_cases(evaluation_repo, conn, tenant_id, snapshot["snapshot_id"])
     snapshots.validate_report_cases(rows, snapshot_cases, run["eval_kind"],
                                     run["scope"], run["mode"])
     return {

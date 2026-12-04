@@ -94,4 +94,4 @@ def detect_data_intent(store: Any, conn: Any, p: Any, q: str) -> dict | None:
     if not scored:
         return None
     scored.sort(key=lambda x: -x[0])
-    return _intent_of(conn, p, scored[0][1], q)
+    return _intent_of(store, conn, p, scored[0][1], q)

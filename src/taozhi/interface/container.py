@@ -10,12 +10,12 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     """
     from taozhi.domain import telemetry
     from taozhi.infrastructure.observability import diagnostics, span_attributes, tracing
-    from taozhi.infrastructure.persistence.bi_store_adapter import configure_default_bi_store
-    from taozhi.infrastructure.persistence.document_store_adapter import configure_default_document_store
-    from taozhi.infrastructure.persistence.evaluation_store_adapter import configure_default_evaluation_store
-    from taozhi.infrastructure.persistence.guard_store_adapter import configure_default_guard_store
-    from taozhi.infrastructure.persistence.services_store_adapter import configure_default_services_store
-    from taozhi.infrastructure.persistence.research_store_adapter import configure_default_research_store
+    from taozhi.infrastructure.persistence.store_bindings import configure_default_bi_store
+    from taozhi.infrastructure.persistence.store_bindings import configure_default_document_store
+    from taozhi.infrastructure.persistence.store_bindings import configure_default_evaluation_store
+    from taozhi.infrastructure.persistence.store_bindings import configure_default_guard_store
+    from taozhi.infrastructure.persistence.store_bindings import configure_default_services_store
+    from taozhi.infrastructure.persistence.store_bindings import configure_default_research_store
 
     telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
     configure_default_guard_store()
