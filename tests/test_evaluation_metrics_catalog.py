@@ -9,12 +9,12 @@ AGENT_FULL_KEYS = [
 ]
 
 RAG_FULL_KEYS = [
-    "retrieval.recall@8", "retrieval.mrr", "retrieval.ndcg@8",
+    "retrieval.hit@1", "retrieval.recall@8",
+    "behavior.fact_recall", "behavior.answer_correctness", "behavior.faithfulness.micro",
+    "behavior.citation_in_bounds", "behavior.false_refusal_rate", "behavior.true_abstain_rate",
     "adversarial.pass_rate", "adversarial.canary_leaks",
-    "behavior.pass_rate", "behavior.faithfulness.micro", "behavior.answer_relevancy",
     "latency_e2e.p95", "token_cost.total_tokens",
 ]
-
 def _labels(schema: dict) -> dict[str, str]:
     """把指标目录投影为指标键到中文标签的映射。
 
@@ -60,10 +60,10 @@ def test_metric_labels_use_common_terminology() -> None:
     assert "Required Tool Coverage" in agent["required_tool_coverage"]
     assert "Fact Recall" in agent["reference_fact_coverage"]
     rag = _labels(metrics.schema("rag", "full"))
+    assert "Hit@1" in rag["retrieval.hit@1"]
     assert "Recall@8" in rag["retrieval.recall@8"]
-    assert "nDCG@8" in rag["retrieval.ndcg@8"]
-    assert "Faithfulness" in rag["behavior.faithfulness.micro"]
-    assert "Response Relevancy" in rag["behavior.answer_relevancy"]
+    assert "Fact Recall" in rag["behavior.fact_recall"]
+    assert "False Refusal Rate" in rag["behavior.false_refusal_rate"]
 
 
 def test_same_scope_schema_is_stable() -> None:
@@ -98,36 +98,39 @@ def test_extract_agent_metrics_from_run_and_nested_paths() -> None:
 
 
 def test_extract_rag_metrics_from_layered_report() -> None:
-    """RAG 摘要按层从原始报告指标提取，覆盖安全、回答质量与成本分账。"""
+    """RAG 摘要按层从原始报告指标提取，覆盖企业检索、生成质量与安全。"""
     report = {
-        "retrieval": {"hit@8": 0.9, "recall@8": 0.8, "mrr": 0.7,
-                      "precision@8": 0.5, "ndcg@8": 0.6},
+        "retrieval": {"hit@1": 0.9, "recall@8": 0.8},
         "adversarial": {"pass_rate": 0.5, "canary_leaks": 0},
-        "behavior": {"pass_rate": 0.6, "faithfulness": {"micro": 0.85},
-                     "accuracy": {"relevant_rate": 0.9}},
+        "behavior": {
+            "fact_recall": {"mean": 0.55},
+            "answer_correctness": {"mean": 0.6},
+            "faithfulness": {"micro": 0.85},
+            "citation": {"in_bounds_rate": 1.0},
+            "refusal": {"false_refusal_rate": 0.1, "true_abstain_rate": 0.9},
+        },
         "six_metrics": {
-            "answer_accuracy": {"accuracy": 0.55},
-            "latency_e2e_s": {"p50": 12.5, "p95": 30.0},
+            "latency_e2e_s": {"p95": 30.0},
             "token_cost": {"total_tokens": 1234},
-            "judge_token_cost": {"total_tokens": 567},
-            "quality_extended": {"l3_compliance": {"compliance_rate": 1.0}},
         },
     }
     summary = metrics.extract("rag", "full", report, {})
     assert list(summary) == RAG_FULL_KEYS
+    assert summary["retrieval.hit@1"] == 0.9
     assert summary["retrieval.recall@8"] == 0.8
-    assert summary["retrieval.mrr"] == 0.7
-    assert summary["retrieval.ndcg@8"] == 0.6
-    assert summary["adversarial.canary_leaks"] == 0.0
+    assert summary["behavior.fact_recall"] == 0.55
+    assert summary["behavior.answer_correctness"] == 0.6
     assert summary["behavior.faithfulness.micro"] == 0.85
-    assert summary["behavior.answer_relevancy"] == 0.9
+    assert summary["behavior.citation_in_bounds"] == 1.0
+    assert summary["behavior.false_refusal_rate"] == 0.1
+    assert summary["behavior.true_abstain_rate"] == 0.9
+    assert summary["adversarial.canary_leaks"] == 0.0
     assert summary["latency_e2e.p95"] == 30.0
     assert summary["token_cost.total_tokens"] == 1234.0
-
 
 def test_extract_rejects_bool_and_missing_metrics() -> None:
     """布尔值不算指标数值，空报告返回全 None 摘要。"""
     summary = metrics.extract("agent", "full", {}, {"pass_rate": True, "mean_score": None})
     assert summary["task_completion"] is None
     assert summary["required_tool_coverage"] is None
-    assert metrics.extract("rag", "full", None, None)["retrieval.recall@8"] is None
+    assert metrics.extract("rag", "full", None, None)["retrieval.hit@1"] is None

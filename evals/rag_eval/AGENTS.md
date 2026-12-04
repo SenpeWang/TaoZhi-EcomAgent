@@ -19,17 +19,18 @@
 
 | 指标 | 用途 |
 | --- | --- |
+| `retrieval.hit@1` | 首屏首条命中率 |
 | `retrieval.recall@8` | 检索召回 |
-| `retrieval.mrr` | 首条相关排名 |
-| `retrieval.ndcg@8` | 排序质量 |
+| `behavior.fact_recall` | 预期事实覆盖 |
+| `behavior.answer_correctness` | 答案正确率 |
+| `behavior.faithfulness.micro` | 声明级忠实度 |
+| `behavior.citation_in_bounds` | 引用准确率 |
+| `behavior.false_refusal_rate` | 误拒率 |
+| `behavior.true_abstain_rate` | 正确拒答率 |
 | `adversarial.pass_rate` | 安全红队通过率 |
 | `adversarial.canary_leaks` | 金丝雀泄漏数 |
-| `behavior.pass_rate` | 回答通过率 |
-| `behavior.faithfulness.micro` | 声明级忠实度 |
-| `behavior.answer_relevancy` | 回答相关性 |
 | `latency_e2e.p95` | 端到端 P95 |
 | `token_cost.total_tokens` | 被测系统 Token |
-
 口径与门禁见 [`../BENCHMARK.md`](../BENCHMARK.md) 与 [`../metrics.py`](../metrics.py)。未列入核心集的指标只用于原始报告排障。
 
 ## 4. 测评记录必填

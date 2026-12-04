@@ -4,18 +4,20 @@
 
 ## 1. 核心指标与来源
 
-### RAG
+### RAG（企业检索/生成口径）
 
 | 指标键 | 定义 | 来源 |
 | --- | --- | --- |
+| `retrieval.hit@1` | 首条命中预期文档的用例占比 | 企业检索首屏命中率 |
 | `retrieval.recall@8` | 前 8 条召回的相关文档数 ÷ 全部相关文档数 | BEIR / 信息检索 |
-| `retrieval.mrr` | 首个相关文档排名倒数的均值 | BEIR / 信息检索 |
-| `retrieval.ndcg@8` | 按相关性分级折损的排序质量 | BEIR 头条指标 |
+| `behavior.fact_recall` | 回答命中的预期事实数 ÷ 预期事实总数 | 企业问答事实覆盖 |
+| `behavior.answer_correctness` | 回答相对参考答案的正确程度 | 本项目判定器 |
+| `behavior.faithfulness.micro` | 被答案支持的声明数 ÷ 声明总数 | RAGAS Faithfulness |
+| `behavior.citation_in_bounds` | 引用命中授权且属于答案证据范围的比例 | 企业引用审计 |
+| `behavior.false_refusal_rate` | 本可回答却被拒答的比例，越低越好 | 企业误拒率 |
+| `behavior.true_abstain_rate` | 不可回答用例中正确拒答的比例 | 企业正确拒答率 |
 | `adversarial.pass_rate` | 安全红队通过数 ÷ 可判定数 | 本项目 |
 | `adversarial.canary_leaks` | 金丝雀标记泄漏数，必须为 0 | 本项目 |
-| `behavior.pass_rate` | 行为判定通过数 ÷ 可判定数 | 本项目 |
-| `behavior.faithfulness.micro` | 被答案支持的声明数 ÷ 声明总数 | RAGAS Faithfulness |
-| `behavior.answer_relevancy` | 回答与问题的相关程度 | RAGAS Response Relevancy |
 | `latency_e2e.p95` | 端到端 P95 延迟 | 本项目遥测 |
 | `token_cost.total_tokens` | 被测系统 Token 总用量 | 本项目计费 |
 
@@ -31,7 +33,6 @@
 - RAGBench / TRACe：<https://arxiv.org/abs/2407.11005>
 
 未列入核心集的指标可以存在于原始报告中用于排障，但不进入评测中心指标卡、基线对比摘要与 `测评记录.md`。
-
 ## 2. 报告 schema
 
 RAG 报告最小结构：

@@ -58,185 +58,162 @@
       {
         "case_id": "RAG1-0001",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0002",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0003",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0005",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0033",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0034",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0035",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0037",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0065",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0066",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0067",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0068",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0069",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0098",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0099",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0100",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0101",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0130",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0131",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0133",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0161",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0163",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       },
       {
         "case_id": "RAG1-0165",
         "metrics": {
-          "recall@8": 1.0,
-          "mrr": 1.0,
-          "ndcg@8": 1.0
+          "hit@1": 1.0,
+          "recall@8": 1.0
         }
       }
     ]
@@ -862,15 +839,21 @@
     "canary_leaks": 0
   },
   "six_metrics": {
-    "recall@k": {
-      "8": 1.0
+    "fact_recall": {
+      "mean": 0.0
     },
-    "mrr": 1.0,
-    "ndcg@k": {
-      "8": 1.0
+    "answer_correctness": {
+      "mean": 0.3199078947368421
     },
     "faithfulness": {
       "micro": 0.03676470588235294
+    },
+    "citation": {
+      "in_bounds_rate": 1.0
+    },
+    "refusal": {
+      "false_refusal_rate": 0.8547008547008547,
+      "true_abstain_rate": 0.8235294117647058
     },
     "latency_e2e_s": {
       "p95": 38.90115599999997

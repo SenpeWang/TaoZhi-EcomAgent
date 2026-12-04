@@ -1841,7 +1841,7 @@ def _behavior_series(layer: dict) -> dict:
             for d in (layer.get("detail") or []) if d.get("id")}
 
 
-RETRIEVAL_METRICS = ("recall@8", "mrr", "ndcg@8")
+RETRIEVAL_METRICS = ("hit@1", "recall@8")
 
 
 def compare(current: dict, baseline: dict) -> list:
@@ -2096,7 +2096,7 @@ def main():
 
 def _compact_baseline_payload(result: dict) -> dict:
     """生成只含常用对比指标的基线快照，剥离逐例回答、引文与非常用指标。"""
-    core_retrieval = ("recall@8", "mrr", "ndcg@8")
+    core_retrieval = ("hit@1", "recall@8")
     out = {key: result.get(key) for key in ("schema_version", "at", "git", "scope", "dataset", "algorithm")}
     per_case = []
     for item in (result.get("retrieval") or {}).get("per_case") or []:
@@ -2119,11 +2119,16 @@ def _compact_baseline_payload(result: dict) -> dict:
         "canary_leaks": adversarial.get("canary_leaks"),
     }
     six = result.get("six_metrics") or {}
+    six = result.get("six_metrics") or {}
     out["six_metrics"] = {
-        "recall@k": {"8": (six.get("recall@k") or {}).get("8")},
-        "mrr": six.get("mrr"),
-        "ndcg@k": {"8": (six.get("ndcg@k") or {}).get("8")},
-        "faithfulness": {"micro": (six.get("faithfulness") or {}).get("micro")},
+        "fact_recall": {"mean": (behavior.get("fact_recall") or {}).get("mean")},
+        "answer_correctness": {"mean": (behavior.get("answer_correctness") or {}).get("mean")},
+        "faithfulness": {"micro": (behavior.get("faithfulness") or {}).get("micro")},
+        "citation": {"in_bounds_rate": (behavior.get("citation") or {}).get("in_bounds_rate")},
+        "refusal": {
+            "false_refusal_rate": (behavior.get("refusal") or {}).get("false_refusal_rate"),
+            "true_abstain_rate": (behavior.get("refusal") or {}).get("true_abstain_rate"),
+        },
         "latency_e2e_s": {"p95": (six.get("latency_e2e_s") or {}).get("p95")},
         "token_cost": {"total_tokens": (six.get("token_cost") or {}).get("total_tokens")},
     }
