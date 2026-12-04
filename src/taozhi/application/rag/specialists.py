@@ -212,7 +212,7 @@ def extract_claims(state: State) -> dict:
         result["verification_issue"] = "model_unavailable"
     elif "budget_exhausted" in outcomes:
         result["verification_issue"] = "budget_exhausted"
-    elif not all_findings and state.get("evidence") and not all_usage:
+    elif not all_findings and state.get("evidence"):
         result["verification_issue"] = "model_empty_output"
     return result
 

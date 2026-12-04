@@ -1,9 +1,11 @@
 """按授权原文、已核验结论或公开参考发布知识答复。"""
 from __future__ import annotations
 
+
 from taozhi.domain import telemetry
 
 from contextlib import closing
+
 
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.observability import usage_scope
