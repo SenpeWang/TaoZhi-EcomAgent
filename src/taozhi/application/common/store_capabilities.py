@@ -1,10 +1,11 @@
-"""Store 能力片段：供粗粒度数据端口复用。"""
+"""Store 能力契约：连接、任务生命周期与权限校验。"""
 from __future__ import annotations
 
 from typing import Any, Protocol
 
+
 class ConnectionStore(Protocol):
-    """提供数据库事务上下文。"""
+    """数据库事务能力。"""
 
     def connection(self) -> Any:
         """返回事务上下文。"""
@@ -12,7 +13,7 @@ class ConnectionStore(Protocol):
 
 
 class JobLifecycleStore(Protocol):
-    """任务生命周期读写。"""
+    """任务读取与阶段推进能力。"""
 
     def get_job_by_id(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """读取任务。"""
@@ -23,16 +24,8 @@ class JobLifecycleStore(Protocol):
         ...
 
 
-class JobCompleteStore(Protocol):
-    """任务终态写入。"""
-
-    def complete_job(self, conn: Any, *args: Any, **kwargs: Any) -> None:
-        """完成任务。"""
-        ...
-
-
 class AccessStore(Protocol):
-    """主体与来源权限校验。"""
+    """主体与来源权限能力。"""
 
     def load_principal(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """加载主体。"""

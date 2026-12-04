@@ -8,11 +8,10 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     Args:
         worker: 是否配置 Worker/评测所需的 RAG、Research 与 MCP 端口。
     """
-    from taozhi.application.common.guard import configure_guard_store
     from taozhi.domain import telemetry
     from taozhi.infrastructure.observability import diagnostics, span_attributes, tracing
     from taozhi.infrastructure.persistence.store_bindings import (
-        GuardStoreAdapter,
+        guard_binding,
         configure_default_bi_store,
         configure_default_document_store,
         configure_default_evaluation_store,
@@ -21,7 +20,8 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     )
 
     telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
-    configure_guard_store(GuardStoreAdapter())
+    from taozhi.application.common.guard import configure_guard_store
+    configure_guard_store(guard_binding())
     configure_default_bi_store()
     configure_default_document_store()
     configure_default_evaluation_store()

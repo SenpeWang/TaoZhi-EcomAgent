@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
-from taozhi.domain.interfaces.store_capabilities import ConnectionStore, JobLifecycleStore, AccessStore
+from taozhi.application.common.store_capabilities import ConnectionStore, JobLifecycleStore, AccessStore
 
 
 @runtime_checkable
