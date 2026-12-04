@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-
 class ConnectionStore(Protocol):
     """提供数据库事务上下文。"""
 
@@ -22,6 +21,10 @@ class JobLifecycleStore(Protocol):
     def update_job_stage(self, conn: Any, *args: Any, **kwargs: Any) -> None:
         """推进阶段。"""
         ...
+
+
+class JobCompleteStore(Protocol):
+    """任务终态写入。"""
 
     def complete_job(self, conn: Any, *args: Any, **kwargs: Any) -> None:
         """完成任务。"""

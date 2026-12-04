@@ -10,7 +10,6 @@ class DocumentStore(ConnectionStore, Protocol):
     """文档解析、存储、索引与嵌入端口。"""
 
 
-
 _store: DocumentStore | None = None
 
 

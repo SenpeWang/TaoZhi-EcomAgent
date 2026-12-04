@@ -10,7 +10,6 @@ class ServicesStore(ConnectionStore, Protocol):
     """服务层统一数据访问端口。"""
 
 
-
 _store: ServicesStore | None = None
 
 

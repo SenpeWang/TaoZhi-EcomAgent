@@ -1,12 +1,13 @@
 """评测数据端口：数据集快照、批次序号、审计与任务终态。"""
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
-from .store_capabilities import ConnectionStore, JobLifecycleStore
+from .store_capabilities import JobCompleteStore, ConnectionStore, JobLifecycleStore
 
 
-class EvaluationStore(ConnectionStore, JobLifecycleStore, Protocol):
+@runtime_checkable
+class EvaluationStore(ConnectionStore, JobLifecycleStore, JobCompleteStore, Protocol):
     """评测批次、数据集与报告数据端口。"""
 
 
@@ -53,7 +54,6 @@ class EvaluationStore(ConnectionStore, JobLifecycleStore, Protocol):
     def insert_audit_log(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """写审计日志。"""
         ...
-
 
 
 

@@ -54,7 +54,6 @@ class BiStore(ConnectionStore, Protocol):
         """列出问答任务。"""
         ...
 
-
 _store: BiStore | None = None
 
 

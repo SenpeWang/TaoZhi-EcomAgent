@@ -1,12 +1,13 @@
 """Research 任务持久化端口：任务、会话、权限、检查点与任务板。"""
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
-from .store_capabilities import ConnectionStore, JobLifecycleStore, AccessStore
+from .store_capabilities import JobCompleteStore, ConnectionStore, JobLifecycleStore, AccessStore
 
 
-class ResearchStore(ConnectionStore, JobLifecycleStore, AccessStore, Protocol):
+@runtime_checkable
+class ResearchStore(ConnectionStore, JobLifecycleStore, JobCompleteStore, AccessStore, Protocol):
     """调研任务、任务板与会话数据端口。"""
 
 
@@ -89,7 +90,6 @@ class ResearchStore(ConnectionStore, JobLifecycleStore, AccessStore, Protocol):
     def list_comments(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """列出任务评论。"""
         ...
-
 
 _store: ResearchStore | None = None
 
