@@ -6,6 +6,7 @@ from taozhi.domain import telemetry
 import json
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from contextlib import closing
 
 from openinference.semconv.trace import SpanAttributes
@@ -187,7 +188,7 @@ def extract_claims(state: State) -> dict:
     actual_calls = 0
     token_usage = state.get("token_usage") or empty_token_usage()
     with ThreadPoolExecutor(max_workers=min(len(selected_agents), max(1, config.specialist_concurrency))) as pool:
-        futures = [pool.submit(run_specialist, role) for role in selected_agents]
+        futures = [pool.submit(copy_context().run, run_specialist, role) for role in selected_agents]
         for future in futures:
             res = future.result()
             all_findings.extend(res["findings"])

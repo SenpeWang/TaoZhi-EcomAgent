@@ -7,12 +7,12 @@ from pathlib import Path
 
 import pytest
 
-from taozhi.interface.container import bootstrap_runtime
-
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
+
+from taozhi.interface.container import bootstrap_runtime
 
 os.environ.setdefault("ECOM_MODE", "test")
 
