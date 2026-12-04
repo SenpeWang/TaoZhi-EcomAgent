@@ -948,6 +948,7 @@ def test_chat_json_escalates_token_budget_on_parse_retry():
         raw = MagicMock()
 
         def _bind(**kw):
+            """记录 token 预算并返回非法 JSON 客户端。"""
             budgets.append(kw.get("max_tokens"))
             bound = MagicMock()
             bound.invoke.return_value = AIMessage(content="not-json", response_metadata={})
