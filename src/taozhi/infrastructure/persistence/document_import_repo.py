@@ -1,8 +1,6 @@
 """文档导入仓储适配器：把 DocumentRepository 端口映射到 PostgreSQL。"""
 from __future__ import annotations
 
-from typing import Any
-
 from taozhi.domain.interfaces.documents import ChunkSpec, DocumentRepository, DocumentSpec
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 from taozhi.infrastructure.persistence.document_repo import index_mentions

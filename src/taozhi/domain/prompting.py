@@ -1,7 +1,7 @@
 """运行期与评测期共用的 Prompt 目录、渲染与校验工具。"""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 import hashlib
 import re
 from typing import Dict, Iterable, Literal, Mapping, Optional, Tuple

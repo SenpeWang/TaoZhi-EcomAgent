@@ -55,7 +55,7 @@
 | `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线与历史回填（`cli.py` 提供 register/publish/baseline/backfill/check） |
 | `evals/datasets/` | 评测数据集按 `rag_<版本>` / `agent_<版本>` 目录管理，随代码进 Git 可 diff |
 | `evals/datasets/rag_v1_20261203/` | RAG 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
-| `evals/datasets/rag_v2_20261204/` | RAG 第二版数据集：修正用例身份与文档密级映射（180 主集 + 20 红队） |
+| `evals/datasets/rag_v1_20261203/` | RAG 第一版数据集：基于当前 50 份 PDF，身份映射修正，180 主集 + 20 红队 |
 | `evals/datasets/agent_v1_20261203/` | Agent 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
 | `evals/tests/` | 评估代码自身的单元测试，必须进 CI |
 | `tests/` | 单元与企业边界验收，测试事实自行构造 |

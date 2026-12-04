@@ -107,7 +107,7 @@ def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
 def test_validate_report_binding_rejects_other_dataset(tmp_path) -> None:
     """报告数据集版本与任务绑定不一致时在入库前拒绝。"""
     report = tmp_path / "report.json"
-    report.write_text(json.dumps({"dataset": {"version": "agent_v5", "content_sha256": "b" * 64},
+    report.write_text(json.dumps({"dataset": {"version": "agent_v1_20261203", "content_sha256": "b" * 64},
                                   "dataset_sha256": "b" * 64}), encoding="utf-8")
     job = {"payload": {"dataset_version": "agent_v3"}}
     with pytest.raises(execution.EvaluationFailed, match="错误的数据集版本"):

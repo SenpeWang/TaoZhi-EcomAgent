@@ -15,6 +15,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASETS = ROOT / "evals" / "datasets"
+DOCUMENT_MANIFEST = ROOT / "data" / "documents" / "manifest.json"
 PROMPT_MODULES = (
     "src/taozhi/application/research/prompts.py",
     "src/taozhi/application/rag/prompts.py",
@@ -52,7 +53,7 @@ def version_sort_key(version: str) -> tuple[int, int, int, str]:
     """返回版本排序键：日期优先，其次主版本与次版本（minor）。
 
     Args:
-        version: 版本目录名，如 agent_v5.1_20261130。
+        version: 版本目录名，如 rag_v1_20261203。
 
     Returns:
         可比较的排序键；非标准版本回退到字符串排序。
@@ -75,12 +76,51 @@ def dataset_versions(eval_kind: str | None = None) -> list[str]:
     return sorted(names, key=version_sort_key)
 
 
+def corpus_sha256() -> str:
+    """返回当前 PDF 清单的稳定指纹，用于绑定数据集与当前语料。
+
+    指纹只取 ``(doc_id, sha256, page_count)`` 并按 ``doc_id`` 排序，
+    因此清单中的生成时间、展示字段变化不会误判语料变化。
+
+    Returns:
+        当前 ``data/documents/manifest.json`` 的十六进制 sha256。
+
+    Raises:
+        RuntimeError: 清单缺失或结构非法。
+    """
+    if not DOCUMENT_MANIFEST.is_file():
+        raise RuntimeError(f"文档清单不存在：{DOCUMENT_MANIFEST}")
+    payload = json.loads(DOCUMENT_MANIFEST.read_text(encoding="utf-8"))
+    files = payload.get("files")
+    if not isinstance(files, list) or not files:
+        raise RuntimeError(f"文档清单结构非法：{DOCUMENT_MANIFEST}")
+    entries = []
+    for item in files:
+        if not isinstance(item, dict) or not item.get("doc_id") or not item.get("sha256"):
+            raise RuntimeError(f"文档清单条目缺少 doc_id/sha256：{DOCUMENT_MANIFEST}")
+        entries.append((str(item["doc_id"]), str(item["sha256"]), int(item.get("page_count") or 0)))
+    raw = json.dumps(sorted(entries), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
 def current_dataset_version(eval_kind: str = "rag") -> str:
-    """返回当前默认数据集版本（按日期与版本号排序取最新）。"""
+    """返回与当前 PDF 清单匹配的数据集版本；多个匹配时默认取 v1。
+
+    Raises:
+        RuntimeError: 没有任何数据集绑定当前 PDF 清单。
+    """
     versions = dataset_versions(eval_kind)
     if not versions:
         raise RuntimeError(f"仓库内没有可用的 {eval_kind} 数据集版本描述符 dataset.json")
-    return versions[-1]
+    expected = corpus_sha256()
+    matches = [v for v in versions
+               if load_descriptor(v).get("source_corpus_sha256") == expected]
+    if not matches:
+        raise RuntimeError(
+            f"没有与当前 PDF 清单匹配的 {eval_kind} 数据集；"
+            f"请基于 data/documents 重新生成第一版（当前指纹 {expected[:12]}）"
+        )
+    return sorted(matches, key=version_sort_key)[0]
 
 
 def current_version_for_suite(suite: str) -> str:
@@ -97,6 +137,8 @@ def load_descriptor(version: str | None = None) -> dict:
     descriptor = json.loads(path.read_text(encoding="utf-8"))
     if descriptor.get("version") != resolved or not isinstance(descriptor.get("suites"), dict):
         raise RuntimeError(f"数据集版本描述符结构非法：{path}")
+    if not descriptor.get("source_corpus_sha256"):
+        raise RuntimeError(f"数据集版本描述符缺少 source_corpus_sha256：{path}")
     return descriptor
 
 
@@ -110,6 +152,22 @@ def _sha256_file(path: Path) -> str:
         十六进制 sha256。
     """
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify_corpus(version: str) -> None:
+    """校验数据集绑定的 PDF 清单指纹与当前语料一致。
+
+    Raises:
+        RuntimeError: 数据集不是当前 PDF 生成。
+    """
+    descriptor = load_descriptor(version)
+    expected = corpus_sha256()
+    actual = descriptor.get("source_corpus_sha256")
+    if actual != expected:
+        raise RuntimeError(
+            f"数据集 {version} 绑定的 PDF 指纹 {str(actual)[:12]} 与当前语料 {expected[:12]} 不一致，"
+            "请重新生成第一版"
+        )
 
 
 def verify_suite_files(version: str, suite: str) -> None:

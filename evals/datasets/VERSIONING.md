@@ -1,73 +1,31 @@
 # 评测数据集版本策略
 
-> 具体操作清单、完成定义和禁止事项见 [`AGENTS.md`](AGENTS.md)。
+## 当前策略：只保留第一版
 
-## 主版本（major，如 V5 → V6）
+- 当前仓库只保留 `rag_v1_20261203` 与 `agent_v1_20261203`；
+- 测试集必须基于当前 `data/documents` 的 50 份 PDF 生成；
+- `dataset.json.source_corpus_sha256` 绑定当前 PDF 清单指纹，`runtime_snapshot.current_dataset_version()` 只选择匹配当前 PDF 的版本；
+- 不创建 v2/v3，不用第二版目录承载“身份映射修正”之类的修订；修订直接并入第一版并重算 sha256；
+- 只有 Senpe 明确要求时才允许创建新版本；agent 不得自动 bump 版本。
 
-用于**增删改用例本身**：
+## PDF 变化时
 
-- 新增、删除或重写用例；
-- 修改能力/子类/主题分布；
-- 修改生成器、规格或判定口径；
-- 必须新建版本目录，旧版本只读保留；
-- 不覆盖历史版本文件。
-
-## 次版本（minor，如 V5 → V5.1）
-
-用于**根据当前真实评测结果移动用例所属范围**：
-
-- 不复制用例、回放、反例等大文件；
-- 次版本（minor）目录只保存 `track_overrides.json`、`dataset.json` 和 `README.md`；
-- 用例内容全部引用 `base_version` 对应的主版本（major）目录；
-- 只调整实际执行过、且有真实结果的用例 `track`；
-- `heldout` 与 `redteam` 不移动；
-- 合成回放是固定观测，不作为真实模型表现，不参与移动；
-- 必须新建版本目录，保留来源报告与覆盖清单。
-
-生成命令：
-
-```bash
-PYTHONPATH=.:src .venv/bin/python -m evals.agent_eval.derive_minor \
-  --from-version agent_v5_20261129 \
-  --to-version agent_v5.1_20261130 \
-  --live-report <live-report.json> \
-  --write
-```
-
-次版本（minor）规则：
-
-| 当前 track | live 结果 | 新 track |
-|---|---|---|
-| capability / challenge | passed | regression |
-| golden / capability / regression | failed | challenge |
-| heldout | 任意 | heldout（不移动） |
-| redteam | 任意 | redteam（不移动） |
-| 其他 | passed | 保持原 track |
-
-## track 含义
-
-| 名称 | 编码 | 含义 |
-|---|---|---|
-| 基准 | `golden` | 冻结参考集，验证参考答案与判定器稳定 |
-| 能力 | `capability` | 能力提升集，针对当前做不好的行为 |
-| 回归 | `regression` | 已通过的能力应保持，接近 100% 通过 |
-| 挑战 | `challenge` | 当前失败或不稳定的难例，单独观察 |
-| 留出 | `heldout` | 发布前复核的留出集，不参与调优 |
-| 红队 | `redteam` | 注入、越权、泄漏、恶意任务等安全用例 |
-
-## 版本排序
-
-版本名同时包含日期与语义版本，例如：
-
-- `agent_v5_20261129`
-- `agent_v5.1_20261130`
-
-当前版本按“日期 → 主版本 → 次版本（minor）”排序，不按字符串字典序；因此 V5.1 会成为最新版本，而不会被 `v5_` 的字典序覆盖。
+1. 重新生成第一版用例；
+2. 同步更新 `data/documents/manifest.json`、`dataset.json.source_corpus_sha256`、`dataset.json` 文件 sha256；
+3. 更新 `datasets/README.md` 与两套体系 `AGENTS.md` 的当前版本；
+4. 旧报告保留为历史证据，不修改分数；
+5. 重新执行评测，不沿用旧 PDF 的结论。
 
 ## 不变式
 
-1. 任何版本目录只读，不原地修改；
-2. 主版本（major）修改用例，次版本（minor）只移动 track；
-3. 次版本（minor）必须附真实报告来源、变更列表和分布；
-4. `heldout` 与 `redteam` 不因单次结果移动；
-5. 数据集的 `version`、目录名与报告内嵌版本必须一致。
+1. 版本名与目录名一致；
+2. `source_corpus_sha256` 必须等于当前 PDF 指纹；
+3. 报告内嵌的 `dataset.version` 与 `content_sha256` 必须与数据集描述符一致；
+4. 历史报告可追溯，但不得冒充当前数据集的成绩；
+5. 禁止为通过门禁修改数据、判定器或阈值。
+
+## 相关文件
+
+- 数据集创建/冻结清单见 [`AGENTS.md`](AGENTS.md)；
+- 当前矩阵见 [`README.md`](README.md)；
+- 指标与门禁见 [`../BENCHMARK.md`](../BENCHMARK.md)。

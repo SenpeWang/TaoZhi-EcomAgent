@@ -99,7 +99,7 @@ def _agent_cases(version: str, definition: dict) -> list[dict]:
     当前版本按 `cases.py` 全量目录复算指纹；历史版本的实测用例分类已随标准命名
     演进，无法复算历史指纹，改为校验该版本合成文件可读、用例数与描述符一致。
     """
-    from evals.agent_eval.cases import AGENT_BENCHMARK_CASES, AGENT_LIVE_CASES
+    from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
     from evals.agent_eval.reporting import fingerprint
 
     count = int(definition.get("case_count") or 0)

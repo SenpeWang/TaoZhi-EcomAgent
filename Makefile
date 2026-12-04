@@ -14,7 +14,7 @@ REGISTER_ARGS ?=
 TEST_ENV := ECOM_MODE=test PYTHONPATH=$(PROJECT_ROOT)/src
 COMPOSE := docker compose
 
-.PHONY: help start rebuild stop status logs test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-archive evals-archive-check evals-center-register evals-center-publish evals-center-backfill evals-center-check evals-center-purge evals-agent-heldout evals-center-migrate-versions
+.PHONY: help start rebuild stop status logs test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-archive evals-archive-check evals-center-register evals-center-publish evals-center-backfill evals-center-check evals-center-purge evals-center-migrate-versions
 
 GIT_SHA ?= $(shell git rev-parse HEAD 2>/dev/null)
 COMMIT_BASE ?= origin/main
@@ -130,9 +130,6 @@ evals-agent-publish:
 
 evals-agent-replay:
 	$(TEST_ENV) $(PYTHON) -c "from evals.agent_eval.cases import AGENT_BENCHMARK_CASES; from evals.agent_eval.contracts import validate_cases; validate_cases(AGENT_BENCHMARK_CASES); print(f'agent contract ok: {len(AGENT_BENCHMARK_CASES)} cases')"
-
-evals-agent-heldout:
-	$(TEST_ENV) $(PYTHON) -m evals.agent_eval.runner --dataset synthetic --include-heldout --replay evals/datasets/agent_v5_20261129/research_replay.json
 
 evals-sync:
 	@test -x "$(PHOENIX_PY)" || { echo "缺 Phoenix 客户端：$(PHOENIX_PY)"; echo "搭建方式见 evals/README.md 的 Phoenix 同步一节"; exit 1; }

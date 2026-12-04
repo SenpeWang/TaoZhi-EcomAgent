@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from taozhi.domain import telemetry
 
-from contextlib import closing
-
 
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.observability import usage_scope
@@ -88,6 +86,18 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
     return reply, merged_usage
 
 
+def _should_excerpt(state: State) -> bool:
+    """判断是否应发布授权原文摘录，而不是继续等待自动核验。"""
+    if state["hard_block"] or state["findings"]:
+        return False
+    if state["external_blocked"] or state.get("verification_issue"):
+        return True
+    return bool(state["evidence"]) and state.get("retrieval_decision") not in (
+        None,
+        "run_specialists",
+    )
+
+
 def compose_answer(state: State) -> dict:
     """确保公开参考、人工核验原文和内部结论各有明确来源与审核状态。"""
     _, job = validate_task_execution(state, "发布前校验权限与来源", 95)
@@ -100,7 +110,7 @@ def compose_answer(state: State) -> dict:
     guidance = ""
     verification_issue = state.get("verification_issue")
     excerpt_indices = []
-    if (state["external_blocked"] or verification_issue or (state["evidence"] and not state["findings"] and state.get("retrieval_decision") is not None and state.get("retrieval_decision") != "run_specialists")) and not state["hard_block"] and not state["findings"]:
+    if _should_excerpt(state):
         excerpt_indices = [
             i for i, doc in enumerate(evidence)
             if document_addresses_question(question, doc["quote"], doc["title"])

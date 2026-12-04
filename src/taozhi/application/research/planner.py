@@ -5,8 +5,6 @@ from taozhi.domain import telemetry
 
 from taozhi.domain.interfaces.mcp import get_mcp_client
 
-from contextlib import closing
-
 import json
 import time
 import uuid
@@ -14,7 +12,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from langgraph.types import Send
 
-from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
+from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.question_context import extract_search_keyword
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import (

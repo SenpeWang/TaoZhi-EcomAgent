@@ -105,44 +105,6 @@ class EvidenceRecord(TypedDict):
     elapsed: float
 
 
-class SubagentBrief(TypedDict):
-    """协调员向 Worker 下发的派工简报（星型黑板，非 peer-to-peer）。"""
-
-    task_id: str
-    role: str
-    goal: str
-    output_format: str
-    source_guidance: str
-    boundaries: str
-    suggested_tools: List[str]
-    seed_queries: List[str]
-    expected_evidence: str
-
-
-class EvidenceEnvelope(TypedDict):
-    """Worker 回写黑板的证据信封，由协调员读取，不直接广播给其他 Worker。"""
-
-    task_id: str
-    agent_id: str
-    role: str
-    channel: str
-    status: str
-    summary: str
-    key_metrics: List[str]
-    gaps_or_errors: List[str]
-    tool_counts: Dict[str, int]
-
-
-class WorkerResult(TypedDict):
-    """Worker 终态：证据信封、工具审计与耗时。"""
-
-    agent_id: str
-    role: str
-    status: str
-    evidence: EvidenceEnvelope
-    tools: List[AuditableToolRecord]
-    elapsed: float
-
 
 def _keep_last_str(left: str, right: str) -> str:
     """并发子分支合流时保留最新非空字符串（兼容 LangGraph 并发 Send Superstep）。"""

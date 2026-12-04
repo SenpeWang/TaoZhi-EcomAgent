@@ -1,5 +1,5 @@
 """工作台评测中心的数据投影：数据集版本、算法版本、基线、批次与指标，排除提示词与模型原文。"""
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -406,13 +406,6 @@ class EvaluationComparison(BaseModel):
     changes: dict[str, dict[str, list[str]]]
     excluded_count: int
     excluded: dict[str, list[str]]
-
-
-class EvaluationRatio(BaseModel):
-    """分子、分母与比率的通用比例投影。"""
-    numerator: int
-    denominator: int
-    rate: float | None
 
 
 class EvaluationRunDetail(BaseModel):

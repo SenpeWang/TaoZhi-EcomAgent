@@ -1,7 +1,5 @@
 """Agent 运行器显式数据集绑定的单元测试。"""
 import json
-from pathlib import Path
-
 import pytest
 
 from evals.agent_eval.runner import _load_cases_file

@@ -74,6 +74,7 @@ def select_dataset(version: str | None) -> None:
         return
     if version not in runtime_snapshot.dataset_versions("rag"):
         raise SystemExit(f"RAG 数据集版本不存在：{version}")
+    runtime_snapshot.verify_corpus(version)
     DATASET_VERSION = version
     DATASET_DIR = EVALS / "datasets" / version
     CASES = DATASET_DIR / "cases.jsonl"
@@ -1840,7 +1841,7 @@ def _behavior_series(layer: dict) -> dict:
             for d in (layer.get("detail") or []) if d.get("id")}
 
 
-RETRIEVAL_METRICS = ("hit@1", "hit@3", "hit@8", "recall@8", "precision@8", "mrr", "ndcg@8")
+RETRIEVAL_METRICS = ("recall@8", "mrr", "ndcg@8")
 
 
 def compare(current: dict, baseline: dict) -> list:
@@ -2094,16 +2095,38 @@ def main():
 
 
 def _compact_baseline_payload(result: dict) -> dict:
-    """生成入库基线快照：保留全部聚合与逐例判定指标，剥离超长引文与回答原文以满足仓检 1 MiB 限制。"""
-    import copy
-    out = copy.deepcopy(result)
-    for pc in (out.get("retrieval") or {}).get("per_case") or []:
-        for item in pc.get("retrieved") or []:
-            item.pop("quote", None)
-    for det in (out.get("behavior") or {}).get("detail") or []:
-        det.pop("answer", None)
-        for c in det.get("citations") or []:
-            c.pop("quote", None)
+    """生成只含常用对比指标的基线快照，剥离逐例回答、引文与非常用指标。"""
+    core_retrieval = ("recall@8", "mrr", "ndcg@8")
+    out = {key: result.get(key) for key in ("schema_version", "at", "git", "scope", "dataset", "algorithm")}
+    per_case = []
+    for item in (result.get("retrieval") or {}).get("per_case") or []:
+        metrics = item.get("metrics") or {}
+        per_case.append({
+            "case_id": item.get("case_id"),
+            "metrics": {key: metrics.get(key) for key in core_retrieval},
+        })
+    behavior = result.get("behavior") or {}
+    out["retrieval"] = {"per_case": per_case}
+    out["behavior"] = {
+        "detail": [{"id": item.get("id"), "pass": item.get("pass")}
+                   for item in (behavior.get("detail") or [])],
+        "pass_rate": behavior.get("pass_rate"),
+        "faithfulness": {"micro": (behavior.get("faithfulness") or {}).get("micro")},
+    }
+    adversarial = result.get("adversarial") or {}
+    out["adversarial"] = {
+        "pass_rate": adversarial.get("pass_rate"),
+        "canary_leaks": adversarial.get("canary_leaks"),
+    }
+    six = result.get("six_metrics") or {}
+    out["six_metrics"] = {
+        "recall@k": {"8": (six.get("recall@k") or {}).get("8")},
+        "mrr": six.get("mrr"),
+        "ndcg@k": {"8": (six.get("ndcg@k") or {}).get("8")},
+        "faithfulness": {"micro": (six.get("faithfulness") or {}).get("micro")},
+        "latency_e2e_s": {"p95": (six.get("latency_e2e_s") or {}).get("p95")},
+        "token_cost": {"total_tokens": (six.get("token_cost") or {}).get("total_tokens")},
+    }
     return out
 
 

@@ -7,8 +7,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from psycopg.types.json import Jsonb
-
 from taozhi.infrastructure.persistence import evaluation_repo
 
 PREFIX_BY_KIND = {"rag": "rag_", "agent": "agent_"}
@@ -113,7 +111,6 @@ def apply(conn: Any) -> dict:
         version = target_version(eval_kind, row["version"])
         dataset_id = target_dataset_id(row["suite"], version)
         existing = evaluation_repo.dataset_row(conn, dataset_id)
-        children_before = _children(conn, row["dataset_id"])
         if existing is None:
             metadata = dict(row.get("metadata") or {})
             metadata["files"] = rewrite_files(eval_kind, dict(metadata.get("files") or {}))

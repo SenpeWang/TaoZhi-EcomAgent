@@ -157,11 +157,12 @@ def load_cases_for_version(version: str) -> list[dict]:
     """按版本加载 Agent 用例：主版本（major）内容 + 次版本（minor） track 覆盖。
 
     Args:
-        version: 数据集版本，例如 agent_v5_20261129 或 agent_v5.1_20261130。
+        version: 数据集版本，例如 agent_v1_20261203。
 
     Returns:
         合并 live 与合成用例、并应用次版本（minor） track 覆盖后的完整目录。
     """
+    runtime_snapshot.verify_corpus(version)
     descriptor = runtime_snapshot.load_descriptor(version)
     suite = descriptor["suites"]["agent_research"]
     base_version = suite.get("base_version") or version

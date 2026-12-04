@@ -1735,7 +1735,6 @@ def test_migration_binds_old_bi_results_to_original_metrics(monkeypatch):
 
 def test_metric_results_follow_current_grants(monkeypatch, clients):
     """问数完成后，任务详情、历史列表和复审均复核指标的授权与发布状态。"""
-    from taozhi.application.bi import workflow
     from taozhi.application.rag import execution
 
     users, nodes = ids()

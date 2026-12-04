@@ -10,18 +10,15 @@ from taozhi.infrastructure.observability.tracing import job_trace, record_diagno
 from taozhi.infrastructure.persistence import document_repo, job_repo
 from taozhi.infrastructure.persistence.database import close_pools, database_connection
 
-
 def _renew_lease(job: dict, worker_id: str, lease_seconds: int) -> None:
     """续约任务租约。"""
     with database_connection() as conn:
         job_repo.renew_lease_once(conn, job["id"], job["run_version"], worker_id, lease_seconds)
 
-
 def _heartbeat(worker_id: str) -> None:
     """上报 Worker 心跳。"""
     with database_connection() as conn:
         job_repo.touch_worker_heartbeat(conn, worker_id, prune=True)
-
 
 def _fail_job(job: dict, status: str, message: str) -> None:
     """在单一事务内锁定任务并写入失败/取消终态。"""
@@ -33,7 +30,6 @@ def _fail_job(job: dict, status: str, message: str) -> None:
         if job["kind"] == "ingest":
             document_repo.mark_document_ingest_failed(
                 conn, job["payload"]["document_id"], job["payload"]["version"], message)
-
 
 def build_worker_runtime() -> Any:
     """构造 Worker 运行期绑定。"""

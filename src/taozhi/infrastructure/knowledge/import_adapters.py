@@ -11,7 +11,6 @@ from taozhi.domain.interfaces.documents import (
     LexicalIndex,
     ParseError,
     ParsedDocument,
-    StorageUnavailable,
     UnsupportedFormat,
 )
 from taozhi.infrastructure.knowledge import es_index

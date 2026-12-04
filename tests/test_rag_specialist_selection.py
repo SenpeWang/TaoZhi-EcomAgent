@@ -6,7 +6,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from taozhi.application.common import task_guard
 from taozhi.application.rag import intent, specialists
 from taozhi.domain.errors import Denied
 from taozhi.application.orchestration.decision import DecisionPath

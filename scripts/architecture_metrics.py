@@ -60,7 +60,6 @@ def main() -> int:
         SRC / "application/agent/interfaces.py",
         SRC / "application/common/guard.py",
         SRC / "application/common/guard_context.py",
-        SRC / "application/common/store_capabilities.py",
         SRC / "application/common/worker_runtime.py",
         SRC / "application/research/mcp_client.py",
     ]

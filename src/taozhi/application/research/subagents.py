@@ -8,7 +8,7 @@ from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import json
 import time
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 from typing import Any, Dict, List, Optional, Tuple
 
 from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime

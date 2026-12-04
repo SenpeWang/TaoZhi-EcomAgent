@@ -1,16 +1,17 @@
 {
   "version": "rag_v1_20261203",
   "created_at": "2026-12-03",
-  "notes": "基于当前 50 份企业文档重建的 RAG 第一版：180 主集 + 20 红队。",
+  "notes": "第一版：基于当前 50 份企业 PDF 的 180 主集 + 20 红队；按文档密级映射 staff/leader/owner；与当前 PDF 清单指纹绑定，PDF 变化时重新生成第一版。",
+  "source_corpus_sha256": "8b32fbc6927795f115d7fae50167b04c1105d7b9597d4e2f4cba6c9f446f0c8c",
   "suites": {
     "rag_core": {
       "eval_kind": "rag",
       "name": "rag_core",
       "description": "180 例主集",
       "case_count": 180,
-      "content_sha256": "a6c02a9d27f0754cadfb44ad117b267b288a629f5fdc08f2444897e95a71dfff",
+      "content_sha256": "806a6bca09fa256426f728b3f27e06dd154747dc674dcfaf9b86fa9582c97561",
       "files": {
-        "cases.jsonl": "a6c02a9d27f0754cadfb44ad117b267b288a629f5fdc08f2444897e95a71dfff"
+        "cases.jsonl": "806a6bca09fa256426f728b3f27e06dd154747dc674dcfaf9b86fa9582c97561"
       },
       "modes": [
         "live"

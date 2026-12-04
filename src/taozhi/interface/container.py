@@ -1,6 +1,9 @@
 """组合根：唯一负责构造/装配 infrastructure 适配器与进程运行期端口。"""
 from __future__ import annotations
 
+_bootstrapped = False
+_bootstrapped_worker = False
+
 
 def bootstrap_runtime(*, worker: bool = False) -> None:
     """按进程序型配置端口：接口进程不加载任务执行模块。
@@ -8,6 +11,9 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     Args:
         worker: 是否配置 Worker/评测所需的 RAG、Research 与 MCP 端口。
     """
+    global _bootstrapped, _bootstrapped_worker
+    if _bootstrapped and (not worker or _bootstrapped_worker):
+        return
     from taozhi.domain import telemetry
     from taozhi.infrastructure.observability import diagnostics, span_attributes, tracing
     from taozhi.infrastructure.persistence.store_bindings import (
@@ -19,15 +25,17 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         configure_default_services_store,
     )
 
-    telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
-    from taozhi.application.common.guard import configure_guard_store
-    configure_guard_store(guard_binding())
-    configure_default_bi_store()
-    configure_default_document_store()
-    configure_default_evaluation_store()
-    configure_default_services_store()
-    configure_default_research_store()
-    if worker:
+    if not _bootstrapped:
+        telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
+        from taozhi.application.common.guard import configure_guard_store
+        configure_guard_store(guard_binding())
+        configure_default_bi_store()
+        configure_default_document_store()
+        configure_default_evaluation_store()
+        configure_default_services_store()
+        configure_default_research_store()
+        _bootstrapped = True
+    if worker and not _bootstrapped_worker:
         from taozhi.application.common.worker_runtime import configure_worker_runtime
         from taozhi.infrastructure.worker_runtime import build_worker_runtime
 
@@ -42,21 +50,26 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         configure_default_conversation_memory()
         configure_default_model_runtime()
         configure_default_mcp_client()
+        _bootstrapped_worker = True
 
 
 def _configure_agent_session() -> None:
-    """把 core AgentSession 适配到领域会话接口。"""
-    from taozhi.application.agent.session import AgentSession
+    """把 AgentSession 适配到应用会话接口。"""
+    from types import SimpleNamespace
+
     from taozhi.application.agent.interfaces import AgentSessionPort, configure_agent_session_factory
+    from taozhi.application.agent.session import AgentSession
+    from taozhi.domain.interfaces.memory import get_conversation_memory
 
-    class _Factory:
-        """AgentSession 工厂适配器。"""
+    def create(*, conversation_id: str, tenant_id: str = "default") -> AgentSessionPort:
+        """创建带租户记忆的会话。"""
+        return AgentSession(
+            conversation_id=conversation_id,
+            tenant_id=tenant_id,
+            memory=get_conversation_memory().store(tenant_id=tenant_id),
+        )
 
-        def create(self, *, conversation_id: str, tenant_id: str = "default") -> AgentSessionPort:
-            """创建会话。"""
-            return AgentSession(conversation_id=conversation_id, tenant_id=tenant_id)
-
-    configure_agent_session_factory(_Factory())
+    configure_agent_session_factory(SimpleNamespace(create=create))
 
 
 def build_document_import_service():

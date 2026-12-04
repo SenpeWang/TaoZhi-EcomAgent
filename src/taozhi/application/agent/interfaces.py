@@ -3,12 +3,17 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
+from .context import AgentContext
+from .protocol import WorkspaceMode
+
 
 @runtime_checkable
 class AgentSessionPort(Protocol):
     """智能体会话的最小应用契约。"""
 
-    def open_agent_workspace(self, *, role: str, workspace_mode: Any = None) -> Any: """创建角色工作区。"""
+    def open_agent_workspace(self, *, role: str, workspace_mode: WorkspaceMode = WorkspaceMode.BRANCH) -> AgentContext:
+        """创建角色工作区。"""
+        ...
 
     def after_tool_sanitize(self, raw_preview: str) -> tuple[str, list[str]]: """净化外部工具文本。"""
 

@@ -4,7 +4,6 @@ from __future__ import annotations
 from contextlib import nullcontext
 from types import SimpleNamespace
 
-from taozhi.application.research import task_board as board_module
 from taozhi.application.research.task_board import TaskBoard, current_task_board, use_task_board
 from taozhi.domain.research import SubagentTaskSpec
 

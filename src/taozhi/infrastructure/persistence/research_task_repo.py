@@ -6,8 +6,6 @@ from typing import Any, Sequence
 from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetch_one
 from taozhi.infrastructure.persistence.job_repo import generate_id
 
-TASK_STATUSES = ("ready", "running", "done", "failed", "blocked", "cancelled")
-
 
 def create_tasks(
     conn: Any,

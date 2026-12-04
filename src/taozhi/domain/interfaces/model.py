@@ -12,8 +12,6 @@ class ModelUnavailable(ModelError):
     """模型通道不可用。"""
 
 
-class ModelTimeout(ModelError):
-    """模型调用超时。"""
 
 
 @runtime_checkable

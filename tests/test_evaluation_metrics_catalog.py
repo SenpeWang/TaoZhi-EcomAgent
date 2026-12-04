@@ -4,20 +4,16 @@ from __future__ import annotations
 from taozhi.domain import evaluation_metrics as metrics
 
 AGENT_FULL_KEYS = [
-    "task_completion", "mean_score", "required_tool_coverage", "parameter_accuracy",
-    "reference_fact_coverage", "call_coverage_among_known", "latency_p50_ms",
-    "latency_p95_ms", "total_tokens", "failed_cases", "unassessable_cases",
+    "task_completion", "required_tool_coverage", "reference_fact_coverage",
+    "latency_p95_ms", "total_tokens",
 ]
 
 RAG_FULL_KEYS = [
-    "retrieval.hit@8", "retrieval.recall@8", "retrieval.mrr", "retrieval.precision@8",
-    "retrieval.ndcg@8", "adversarial.pass_rate", "adversarial.canary_leaks",
-    "l3_compliance_rate", "behavior.pass_rate", "behavior.faithfulness.micro",
-    "six_metrics.answer_accuracy.accuracy", "behavior.false_refusal_rate",
-    "behavior.citation_in_bounds", "behavior.fact_recall", "latency_e2e.p50",
-    "latency_e2e.p95", "token_cost.total_tokens", "judge_token_cost.total_tokens",
+    "retrieval.recall@8", "retrieval.mrr", "retrieval.ndcg@8",
+    "adversarial.pass_rate", "adversarial.canary_leaks",
+    "behavior.pass_rate", "behavior.faithfulness.micro", "behavior.answer_relevancy",
+    "latency_e2e.p95", "token_cost.total_tokens",
 ]
-
 
 def _labels(schema: dict) -> dict[str, str]:
     """把指标目录投影为指标键到中文标签的映射。
@@ -64,10 +60,10 @@ def test_metric_labels_use_common_terminology() -> None:
     assert "Required Tool Coverage" in agent["required_tool_coverage"]
     assert "Fact Recall" in agent["reference_fact_coverage"]
     rag = _labels(metrics.schema("rag", "full"))
-    assert "Hit@8" in rag["retrieval.hit@8"]
+    assert "Recall@8" in rag["retrieval.recall@8"]
+    assert "nDCG@8" in rag["retrieval.ndcg@8"]
     assert "Faithfulness" in rag["behavior.faithfulness.micro"]
-    assert "False Refusal Rate" in rag["behavior.false_refusal_rate"]
-    assert "L3 Compliance" in rag["l3_compliance_rate"]
+    assert "Response Relevancy" in rag["behavior.answer_relevancy"]
 
 
 def test_same_scope_schema_is_stable() -> None:
@@ -95,14 +91,10 @@ def test_extract_agent_metrics_from_run_and_nested_paths() -> None:
     )
     assert list(summary) == AGENT_FULL_KEYS
     assert summary["task_completion"] == 0.9
-    assert summary["mean_score"] == 0.8
     assert summary["required_tool_coverage"] == 0.75
-    assert summary["parameter_accuracy"] == 0.5
     assert summary["reference_fact_coverage"] is None
-    assert summary["latency_p50_ms"] == 120
+    assert summary["latency_p95_ms"] is None
     assert summary["total_tokens"] == 500
-    assert summary["failed_cases"] == 1
-    assert summary["unassessable_cases"] == 2
 
 
 def test_extract_rag_metrics_from_layered_report() -> None:
@@ -112,9 +104,7 @@ def test_extract_rag_metrics_from_layered_report() -> None:
                       "precision@8": 0.5, "ndcg@8": 0.6},
         "adversarial": {"pass_rate": 0.5, "canary_leaks": 0},
         "behavior": {"pass_rate": 0.6, "faithfulness": {"micro": 0.85},
-                     "refusal": {"false_refusal_rate": 0.1},
-                     "citation": {"in_bounds_rate": 1.0},
-                     "fact_recall": {"mean": 0.55}},
+                     "accuracy": {"relevant_rate": 0.9}},
         "six_metrics": {
             "answer_accuracy": {"accuracy": 0.55},
             "latency_e2e_s": {"p50": 12.5, "p95": 30.0},
@@ -125,23 +115,19 @@ def test_extract_rag_metrics_from_layered_report() -> None:
     }
     summary = metrics.extract("rag", "full", report, {})
     assert list(summary) == RAG_FULL_KEYS
-    assert summary["retrieval.hit@8"] == 0.9
-    assert summary["retrieval.precision@8"] == 0.5
+    assert summary["retrieval.recall@8"] == 0.8
+    assert summary["retrieval.mrr"] == 0.7
     assert summary["retrieval.ndcg@8"] == 0.6
     assert summary["adversarial.canary_leaks"] == 0.0
-    assert summary["l3_compliance_rate"] == 1.0
     assert summary["behavior.faithfulness.micro"] == 0.85
-    assert summary["behavior.false_refusal_rate"] == 0.1
-    assert summary["behavior.citation_in_bounds"] == 1.0
-    assert summary["behavior.fact_recall"] == 0.55
+    assert summary["behavior.answer_relevancy"] == 0.9
     assert summary["latency_e2e.p95"] == 30.0
     assert summary["token_cost.total_tokens"] == 1234.0
-    assert summary["judge_token_cost.total_tokens"] == 567.0
 
 
 def test_extract_rejects_bool_and_missing_metrics() -> None:
     """布尔值不算指标数值，空报告返回全 None 摘要。"""
     summary = metrics.extract("agent", "full", {}, {"pass_rate": True, "mean_score": None})
     assert summary["task_completion"] is None
-    assert summary["mean_score"] is None
-    assert metrics.extract("rag", "full", None, None)["retrieval.hit@8"] is None
+    assert summary["required_tool_coverage"] is None
+    assert metrics.extract("rag", "full", None, None)["retrieval.recall@8"] is None

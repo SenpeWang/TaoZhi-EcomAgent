@@ -18,7 +18,6 @@ from taozhi.domain.research import (
     ToolCaller,
     classify_research_scope,
     enforce_tool_allowed,
-    tools_for_caller,
 )
 from .hooks import emit_progress, get_hooks, is_cancelled
 from .task_board import current_task_board

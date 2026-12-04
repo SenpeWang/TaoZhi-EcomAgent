@@ -1,7 +1,7 @@
 """应用端口契约：协议可由 fake 与真实适配器共同满足。"""
 from __future__ import annotations
 
-from taozhi.domain.interfaces.common import IdGenerator, TraceSink
+from taozhi.domain.interfaces.common import IdGenerator
 from taozhi.domain.interfaces.documents import DocumentParser, ParsedDocument
 from taozhi.domain.interfaces.model import ModelGateway
 

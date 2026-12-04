@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import inspect
 
-import pytest
-
 from taozhi.application.research.subagents import _step_arguments
 from taozhi.application.research.schemas import _SubagentStepSchema
 from taozhi.infrastructure.tools import current_time, search_1688, search_amazon, search_web, web_scraper

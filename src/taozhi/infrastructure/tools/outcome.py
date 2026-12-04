@@ -16,8 +16,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
 from contextvars import ContextVar
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 from opentelemetry import context as otel_context
@@ -32,11 +31,6 @@ _CANCEL_EVENT: ContextVar[threading.Event | None] = ContextVar("taozhi_tool_canc
 
 class ToolCancelled(RuntimeError):
     """工具执行收到任务取消信号时抛出的协作式中断。"""
-
-
-def current_cancel_event() -> threading.Event | None:
-    """返回当前工具执行上下文的取消事件，未设置时为 None。"""
-    return _CANCEL_EVENT.get()
 
 
 def raise_if_cancelled() -> None:

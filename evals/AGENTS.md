@@ -1,26 +1,35 @@
 # evals/ 模块维护约定
 
-本文件是 evals/ 的维护约定，与根 AGENTS.md 同级，随仓库版本化。
+本文件是 `evals/` 的维护约定，与根 `AGENTS.md` 同级，随仓库版本化。
 
-## 分工（不新增第五份 md，口径散落必互相矛盾）
+## 文档分工
 
-- 公开文档三份：`README.md` 讲怎么跑，`BENCHMARK.md` 是口径唯一来源，
-  `dataset/README.md` 讲数据包。
-- 指标实现只有 `metrics.py`，运行器当前实现只有 `rag_eval/run.py`；第二套实现与一次性探针一律删除。
-- **结果必须真实**：评测中心只接收真实执行（`live`）结果；合成回放/轨迹重评只用于本地与 CI 回归，不进入中心（`publish` 拒绝，触发接口返回 `REAL_MODE_ONLY`）。
-- 指标展示目录只有 `src/taozhi/domain/evaluation_metrics.py`：同一评测类型+口径的指标键固定，界面与接口按 `/api/evaluations/metrics/catalog` 渲染，禁止前端自拼或改名；数据集展示必须使用登记原始用例，不得裁剪字段。
-  结论回写代码注释后删除，不留副本。
+- `README.md`：怎么跑、目录与命令。
+- `BENCHMARK.md`：指标、报告 schema 与门禁唯一口径。
+- `datasets/AGENTS.md` 与 `datasets/VERSIONING.md`：数据集创建、冻结与当前 PDF 绑定规则。
+- 不新增第五份说明文档；内容重复时合并到上述文件，删除旧副本。
 
-## 流程引用（不在本文件复述）
+## 实现唯一
 
-- 改动验收一律走 `README.md`「改动后的验证流程」；改什么跑什么见 BENCHMARK F2。
-- 刷新基线 = 宣布新水位，提交信息写明旧/新水位与原因（要求见 README）。
-- 口径变更顺序：改 BENCHMARK → 改代码 → 重跑验收 → 同一提交落地。
+- 指标实现只有 `metrics.py`；RAG 运行器只有 `rag_eval/run.py`；Agent 运行器只有 `agent_eval/runner.py`。
+- 一次性探针、第二套实现、临时脚本用完删除，不留在仓库。
+- 指标目录只有 `src/taozhi/domain/evaluation_metrics.py`；界面与接口按 `/api/evaluations/metrics/catalog` 渲染，不自行拼指标。
+- 只保留常用对比指标；新增指标必须说明来源、用途与对比价值。
 
-## 本模块纪律
+## 结果真实
 
-- 新用例只走 `dataset/spec` → `generate` → `seed`，且数据集按 `datasets/v1_<时间戳>/`、`datasets/v2_<时间戳>/` 分版本目录存放，每个版本目录及子目录须附带 `README.md`，严禁原地覆盖已定版历史版本。
-- `reports/` 产物与本文件不进 Git；`datasets/`、`baseline.json` 与 `evals/baseline/` 随代码进 Git（基线快照记录演进、允许修订）；门禁对比的权威 active 基线以评测中心为准。
-- 提交类型常用 `docs(evals)` / `test(evals)` / `fix(evals)` / `chore(evals)`。
-- 删除指标、评估层或数据层前确认无引用，并同步 BENCHMARK、README 与 Makefile 目标；
-  删除不留 .bak。
+- 评测中心只接收真实执行 `live` 结果；合成回放与轨迹重评只用于本地/CI 回归。
+- 报告、台账、界面中的分数、耗时、Token、TraceID 必须来自真实报告。
+- 未运行或 judge 不可判定必须如实标记，禁止补造、截断或改写成通过。
+
+## 数据集与基线
+
+- 当前只保留第一版：`rag_v1_20261203`、`agent_v1_20261203`。
+- 数据集必须绑定当前 `data/documents/manifest.json` 的 `source_corpus_sha256`；不匹配禁止运行。
+- PDF 变化时重新生成第一版，不新增 v2/v3；只有 Senpe 明确要求才允许创建新版本。
+- 仓库内 `evals/baseline.json` 是第一版对比基线，不是质量达标结论；评测中心 active 基线以人工设置为准。
+
+## 提交
+
+- 类型常用 `docs(evals)` / `test(evals)` / `fix(evals)` / `chore(evals)`。
+- 删除指标、评估层或数据层前确认无引用，并同步 `BENCHMARK.md`、`README.md` 与 Makefile。

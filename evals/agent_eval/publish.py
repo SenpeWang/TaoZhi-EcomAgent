@@ -6,7 +6,6 @@ from taozhi.config import DEFAULT_TENANT_CODE
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
-import json
 from pathlib import Path
 from typing import Annotated, Literal
 

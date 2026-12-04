@@ -13,7 +13,7 @@ import difflib
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Sequence, Tuple
 
 from .agent_catalog import agent_display_name
 from .errors import Denied

@@ -7,8 +7,6 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-from contextlib import closing
-
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry import context as otel_context
 from opentelemetry.trace import StatusCode
@@ -43,9 +41,8 @@ class SpecialistOutput(BaseModel):
 
 
 def extract_claims(state: State) -> dict:
-    """执行 extract_claims 步骤。"""
-    tasks = get_rag_ports().tasks
     """并发调度专家，从各自获准使用的资料中选取待核验的候选结论。"""
+    tasks = get_rag_ports().tasks
     validate_task_execution(state, "专业智能体多角色协同核验", 45)
     evidence = state["evidence"]
     settings = taozhi_config.get_settings()

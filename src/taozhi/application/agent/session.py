@@ -4,11 +4,11 @@ from __future__ import annotations
 from taozhi.domain import telemetry
 
 import logging
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 from taozhi.application.agent.context import AgentContext
 from taozhi.application.agent.protocol import WorkspaceMode
-from taozhi.domain.interfaces.memory import MemoryStore, get_conversation_memory
+from taozhi.domain.interfaces.memory import MemoryStore
 from taozhi.domain.text_guard import detect_injection, sanitize
 
 _LOG = logging.getLogger(__name__)
@@ -22,22 +22,22 @@ class AgentSession:
         *,
         conversation_id: str,
         tenant_id: str = "default",
+        memory: MemoryStore,
     ) -> None:
         """初始化智能体会话上下文。
 
         Args:
             conversation_id: 所属对话或调研任务标识。
             tenant_id: 物理隔离的租户标识。
+            memory: 组合根注入的租户隔离长效记忆库。
         """
         self.conversation_id = conversation_id or "default"
         self.tenant_id = str(tenant_id or "default").strip() or "default"
-        self._memory: Optional[MemoryStore] = None
+        self._memory = memory
 
     @property
     def memory(self) -> MemoryStore:
-        """延迟绑定租户隔离的长效实体记忆库实例。"""
-        if self._memory is None:
-            self._memory = get_conversation_memory().store(tenant_id=self.tenant_id)
+        """返回组合根注入的租户隔离长效记忆库。"""
         return self._memory
 
     def open_agent_workspace(
