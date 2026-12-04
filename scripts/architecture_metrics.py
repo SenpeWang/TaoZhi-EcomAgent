@@ -56,7 +56,13 @@ def main() -> int:
             if module.startswith(("taozhi.infrastructure", "taozhi.core", "taozhi.infrastructure.llm")):
                 interface_infra.append(f"{path.relative_to(ROOT)} -> {module}")
     contracts = list((SRC / "domain" / "interfaces").glob("*.py"))
-    adapters = list((SRC / "infrastructure" / "persistence").glob("*_store_adapter.py"))
+    application_contracts = [
+        SRC / "application/agent/interfaces.py",
+        SRC / "application/common/guard.py",
+        SRC / "application/common/guard_context.py",
+        SRC / "application/research/mcp_client.py",
+    ]
+    adapters = [SRC / "infrastructure/persistence/store_bindings.py"]
     all_py = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "evals").rglob("*.py"))
               + list((ROOT / "tests").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
               if "__pycache__" not in str(p)]
@@ -67,10 +73,13 @@ def main() -> int:
     print("interface_infra_imports", len(interface_infra))
     for item in interface_infra[:20]:
         print("  ", item)
+    contract_lines = _lines(contracts) + _lines([p for p in application_contracts if p.is_file()])
+    adapter_lines = _lines(adapters)
     print("domain_interface_lines", _lines(contracts))
+    print("application_contract_lines", _lines([p for p in application_contracts if p.is_file()]))
     print("store_adapter_files", len(adapters))
-    print("store_adapter_lines", _lines(adapters))
-    print("abstraction_lines", _lines(contracts) + _lines(adapters))
+    print("store_adapter_lines", adapter_lines)
+    print("abstraction_lines", contract_lines + adapter_lines)
     print("total_python_lines", _lines(all_py))
     return 0
 
