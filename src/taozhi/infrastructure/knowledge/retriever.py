@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Dict, List, Optional
 
@@ -271,6 +272,30 @@ def _lexical_signals(query: str, chunks: list, tfidf_features: int) -> tuple:
     return tokens, terms, overlap, dense
 
 
+_QUOTED_TITLE = re.compile(r"《([^》]{2,100})》")
+
+
+def _explicit_title_document_ids(query: str, allowed: dict[str, dict]) -> list[str]:
+    """从问题中的书名号提取明确文档标题，命中授权文档时返回其编号。
+
+    Args:
+        query: 用户问题。
+        allowed: 当前主体可读的已发布文档映射。
+
+    Returns:
+        标题明确命中的文档编号列表；无命中时返回空列表。
+    """
+    titles = [re.sub(r"\s+", "", value) for value in _QUOTED_TITLE.findall(query)]
+    if not titles:
+        return []
+    matched = []
+    for document_id, document in allowed.items():
+        title = re.sub(r"\s+", "", str(document.get("title") or ""))
+        if title and any(candidate in title or title in candidate for candidate in titles):
+            matched.append(str(document_id))
+    return matched
+
+
 def search_documents(
     conn,
     p,
@@ -322,6 +347,9 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
         allowed = readable_published_documents(conn, p, doc_id_prefix)
         if not allowed:
             return []
+        explicit_ids = _explicit_title_document_ids(query, allowed)
+        if explicit_ids:
+            allowed = {key: value for key, value in allowed.items() if str(key) in explicit_ids}
         qv = None
         bm25_rank = None
         ann_rank = None

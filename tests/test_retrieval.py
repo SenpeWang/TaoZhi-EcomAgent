@@ -372,3 +372,22 @@ def test_chunk_page_citations_and_numeric_release_order():
     ]
     ranked = apply_recency_tiebreak("目前执行版本", [(0, 0.9), (1, 0.88)], versions, {}, 0.08)
     assert [index for index, _ in ranked] == [1, 0]
+
+
+def test_explicit_quoted_title_restricts_to_matching_authorized_document():
+    """问题带书名号明确标题时只命中对应授权文档，避免 HyDE 漂移到无关文档。"""
+    allowed = {
+        "DOC_001": {"title": "采购与供应商管理制度"},
+        "DOC_029": {"title": "充电器产品规格与协议指南"},
+    }
+    ids = ent_retriever._explicit_title_document_ids(
+        "请根据《采购与供应商管理制度》说明相关要求。", allowed,
+    )
+    assert ids == ["DOC_001"]
+
+
+def test_explicit_title_miss_keeps_all_authorized_documents():
+    """书名号标题未命中授权文档时不得误裁剪检索范围。"""
+    allowed = {"DOC_001": {"title": "采购与供应商管理制度"}}
+    ids = ent_retriever._explicit_title_document_ids("请根据《不存在的外部制度》回答。", allowed)
+    assert ids == []
