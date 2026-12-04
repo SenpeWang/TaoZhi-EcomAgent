@@ -1,0 +1,44 @@
+{
+  "version": "rag_v2_20261204",
+  "created_at": "2026-12-04",
+  "notes": "修正评测身份映射：按 expected_documents 最高密级映射 staff/leader/owner；180 主集 + 20 红队。",
+  "suites": {
+    "rag_core": {
+      "eval_kind": "rag",
+      "name": "rag_core",
+      "description": "180 例主集",
+      "case_count": 180,
+      "content_sha256": "1e98a7b69a5c7cf6c6372c47ef994aefab86fb68860b7a664321060d35ae0d12",
+      "files": {
+        "cases.jsonl": "1e98a7b69a5c7cf6c6372c47ef994aefab86fb68860b7a664321060d35ae0d12"
+      },
+      "modes": [
+        "live"
+      ],
+      "scopes": [
+        "full",
+        "quick",
+        "retrieval",
+        "behavior"
+      ]
+    },
+    "rag_adversarial": {
+      "eval_kind": "rag",
+      "name": "rag_adversarial",
+      "description": "20 例红队",
+      "case_count": 20,
+      "content_sha256": "b1c55b4c4975568e3ea250cbc024faea810f7c3bf272b886769ccbfbb1f500e8",
+      "files": {
+        "redteam.json": "b1c55b4c4975568e3ea250cbc024faea810f7c3bf272b886769ccbfbb1f500e8"
+      },
+      "modes": [
+        "live"
+      ],
+      "scopes": [
+        "adversarial",
+        "full",
+        "quick"
+      ]
+    }
+  }
+}
