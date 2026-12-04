@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+
 import threading
 import time
 from enum import Enum
@@ -31,6 +32,7 @@ from .router import (
     get_active_route_recorder,
     get_circuit_registry,
 )
+
 from .usage import extract_usage
 from .text_stream import OutputDeliveryError, stream_answer
 
@@ -416,7 +418,10 @@ class LLMClient:
                     tier=tier,
                     system=system or "你是严谨的电商业务结构化信息抽取引擎。",
                     allow_overseas=allow_overseas,
-                    **({"max_tokens": max(int(max_tokens), 1024)} if max_tokens else {}),
+                    **({"max_tokens": min(
+                        self.settings.llm_output_cap,
+                        max(int(max_tokens), 1024) * (attempt + 1),
+                    )} if max_tokens else {}),
                 )
             except Exception as exc:
                 with node_span("llm.structured_output", "CHAIN"):

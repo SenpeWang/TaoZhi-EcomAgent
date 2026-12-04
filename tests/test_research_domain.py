@@ -908,3 +908,56 @@ def test_llm_client_respects_explicit_small_max_tokens():
         client.chat("normal query", tier=ModelTier.FAST)
 
     assert bound_budgets == [220, 96, 4096]
+
+
+def test_chat_json_escalates_token_budget_on_parse_retry():
+    """结构化输出解析失败重试时必须提升 token 预算，避免推理模型空 JSON。"""
+    from types import SimpleNamespace
+    from langchain_core.messages import AIMessage
+    from taozhi.infrastructure.llm.client import LLMClient, ModelTier
+    from taozhi.infrastructure.llm.router import CircuitBreakerRegistry
+
+    fake_settings = SimpleNamespace(
+        base_url="https://api.sensenova.cn/v1",
+        api_key="test-key",
+        model="sensenova-6.8-flash",
+        llm_fast_model="sensenova-6.8-flash",
+        llm_strong_model="sensenova-6.8-flash",
+        llm_vision_model="sensenova-6.8-flash",
+        llm_temperature=0.0,
+        llm_max_tokens=4096,
+        llm_output_cap=8192,
+        llm_timeout=10,
+        llm_max_retries=0,
+        llm_empty_retries=0,
+        llm_max_concurrency=2,
+        llm_direct_connection=True,
+        sensenova_overseas_api_key="",
+        sensenova_overseas_base_url="",
+        sensenova_fallback_api_keys="",
+        sensenova_fallback_base_url="",
+        llm_circuit_cooldown_auth=600,
+        llm_circuit_cooldown_rate_limit=45,
+        llm_circuit_cooldown_transient=25,
+    )
+    budgets = []
+    client = LLMClient(settings=fake_settings, allow_overseas=False, registry=CircuitBreakerRegistry())
+
+    def _fake_client(_ep):
+        """构造始终返回非法 JSON 的模型客户端桩。"""
+        raw = MagicMock()
+
+        def _bind(**kw):
+            budgets.append(kw.get("max_tokens"))
+            bound = MagicMock()
+            bound.invoke.return_value = AIMessage(content="not-json", response_metadata={})
+            return bound
+
+        raw.bind.side_effect = _bind
+        return raw
+
+    with patch.object(client, "_client_for_endpoint", side_effect=_fake_client):
+        result = client.chat_json("结构化", expect="object", retries=3, tier=ModelTier.FAST, max_tokens=240)
+
+    assert result == {}
+    assert budgets == [1024, 2048, 3072]

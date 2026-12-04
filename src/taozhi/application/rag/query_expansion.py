@@ -4,12 +4,29 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any
 
+from pydantic import BaseModel, Field, ValidationError, field_validator
+
 from taozhi.application.rag.prompts import RAG_PROMPTS
 from taozhi.domain.interfaces.model import ModelError
 from taozhi.domain.interfaces.rag import RagPorts
 
 if TYPE_CHECKING:
     import numpy as np
+
+
+class HydePassage(BaseModel):
+    """HyDE 生成的假设性正文。"""
+
+    text: str = Field(min_length=20)
+
+    @field_validator("text")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        """去除首尾空白并拒绝空正文。"""
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("HyDE 正文为空")
+        return cleaned
 
 
 def build_hyde_vector(
@@ -40,15 +57,19 @@ def build_hyde_vector(
 
         started = time.perf_counter()
         system, _ = RAG_PROMPTS.render("rag.hyde", {})
-        text = ports.model.chat(
+        raw_text = ports.model.chat(
             [{"role": "user", "content": redact(query)}],
             tier="fast", system=system or "", max_tokens=ports.hyde.max_tokens,
         )
-        trace.update(used=bool(text.strip()), elapsed_ms=int((time.perf_counter() - started) * 1000),
-                     llm_attempts=1, outcome="ok" if text.strip() else "short_or_empty")
-        if not text or len(text.strip()) < 20:
+        try:
+            passage = HydePassage(text=raw_text)
+        except ValidationError:
+            trace.update(used=False, elapsed_ms=int((time.perf_counter() - started) * 1000),
+                         llm_attempts=1, outcome="short_or_empty")
             return None
-        return ports.embeddings.encode([text.strip()[:ports.hyde.passage_chars]])[0]
+        trace.update(used=True, elapsed_ms=int((time.perf_counter() - started) * 1000),
+                     llm_attempts=1, outcome="ok")
+        return ports.embeddings.encode([passage.text[:ports.hyde.passage_chars]])[0]
     except ModelError as exc:
         trace["outcome"] = "failed"
         ports.trace.event("retrieval.hyde", "skipped", exc)
