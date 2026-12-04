@@ -11,7 +11,7 @@ LIMITS = {
     "application_infra_imports": 0,
     "application_store_locators": 0,
     "interface_infra_imports": 7,
-    "abstraction_lines": 948,
+    "abstraction_lines": 828,
 }
 
 

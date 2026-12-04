@@ -9,7 +9,8 @@ import pytest
 from fastapi.testclient import TestClient
 from taozhi.config import load_config
 from taozhi.domain.interfaces.services import get_services_store
-from taozhi.domain.interfaces.guard import get_guard_store, use_guard_store
+from taozhi.application.common.guard import guard_store
+from taozhi.application.common.guard_context import use_guard_store
 from taozhi.infrastructure.persistence.database import database_connection,fetch_one,fetch_all,as_jsonb
 from taozhi.interface.api import app
 from taozhi.domain.errors import Denied
@@ -1025,7 +1026,7 @@ def test_worker_lease_fence_and_recovery(monkeypatch,clients):
     old=claim_next_job();assert old["id"]==tid
     with database_connection() as c:c.execute("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=%s",(tid,))
     new=claim_next_job();assert new["run_version"]==old["run_version"]+1
-    with pytest.raises(Denied), use_guard_store(get_guard_store()):validate_task_execution({"job_id":tid,"run_version":old["run_version"]},"旧进程",10)
+    with pytest.raises(Denied), use_guard_store(guard_store()):validate_task_execution({"job_id":tid,"run_version":old["run_version"]},"旧进程",10)
     process_question_job(new)
     assert clients["staff"].get("/api/tasks/"+tid).json()["state"]=="completed"
 

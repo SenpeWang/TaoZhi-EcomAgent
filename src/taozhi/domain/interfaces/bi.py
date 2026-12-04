@@ -1,16 +1,14 @@
 """BI 应用端口：指标、维度、任务与权限的数据访问。"""
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
+
+from .store_capabilities import ConnectionStore
 
 
-@runtime_checkable
-class BiStore(Protocol):
-    """ChatBI 数据访问端口。"""
+class BiStore(ConnectionStore, Protocol):
+    """ChatBI 指标与维度数据端口。"""
 
-    def connection(self) -> Any:
-        """返回数据库事务上下文。"""
-        ...
 
     def get_latest_order_at(self, conn: Any, tenant_id: str) -> Any:
         """返回最新订单时间。"""

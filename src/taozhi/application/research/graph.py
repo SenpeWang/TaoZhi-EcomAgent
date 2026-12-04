@@ -12,7 +12,7 @@ from langgraph.graph import END, START, StateGraph
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
 
-from taozhi.domain.interfaces.agent import AgentSessionPort, get_agent_session_factory
+from taozhi.application.agent.interfaces import AgentSessionPort, get_agent_session_factory
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import ResearchStatus, StopReason
 from .hooks import RuntimeHooks, emit_progress, normalize_steering_item, register_hooks, unregister_hooks

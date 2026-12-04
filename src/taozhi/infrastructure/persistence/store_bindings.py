@@ -168,13 +168,12 @@ def configure_default_bi_store() -> None:
 
 from typing import Any
 
-from taozhi.domain.interfaces.guard import GuardStore, configure_guard_store
 from taozhi.infrastructure.persistence.access_repo import load_principal, sources_valid
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.infrastructure.persistence.job_repo import get_job_by_id, update_job_stage
 
 
-class GuardStoreAdapter(GuardStore):
+class GuardStoreAdapter:
     """GuardStore 的 PostgreSQL 适配器。"""
 
     def connection(self) -> Any:
@@ -198,9 +197,6 @@ class GuardStoreAdapter(GuardStore):
         return bool(sources_valid(conn, principal, sources, external=external))
 
 
-def configure_default_guard_store() -> None:
-    """配置默认任务守卫端口。"""
-    configure_guard_store(GuardStoreAdapter())
 
 
 

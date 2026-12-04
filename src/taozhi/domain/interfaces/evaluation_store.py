@@ -1,16 +1,14 @@
 """评测数据端口：数据集快照、批次序号、审计与任务终态。"""
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
+
+from .store_capabilities import ConnectionStore, JobLifecycleStore
 
 
-@runtime_checkable
-class EvaluationStore(Protocol):
-    """评测执行与快照所需的数据访问端口。"""
+class EvaluationStore(ConnectionStore, JobLifecycleStore, Protocol):
+    """评测批次、数据集与报告数据端口。"""
 
-    def connection(self) -> Any:
-        """返回数据库事务上下文。"""
-        ...
 
     def dataset_snapshot_row(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """读取快照元信息。"""
@@ -56,17 +54,8 @@ class EvaluationStore(Protocol):
         """写审计日志。"""
         ...
 
-    def update_job_stage(self, conn: Any, *args: Any, **kwargs: Any) -> None:
-        """更新任务阶段。"""
-        ...
 
-    def get_job_by_id(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
-        """读取任务。"""
-        ...
 
-    def complete_job(self, conn: Any, *args: Any, **kwargs: Any) -> None:
-        """写入任务终态。"""
-        ...
 
 
 _store: EvaluationStore | None = None

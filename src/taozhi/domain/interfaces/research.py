@@ -1,40 +1,29 @@
 """Research 任务持久化端口：任务、会话、权限、检查点与任务板。"""
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
+
+from .store_capabilities import ConnectionStore, JobLifecycleStore, AccessStore
 
 
-@runtime_checkable
-class ResearchStore(Protocol):
-    """Research 执行所需的数据访问端口。"""
+class ResearchStore(ConnectionStore, JobLifecycleStore, AccessStore, Protocol):
+    """调研任务、任务板与会话数据端口。"""
 
-    def connection(self) -> Any:
-        """返回数据库事务上下文。"""
-        ...
 
     def checkpointer(self) -> Any:
         """返回检查点上下文。"""
         ...
 
-    def update_job_stage(self, conn: Any, *args: Any, **kwargs: Any) -> None:
-        """更新任务阶段。"""
-        ...
 
     def record_research_model_call(self, conn: Any, *args: Any, **kwargs: Any) -> None:
         """记录调研模型调用。"""
         ...
 
-    def get_job_by_id(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
-        """按任务编号读取任务。"""
-        ...
 
     def lock_running_job(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """锁定运行中任务。"""
         ...
 
-    def complete_job(self, conn: Any, *args: Any, **kwargs: Any) -> None:
-        """写入任务终态。"""
-        ...
 
     def get_job(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
         """读取任务。"""
@@ -60,9 +49,6 @@ class ResearchStore(Protocol):
         """删除调研会话记录。"""
         ...
 
-    def load_principal(self, conn: Any, *args: Any, **kwargs: Any) -> Any:
-        """加载主体权限。"""
-        ...
 
     def audit(self, conn: Any, *args: Any, **kwargs: Any) -> None:
         """写审计记录。"""

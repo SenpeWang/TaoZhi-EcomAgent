@@ -1,16 +1,14 @@
 """服务层数据端口：任务、文档、评测、追踪与知识服务的统一数据访问。"""
 from __future__ import annotations
 
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol
+
+from .store_capabilities import ConnectionStore
 
 
-@runtime_checkable
-class ServicesStore(Protocol):
-    """服务层使用的粗粒度数据端口。"""
+class ServicesStore(ConnectionStore, Protocol):
+    """服务层统一数据访问端口。"""
 
-    def connection(self) -> Any:
-        """返回数据库事务上下文。"""
-        ...
 
 
 _store: ServicesStore | None = None

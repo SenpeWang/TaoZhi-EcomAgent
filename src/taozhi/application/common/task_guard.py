@@ -10,7 +10,7 @@ from typing import Any, Callable, Mapping
 from taozhi.config import load_config
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.guard import current_guard_store
+from taozhi.application.common.guard_context import current_guard_store
 
 
 def empty_token_usage() -> dict:

@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from taozhi.domain import telemetry
 
-from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
+from taozhi.application.research.mcp_client import MCPClient
+from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import json
 import time
@@ -11,7 +12,7 @@ from contextlib import ExitStack, closing
 from typing import Any, Dict, List, Optional, Tuple
 
 from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
-from taozhi.domain.interfaces.agent import get_agent_session_factory
+from taozhi.application.agent.interfaces import get_agent_session_factory
 from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.agent_catalog import agent_display_name

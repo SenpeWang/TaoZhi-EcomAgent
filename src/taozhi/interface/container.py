@@ -8,19 +8,20 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     Args:
         worker: 是否配置 Worker/评测所需的 RAG、Research 与 MCP 端口。
     """
+    from taozhi.application.common.guard import configure_guard_store
     from taozhi.domain import telemetry
     from taozhi.infrastructure.observability import diagnostics, span_attributes, tracing
-    from taozhi.infrastructure.persistence.store_bindings import configure_default_bi_store
-    from taozhi.infrastructure.persistence.store_bindings import configure_default_document_store
-    from taozhi.infrastructure.persistence.store_bindings import configure_default_evaluation_store
-    from taozhi.infrastructure.persistence.store_bindings import configure_default_guard_store
-    from taozhi.infrastructure.persistence.store_bindings import configure_default_services_store
-    from taozhi.infrastructure.persistence.store_bindings import configure_default_research_store
+    from taozhi.infrastructure.persistence.store_bindings import (
+        GuardStoreAdapter,
+        configure_default_bi_store,
+        configure_default_document_store,
+        configure_default_evaluation_store,
+        configure_default_research_store,
+        configure_default_services_store,
+    )
 
     telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
-    configure_default_guard_store()
-    from taozhi.domain.interfaces.guard import configure_guard_store, get_guard_store
-    configure_guard_store(get_guard_store())
+    configure_guard_store(GuardStoreAdapter())
     configure_default_bi_store()
     configure_default_document_store()
     configure_default_evaluation_store()
@@ -42,7 +43,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
 def _configure_agent_session() -> None:
     """把 core AgentSession 适配到领域会话接口。"""
     from taozhi.application.agent.session import AgentSession
-    from taozhi.domain.interfaces.agent import AgentSessionPort, configure_agent_session_factory
+    from taozhi.application.agent.interfaces import AgentSessionPort, configure_agent_session_factory
 
     class _Factory:
         """AgentSession 工厂适配器。"""
