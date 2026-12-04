@@ -23,11 +23,7 @@ from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
 from taozhi.domain.interfaces.services import get_services_store
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
-from taozhi.infrastructure.persistence import document_repo, job_repo
-from taozhi.infrastructure import task_queue
-from taozhi.infrastructure.persistence.database import close_pools, database_connection
-from taozhi.infrastructure.observability.span_writer import flush_spans
-from taozhi.infrastructure.observability.tracing import job_trace, record_diagnostic, setup_tracing
+from taozhi.application.common.worker_runtime import get_worker_runtime
 
 
 bootstrap_runtime(worker=True)
@@ -45,30 +41,30 @@ def renew_job_lease(job: dict, done: threading.Event, parent_context) -> None:
         done: 任务结束通知事件，置位后退出续约循环。
         parent_context: 当前执行的 OTel 上下文。
     """
+    runtime = get_worker_runtime()
     wid = job.get("worker_id") or WORKER
     lease_seconds = load_config().lease_seconds
     while not done.wait(10):
         try:
-            with database_connection() as c:
-                job_repo.renew_lease_once(c, job["id"], job["run_version"], wid, lease_seconds)
+            runtime.renew_lease(job, wid, lease_seconds)
         except Exception as exc:
             token = otel_context.attach(parent_context)
             try:
-                record_diagnostic("workflow.lease", "retry", exc)
+                runtime.record_diagnostic("workflow.lease", "retry", exc)
             finally:
                 otel_context.detach(token)
 
 
 def heartbeat() -> None:
     """上报 Worker 存活心跳并清理 1 天前过期节点。"""
-    with database_connection() as c:
-        job_repo.touch_worker_heartbeat(c, WORKER, prune=True)
+    get_worker_runtime().heartbeat(WORKER)
 
 
 def run_job(job: dict) -> None:
     """在独立租约保护下路由执行资料解析、自主调研或问答任务。"""
     done = threading.Event()
-    scope = nullcontext() if job["kind"] == "ingest" else job_trace(
+    runtime = get_worker_runtime()
+    scope = nullcontext() if job["kind"] == "ingest" else runtime.job_trace(
         job["tenant_id"], job["id"], job["run_version"], f"task.{job['kind']}",
     )
     try:
@@ -90,21 +86,21 @@ def run_job(job: dict) -> None:
                 thread.join(timeout=2)
     except Exception as exc:
         message = exc.message if isinstance(exc, Denied) else f"任务处理失败（{type(exc).__name__}），请重试或联系管理员"
-        with database_connection() as c:
-            row = job_repo.get_job_by_id(c, job["id"], for_update=True)
-            if row and row["state"] == "running" and row["run_version"] == job["run_version"]:
-                status = "cancelled" if row["cancel_requested"] else "failed"
-                job_repo.mark_job_failed_or_cancelled(c, job, status, message)
+        row = runtime.get_job_for_update(job["id"])
+        if row and row["state"] == "running" and row["run_version"] == job["run_version"]:
+            status = "cancelled" if row["cancel_requested"] else "failed"
+            with runtime.connection() as conn:
+                runtime.mark_job_failed_or_cancelled(conn, job, status, message)
                 if job["kind"] == "ingest":
-                    document_repo.mark_document_ingest_failed(
-                        c, job["payload"]["document_id"], job["payload"]["version"], message
+                    runtime.mark_document_ingest_failed(
+                        conn, job["payload"]["document_id"], job["payload"]["version"], message
                     )
         _LOG.error("任务执行失败（任务=%s，异常类型=%s）", job["id"], type(exc).__name__)
 
 
 def process_next_job() -> bool:
     """尝试认领并执行队列中的下一条待处理任务。"""
-    job = job_repo.claim_next_job(WORKER)
+    job = get_worker_runtime().claim_next_job(WORKER)
     if not job:
         return False
     run_job(job)
@@ -114,7 +110,7 @@ def process_next_job() -> bool:
 def sweep() -> None:
     """Kafka 消费空窗对账回调：续报心跳、超时复核清理并补认领遗留任务。"""
     heartbeat()
-    job_repo.expire_stale_reviews()
+    get_worker_runtime().expire_stale_reviews()
     process_next_job()
 
 
@@ -126,14 +122,15 @@ def main() -> None:
     )
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
-    setup_tracing()
+    runtime = get_worker_runtime()
+    runtime.setup_tracing()
     _LOG.info("企业任务进程已启动")
     cfg = load_config()
     bg_threads: list[threading.Thread] = []
     if cfg.kafka_enabled:
-        relay_t = threading.Thread(target=task_queue.relay_loop, kwargs={"stop_event": STOP}, daemon=True)
+        relay_t = threading.Thread(target=runtime.relay_loop, kwargs={"stop_event": STOP}, daemon=True)
         consume_t = threading.Thread(
-            target=task_queue.consume_forever,
+            target=runtime.consume_forever,
             args=(run_job, sweep),
             kwargs={"worker_id": WORKER, "stop_event": STOP},
             daemon=True,
@@ -158,8 +155,8 @@ def main() -> None:
         STOP.set()
         for t in bg_threads:
             t.join(timeout=5)
-        flush_spans()
-        close_pools()
+        runtime.flush_spans()
+        runtime.close_pools()
 
 
 if __name__ == "__main__":

@@ -10,6 +10,8 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     """
     from taozhi.domain import telemetry
     from taozhi.infrastructure.observability import diagnostics, span_attributes, tracing
+    from taozhi.application.common.worker_runtime import configure_worker_runtime
+    from taozhi.infrastructure.worker_runtime import InfrastructureWorkerRuntime
     from taozhi.infrastructure.persistence.store_bindings import (
         guard_binding,
         configure_default_bi_store,
@@ -27,6 +29,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     configure_default_evaluation_store()
     configure_default_services_store()
     configure_default_research_store()
+    configure_worker_runtime(InfrastructureWorkerRuntime())
     if worker:
         from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
         from taozhi.infrastructure.llm.runtime import configure_default_model_runtime

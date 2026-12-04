@@ -18,6 +18,7 @@ from taozhi.infrastructure.persistence import (
     access_repo,
     admin_repo,
     bi_repo,
+    database,
     document_repo,
     evaluation_repo,
     job_repo,
@@ -53,7 +54,7 @@ def _bind(*modules: Any, **extra: Any) -> SimpleNamespace:
 def configure_default_services_store() -> None:
     """配置默认服务层数据端口。"""
     configure_services_store(_bind(
-        access_repo, admin_repo, document_repo, evaluation_repo, job_repo, research_task_repo, trace_repo,
+        access_repo, admin_repo, database, document_repo, evaluation_repo, job_repo, research_task_repo, trace_repo,
         access=access_repo,
         access_repo=access_repo,
         es_index=es_index,
