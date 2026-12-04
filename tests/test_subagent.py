@@ -71,7 +71,11 @@ def test_search_web_tool():
       <a class="result__snippet">2026年最新款式，超强吸力与磨砂质感防滑设计。</a>
     </div>
     """
-    with patch("httpx.Client.post") as mock_post:
+    with (
+        patch("taozhi.infrastructure.tools.search_web.search_web_via_mcp", return_value=[]),
+        patch("taozhi.infrastructure.tools.search_web.search_bing_html", return_value=[]),
+        patch("httpx.Client.post") as mock_post,
+    ):
         mock_resp = MagicMock()
         mock_resp.status_code = 200
         mock_resp.text = fake_html
