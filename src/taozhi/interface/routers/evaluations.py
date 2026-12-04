@@ -4,7 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Path, Query, Response
 
 from taozhi.application.services import evaluation_service
-from taozhi.domain.interfaces.services import get_services_store
+from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.interface.schemas.evaluation import (
     CreateEvalProfileInput, EvaluationAuditPage, EvaluationBaselinePage, EvaluationCaseDetail,
     EvaluationCasePage, EvaluationComparison, EvaluationDatasetDetail, EvaluationDatasetPage,

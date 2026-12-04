@@ -16,7 +16,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | domain/interfaces 行数 | 845 | — |
 | `*_store_adapter.py` 文件数 | 6 | 0 |
 | store adapter 行数 | 397 | 0 |
-| 接口/适配器层总行数（严格口径） | 970 | ≤828（减少 1/3） |
+| 接口/适配器层总行数（严格口径） | 828 | ≤828（减少 1/3） |
 | 全仓库 Python 行数 | 50,940 | 持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。

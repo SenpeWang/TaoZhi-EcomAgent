@@ -8,9 +8,7 @@ from typing import Any, Optional, Protocol, Sequence, runtime_checkable
 class MCPClient(Protocol):
     """MCP 工具列表与调用端口。"""
 
-    def list_tool_specs(self, allowed_tools: Optional[Sequence[str]] = None) -> list[dict[str, Any]]:
-        """返回允许调用的工具规格。"""
-        ...
+    def list_tool_specs(self, allowed_tools: Optional[Sequence[str]] = None) -> list[dict[str, Any]]: """返回允许调用的工具规格。"""
 
     def call_tool(self, tool_name: str, arguments: dict[str, Any], *,
                   remaining_seconds: float | None = None, cancel_event: Any = None,

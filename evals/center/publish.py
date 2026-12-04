@@ -546,7 +546,7 @@ def _store_report_object(conn: Any, tenant_id: str, run_id: str, *, eval_kind: s
         是否新写入报告对象。
     """
     from taozhi.application.services import evaluation_service
-    from taozhi.domain.interfaces.services import get_services_store
+    from taozhi.domain.interfaces.ports import get_services_store
 
     return evaluation_service.store_report(get_services_store(), conn, tenant_id, run_id, eval_kind=eval_kind,
                                             dataset_id=dataset_id, payload=payload)

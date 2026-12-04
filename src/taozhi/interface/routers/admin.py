@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
-from taozhi.domain.interfaces.services import get_services_store
+from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.application.services import admin_service
 from taozhi.interface.schemas.admin import Membership, NewUser, Org, OrgChange, UserChange
 from taozhi.interface.schemas.common import Decision

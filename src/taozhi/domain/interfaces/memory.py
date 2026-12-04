@@ -7,7 +7,6 @@ from typing import Any, Protocol, runtime_checkable
 @runtime_checkable
 class MemoryStore(Protocol):
     """租户隔离的长效事实存储。"""
-
     def remember_fact(self, *, subject: str, predicate: str, object_val: str,
                       confidence: float = 0.8, source: str = "") -> None:
         """写入一条已核验事实。"""
@@ -17,15 +16,11 @@ class MemoryStore(Protocol):
 @runtime_checkable
 class ConversationMemory(Protocol):
     """会话追问上下文与记忆存储端口。"""
-
     def get_followup_context(self, conn: Any, principal: Any, question: str,
                              input_level: int, conversation_id: str, *, before: Any) -> Any:
         """返回追问上下文与来源。"""
         ...
-
-    def store(self, *, tenant_id: str) -> MemoryStore:
-        """返回租户记忆库。"""
-        ...
+    def store(self, *, tenant_id: str) -> MemoryStore: """返回租户记忆库。"""
 
 
 _memory: ConversationMemory | None = None

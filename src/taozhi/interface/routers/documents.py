@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
 from taozhi.application.documents import service
-from taozhi.domain.interfaces.document_store import get_document_store
+from taozhi.domain.interfaces.ports import get_document_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.document import Doc, DocPolicy, EditDoc, Grant
 from taozhi.interface.auth import identity

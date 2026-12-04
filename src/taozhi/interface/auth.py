@@ -12,7 +12,7 @@ from fastapi import Request
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
 from taozhi.domain.passwords import WEAK_PASSWORDS, hash_password, verify_password
-from taozhi.domain.interfaces.services import get_services_store
+from taozhi.domain.interfaces.ports import get_services_store
 
 SESSION_COOKIE = "ecom_session_" + load_config().mode
 CSRF_COOKIE = "ecom_csrf_" + load_config().mode

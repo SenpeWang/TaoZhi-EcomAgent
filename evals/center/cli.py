@@ -17,7 +17,7 @@ from evals.center import backfill as backfill_module
 from evals.center import purge as purge_module
 from evals.center import baselines, datasets, publish, version_migration
 from taozhi.application.evaluation import dataset_snapshots as snapshots
-from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
+from taozhi.domain.interfaces.ports import get_evaluation_store
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
 SCOPES = publish.SCOPE_VALUES

@@ -14,7 +14,7 @@ import time
 from fastapi.testclient import TestClient
 
 from taozhi.application.evaluation import execution
-from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
+from taozhi.domain.interfaces.ports import get_evaluation_store
 from taozhi.infrastructure.persistence import evaluation_repo, job_repo
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.interface.api import app

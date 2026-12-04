@@ -35,17 +35,11 @@ class ModelClient(Protocol):
         """调用结构化模型。"""
         ...
 
-    def close(self) -> None:
-        """关闭客户端。"""
-        ...
+    def close(self) -> None: """关闭客户端。"""
 
-    def __enter__(self) -> "ModelClient":
-        """进入上下文。"""
-        ...
+    def __enter__(self) -> "ModelClient": """进入上下文。"""
 
-    def __exit__(self, *args: Any) -> bool:
-        """退出上下文。"""
-        ...
+    def __exit__(self, *args: Any) -> bool: """退出上下文。"""
 
 
 @runtime_checkable
@@ -62,9 +56,7 @@ class ModelRuntime(Protocol):
         """打开路由审计上下文。"""
         ...
 
-    def is_output_delivery_error(self, exc: BaseException) -> bool:
-        """判断是否为流式正文交付失败。"""
-        ...
+    def is_output_delivery_error(self, exc: BaseException) -> bool: """判断是否为流式正文交付失败。"""
 
 
 _runtime: ModelRuntime | None = None

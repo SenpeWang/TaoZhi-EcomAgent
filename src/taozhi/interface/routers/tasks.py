@@ -10,8 +10,8 @@ from fastapi.responses import StreamingResponse
 
 from taozhi.application.research import conversations
 from taozhi.application.services import task_output, task_service, tool_service
-from taozhi.domain.interfaces.services import get_services_store
-from taozhi.domain.interfaces.research import get_research_store
+from taozhi.domain.interfaces.ports import get_services_store
+from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.common import Decision
 from taozhi.interface.schemas.task import Question, SteerInput, Tool

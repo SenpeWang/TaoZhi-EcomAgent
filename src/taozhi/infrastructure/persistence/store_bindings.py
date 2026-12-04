@@ -4,11 +4,11 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from taozhi.domain.interfaces.bi import configure_bi_store
-from taozhi.domain.interfaces.document_store import configure_document_store
-from taozhi.domain.interfaces.evaluation_store import configure_evaluation_store
-from taozhi.domain.interfaces.research import configure_research_store
-from taozhi.domain.interfaces.services import configure_services_store
+from taozhi.domain.interfaces.ports import configure_bi_store
+from taozhi.domain.interfaces.ports import configure_document_store
+from taozhi.domain.interfaces.ports import configure_evaluation_store
+from taozhi.domain.interfaces.ports import configure_research_store
+from taozhi.domain.interfaces.ports import configure_services_store
 from taozhi.infrastructure.knowledge import es_index, index_cache, ingest
 from taozhi.infrastructure.knowledge.docx_html import render_docx_html
 from taozhi.infrastructure.knowledge.embedding import available as embedding_available, to_vector

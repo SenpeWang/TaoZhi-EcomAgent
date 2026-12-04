@@ -12,15 +12,15 @@ from contextlib import nullcontext
 from opentelemetry import context as otel_context
 
 from taozhi.application.documents.ingestion import process_ingestion_job
-from taozhi.domain.interfaces.document_store import get_document_store
+from taozhi.domain.interfaces.ports import get_document_store
 from taozhi.application.evaluation.execution import process_evaluation_job
 from taozhi.application.rag.execution import process_question_job
 from taozhi.application.research.execution import process_research_job
-from taozhi.domain.interfaces.research import get_research_store
+from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.application.common.guard import guard_store
 from taozhi.application.common.guard_context import use_guard_store
-from taozhi.domain.interfaces.evaluation_store import get_evaluation_store
-from taozhi.domain.interfaces.services import get_services_store
+from taozhi.domain.interfaces.ports import get_evaluation_store
+from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
 from taozhi.application.common.worker_runtime import get_worker_runtime

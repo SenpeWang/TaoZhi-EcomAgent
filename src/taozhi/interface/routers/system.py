@@ -5,9 +5,9 @@ from fastapi import APIRouter, Depends, Query
 
 from taozhi.application.bi.dashboard import get_bi_dashboard, get_dashboard_summary
 from taozhi.application.documents.service import list_knowledge_map
-from taozhi.domain.interfaces.services import get_services_store
-from taozhi.domain.interfaces.document_store import get_document_store
-from taozhi.domain.interfaces.bi import get_bi_store
+from taozhi.domain.interfaces.ports import get_services_store
+from taozhi.domain.interfaces.ports import get_document_store
+from taozhi.domain.interfaces.ports import get_bi_store
 from taozhi.application.services import admin_service
 from taozhi.interface.auth import identity
 
