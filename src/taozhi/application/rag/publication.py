@@ -100,7 +100,7 @@ def compose_answer(state: State) -> dict:
     guidance = ""
     verification_issue = state.get("verification_issue")
     excerpt_indices = []
-    if (state["external_blocked"] or verification_issue or (state["evidence"] and not state["findings"] and not state.get("selected_agents"))) and not state["hard_block"] and not state["findings"]:
+    if (state["external_blocked"] or verification_issue or (state["evidence"] and not state["findings"] and state.get("retrieval_decision") is not None and state.get("retrieval_decision") != "run_specialists")) and not state["hard_block"] and not state["findings"]:
         excerpt_indices = [
             i for i, doc in enumerate(evidence)
             if document_addresses_question(question, doc["quote"], doc["title"])
