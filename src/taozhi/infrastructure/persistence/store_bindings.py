@@ -26,7 +26,6 @@ from taozhi.infrastructure.persistence import (
     research_task_repo,
     trace_repo,
 )
-from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
 from taozhi.infrastructure.persistence.database import database_connection
 
 
@@ -96,10 +95,16 @@ def configure_default_evaluation_store() -> None:
     configure_evaluation_store(_bind(evaluation_repo, job_repo, access=access_repo))
 
 
+def _research_checkpointer() -> Any:
+    """延迟加载 Postgres 检查点，避免接口进程引入执行依赖。"""
+    from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
+    return postgres_checkpointer()
+
+
 def configure_default_research_store() -> None:
     """配置默认调研数据端口。"""
     configure_research_store(_bind(
         access_repo, job_repo, research_task_repo,
         access=access_repo,
-        checkpointer=postgres_checkpointer,
+        checkpointer=_research_checkpointer,
     ))

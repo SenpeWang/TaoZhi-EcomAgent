@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Iterator
 
-from taozhi.application.common.guard import GuardStore, guard_store
+from taozhi.application.common.guard import GuardStore
 
 _current: ContextVar[GuardStore | None] = ContextVar("guard_store", default=None)
 
@@ -22,7 +22,7 @@ def use_guard_store(store: GuardStore) -> Iterator[None]:
 
 def current_guard_store() -> GuardStore:
     """返回当前执行上下文的任务守卫。"""
-    store = _current.get() or guard_store()
+    store = _current.get()
     if store is None:
         raise RuntimeError("GuardStore 未配置；请在组合根注入")
     return store

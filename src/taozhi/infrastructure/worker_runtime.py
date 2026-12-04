@@ -27,18 +27,16 @@ class InfrastructureWorkerRuntime:
         with database_connection() as conn:
             job_repo.touch_worker_heartbeat(conn, worker_id, prune=True)
 
-    def get_job_for_update(self, job_id: str) -> dict | None:
-        """锁定并读取任务。"""
+    def fail_job(self, job: dict, status: str, message: str) -> None:
+        """在单一事务内锁定任务并写入失败/取消终态。"""
         with database_connection() as conn:
-            return job_repo.get_job_by_id(conn, job_id, for_update=True)
-
-    def mark_job_failed_or_cancelled(self, conn: Any, job: dict, status: str, message: str) -> None:
-        """写入任务失败/取消终态。"""
-        job_repo.mark_job_failed_or_cancelled(conn, job, status, message)
-
-    def mark_document_ingest_failed(self, conn: Any, document_id: str, version: int, message: str) -> None:
-        """标记资料解析失败。"""
-        document_repo.mark_document_ingest_failed(conn, document_id, version, message)
+            row = job_repo.get_job_by_id(conn, job["id"], for_update=True)
+            if not row or row["state"] != "running" or row["run_version"] != job["run_version"]:
+                return
+            job_repo.mark_job_failed_or_cancelled(conn, job, status, message)
+            if job["kind"] == "ingest":
+                document_repo.mark_document_ingest_failed(
+                    conn, job["payload"]["document_id"], job["payload"]["version"], message)
 
     def claim_next_job(self, worker_id: str) -> dict | None:
         """认领下一条任务。"""

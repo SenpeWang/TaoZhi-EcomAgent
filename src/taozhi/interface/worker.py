@@ -86,15 +86,8 @@ def run_job(job: dict) -> None:
                 thread.join(timeout=2)
     except Exception as exc:
         message = exc.message if isinstance(exc, Denied) else f"任务处理失败（{type(exc).__name__}），请重试或联系管理员"
-        row = runtime.get_job_for_update(job["id"])
-        if row and row["state"] == "running" and row["run_version"] == job["run_version"]:
-            status = "cancelled" if row["cancel_requested"] else "failed"
-            with runtime.connection() as conn:
-                runtime.mark_job_failed_or_cancelled(conn, job, status, message)
-                if job["kind"] == "ingest":
-                    runtime.mark_document_ingest_failed(
-                        conn, job["payload"]["document_id"], job["payload"]["version"], message
-                    )
+        status = "cancelled" if job.get("cancel_requested") else "failed"
+        runtime.fail_job(job, status, message)
         _LOG.error("任务执行失败（任务=%s，异常类型=%s）", job["id"], type(exc).__name__)
 
 

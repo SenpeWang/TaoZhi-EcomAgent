@@ -60,9 +60,14 @@ def main() -> int:
         SRC / "application/agent/interfaces.py",
         SRC / "application/common/guard.py",
         SRC / "application/common/guard_context.py",
+        SRC / "application/common/store_capabilities.py",
+        SRC / "application/common/worker_runtime.py",
         SRC / "application/research/mcp_client.py",
     ]
-    adapters = [SRC / "infrastructure/persistence/store_bindings.py"]
+    adapters = [
+        SRC / "infrastructure/persistence/store_bindings.py",
+        SRC / "infrastructure/worker_runtime.py",
+    ]
     all_py = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "evals").rglob("*.py"))
               + list((ROOT / "tests").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
               if "__pycache__" not in str(p)]

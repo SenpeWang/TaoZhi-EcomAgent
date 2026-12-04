@@ -92,7 +92,9 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     client.chat_json.return_value = {"findings": [], "missing": []}
     monkeypatch.setattr(specialists, "get_model_runtime", lambda: SimpleNamespace(client=lambda **kwargs: nullcontext(client)))
 
-    with pytest.raises(Denied) as denied:
+    from taozhi.application.common.guard_context import use_guard_store
+
+    with pytest.raises(Denied) as denied, use_guard_store(guard_store):
         specialists.extract_claims(state)
 
     assert denied.value.code == "SOURCE_CHANGED"

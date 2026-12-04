@@ -24,12 +24,8 @@ class WorkerRuntime(Protocol):
         """锁定并读取任务。"""
         ...
 
-    def mark_job_failed_or_cancelled(self, conn: Any, job: dict, status: str, message: str) -> None:
-        """写入任务失败/取消终态。"""
-        ...
-
-    def mark_document_ingest_failed(self, conn: Any, document_id: str, version: int, message: str) -> None:
-        """标记资料解析失败。"""
+    def fail_job(self, job: dict, status: str, message: str) -> None:
+        """在单一事务内锁定任务并写入失败/取消终态。"""
         ...
 
     def claim_next_job(self, worker_id: str) -> dict | None:
