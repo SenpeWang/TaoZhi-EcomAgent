@@ -97,14 +97,14 @@ def _patch_runtime(monkeypatch, *, allow_general_knowledge: bool, allow_external
     return calls
 
 
-def test_compose_answer_uses_general_knowledge_only_when_allowed_and_non_enterprise(monkeypatch) -> None:
+def test_draft_answer_uses_general_knowledge_only_when_allowed_and_non_enterprise(monkeypatch) -> None:
     """验证仅在允许且非企业问题时用通用知识作答，并标注与企业资料无关。
 
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
     calls = _patch_runtime(monkeypatch, allow_general_knowledge=True, allow_external=True, llm_reply="今天是 2026 年 11 月 23 日。")
-    out = publication.compose_answer(_base_state("今天是什么日期？", allow_general_knowledge=True))
+    out = publication.draft_answer(_base_state("今天是什么日期？", allow_general_knowledge=True))
 
     assert len(calls) == 1
     assert out["answer_basis"] == "general_knowledge"
@@ -126,28 +126,28 @@ def test_compose_answer_uses_general_knowledge_only_when_allowed_and_non_enterpr
     assert built["specialists"] == []
 
 
-def test_compose_answer_still_refuses_enterprise_question_even_with_general_knowledge(monkeypatch) -> None:
+def test_draft_answer_still_refuses_enterprise_question_even_with_general_knowledge(monkeypatch) -> None:
     """验证企业问题即使开启通用知识也硬阻断且不调用模型。
 
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
     calls = _patch_runtime(monkeypatch, allow_general_knowledge=True, allow_external=True)
-    out = publication.compose_answer(_base_state("本店退货运费怎么算？", allow_general_knowledge=True))
+    out = publication.draft_answer(_base_state("本店退货运费怎么算？", allow_general_knowledge=True))
 
     assert calls == []
     assert out["answer_basis"] == "insufficient_evidence"
     assert out["hard_block"] is True
 
 
-def test_compose_answer_refuses_when_general_knowledge_disabled(monkeypatch) -> None:
+def test_draft_answer_refuses_when_general_knowledge_disabled(monkeypatch) -> None:
     """验证关闭通用知识后非企业问题也退回资料不足。
 
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
     calls = _patch_runtime(monkeypatch, allow_general_knowledge=False, allow_external=True)
-    out = publication.compose_answer(_base_state("今天是什么日期？", allow_general_knowledge=False))
+    out = publication.draft_answer(_base_state("今天是什么日期？", allow_general_knowledge=False))
 
     assert calls == []
     assert out["answer_basis"] == "insufficient_evidence"

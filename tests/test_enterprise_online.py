@@ -854,14 +854,13 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
     [root] = [s for s in spans if s["parent_span_id"] is None]
     assert (root["name"], root["kind"], root["status"]) == ("task.ask", "CHAIN", "ok")
     assert all(s["parent_span_id"] in by_id for s in spans if s is not root)
-    retrieval = next(s for s in spans if s["name"] == "pipeline.retrieve_documents")
+    retrieval = next(s for s in spans if s["name"] == "pipeline.retrieve")
     assert retrieval["kind"] == "CHAIN"
-    assert retrieval["attributes"]["rag.retrieval_decision"] == "sufficient_evidence"
+    gate = next(s for s in spans if s["name"] == "rag.retrieve.gate")
+    assert retrieval["attributes"]["rag.retrieval_decision"] == "run_specialists"
     assert retrieval["attributes"]["rag.retrieval_search_count"] == 1
-    prepared = next(s for s in spans if s["name"] == "pipeline.prepare_context")
-    assert prepared["category"] == "CONTEXT" and prepared["attributes"]["rag.retrieval_decision"] == "run_specialists"
     tools = [s for s in spans if s["kind"] == "TOOL"]
-    business_tools = [s for s in tools if s["parent_span_id"] == prepared["span_id"]]
+    business_tools = [s for s in tools if s["parent_span_id"] == retrieval["span_id"]]
     assert {s["attributes"]["tool.name"] for s in business_tools} == {"stock", "orders"}
     assert all(s["name"] == "business.lookup" and s["attributes"]["tool.status"] == "ok" for s in business_tools)
     assert "SKU97" not in str(spans) and "ORDER97" not in str(spans)
@@ -887,7 +886,7 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
     for call in models:
         specialist = by_id[call["parent_span_id"]]
         assert specialist["kind"] == "AGENT" and specialist["name"] == "rag.specialist"
-        assert by_id[specialist["parent_span_id"]]["name"] == "pipeline.extract_claims"
+        assert by_id[specialist["parent_span_id"]]["name"] == "pipeline.specialists"
         specialist_roles.add(specialist["attributes"]["agent.name"])
         assert call["display_name"] == call["attributes"]["llm.model_name"] == model
         assert call["status"] == "ok"
@@ -903,7 +902,7 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
     activity_path = f"{path}/{trace_id}/activities"
     contexts = staff.get(activity_path, params={"category": "CONTEXT"}).json()["items"]
     recalled, = [s for s in contexts if s["name"] == "context.recall_conversation"]
-    assert recalled["actor"]["span_id"] == prepared["span_id"]
+    assert recalled["actor"]["span_id"] == gate["span_id"]
     assembled = [s for s in contexts if s["name"] == "context.prepare_specialist"]
     assert assembled and all(s["category"] == "CONTEXT" and s["actor"]["kind"] == "agent" for s in assembled)
     assert all(s["attributes"]["context.evidence_count"] > 0 and s["attributes"]["context.output_chars"] > 0 for s in assembled)

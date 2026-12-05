@@ -9,8 +9,7 @@ from taozhi.application.rag.phases import (
     RagNode,
     RagPhase,
     TRANSITIONS,
-    route_after_analyze,
-    route_after_prepare,
+    route_after_question,
     route_after_retrieve,
 )
 from taozhi.application.rag.workflow import build_rag_workflow
@@ -25,11 +24,11 @@ def test_every_node_has_exactly_one_phase():
 
 def test_transitions_form_a_single_terminal_dag():
     """转移图连通、只有定稿节点没有出边。"""
-    assert TRANSITIONS[RagNode.COMPOSE_ANSWER] == frozenset()
-    assert all(TRANSITIONS[node] for node in RagNode if node is not RagNode.COMPOSE_ANSWER)
+    assert TRANSITIONS[RagNode.FINALIZE_ANSWER] == frozenset()
+    assert all(TRANSITIONS[node] for node in RagNode if node is not RagNode.FINALIZE_ANSWER)
 
-    reachable = {RagNode.ANALYZE_QUESTION}
-    frontier = [RagNode.ANALYZE_QUESTION]
+    reachable = {RagNode.ROUTE_QUESTION}
+    frontier = [RagNode.ROUTE_QUESTION]
     while frontier:
         for target in TRANSITIONS[frontier.pop()]:
             if target not in reachable:
@@ -39,15 +38,12 @@ def test_transitions_form_a_single_terminal_dag():
 
 
 def test_routes_only_return_declared_targets():
-    """三个路由函数在代表性状态下只返回转移表声明的目标。"""
-    assert route_after_analyze({"live_fields": {"stock": {"available": ""}}}) == RagNode.FETCH_LIVE_DATA.value
-    assert route_after_analyze({}) == RagNode.RETRIEVE_DOCUMENTS.value
-    for decision in ("retry_weak_evidence", "retry_low_confidence"):
-        assert route_after_retrieve({"retrieval_decision": decision}) == RagNode.REFINE_QUERY.value
+    """两条路由函数在代表性状态下只返回转移表声明的目标。"""
+    assert route_after_question({"live_fields": {"stock": {"available": ""}}}) == RagNode.FETCH_LIVE_DATA.value
+    assert route_after_question({}) == RagNode.RETRIEVE.value
+    assert route_after_retrieve({"retrieval_decision": "run_specialists"}) == RagNode.SPECIALISTS.value
     for decision in ("sufficient_evidence", "no_authorized_evidence", "external_processing_blocked", "no_finance_evidence"):
-        assert route_after_retrieve({"retrieval_decision": decision}) == RagNode.PREPARE_CONTEXT.value
-    assert route_after_prepare({"retrieval_decision": "run_specialists"}) == RagNode.EXTRACT_CLAIMS.value
-    assert route_after_prepare({"retrieval_decision": "no_authorized_evidence"}) == RagNode.COMPOSE_ANSWER.value
+        assert route_after_retrieve({"retrieval_decision": decision}) == RagNode.FINALIZE_ANSWER.value
 
 
 def test_compiled_graph_contains_every_contract_node():
@@ -56,7 +52,7 @@ def test_compiled_graph_contains_every_contract_node():
     assert {node.value for node in RagNode} <= nodes
 
 
-def test_analysis_and_answer_nodes_return_their_phase(monkeypatch):
+def test_route_and_finalize_nodes_return_their_phase(monkeypatch):
     """节点直接返回结果时也携带对应阶段，便于轨迹与测试共用。"""
     job = {"question": "资料说明", "input_level": 1, "payload": {}}
     monkeypatch.setattr(intent, "validate_task_execution", lambda *_: (None, job))
@@ -65,16 +61,18 @@ def test_analysis_and_answer_nodes_return_their_phase(monkeypatch):
         "get_decision_engine",
         lambda: SimpleNamespace(choice=lambda **_: SimpleNamespace(selected=["product"], path=DecisionPath.FAST_SEMANTIC)),
     )
-    analysis = intent.analyze_question({})
-    assert analysis["phase"] == RagPhase.QUESTION_ANALYZED.value
+    routed = intent.route_question({})
+    assert routed["phase"] == RagPhase.QUESTION_ROUTED.value
+    assert routed["route"] == "knowledge"
 
     monkeypatch.setattr(publication, "validate_task_execution", lambda *_: (None, job))
+    monkeypatch.setattr(publication, "ground_findings", lambda state: {})
     monkeypatch.setattr(publication, "get_settings", lambda: SimpleNamespace(has_llm=False))
-    answer = publication.compose_answer(
+    answer = publication.finalize_answer(
         {
             "question": "资料说明", "evidence": [], "business": [], "findings": [], "missing": [],
             "hard_block": True, "external_blocked": False, "input_level": 1, "sources": [], "usage": [],
             "model_calls": 0, "token_usage": {}, "degraded": {},
         }
     )
-    assert answer["phase"] == RagPhase.ANSWER_COMPOSED.value
+    assert answer["phase"] == RagPhase.ANSWER_FINALIZED.value

@@ -25,26 +25,18 @@
 
 ## 问答执行路径
 
-文档问答最多分派给 3 位业务专家。首次检索证据不足，或启用自适应 HyDE 后精排置信度偏低时，工作流最多补查一次。两轮结果按倒数排名融合（RRF）保留至多 10 条文档证据。核验检查引文、机型和适用条件，结果页分别列出正文采用的来源和仅在检索中出现的资料。明确询问实时库存、现价或订单状态时，工作流按业务编号读取授权系统。轨迹中心记录本次实际经过的节点。[图定义](../../src/taozhi/application/rag/workflow.py) · [事实核验](../../src/taozhi/domain/rag_verification.py)
+知识问答由 5 个 LangGraph 节点组成：`route_question`、`fetch_live_data`、`retrieve`、`specialists`、`finalize_answer`。`route_question` 识别实时字段并选 1–3 位专家；`retrieve` 在内部完成混合检索、最多一次改写补查、权限与来源门禁；`finalize_answer` 核验引文、机型与适用条件后按授权依据定稿。两轮检索按倒数排名融合（RRF）保留至多 10 条文档证据。明确询问实时库存、现价或订单状态时，工作流按业务编号读取授权系统。审核仍是任务级门禁，批准前不展示答复正文。轨迹中心记录实际经过的 5 个节点。[图定义](../../src/taozhi/application/rag/workflow.py) · [事实核验](../../src/taozhi/domain/rag_verification.py)
 
 ```mermaid
 flowchart TD
-    P["识别问题与所需数据"] -->|文档问答| R["首次检索授权资料"]
-    P -->|实时库存、现价或订单状态| B["按编号读取授权业务字段"]
-    B --> A["标明答复依据与待核实项"]
-    R -->|证据充分| E["准备证据与业务快照"]
-    R -->|需要补查| T["尝试改写查询或使用 HyDE"]
-    T --> E
-    E -->|允许专家处理| S["专家并行核验"]
-    S --> Q["复核引文并按权限流式输出"]
-    Q --> A
-    E -->|缺少授权依据或限制外发| A
-    A --> F["复核权限并完成任务或送审"]
+    P["route_question：识别问题与所需数据"] -->|实时库存、现价或订单状态| B["fetch_live_data：按编号读取授权业务字段"]
+    P -->|文档问答| R["retrieve：混合检索 + 一次补查 + 权限门禁"]
+    B --> A["finalize_answer：按授权依据定稿"]
+    R -->|允许专家处理| S["specialists：专家并行核验"]
+    S --> A
+    R -->|缺少授权依据或限制外发| A
+    A --> F["任务级审核：通过后发布，否则驳回"]
 ```
-
-状态轮转与节点命名见下图（与 [`phases.py`](../../src/taozhi/application/rag/phases.py) 一致）：
-
-![知识问答工作流：分析、检索、补查、上下文准备、结论核验与答复定稿](knowledge-qa-workflow.svg)
 
 符合缓存条件的独立问答还可在进入图之前复用已核验答复，命中时会重新检查引用权限。实时业务查询、依赖上文的追问和明确要求只看授权原文的问题各自执行本次工作流。需要审核的任务在批准前不向提问者展示答复正文。[问答执行入口](../../src/taozhi/application/rag/execution.py)
 

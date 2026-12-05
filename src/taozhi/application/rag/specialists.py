@@ -40,8 +40,8 @@ class SpecialistOutput(BaseModel):
     missing: list[str] = Field(default_factory=list, description="给定资料中缺失且无法核验的要点")
 
 
-def extract_claims(state: State) -> dict:
-    """并发调度专家，从各自获准使用的资料中选取待核验的候选结论。"""
+def run_specialists(state: State) -> dict:
+    """并发调度 1-3 位专家，从各自获准使用的资料中选取待核验的候选结论。"""
     tasks = get_rag_ports().tasks
     validate_task_execution(state, "专业智能体多角色协同核验", 45)
     evidence = state["evidence"]
@@ -214,7 +214,7 @@ def extract_claims(state: State) -> dict:
     return result
 
 
-def verify_claims(state: State) -> dict:
+def ground_findings(state: State) -> dict:
     """逐条核验事实与引文，发布允许预览的结论并保留通过核验的事实。"""
     _, job = validate_task_execution(state, "事实、数字与引用核验", 82)
     review = job["payload"].get("require_review", False)
@@ -259,5 +259,4 @@ def verify_claims(state: State) -> dict:
                 covered.update(label for key, label in (("available", "库存"), ("price_minor", "价格"), ("status", "订单状态")) if key in record)
         missing.extend(f"缺少可核验的{label}资料。" for label in sorted(subjects - covered))
     missing.extend(f"缺少机型 {model} 的对应依据。" for model in missing_models(state["question"], state["evidence"], findings))
-    return dict(findings=findings, missing=list(dict.fromkeys(missing)), review=review and not hard, hard_block=hard,
-                phase=RagPhase.CLAIMS_VERIFIED.value)
+    return dict(findings=findings, missing=list(dict.fromkeys(missing)), review=review and not hard, hard_block=hard)

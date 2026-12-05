@@ -30,7 +30,7 @@ def test_question_routes_to_explicit_roles_without_embeddings(monkeypatch, quest
         expected: ``expected`` 参数化取值。
     """
     monkeypatch.setattr(intent, "validate_task_execution", lambda *_: (None, {"question": question, "input_level": 1}))
-    assert intent.analyze_question({})["selected_agents"] == expected
+    assert intent.route_question({})["selected_agents"] == expected
 
 
 def test_experts_respect_specification_priority_semantic_choice_and_limit(monkeypatch):
@@ -44,7 +44,7 @@ def test_experts_respect_specification_priority_semantic_choice_and_limit(monkey
     engine = Mock()
     engine.choice.return_value = SimpleNamespace(selected=["coach"], path=DecisionPath.FAST_SEMANTIC)
     monkeypatch.setattr(intent, "get_decision_engine", lambda: engine)
-    assert intent.analyze_question({})["selected_agents"] == ["product", "coach", "after_sales"]
+    assert intent.route_question({})["selected_agents"] == ["product", "coach", "after_sales"]
     assert engine.choice.call_args.kwargs["allow_llm"] is False
 
 
@@ -94,7 +94,7 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     from taozhi.application.common.guard_context import use_guard_store
 
     with pytest.raises(Denied) as denied, use_guard_store(guard_store):
-        specialists.extract_claims(state)
+        specialists.run_specialists(state)
 
     assert denied.value.code == "SOURCE_CHANGED"
     pool.assert_called_once_with(max_workers=1)

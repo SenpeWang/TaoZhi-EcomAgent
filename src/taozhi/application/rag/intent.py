@@ -1,4 +1,4 @@
-"""企业知识问答规划与多专家路由选择节点。"""
+"""企业知识问答问题路由与多专家选择节点。"""
 from __future__ import annotations
 
 from taozhi.application.common.task_guard import empty_token_usage, validate_task_execution
@@ -22,16 +22,7 @@ _ROLE_TERMS = {
 
 
 def _select_specialists(question: str) -> list[str]:
-    """为知识问题选择至多三个专家角色。
-
-    结合规则关键词与决策引擎的语义候选去重排序；未命中任何规则时回退商品规格分析师。
-
-    Args:
-        question: 用户原始问题。
-
-    Returns:
-        专家角色编号列表，至少包含 product。
-    """
+    """按关键词与决策路径选择 1-3 位专家。"""
     options = {role_id: f"{title}：{guidance}" for role_id, (title, guidance) in SPECIALIST_AGENTS.items()}
     decision = get_decision_engine().choice(
         context=redact(question),
@@ -48,13 +39,14 @@ def _select_specialists(question: str) -> list[str]:
     return list(dict.fromkeys(selected))[:3] or ["product"]
 
 
-def analyze_question(state: State) -> dict:
-    """识别问题所需的实时业务字段，并为知识问题分派专家角色。"""
+def route_question(state: State) -> dict:
+    """识别实时业务字段并决定走业务取数还是知识检索，同时选定专家。"""
     _, job = validate_task_execution(state, "识别问题与答复依据", 10)
     question = job["question"]
     live_fields = business_field_requests(question)
     return dict(
         question=question,
+        route="realtime" if live_fields else "knowledge",
         live_fields=live_fields,
         selected_agents=[] if live_fields else _select_specialists(question),
         model_calls=0,
@@ -67,5 +59,5 @@ def analyze_question(state: State) -> dict:
         timing={},
         degraded={},
         token_usage=empty_token_usage(),
-        phase=RagPhase.QUESTION_ANALYZED.value,
+        phase=RagPhase.QUESTION_ROUTED.value,
     )
