@@ -38,12 +38,12 @@
 | 证据不足拦截 | [证据缺口答复](../../src/taozhi/domain/knowledge_answer.py)（`insufficient_evidence`）、引文/数字核验 | 已实现 | 门控结论统一留痕 |
 | 越权与边界拦截 | [调研领域规则](../../src/taozhi/domain/research.py)（工具白名单、预算与派工授权）、工具调用边界判定 | 已实现 | — |
 | 风险分级转人工 | 任务审核 `task_reviews`、资料权限申请 `approvals`、[权限与审计](../access-control/README.md) | 部分实现 | 风险等级口径与门控结论关联 |
-| 决策轨迹 | [运行观测](../../src/taozhi/observability/tracing.py)（OpenTelemetry、任务 Span、诊断事件） | 已实现 | 验收报告模板 |
+| 决策轨迹 | [运行观测](../../src/taozhi/infrastructure/observability/tracing.py)（OpenTelemetry、任务 Span、诊断事件） | 已实现 | 验收报告模板 |
 | 审计留痕 | `audit_events`、`eval_audit_logs`（登记数据集/算法版本/触发/入库/设基线） | 已实现 | P1 证据包导出 |
-| 模型通道与算法版本 | [路由中间件](../../src/taozhi/ai/router.py)、[运行时快照](../../evals/runtime_snapshot.py) | 已实现 | 通道顺序变更需重锁基线 |
+| 模型通道与算法版本 | [路由中间件](../../src/taozhi/infrastructure/llm/router.py)、[运行时快照](../../evals/runtime_snapshot.py) | 已实现 | 通道顺序变更需重锁基线 |
 | 缺陷管理 / 版本质量报告 | 台账（`evals/*/测评记录.md`）、用例来源标记 `source=badcase` | 部分实现 | 缺陷登记与质量报告为**需求（未实现）** |
 | 在线效果指标 | 无采纳/根因反馈入口 | **需求（未实现）** | 口径先定义，禁止估算 |
-| 记忆与经验治理 | [记忆存储](../../src/taozhi/core/memory/store.py)（事实/规则文件存储） | 部分实现 | 回流门控、回标、分级晋级为**需求（未实现）** |
+| 记忆与经验治理 | [记忆存储](../../src/taozhi/infrastructure/memory/store.py)（事实/规则文件存储） | 部分实现 | 回流门控、回标、分级晋级为**需求（未实现）** |
 
 ## 4. 采纳判定
 
@@ -58,7 +58,7 @@
 | 合同效果指标在线测量与举证 | 部分采纳（有边界） | 只定义口径与局限；无反馈数据源时不产出数字，见第 9 节 |
 | 记忆与经验治理 | 采纳为设计需求（P2） | 状态机与审计要求见 5.8 |
 
-**明确不采纳**：另建独立规则引擎/策略引擎（复用领域规则与 [决策引擎](../../src/taozhi/orchestration/decision.py)）；无人值守的自动晋级或自动放宽门禁；无业务数据源支撑的对客效果数字；把在线全量评测放进 CI。
+**明确不采纳**：另建独立规则引擎/策略引擎（复用领域规则与 [决策引擎](../../src/taozhi/application/orchestration/decision.py)）；无人值守的自动晋级或自动放宽门禁；无业务数据源支撑的对客效果数字；把在线全量评测放进 CI。
 
 ## 5. 需求条目
 
@@ -169,7 +169,7 @@
 | 可比条件 | 数据集版本、`scope`、`mode`、判定器版本一致；历史 V0 legacy 数据集与 V1 不可比 |
 | 变更影响 | 通道顺序或主模型变更即产生新算法版本；V1 发布前必须用新算法版本重新建立基线，旧基线不得直接用于放行。清理旧批次用 `make evals-center-purge`（默认预演），重建基线见 [评测说明](../../evals/README.md#清理与重建基线) |
 
-该口径与 [路由中间件](../../src/taozhi/ai/router.py)、[运行时快照](../../evals/runtime_snapshot.py) 的实现一致，变更时须同步修订本节。
+该口径与 [路由中间件](../../src/taozhi/infrastructure/llm/router.py)、[运行时快照](../../evals/runtime_snapshot.py) 的实现一致，变更时须同步修订本节。
 
 ## 9. 在线效果指标口径（部分采纳，边界明确）
 
@@ -207,7 +207,7 @@
 | --- | --- | --- |
 | `src/taozhi/application/research/prompts.py` | runtime | 协调员、研究 Worker、速答、研报合成 |
 | `src/taozhi/application/rag/prompts.py` | runtime | HyDE、RAG 专家、通用兜底 |
-| `src/taozhi/orchestration/prompts.py` | runtime | 约束型离散决策 |
+| `src/taozhi/application/orchestration/prompts.py` | runtime | 约束型离散决策 |
 | `evals/prompts.py` | eval | RAG Judge、Agent 模型盲审 |
 
 规则：一个 Prompt 一个 ID；`PromptSpec` 携带 version、purpose、model_tier、output_schema 与 checksum；运行期与评测期物理隔离，`evals/prompts.py` 不导入 `taozhi.application.*`；禁止内联 Prompt、旧常量别名与双份模板。

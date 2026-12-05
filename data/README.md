@@ -14,10 +14,9 @@
 
 `documents/manifest.json` 登记每份文档的 `DOC_*` 稳定编号、标题、类别、密级、页数、PDF 路径、正文文本路径与 sha256。知识库、RAG 评测与 Agent 评测均以该清单为准；旧版合并文档与旧评测数据已删除。
 
-生成与导入：
+导入：
 
 ```bash
-.venv/bin/python scripts/build_document_dataset.py
 PYTHONPATH=.:src .venv/bin/python scripts/import_corpus.py --purge
 ```
 
@@ -27,7 +26,9 @@ PYTHONPATH=.:src .venv/bin/python scripts/import_corpus.py --purge
 
 | 目录 | 是否入库 | 说明 |
 | --- | --- | --- |
-| `documents/`、`archive/`、`incoming/` | 是 | 企业资料与原件 |
-| `golden_questions.jsonl`、`eval/`、`index/`、`embeddings/` | 是 | 问答与评测资产 |
+| `documents/` | 是 | 50 份企业 PDF、正文与清单 |
+| `incoming/` | 是 | 待解析的企业原件 |
+| `golden_questions.jsonl`、`index/`、`embeddings/`、`graph/`、`reports/` | 是 | 问答与评测资产、派生索引与报告 |
+| `archive/` | 否 | 旧业务数据库迁移来源，由对应环境保管 |
 | `runtime/` | 否 | 会话快照、记忆与产物，随运行变化 |
 | `private/test/` | 否 | 测试环境上传夹具 |

@@ -6,17 +6,35 @@
 PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 ```
 
-## 2026-12-04 基线
+## 2026-12-05 基线
 
 | 指标 | 当前值 | 目标 |
 | --- | --- | --- |
-| application 直接导入 ai/core/infrastructure | 0 | 0 |
+| application 直接导入 infrastructure | 0 | 0 |
 | application `get_*_store()` 服务定位调用 | 0 | 0 |
 | interface 直接导入 infrastructure（container 除外） | 0 | 0 |
-| domain/interfaces 行数 | 456 | — |
-| Store 绑定适配器文件数 | 2 | 0 |
-| Store 绑定适配器行数 | 164 | 0 |
-| 接口/适配器层总行数（严格口径） | 823 | ≤828（减少 1/3） |
-| 全仓库 Python 行数 | 50,596 | 持续下降 |
+| domain/interfaces 行数 | 450 | — |
+| Store 绑定适配器文件数 | 0 | 0 |
+| Store 绑定适配器行数 | 0 | 0 |
+| 接口/适配器层总行数（严格口径） | 653 | ≤653（只降不升） |
+| 评测层直连数据库访问数（evals） | 0 | 0 |
+| 全仓库 Python 行数 | 51,567 | 结构性迁移单独说明，其余持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。
+
+> 2026-12-05 TDD+SDD 冗余清理统一采集：组合根适配器（`store_bindings.py`、`worker_runtime.py`）
+> 已内联到 `src/taozhi/interface/container.py`，`store_adapter_files`/`store_adapter_lines` 归零，
+> `tests/test_architecture_metrics.py` 以 0 为上限守卫回流。
+>
+> 2026-12-05 评测层端口化：`evals/` 内联 SQL 与仓储直连（81 处）归零，55 条 SQL 原样迁入
+> `infrastructure/persistence/evaluation_center_repo.py`，并挂到 evaluation store 的
+> `evaluation_center` 端口；评测层直连数据库访问数以 0 为上限守卫。
+>
+> 2026-12-05 运维脚本端口化：`backup_database`、`manage_database`、`provision_accounts`、
+> `seed_business_data`、`wait_for_startup` 的内联 DB 访问迁入 `maintenance_repo`、
+> `business_data_repo`、`admin_repo`、`database` 仓储函数，脚本只保留编排与输出；
+> CLI 参数、文案与退出码不变。
+>
+> 结构性迁移说明：全仓 Python 行数由清理前 50,426 增至 51,567（+1,141），系 SQL 从评测层与脚本
+> 移入带契约文档的基础设施适配器所致；接口严格口径（653）与全部分层依赖、服务定位、适配器指标
+> 未回退。

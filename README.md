@@ -65,4 +65,4 @@
 
 本项目代码以 **GNU Affero General Public License v3.0** 发布，全文见 [LICENSE](LICENSE)；网络提供服务时同样适用，需向使用者提供对应源码。
 
-第三方组件保留各自许可：PyMuPDF 采用 AGPL-3.0 或 Artifex 商业授权，RapidOCR 与 OpenCV 采用 Apache-2.0，onnxruntime、LangChain 与 FastAPI 采用 MIT。合并文档的来源与许可登记在 [合并清单](data/consolidated/manifest.json)。
+第三方组件保留各自许可：PyMuPDF 采用 AGPL-3.0 或 Artifex 商业授权，RapidOCR 与 OpenCV 采用 Apache-2.0，onnxruntime、LangChain 与 FastAPI 采用 MIT。企业 PDF 语料的编号、页数与 sha256 登记在 [文档清单](data/documents/manifest.json)。

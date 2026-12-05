@@ -1,53 +1,54 @@
 # Application Ports 规格
 
-端口定义在 `src/taozhi/domain/ports/`，全部使用 `typing.Protocol`。适配器在 `src/taozhi/infrastructure/`，组合根在 `src/taozhi/server/container.py`。
+端口与契约分布：`src/taozhi/domain/interfaces/` 定义 Protocol 端口，`src/taozhi/application/` 定义应用契约，适配器在 `src/taozhi/infrastructure/`，组合根在 `src/taozhi/interface/container.py`。本文件只登记契约与错误口径，实现以源码为准。
 
 ## 1. 通用
 
-| 端口 | 方法/契约 | 错误 |
-| --- | --- | --- |
-| `Clock` | `now() -> datetime` | 无 |
-| `IdGenerator` | `new(prefix: str) -> str` | 无 |
-| `UnitOfWork` | `transaction()` 上下文 | `PersistenceError` |
-| `TraceSink` | `event(code, status, error=None)` | 不向上抛异常 |
-| `AuditSink` | `record(actor, action, target, detail)` | `AuditError` |
+| 端口 | 位置 | 方法/契约 | 错误 |
+| --- | --- | --- | --- |
+| `IdGenerator` | `domain/interfaces/common.py` | `new(prefix) -> str` | 无 |
+| `TraceSink` | `domain/interfaces/common.py` | `event(code, status, error=None)` | 不得向调用方抛异常 |
 
 ## 2. 文档
 
-| 端口 | 方法 | 错误 |
+| 端口 | 位置 | 方法/契约 | 错误 |
+| --- | --- | --- | --- |
+| `DocumentParser` | `domain/interfaces/documents.py` | `parse(data, mime_type) -> ParsedDocument` | `UnsupportedFormat`、`ParseError` |
+| `BlobStore` | `domain/interfaces/documents.py` | `put(tenant_id, blob_name, data)`、`open(tenant_id, blob_name)` | 由适配器转换 |
+| `EmbeddingEncoder` | `domain/interfaces/documents.py` | `encode`/`encode_passages`/`encode_query`/`available` | `EmbeddingUnavailable` |
+| `LexicalIndex` | `domain/interfaces/documents.py` | `replace(tenant_id, doc_id, version, chunks)`、`delete(...)` | 索引错误由适配器转换 |
+| `DocumentRepository` | `domain/interfaces/documents.py` | 文档与版本持久化 | 由适配器转换 |
+
+## 3. 模型与记忆
+
+| 端口 | 位置 | 方法/契约 | 错误 |
+| --- | --- | --- | --- |
+| `ModelGateway` | `domain/interfaces/model.py` | `chat(messages, tier, ...)`、`chat_json(messages, schema, ...)` | `ModelUnavailable` |
+| `ModelClient` | `domain/interfaces/model_runtime.py` | `chat`/`chat_json`/`close`/上下文管理 | `ModelOutputDeliveryError` |
+| `ModelRuntime` | `domain/interfaces/model_runtime.py` | `client(...)`、`route_audit_scope(...)` | 未配置时抛 `RuntimeError` |
+| `MemoryStore` | `domain/interfaces/memory.py` | `remember_fact(subject, predicate, object_val, ...)` | 由适配器转换 |
+| `ConversationMemory` | `domain/interfaces/memory.py` | `get_followup_context(...)`、`store(tenant_id=...)` | 未配置时抛 `RuntimeError` |
+
+## 4. 检索与任务执行
+
+| 端口 | 位置 | 方法/契约 | 错误 |
+| --- | --- | --- | --- |
+| `RagDataStore` | `domain/interfaces/rag.py` | `connection`/`search_documents`/`sources_valid`/`lookup`/`conversation_question_reference` | 由适配器转换 |
+| `RagExecutionStore` | `domain/interfaces/rag.py` | 任务锁、终态、检查点、主体权限、语义缓存 | 由适配器转换 |
+| `TaskExecutionStore` | `domain/interfaces/rag.py` | 模型调用计数与调用记录 | 由适配器转换 |
+| `RagPorts` | `domain/interfaces/rag.py` | HyDE 参数、模型、嵌入、TraceSink 与上述数据端口集合 | 未配置时抛 `RuntimeError` |
+
+## 5. 组合根与应用契约
+
+| 契约 | 位置 | 说明 |
 | --- | --- | --- |
-| `DocumentParser` | `parse(data, mime) -> ParsedDocument` | `UnsupportedFormat`、`ParseError` |
-| `DocumentRepository` | `get/list/create/update/delete` | `NotFound`、`Conflict` |
-| `DocumentVersionRepository` | `current(version)`、`save` | `NotFound` |
-| `ChunkRepository` | `replace(version, chunks)`、`search` | `PersistenceError` |
-| `BlobStore` | `put/open/delete` | `StorageUnavailable` |
-| `EmbeddingEncoder` | `encode(texts) -> list[Vector]` | `EmbeddingUnavailable` |
-| `LexicalIndex` | `index/delete/search` | `IndexUnavailable` |
-
-## 3. 检索与模型
-
-| 端口 | 方法 | 错误 |
-| --- | --- | --- |
-| `KnowledgeRetriever` | `search(principal, query, limit) -> Evidence[]` | `RetrievalError` |
-| `ModelGateway` | `chat(messages, tier, max_tokens)`、`chat_json` | `ModelUnavailable`、`ModelTimeout` |
-| `UsageRecorder` | `remaining(job_id)`、`record(call)` | `BudgetExceeded` |
-
-## 4. 搜索
-
-| 端口 | 方法 | 错误 |
-| --- | --- | --- |
-| `WebSearchProvider` | `search(query, limit, deadline)` | `SearchUnavailable`、`SearchTimeout` |
-| `WebFetchProvider` | `fetch(url, deadline)` | `FetchUnavailable` |
-| `CompositeSearch` | 顺序调用 providers，共享总 deadline | 保留各 provider 错误分类 |
-
-## 5. 评测
-
-| 端口 | 方法 | 错误 |
-| --- | --- | --- |
-| `DatasetRegistry` | `register/load/resolve` | `DatasetNotFound` |
-| `EvaluationRepository` | `save_run/save_cases/query` | `PersistenceError` |
-| `BaselineService` | `activate(run_id)` | `BaselineConflict` |
-| `ReportPublisher` | `publish(report) -> RunId` | `ReportInvalid` |
+| `GuardStore` | `application/common/guard.py` | 任务守卫数据端口，组合根注入 |
+| `WorkerRuntime` | `application/common/worker_runtime.py` | Worker 运行期最小契约，组合根注入 |
+| `AgentSessionPort`/`AgentSessionFactory` | `application/agent/interfaces.py` | 智能体会话构造契约 |
+| `MCPClient` | `application/research/mcp_client.py` | MCP 客户端契约 |
+| 数据端口注册表 | `domain/interfaces/ports.py` | services/document/bi/evaluation/research 五类 store，只由组合根 `configure_*_store` 注入；evaluation store 含 `evaluation_center` 评测中心数据端口（归属解析、数据集、批次、基线、审计、清理，评测层不直连数据库） |
+| MCP 客户端注册表 | `domain/interfaces/mcp.py` | 组合根注入，应用层读取 |
+| 模型/记忆/RAG 端口注册 | `domain/interfaces/model_runtime.py`、`memory.py`、`rag.py` | 组合根在进程启动时注入 |
 
 ## 6. 规则
 
@@ -55,4 +56,5 @@
 - 应用服务构造参数注入端口，不创建适配器；
 - 适配器负责超时、重试、错误转换；
 - 测试使用 fake 端口；真实适配器另做边界集成测试；
-- 不允许端口方法重载、旧参数别名或“可选兼容”分支。
+- 不允许端口方法重载、旧参数别名或“可选兼容”分支；
+- 组合根不保留 Store 绑定适配器文件：`bootstrap_runtime` 直接构造端口并在同一函数内延迟导入基础设施实现。
