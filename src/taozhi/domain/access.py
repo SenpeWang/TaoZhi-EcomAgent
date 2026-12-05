@@ -79,7 +79,7 @@ def evaluate_read_permission(
         return include_draft and evaluate_write_permission(p, doc, grant)
     if grant and grant.get("effect") == "allow" and grant.get("can_read"):
         return True
-    if p.boss:
+    if p.superuser:
         return True
     return doc.get("scope") != "selected" and p.grade(doc.get("node_id"), doc.get("scope", "org")) >= doc.get("level", 1)
 
@@ -100,7 +100,7 @@ def evaluate_write_permission(p: Principal, doc: dict, grant: Optional[dict] = N
     if grant and grant.get("effect") == "deny":
         return False
     return (
-        p.boss
+        p.superuser
         or (p.manages(doc.get("node_id")) and doc.get("level", 1) <= 2 and doc.get("scope") != "company")
         or (is_system_admin(p.role_level) and doc.get("scope") == "company" and doc.get("level") == 1)
     )
@@ -124,7 +124,7 @@ def evaluate_download_permission(
     if not evaluate_read_permission(p, doc, grant):
         return False
     return (
-        p.boss
+        p.superuser
         or bool(grant and grant.get("effect") == "allow" and grant.get("can_download"))
         or (
             doc.get("scope") != "selected"
@@ -155,6 +155,6 @@ def evaluate_metric_read_permission(
         return False
     if grant and grant.get("effect") == "allow":
         return True
-    if p.boss:
+    if p.superuser:
         return True
     return metric.get("scope") != "selected" and p.grade(metric.get("node_id"), metric.get("scope", "org")) >= metric.get("level", 1)

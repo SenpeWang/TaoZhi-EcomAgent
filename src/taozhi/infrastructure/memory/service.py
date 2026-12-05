@@ -90,7 +90,7 @@ def get_followup_context(
                     acl_version=chunk["acl_version"],
                     chunk_id=chunk["id"],
                     title=chunk["title"],
-                    quote=chunk["text"] if p.boss else redact(chunk["text"]),
+                    quote=chunk["text"] if p.superuser else redact(chunk["text"]),
                     page=chunk["page"],
                     level=chunk["level"],
                     node_id=chunk["node_id"],

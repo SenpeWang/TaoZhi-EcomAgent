@@ -35,7 +35,7 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
                 job["tenant_id"],
                 job["question"],
                 input_level=job["input_level"],
-                boss=p.boss,
+                boss=p.superuser,
                 epoch=epoch,
             )
             if not cand:
@@ -206,7 +206,7 @@ def process_question_job(job: dict[str, Any]) -> None:
                 result["citations"],
                 sources,
                 state.get("input_level", job["input_level"]),
-                redacted=not p.boss,
+                redacted=not p.superuser,
                 epoch=epoch,
             )
         except Exception as exc:

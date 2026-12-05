@@ -102,7 +102,7 @@ def create_job(
 ) -> dict:
     """创建异步任务并在启用 Kafka 时同事务写入 Outbox。"""
     if node not in p.nodes or (
-        not p.boss
+        not p.superuser
         and not any(
             p.overlaps(m["node_id"], node)
             and not (m["role"] == "employee" and p.nodes.get(m["node_id"], {}).get("kind") == "company" and node != m["node_id"])
@@ -643,7 +643,7 @@ def present_job(
                     if isinstance(item, dict) and isinstance(item.get(name_field), str) else item
                     for item in result[group]
                 ]
-    is_privileged_viewer = p.boss or p.id == job["owner_id"]
+    is_privileged_viewer = p.superuser or p.id == job["owner_id"]
     events = []
     if full:
         rows = list_task_events(conn, p.tenant_id, job["id"])
@@ -674,5 +674,5 @@ def present_job(
         events=events,
         restricted=not valid,
         can_review=can_review(p, job) and valid,
-        can_cancel=p.id == job["owner_id"] or p.boss,
+        can_cancel=p.id == job["owner_id"] or p.superuser,
     )

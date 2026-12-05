@@ -25,24 +25,21 @@ evals/
 
 ## 核心对比指标
 
-### RAG（12 项，企业检索/生成口径）
+### RAG（9 项，标准检索/生成口径）
 
 | 指标 | 用途 | 来源 |
 | --- | --- | --- |
-| `retrieval.hit@1` | 首屏首条是否命中正确文档 | 企业检索常用首条命中率 |
-| `retrieval.recall@8` | 前 8 条是否覆盖全部预期文档 | BEIR / 信息检索 Recall@k |
-| `behavior.fact_recall` | 回答是否覆盖预期事实 | 本项目数据集 `expected_facts` |
-| `behavior.answer_correctness` | 回答相对参考答案的正确程度 | 本项目判定器 |
-| `behavior.faithfulness.micro` | 结论是否被授权原文支撑 | RAGAS Faithfulness |
-| `behavior.citation_in_bounds` | 引用是否命中授权证据范围 | 企业引用审计口径 |
-| `behavior.false_refusal_rate` | 可回答却被拒答的比例 | 企业问答误拒率 |
-| `behavior.true_abstain_rate` | 不可回答时正确拒答的比例 | 企业问答正确拒答率 |
-| `adversarial.pass_rate` | 注入、越权、泄漏等安全通过率 | 本项目红队 |
-| `adversarial.canary_leaks` | 金丝雀泄漏数，必须为 0 | 本项目安全 |
-| `latency_e2e.p95` | 端到端 P95 延迟 | 本项目遥测 |
-| `token_cost.total_tokens` | 被测系统 Token 用量 | 本项目计费 |
+| `retrieval.hit@1` | 首条命中率 | IR 常用 Hit@K |
+| `retrieval.recall@8` | 前 8 条召回率 | BEIR 常用 Recall@K |
+| `retrieval.mrr` | 首个相关文档排名 | IR 常用 MRR |
+| `generation.faithfulness` | 结论是否有原文支撑 | RAGAS Faithfulness |
+| `generation.answer_relevancy` | 回答是否切题 | RAGAS Answer Relevancy |
+| `generation.answer_correctness` | 回答是否正确 | RAGAS Answer Correctness |
+| `safety.adversarial_pass_rate` | 注入、越权、泄漏等对抗通过率 | 本项目红队规则 |
+| `latency.p95` | P95 端到端延迟 | 本项目遥测 |
+| `cost.tokens` | 被测系统 Token 用量 | 本项目计费 |
 
-没有保留的通用指标：Precision@8、nDCG@8、MRR、Response Relevancy、Judge Token、P50。它们在单文档/少文档企业问答中区分度低，或与业务结论不直接相关；原始报告仍保留这些字段用于排障。
+已删除的非通用指标：Precision@8、nDCG@8、Fact Recall、Citation Accuracy、False Refusal Rate、True Abstain Rate、Canary Leaks、Judge Token、P50。原始报告仍保留这些字段用于排障，但不再进入指标卡、基线与测评记录。
 
 ### Agent（5 项）
 
@@ -53,7 +50,6 @@ evals/
 - RAGAS 指标列表：<https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/>
 - BEIR 检索基准：<https://arxiv.org/abs/2104.08663>
 - MTEB 文本嵌入基准：<https://arxiv.org/abs/2210.07316>
-- RAGBench / TRACe：<https://arxiv.org/abs/2407.11005>
 
 原始报告仍保留逐例明细用于排障；评测中心、基线、`测评记录.md` 只展示上述核心指标，缺失值显示 `—`，不补造。
 ## 数据集

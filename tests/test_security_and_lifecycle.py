@@ -12,6 +12,7 @@ from taozhi.application.agent.session import AgentSession
 from taozhi.infrastructure.tools import web_scraper
 
 search_amazon = importlib.import_module("taozhi.infrastructure.tools.search_amazon")
+from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.roles import derive_role_level
 from taozhi.domain.url_guard import resolve_public_http_target, validate_public_http_url
@@ -376,3 +377,21 @@ def test_concurrent_memory_updates_preserve_facts_and_stable_ids(tmp_path):
     with pytest.raises(ValueError):
         memory.remember_fact("商品1", "价格", 100)
     assert memory.facts_file.read_text(encoding="utf-8") == "{"
+
+def test_system_admin_has_boss_level_permissions():
+    """系统管理员与老板同权：可读任意密级文档并管理全部组织节点。"""
+    from taozhi.domain.access import evaluate_read_permission
+
+    nodes = {
+        "root": {"id": "root", "kind": "company", "parent_id": None},
+        "team": {"id": "team", "kind": "team", "parent_id": "root"},
+    }
+    admin = Principal("admin", "t", "admin", "管理员", 4, 1, False,
+                      [{"node_id": "team", "role": "employee"}], nodes)
+    assert admin.superuser
+    assert admin.manages("root")
+    assert admin.grade("root") == 3
+    assert evaluate_read_permission(
+        admin,
+        {"tenant_id": "t", "state": "published", "scope": "company", "node_id": "root", "level": 3},
+    )

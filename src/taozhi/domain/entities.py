@@ -42,6 +42,11 @@ class Principal:
         )
 
     @property
+    def superuser(self) -> bool:
+        """是否拥有最高权限：公司老板或系统管理员。"""
+        return self.boss or is_system_admin(self.role_level)
+
+    @property
     def leader(self) -> bool:
         """是否担任任意部门或小组负责人角色。"""
         return any(m["role"] == "leader" for m in self.memberships)
@@ -52,12 +57,14 @@ class Principal:
         return next((n["id"] for n in self.nodes.values() if n["kind"] == "company"), "")
 
     def manages(self, node: str) -> bool:
-        """判断主体是否管理目标组织节点。"""
-        return self.boss or any(m["role"] == "leader" and self.covers(m["node_id"], node) for m in self.memberships)
+        """判断主体是否管理目标组织节点；最高权限覆盖全部节点。"""
+        return self.superuser or any(
+            m["role"] == "leader" and self.covers(m["node_id"], node) for m in self.memberships
+        )
 
     def grade(self, node: str, scope: str = "org") -> int:
         """计算主体针对指定组织范围与可见范围的最高数据密级上限（1-3）。"""
-        if self.boss:
+        if self.superuser:
             return 3
         if scope == "company":
             return 2 if self.leader else 1
@@ -94,7 +101,7 @@ class Principal:
             capabilities=dict(
                 system=is_system_admin(self.role_level) or self.boss,
                 write=is_system_admin(self.role_level) or self.leader or self.boss,
-                review=self.leader or self.boss,
+                review=self.superuser or self.leader,
                 permissions=is_system_admin(self.role_level) or self.leader or self.boss,
             ),
         )

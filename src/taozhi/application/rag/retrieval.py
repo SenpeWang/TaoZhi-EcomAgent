@@ -254,7 +254,7 @@ def prepare_context(state: State) -> dict:
             not job["payload"].get("allow_external", True)
             or any(not doc["ai_allowed"] for doc in evidence)
             or any(item.get("source", {}).get("level", 1) >= 3 for item in business)
-            or (job["input_level"] >= 3 and not (p.boss and job["payload"].get("allow_external", False)))
+            or (job["input_level"] >= 3 and not (p.superuser and job["payload"].get("allow_external", False)))
             or (bool(prior_sources) and not get_rag_ports().data.sources_valid(conn, p, prior_sources, external=True))
         )
     hard_block = not evidence and not any(item.get("available") for item in business)

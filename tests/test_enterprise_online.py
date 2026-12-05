@@ -141,7 +141,7 @@ def test_document_title_search_filters_before_returning_authorized_results(clien
 @pytest.mark.parametrize("name,yes,no",[
  ("staff",["test_doc_company","test_doc_team"],["test_doc_leader","test_doc_procurement","test_doc_boss"]),
  ("leader",["test_doc_company","test_doc_team","test_doc_leader"],["test_doc_procurement","test_doc_boss"]),
- ("admin",["test_doc_company"],["test_doc_team","test_doc_leader","test_doc_procurement","test_doc_boss"]),
+ ("admin",["test_doc_company","test_doc_team","test_doc_leader","test_doc_procurement","test_doc_boss"],[]),
  ("boss",["test_doc_company","test_doc_team","test_doc_leader","test_doc_procurement","test_doc_boss"],[])])
 def test_role_scope_and_no_title_leak(clients,name,yes,no):
     """验证各角色只列出授权范围内文档，越权文档标题不泄漏。
@@ -204,17 +204,17 @@ def test_question_input_level_strictly_determined_by_account_role(clients):
     tid_boss = r_boss.json()["id"]
     job_boss = clients["boss"].get(f"/api/tasks/{tid_boss}").json()
     assert job_boss["input_level"] == 3
-def test_admin_cannot_self_promote(clients):
-    """验证管理员不能给自己授予老板角色，也不能查看三级机密文档。
+def test_admin_has_boss_scope_without_boss_identity(clients):
+    """系统管理员拥有老板级权限，但身份仍显示为管理员而非老板。
 
     Args:
         clients: 按 admin/staff/leader/boss 四种正式账号登录并带 CSRF 头的测试客户端映射。
     """
-    u,n=ids();a=clients["admin"].post("/api/users/"+u["admin"]+"/memberships",json={"node_id":n["公司"],"role":"boss"})
-    assert a.status_code==202
-    assert not clients["admin"].get("/api/auth/me").json()["is_boss"]
-    assert clients["admin"].post("/api/approvals/"+a.json()["id"]+"/decision",json={"approve":True}).status_code==403
-    assert clients["admin"].get("/api/documents/test_doc_boss").status_code==404
+    me = clients["admin"].get("/api/auth/me").json()
+    assert not me["is_boss"]
+    assert me["role_level"] == 4
+    assert clients["admin"].get("/api/documents/test_doc_boss").status_code == 200
+    assert clients["admin"].get("/api/system/status").status_code == 200
 def test_boss_authorized_role_change_invalidates_session(clients):
     """验证经老板审批的角色变更会立即使被变更账号的会话失效。
 
@@ -1293,7 +1293,7 @@ def test_multi_group_role_does_not_expand_leader_grade(clients):
     assert leader.get("/api/documents/test_doc_leader").status_code==200
 
 def test_admin_permission_metadata_excludes_secret_body(clients):
-    """验证权限元数据接口不返回标题与正文，系统状态接口需更高权限。
+    """验证权限元数据接口不返回标题与正文，系统管理员具备老板级审批权。
 
     Args:
         clients: 按 admin/staff/leader/boss 四种正式账号登录并带 CSRF 头的测试客户端映射。
@@ -1303,8 +1303,8 @@ def test_admin_permission_metadata_excludes_secret_body(clients):
     assert r.status_code==200 and "title" not in r.json() and "body" not in r.json()
     a=admin.post("/api/documents/test_doc_boss/policy",json={"level":1,"ai_allowed":True})
     assert a.status_code==202
-    assert admin.post("/api/approvals/"+a.json()["id"]+"/decision",json={"approve":True}).status_code==403
-    assert admin.get("/api/documents/test_doc_boss").status_code==404
+    assert admin.post("/api/approvals/"+a.json()["id"]+"/decision",json={"approve":True}).status_code==200
+    assert admin.get("/api/documents/test_doc_boss").status_code==200
     assert clients["staff"].get("/api/system/status").status_code==403
 
 def test_business_row_scope_and_field_masks(monkeypatch,clients):

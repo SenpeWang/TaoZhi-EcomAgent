@@ -61,7 +61,7 @@ def load_principal(conn: Any, user_id: str) -> Principal:
 
 def require_system(p: Principal) -> None:
     """校验当前主体是否为系统管理员或公司老板。"""
-    if not (is_system_admin(p.role_level) or p.boss):
+    if not (is_system_admin(p.role_level) or p.superuser):
         raise Denied("此操作需要管理员或老板身份")
 
 

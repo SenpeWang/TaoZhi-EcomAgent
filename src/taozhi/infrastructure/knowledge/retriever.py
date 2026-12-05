@@ -170,7 +170,7 @@ def _finalize(query, chunks, fused, limit, allowed, p, trace_out: Optional[Dict[
         if per_doc.get(d["id"], 0) >= cfg.max_chunks_per_doc:
             continue
         per_doc[d["id"]] = per_doc.get(d["id"], 0) + 1
-        text = c["text"] if p.boss else redact(c["text"])
+        text = c["text"] if p.superuser else redact(c["text"])
         truncated = len(text) > cfg.quote_max_chars
         if truncated:
             text = text[: cfg.quote_max_chars] + "…（正文过长已截断）"

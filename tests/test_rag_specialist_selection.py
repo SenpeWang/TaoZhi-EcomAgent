@@ -73,7 +73,7 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     from taozhi.application.common.guard import guard_store
     guard_store = guard_store()
     monkeypatch.setattr(guard_store, "get_job_by_id", lambda *_: job)
-    monkeypatch.setattr(guard_store, "load_principal", lambda *_: SimpleNamespace(version=1, boss=False))
+    monkeypatch.setattr(guard_store, "load_principal", lambda *_: SimpleNamespace(version=1, boss=False, superuser=False))
     checks = Mock(side_effect=[True, False])
     monkeypatch.setattr(guard_store, "sources_valid", checks)
     reserve = Mock(return_value="call-1")

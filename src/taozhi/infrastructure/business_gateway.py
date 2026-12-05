@@ -80,7 +80,7 @@ def _validate_and_redact_business_payload(
 
     node = raw["node_id"]
     grade = p.grade(node)
-    if not p.boss and (grade < 1 or (kind == "orders" and not p.manages(node) and p.id not in assigned)):
+    if not p.superuser and (grade < 1 or (kind == "orders" and not p.manages(node) and p.id not in assigned)):
         return {}, {}
 
     result: dict[str, Any] = {
@@ -100,7 +100,7 @@ def _validate_and_redact_business_payload(
         result["address"] = "详细地址已隐藏"
     if p.manages(node) and "customer_name" in raw:
         result["customer_name"] = f"{str(raw['customer_name'])[:1]}某"
-    if p.boss and "purchase_cost_minor" in raw:
+    if p.superuser and "purchase_cost_minor" in raw:
         if type(raw["purchase_cost_minor"]) is not int or raw["purchase_cost_minor"] < 0:
             raise ValueError("采购成本字段非法")
         result["purchase_cost_minor"] = raw["purchase_cost_minor"]

@@ -84,7 +84,7 @@ def authorized_running_task(conn: Any, state: Mapping[str, Any], *, external: bo
         raise Denied("人员权限已变化，请重新提交", "PERMISSION_CHANGED", 409)
     if not current_guard_store().sources_valid(conn, p, state.get("sources", []), external):
         raise Denied("资料来源或访问权限已变化", "SOURCE_CHANGED", 409)
-    if external and (not job["payload"].get("allow_external", True) or job["input_level"] >= 3 and not p.boss):
+    if external and (not job["payload"].get("allow_external", True) or job["input_level"] >= 3 and not p.superuser):
         raise Denied("当前问题不允许发送外部模型", "EXTERNAL_BLOCKED", 409)
     return p, job
 

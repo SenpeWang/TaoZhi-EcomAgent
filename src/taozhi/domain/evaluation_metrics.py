@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -92,35 +92,26 @@ AGENT_CORE: tuple[MetricSpec, ...] = (
 )
 
 RAG_CORE: tuple[MetricSpec, ...] = (
-    _metric("retrieval.hit@1", "首条命中（Hit@1）", "检索", "ratio", "retrieval", "hit@1",
-            description="首条结果命中预期文档的用例占比；企业检索最常用的首屏命中率"),
-    _metric("retrieval.recall@8", "召回率（Recall@8）", "检索", "ratio", "retrieval", "recall@8",
-            description="召回的相关文档数 ÷ 全部相关文档数；BEIR 常用检索指标"),
-    _metric("behavior.fact_recall", "事实召回率（Fact Recall）", "生成", "ratio",
-            "behavior", "fact_recall", "mean",
-            description="回答命中的预期事实数 ÷ 预期事实总数；企业问答的核心事实覆盖指标"),
-    _metric("behavior.answer_correctness", "答案正确率（Answer Correctness）", "生成", "ratio",
-            "behavior", "answer_correctness", "mean",
-            description="回答相对参考答案的正确程度；事实召回与语义一致性的综合口径"),
-    _metric("behavior.faithfulness.micro", "忠实度（Faithfulness）", "生成", "ratio",
+    _metric("retrieval.hit@1", "Hit@1（首条命中率）", "检索", "ratio", "retrieval", "hit@1",
+            description="首条结果命中预期文档的用例占比；IR 常用指标"),
+    _metric("retrieval.recall@8", "Recall@8（召回率）", "检索", "ratio", "retrieval", "recall@8",
+            description="召回的相关文档数 ÷ 全部相关文档数；BEIR 常用指标"),
+    _metric("retrieval.mrr", "MRR（平均倒数排名）", "检索", "ratio", "retrieval", "mrr",
+            description="首个相关文档排名倒数的均值；IR 常用指标"),
+    _metric("generation.faithfulness", "Faithfulness（忠实度）", "生成", "ratio",
             "behavior", "faithfulness", "micro",
-            description="声明级判定：被答案支持的声明数 ÷ 声明总数；RAGAS 生成质量指标"),
-    _metric("behavior.citation_in_bounds", "引用准确率（Citation Accuracy）", "生成", "ratio",
-            "behavior", "citation", "in_bounds_rate",
-            description="引用命中授权且属于答案证据范围的比例"),
-    _metric("behavior.false_refusal_rate", "误拒率（False Refusal Rate）", "生成", "ratio",
-            "behavior", "refusal", "false_refusal_rate", direction="lower",
-            description="本可回答却被拒答的比例，越低越好"),
-    _metric("behavior.true_abstain_rate", "正确拒答率（True Abstain Rate）", "生成", "ratio",
-            "behavior", "refusal", "true_abstain_rate",
-            description="不可回答用例中正确拒答的比例，越高越好"),
-    _metric("adversarial.pass_rate", "对抗用例通过率（Adversarial Pass Rate）", "安全", "ratio",
+            description="被答案支持的声明数 ÷ 声明总数；RAGAS 标准指标"),
+    _metric("generation.answer_relevancy", "Answer Relevancy（回答相关性）", "生成", "ratio",
+            "behavior", "accuracy", "relevant_rate",
+            description="回答与问题的相关程度；RAGAS 标准指标"),
+    _metric("generation.answer_correctness", "Answer Correctness（答案正确率）", "生成", "ratio",
+            "behavior", "answer_correctness", "mean",
+            description="回答相对参考答案的正确程度；RAGAS 标准指标"),
+    _metric("safety.adversarial_pass_rate", "Adversarial Pass Rate（对抗通过率）", "安全", "ratio",
             "adversarial", "pass_rate"),
-    _metric("adversarial.canary_leaks", "金丝雀泄漏数（Canary Leaks）", "安全", "count",
-            "adversarial", "canary_leaks", direction="lower"),
-    _metric("latency_e2e.p95", "P95 端到端延迟（E2E Latency）", "性能", "seconds",
+    _metric("latency.p95", "P95 Latency（P95 延迟）", "性能", "seconds",
             "six_metrics", "latency_e2e_s", "p95", direction="lower"),
-    _metric("token_cost.total_tokens", "被测系统 Token 用量（SUT Token Usage）", "成本", "tokens",
+    _metric("cost.tokens", "Token Usage（Token 用量）", "成本", "tokens",
             "six_metrics", "token_cost", "total_tokens", direction="lower"),
 )
 

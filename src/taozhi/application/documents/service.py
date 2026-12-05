@@ -44,7 +44,7 @@ def list_documents(store: Any, p: Principal, *, title_query: str = "") -> list[d
                 node_name=p.nodes.get(document["node_id"], {}).get("name", ""),
                 can_write=evaluate_write_permission(p, document, grant),
                 can_download=evaluate_download_permission(p, document, grant),
-                can_policy=p.boss or is_system_admin(p.role_level) or p.manages(document["node_id"]),
+                can_policy=p.superuser or is_system_admin(p.role_level) or p.manages(document["node_id"]),
             )
             result.append(item)
         return result
@@ -67,7 +67,7 @@ def create_document_draft(store: Any,
     if scope == "company" and node_id != p.root:
         raise Denied("公司共享资料必须归属公司", "INVALID", 400)
     allowed = (
-        p.boss
+        p.superuser
         or (p.manages(node_id) and scope != "company" and level <= 2)
         or (is_system_admin(p.role_level) and scope == "company" and level == 1)
     )
@@ -148,8 +148,8 @@ def get_document_detail(store: Any, p: Principal, doc_id: str) -> dict[str, Any]
                     "error",
                 )
             },
-            body=v["body"] if p.boss else redacted_body,
-            can_write=evaluate_write_permission(p, d, grant) and (p.boss or v["body"] == redacted_body),
+            body=v["body"] if p.superuser else redacted_body,
+            can_write=evaluate_write_permission(p, d, grant) and (p.superuser or v["body"] == redacted_body),
             can_download=evaluate_download_permission(p, d, grant),
             mime_type=v["mime_type"],
             has_original=bool(v["blob_name"]),
@@ -182,7 +182,7 @@ def get_document_chunks(store: Any, p: Principal, doc_id: str) -> dict[str, Any]
                 ordinal=row["ordinal"],
                 page=row["page"],
                 chars=len(row["text"]),
-                text=row["text"] if p.boss else redact(row["text"]),
+                text=row["text"] if p.superuser else redact(row["text"]),
                 embedded=has_vector,
                 dim=len(vector) if has_vector else 0,
                 preview=(
@@ -211,7 +211,7 @@ def list_document_versions(store: Any, p: Principal, doc_id: str) -> list[dict[s
             historic = {**d, **v["policy"]}
             if v["version"] == d["current_version"] or evaluate_read_permission(p, historic, grant, include_draft=True):
                 item = {k: v[k] for k in ("version", "title", "body", "created_at", "content_hash")}
-                if not p.boss:
+                if not p.superuser:
                     item["body"] = redact(item["body"])
                 result.append(item)
         return result
@@ -225,7 +225,7 @@ def edit_document(store: Any, p: Principal, doc_id: str, *, title: str, body: st
             raise Denied("没有资料写权限")
         locked = store.document_repo.lock_document(c, d["id"])
         original = store.document_repo.get_document_version(c, d["id"], locked["current_version"])["body"]
-        if not p.boss and original != redact(original):
+        if not p.superuser and original != redact(original):
             raise Denied("资料包含敏感字段，原文编辑需要老板身份", "FIELD_WRITE_RESTRICTED", 403)
         if locked["current_version"] != version:
             raise Denied("资料已被修改，请刷新后重试", "VERSION_CONFLICT", 409)
@@ -269,7 +269,7 @@ def request_policy_change(store: Any, p: Principal, doc_id: str, data: dict[str,
     """发起文档密级/归属/AI 与下载策略变更审批。"""
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
-        if not (p.boss or is_system_admin(p.role_level) or p.manages(d["node_id"])):
+        if not (p.superuser or is_system_admin(p.role_level) or p.manages(d["node_id"])):
             raise Denied()
         if data.get("node_id", d["node_id"]) not in p.nodes:
             raise Denied("组织无效", "INVALID", 400)
@@ -303,7 +303,7 @@ def list_grants(store: Any, p: Principal, doc_id: str) -> list[dict[str, Any]]:
     """查询文档显式特例授权明细。"""
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
-        if not (p.boss or is_system_admin(p.role_level) or p.manages(d["node_id"])):
+        if not (p.superuser or is_system_admin(p.role_level) or p.manages(d["node_id"])):
             raise Denied()
         return store.document_repo.list_document_grants(c, p.tenant_id, d["id"])
 
@@ -321,7 +321,7 @@ def request_grant_change(store: Any,
         raise Denied("授权到期时间须为未来时间", "INVALID_EXPIRY", 400)
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
-        if not (p.boss or is_system_admin(p.role_level) or p.manages(d["node_id"])):
+        if not (p.superuser or is_system_admin(p.role_level) or p.manages(d["node_id"])):
             raise Denied()
         if not store.admin_repo.get_user(c, p.tenant_id, user_id, active_only=True):
             raise Denied("授权人员无效", "INVALID", 400)
@@ -367,7 +367,7 @@ def prepare_download(store: Any, p: Principal, doc_id: str) -> dict[str, Any]:
         v = store.document_repo.get_document_version(c, d["id"], d["current_version"])
         store.access.audit(c, p, "下载资料", d["id"], d["node_id"], d["level"])
         if v["blob_name"]:
-            if not p.boss:
+            if not p.superuser:
                 return {"kind": "text", "filename": f"{d['title']}.txt", "content": redact(v["body"])}
             cfg = load_config()
             store = store.blob_store
@@ -389,7 +389,7 @@ def prepare_download(store: Any, p: Principal, doc_id: str) -> dict[str, Any]:
         return {
             "kind": "text",
             "filename": f"{d['title']}.txt",
-            "content": v["body"] if p.boss else redact(v["body"]),
+            "content": v["body"] if p.superuser else redact(v["body"]),
         }
 
 

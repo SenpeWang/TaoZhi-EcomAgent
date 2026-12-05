@@ -4,7 +4,7 @@
 
 ## 1. 质量目标
 
-1. 权限与安全：租户、组织树、L1/L2/L3 密级、撤权与例外授权零越权；金丝雀零泄漏；L3 零外发。
+1. 权限与安全：租户、组织树、L1/L2/L3 密级、撤权与例外授权零越权；L3 零外发。
 2. 反幻觉：结论必须有授权原文逐字支撑；资料不足或无权时必须正确拒答。
 3. 检索质量：Recall@8、MRR、nDCG@8 与端到端延迟可控。
 4. 统计严谨：固定数据集、配对 Bootstrap 95% CI，不按单点波动判回归。
@@ -19,18 +19,15 @@
 
 | 指标 | 用途 |
 | --- | --- |
-| `retrieval.hit@1` | 首屏首条命中率 |
+| `retrieval.hit@1` | 首条命中率 |
 | `retrieval.recall@8` | 检索召回 |
-| `behavior.fact_recall` | 预期事实覆盖 |
-| `behavior.answer_correctness` | 答案正确率 |
-| `behavior.faithfulness.micro` | 声明级忠实度 |
-| `behavior.citation_in_bounds` | 引用准确率 |
-| `behavior.false_refusal_rate` | 误拒率 |
-| `behavior.true_abstain_rate` | 正确拒答率 |
-| `adversarial.pass_rate` | 安全红队通过率 |
-| `adversarial.canary_leaks` | 金丝雀泄漏数 |
-| `latency_e2e.p95` | 端到端 P95 |
-| `token_cost.total_tokens` | 被测系统 Token |
+| `retrieval.mrr` | 首个相关文档排名 |
+| `generation.faithfulness` | 忠实度 |
+| `generation.answer_relevancy` | 回答相关性 |
+| `generation.answer_correctness` | 答案正确率 |
+| `safety.adversarial_pass_rate` | 安全红队通过率 |
+| `latency.p95` | 端到端 P95 |
+| `cost.tokens` | 被测系统 Token |
 口径与门禁见 [`../BENCHMARK.md`](../BENCHMARK.md) 与 [`../metrics.py`](../metrics.py)。未列入核心集的指标只用于原始报告排障。
 
 ## 4. 测评记录必填

@@ -58,7 +58,7 @@ def get_research_conversation(store: Any, p: Principal, conversation_id: str) ->
                     if item.get("status") == "ok" and item.get("summary"):
                         role = agent_display_name(str(item.get("role") or "调研洞察"))
                         summary = str(item["summary"])[:300]
-                        facts[(subject, role)] = {"subject": subject, "predicate": role, "object": summary if p.boss else redact(summary)}
+                        facts[(subject, role)] = {"subject": subject, "predicate": role, "object": summary if p.superuser else redact(summary)}
             turns.append(pj)
         first = turns[0]
         kw = first["question"] if first["restricted"] else (rows[0].get("payload") or {}).get("keyword") or first["question"]
@@ -87,7 +87,7 @@ def steer_task(store: Any, p: Principal, task_id: str, *, text: str, request_id:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
         if r["state"] not in ("queued", "running"):
             raise Denied("只能对进行中的任务追加干预指令", "CONFLICT", 409)
-        if not (r["owner_id"] == p.id or p.boss or is_system_admin(p.role_level)):
+        if not (r["owner_id"] == p.id or p.superuser or is_system_admin(p.role_level)):
             raise Denied("无权干预该任务", "FORBIDDEN", 403)
         existing_items = ((r.get("payload") or {}).get("steering_inputs")) or []
         if any(isinstance(item, dict) and str(item.get("id") or "") == steer_id for item in existing_items):

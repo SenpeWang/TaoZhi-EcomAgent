@@ -32,7 +32,7 @@ def _document(chunk_id="primary", *, allowed=True, score=0.1, rerank_score=None)
 def rag(monkeypatch):
     """运行真实编译图和检查点，仅替换数据库、检索及模型依赖。"""
     job = dict(id="job", question="资料说明", input_level=1, payload={}, created_at=datetime.now(timezone.utc))
-    principal = SimpleNamespace(id="owner", tenant_id="tenant", boss=False)
+    principal = SimpleNamespace(id="owner", tenant_id="tenant", boss=False, superuser=False)
     for module in (intent, retrieval, specialists, publication):
         monkeypatch.setattr(module, "validate_task_execution", lambda *_: (principal, job))
     decision = SimpleNamespace(selected=["product"], path=intent.DecisionPath.FAST_SEMANTIC)
@@ -445,7 +445,7 @@ def test_postgres_previous_question_respects_owner_tenant_conversation_and_order
         for reference in ("later", "future", "wrong_tenant", "wrong_owner", "wrong_conversation", "unfinished"):
             assert conversation_question_reference(conn, "t", "u", "c", before, reference) is None
 
-        current_principal = SimpleNamespace(id="u", tenant_id="t", boss=False)
+        current_principal = SimpleNamespace(id="u", tenant_id="t", boss=False, superuser=False)
         def fetch_chunk(_conn, _sql, params):
             """替身切片读取函数，返回合成切片内容。
 

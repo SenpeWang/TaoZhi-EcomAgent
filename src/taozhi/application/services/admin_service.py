@@ -124,14 +124,14 @@ def request_organization_change(store: Any, p: Principal, node_id: str, changes:
 
 def list_visible_users(store: Any, p: Principal) -> list[dict[str, Any]]:
     """按管理权限范围列出租户下可见用户及组织任职。"""
-    if not (is_system_admin(p.role_level) or p.boss or p.leader):
+    if not (is_system_admin(p.role_level) or p.superuser or p.leader):
         return [p.public()]
     with store.connection() as c:
         rows = store.admin_repo.list_users_in_tenant(c, p.tenant_id)
         visible = []
         for u in rows:
             membership = store.admin_repo.list_user_memberships(c, p.tenant_id, u["id"])
-            if is_system_admin(p.role_level) or p.boss or any(p.manages(m["node_id"]) for m in membership):
+            if is_system_admin(p.role_level) or p.superuser or any(p.manages(m["node_id"]) for m in membership):
                 visible.append(dict(**public_user(u), memberships=membership))
         return visible
 
@@ -237,7 +237,7 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
     with store.connection() as c:
         result = []
         for a in store.admin_repo.list_approvals(c, p.tenant_id):
-            responsible = p.boss or (
+            responsible = p.superuser or (
                 a["required_role"] == "leader" and p.manages(a["node_id"]) and p.id != a["requested_by"]
             )
             if not (
@@ -275,7 +275,7 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
             raise Denied("申请不存在", "NOT_FOUND", 404)
         if a["state"] != "pending":
             raise Denied("申请已经处理", "CONFLICT", 409)
-        if not p.boss and (a["required_role"] == "boss" or not p.manages(a["node_id"]) or p.id == a["requested_by"]):
+        if not p.superuser and (a["required_role"] == "boss" or not p.manages(a["node_id"]) or p.id == a["requested_by"]):
             raise Denied("此申请需要对应业务负责人审批")
         v = a["payload"]
         kind = a["kind"]
@@ -285,7 +285,7 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                 if not u or u["version"] != v["expected_version"]:
                     raise Denied("人员状态已变化，请重新申请", "STALE", 409)
                 if kind == "membership":
-                    if v["role"] != "employee" and not p.boss:
+                    if v["role"] != "employee" and not p.superuser:
                         raise Denied()
                     if v["remove"]:
                         _ensure_last_governance_holder(store, c, p.tenant_id, u["id"], remove_role=v["role"])
@@ -309,7 +309,7 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                 if d["acl_version"] != v["expected_acl"] or d["current_version"] != v["expected_version"]:
                     raise Denied("资料版本或权限已变化，请重新申请", "STALE", 409)
                 if kind == "publish":
-                    if not store.access.can_write(c, p, d) or (not p.boss and (d["level"] > 2 or a["requested_by"] == p.id)):
+                    if not store.access.can_write(c, p, d) or (not p.superuser and (d["level"] > 2 or a["requested_by"] == p.id)):
                         raise Denied("需要另一位负责人审核发布")
                     if d["state"] != "review" or not store.document_repo.has_version_chunks(c, d["id"], d["current_version"]):
                         raise Denied("资料尚未完成解析", "NOT_READY", 409)
@@ -322,7 +322,7 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                     except Exception as exc:
                         _LOG.warning("ES 发布索引同步失败 (%s): %s", type(exc).__name__, exc)
                 elif kind == "grant":
-                    if not p.boss:
+                    if not p.superuser:
                         raise Denied()
                     target = store.admin_repo.get_user(c, p.tenant_id, v["user_id"], active_only=True)
                     if not target:
@@ -336,13 +336,13 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                         payload=v,
                     )
                 else:
-                    if not p.boss:
+                    if not p.superuser:
                         raise Denied()
                     store.document_repo.update_document_policy_fields(c, d["id"], v)
                 store.admin_repo.invalidate_authorization(c, p.tenant_id)
                 store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
             elif kind == "org":
-                if not p.boss:
+                if not p.superuser:
                     raise Denied()
                 n = store.admin_repo.get_org_node_for_update(c, p.tenant_id, a["target_id"])
                 if not n or n["version"] != v["expected_version"]:
@@ -409,13 +409,13 @@ def get_health_status(store: Any, ) -> dict[str, str]:
 
 def list_audit_events_for_principal(store: Any, p: Principal) -> list[dict[str, Any]]:
     """按角色密级与组织管理范围过滤安全审计日志。"""
-    if not (is_system_admin(p.role_level) or p.boss or p.leader):
+    if not (is_system_admin(p.role_level) or p.superuser or p.leader):
         raise Denied()
     with store.connection() as c:
         rows = store.admin_repo.list_audit_events(c, p.tenant_id)
         return [
             r
             for r in rows
-            if (r["system"] and (is_system_admin(p.role_level) or p.boss))
+            if (r["system"] and (is_system_admin(p.role_level) or p.superuser))
             or (not r["system"] and p.grade(r["node_id"]) >= r["level"] and p.manages(r["node_id"]))
         ]

@@ -17,6 +17,6 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | Store 绑定适配器文件数 | 2 | 0 |
 | Store 绑定适配器行数 | 164 | 0 |
 | 接口/适配器层总行数（严格口径） | 823 | ≤828（减少 1/3） |
-| 全仓库 Python 行数 | 50,588 | 持续下降 |
+| 全仓库 Python 行数 | 50,577 | 持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。

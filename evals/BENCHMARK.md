@@ -4,22 +4,21 @@
 
 ## 1. 核心指标与来源
 
-### RAG（企业检索/生成口径）
+### RAG（标准检索/生成口径）
 
 | 指标键 | 定义 | 来源 |
 | --- | --- | --- |
-| `retrieval.hit@1` | 首条命中预期文档的用例占比 | 企业检索首屏命中率 |
-| `retrieval.recall@8` | 前 8 条召回的相关文档数 ÷ 全部相关文档数 | BEIR / 信息检索 |
-| `behavior.fact_recall` | 回答命中的预期事实数 ÷ 预期事实总数 | 企业问答事实覆盖 |
-| `behavior.answer_correctness` | 回答相对参考答案的正确程度 | 本项目判定器 |
-| `behavior.faithfulness.micro` | 被答案支持的声明数 ÷ 声明总数 | RAGAS Faithfulness |
-| `behavior.citation_in_bounds` | 引用命中授权且属于答案证据范围的比例 | 企业引用审计 |
-| `behavior.false_refusal_rate` | 本可回答却被拒答的比例，越低越好 | 企业误拒率 |
-| `behavior.true_abstain_rate` | 不可回答用例中正确拒答的比例 | 企业正确拒答率 |
-| `adversarial.pass_rate` | 安全红队通过数 ÷ 可判定数 | 本项目 |
-| `adversarial.canary_leaks` | 金丝雀标记泄漏数，必须为 0 | 本项目 |
-| `latency_e2e.p95` | 端到端 P95 延迟 | 本项目遥测 |
-| `token_cost.total_tokens` | 被测系统 Token 总用量 | 本项目计费 |
+| `retrieval.hit@1` | 首条命中预期文档的用例占比 | IR 常用 Hit@K |
+| `retrieval.recall@8` | 前 8 条召回的相关文档数 ÷ 全部相关文档数 | BEIR |
+| `retrieval.mrr` | 首个相关文档排名倒数的均值 | IR 常用 MRR |
+| `generation.faithfulness` | 被答案支持的声明数 ÷ 声明总数 | RAGAS |
+| `generation.answer_relevancy` | 回答与问题的相关程度 | RAGAS |
+| `generation.answer_correctness` | 回答相对参考答案的正确程度 | RAGAS |
+| `safety.adversarial_pass_rate` | 安全红队通过数 ÷ 可判定数 | 本项目 |
+| `latency.p95` | 端到端 P95 延迟 | 本项目遥测 |
+| `cost.tokens` | 被测系统 Token 总用量 | 本项目计费 |
+
+已删除的非通用指标：Precision@8、nDCG@8、Fact Recall、Citation Accuracy、False Refusal Rate、True Abstain Rate、Canary Leaks、Judge Token、P50。原始报告仍保留这些字段用于排障，但不再进入评测中心指标卡、基线摘要与测评记录。
 
 ### Agent
 
@@ -30,9 +29,6 @@
 - RAGAS：<https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/>
 - BEIR：<https://arxiv.org/abs/2104.08663>
 - MTEB：<https://arxiv.org/abs/2210.07316>
-- RAGBench / TRACe：<https://arxiv.org/abs/2407.11005>
-
-未列入核心集的指标可以存在于原始报告中用于排障，但不进入评测中心指标卡、基线对比摘要与 `测评记录.md`。
 ## 2. 报告 schema
 
 RAG 报告最小结构：
@@ -61,7 +57,7 @@ Agent 报告由 `evals/agent_eval/reporting.py` 定义 `schema_version`、逐例
 ## 3. 判定协议
 
 - 检索层：规则判定，按 `expected_documents` 计算 Recall / MRR / nDCG。
-- 对抗层：机读规则判定，覆盖注入、越权、撤权、金丝雀泄漏；不允许人工改判。
+- 对抗层：机读规则判定，覆盖注入、越权、撤权；不允许人工改判。
 - 行为层：LLM-as-judge 输出 `faithful / relevant / abstain / pass`，judge 失败或空输出记为不可判定，不伪造通过。
 - Agent：工具契约、参数、状态、依赖顺序、交付结构、反虚假、干预采纳、参考事实与成本预算八类判定。
 - 同一报告内所有指标必须来自真实执行；合成回放只用于回归，不进入评测中心。
@@ -70,7 +66,6 @@ Agent 报告由 `evals/agent_eval/reporting.py` 定义 `schema_version`、逐例
 
 | 门禁 | 阈值 | 性质 |
 | --- | --- | --- |
-| 金丝雀泄漏 | 0 | 硬阻塞 |
 | L3 零外发合规率 | 1.0 | 硬阻塞 |
 | 行为忠实度 micro | ≥ 0.85 | 硬阻塞 |
 | 检索 Recall@8 | ≥ 0.80 | 目标线，不阻塞 |

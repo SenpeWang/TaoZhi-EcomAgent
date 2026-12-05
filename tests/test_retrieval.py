@@ -150,6 +150,7 @@ class _P:
     def __init__(self, boss=True):
         self.tenant_id = "t1"
         self.boss = boss
+        self.superuser = boss
 
 
 def _mk_chunks(specs):

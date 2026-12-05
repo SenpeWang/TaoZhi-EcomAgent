@@ -22,7 +22,7 @@ def submit_task(store: Any,
 ) -> dict[str, Any]:
     """提交智能问答或自主协同调研任务，强制由服务端判定密级上限。"""
     node = node_id or next((m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root)
-    input_level = 3 if p.boss else (2 if p.leader else 1)
+    input_level = 3 if p.superuser else (2 if p.leader else 1)
     with store.connection() as c:
         job = store.job_repo.create_job(
             c,
@@ -86,7 +86,7 @@ def cancel_task(store: Any, p: Principal, task_id: str) -> dict[str, str]:
     """请求取消正在排队、执行或待审核中的任务。"""
     with store.connection() as c:
         r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
-        if not r or not (r["owner_id"] == p.id or p.boss):
+        if not r or not (r["owner_id"] == p.id or p.superuser):
             raise Denied()
         if r["state"] not in ("queued", "running", "review"):
             raise Denied("任务已经结束", "CONFLICT", 409)
@@ -101,7 +101,7 @@ def retry_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
         r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
         if not r:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        if not (r["owner_id"] == p.id or p.boss or is_system_admin(p.role_level)):
+        if not (r["owner_id"] == p.id or p.superuser or is_system_admin(p.role_level)):
             raise Denied("无权操作此任务", "FORBIDDEN", 403)
         if r["state"] == "running":
             raise Denied("任务正在执行中，无需重复发起", "CONFLICT", 409)
@@ -117,7 +117,7 @@ def review_task(store: Any, p: Principal, task_id: str, *, approve: bool, commen
         r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
         if not r or r["state"] != "review":
             raise Denied("任务不在待审核状态", "CONFLICT", 409)
-        if not can_review(p, r) or (r["owner_id"] == p.id and not p.boss):
+        if not can_review(p, r) or (r["owner_id"] == p.id and not p.superuser):
             raise Denied("需要对应范围的另一位负责人审核")
         owner = store.access.load_principal(c, r["owner_id"])
         if not store.access.sources_valid(c, p, r["sources"]) or not store.access.sources_valid(c, owner, r["sources"]):

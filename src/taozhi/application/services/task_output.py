@@ -80,7 +80,7 @@ def read_stream_page(store: Any, p: Principal, task_id: str, cursor: int, *, dra
             record = {"id": row["id"], "run_version": row["run_version"]}
             if kind == "stage":
                 stage = row["stage"] if source_ok else "任务状态已更新"
-                record.update(stage=stage if p.id == job["owner_id"] or p.boss else redact(stage),
+                record.update(stage=stage if p.id == job["owner_id"] or p.superuser else redact(stage),
                               progress=row["progress"], status=row["status"])
             elif kind == "result_delta":
                 if not allowed:
@@ -91,6 +91,6 @@ def read_stream_page(store: Any, p: Principal, task_id: str, cursor: int, *, dra
         if not has_more and job["state"] in _TERMINAL_STATES:
             terminal = {"id": job["id"], "run_version": job["run_version"], "state": job["state"], "progress": job["progress"],
                         "stage": job["stage"] if source_ok else "任务状态已更新", "error": job["error"] if source_ok else ""}
-            if p.id != job["owner_id"] and not p.boss:
+            if p.id != job["owner_id"] and not p.superuser:
                 terminal["stage"], terminal["error"] = redact(terminal["stage"]), redact(terminal["error"])
         return StreamPage(job["run_version"], rows[-1]["id"] if rows else cursor, events, allowed, has_more, terminal)
