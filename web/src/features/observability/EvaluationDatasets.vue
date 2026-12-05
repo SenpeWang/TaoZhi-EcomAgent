@@ -400,6 +400,7 @@ import {
   type EvaluationKind,
   type EvaluationRun,
 } from './evaluationTypes'
+import { saveBlob, shortSha } from './evaluationHelpers'
 import {
   capabilityLabel,
   categoryLabel,
@@ -768,15 +769,6 @@ function suiteLabelByRun(run: EvaluationRun): string {
 }
 
 /**
- * 截断摘要文本。
- * @param value - 摘要字符串。
- * @returns 前 12 位或缺失占位。
- */
-function shortSha(value: string | null | undefined): string {
-  return value ? value.slice(0, 12) : '—'
-}
-
-/**
  * 读取用例某个字段的文本表示。
  * @param row - 原始用例。
  * @param keys - 候选字段。
@@ -881,22 +873,6 @@ async function downloadFile(path: string): Promise<void> {
   } catch (cause) {
     ElMessage.error(cause instanceof Error ? cause.message : '下载数据集文件失败')
   }
-}
-
-/**
- * 触发浏览器下载并释放对象 URL。
- * @param blob - 文件内容。
- * @param filename - 保存文件名。
- */
-function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.append(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
 }
 
 onMounted(() => {

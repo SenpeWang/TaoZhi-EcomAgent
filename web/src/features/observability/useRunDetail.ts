@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { ApiClient, CursorPage } from '../../shared/apiTypes'
+import type { ApiClient } from '../../shared/apiTypes'
+import { useCursorPage } from '../../shared/useCursorPage'
 import {
   type EvaluationCase,
   type EvaluationCaseDetail,
@@ -25,11 +26,27 @@ export function useRunDetail(api: ApiClient) {
   const runDetail = ref<EvaluationRunDetail | null>(null)
   const runDetailBusy = ref(false)
   const runDetailError = ref('')
-  const runCaseRows = ref<EvaluationCase[]>([])
-  const runCaseCursors = ref<string[]>([''])
-  const runCaseNext = ref<string | null>(null)
-  const runCaseBusy = ref(false)
-  const runCaseError = ref('')
+  const runCaseEndpoint = computed(
+    () =>
+      '/evaluations/runs/' +
+      encodeURIComponent(runDetailId.value) +
+      '/cases?' +
+      new URLSearchParams({ limit: String(RUN_CASE_PAGE_SIZE) }),
+  )
+  const {
+    rows: runCaseRows,
+    nextCursor: runCaseNext,
+    busy: runCaseBusy,
+    error: runCaseError,
+    page: runCasePage,
+    refresh: loadRunCases,
+    reset: resetRunCases,
+    turn: turnRunCase,
+  } = useCursorPage<EvaluationCase>(api, runCaseEndpoint, {
+    immediate: false,
+    clearOnLoad: false,
+    errorMessage: '读取逐例结果失败',
+  })
   const caseJsonDialog = ref(false)
   const caseJsonText = ref('')
   const caseJsonCaseId = ref('')
@@ -50,10 +67,8 @@ export function useRunDetail(api: ApiClient) {
   const rawCaseTitle = ref('')
 
   let runDetailRequest = 0
-  let runCaseRequest = 0
   let snapshotRequest = 0
 
-  const runCasePage = computed(() => runCaseCursors.value.length)
   const snapshotPage = computed(() => snapshotCursors.value.length)
 
   /**
@@ -66,10 +81,8 @@ export function useRunDetail(api: ApiClient) {
     runDetailError.value = ''
     runDetailOpen.value = true
     runCaseRows.value = []
-    runCaseCursors.value = ['']
     runCaseNext.value = null
-    runCaseError.value = ''
-    await Promise.all([loadRunDetail(), loadRunCases()])
+    await Promise.all([loadRunDetail(), resetRunCases()])
   }
 
   /**
@@ -91,44 +104,6 @@ export function useRunDetail(api: ApiClient) {
     } finally {
       if (request === runDetailRequest) runDetailBusy.value = false
     }
-  }
-
-  /**
-   * 按游标读取批次逐例判定。
-   */
-  async function loadRunCases(): Promise<void> {
-    const request = ++runCaseRequest
-    runCaseBusy.value = true
-    runCaseError.value = ''
-    try {
-      const query = new URLSearchParams({ limit: String(RUN_CASE_PAGE_SIZE) })
-      const cursor = runCaseCursors.value.at(-1)
-      if (cursor) query.set('cursor', cursor)
-      const page = await api<CursorPage<EvaluationCase>>(
-        '/evaluations/runs/' + encodeURIComponent(runDetailId.value) + '/cases?' + query,
-      )
-      if (request !== runCaseRequest) return
-      runCaseRows.value = page.items
-      runCaseNext.value = page.next_cursor
-    } catch (cause) {
-      if (request === runCaseRequest) {
-        runCaseError.value = cause instanceof Error ? cause.message : '读取逐例结果失败'
-      }
-    } finally {
-      if (request === runCaseRequest) runCaseBusy.value = false
-    }
-  }
-
-  /**
-   * 按游标前后翻动批次逐例结果页。
-   * @param forward - 是否读取下一页。
-   */
-  function turnRunCase(forward: boolean): void {
-    if (runCaseBusy.value) return
-    if (forward && runCaseNext.value) runCaseCursors.value.push(runCaseNext.value)
-    else if (!forward && runCaseCursors.value.length > 1) runCaseCursors.value.pop()
-    else return
-    void loadRunCases()
   }
 
   /**

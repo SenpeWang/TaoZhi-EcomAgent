@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref as vueRef } from 'vue'
+import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { ApiClient } from '../../shared/apiTypes'
 import { traceTime } from '../../shared/labels'
@@ -47,9 +47,9 @@ const emit = defineEmits<{
   (e: 'saved'): void
 }>()
 
-const note = vueRef('')
-const busy = vueRef(false)
-const error = vueRef('')
+const note = ref('')
+const busy = ref(false)
+const error = ref('')
 
 /**
  * 提交基线设置请求并提示结果。

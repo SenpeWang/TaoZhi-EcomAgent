@@ -186,16 +186,12 @@ watch(
   { immediate: true },
 )
 watch(
-  () => props.preferredDatasetVersion,
-  (version) => {
+  [() => props.preferredDatasetVersion, datasetVersions],
+  ([version]) => {
     if (version && datasetVersions.value.includes(version)) datasetVersion.value = version
   },
   { immediate: true },
 )
-watch(datasetVersions, () => {
-  const version = props.preferredDatasetVersion
-  if (version && datasetVersions.value.includes(version)) datasetVersion.value = version
-})
 watch(datasetVersion, () => {
   void loadProfiles()
 })

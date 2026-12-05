@@ -166,26 +166,6 @@ export interface EvaluationDataset {
 }
 
 /**
- * 数据集详情页数据：dataset 为摘要，cases 为当前页用例，
- * next_cursor 为下一页游标，total_cases 为用例总数。
- */
-export interface EvaluationDatasetDetail {
-  dataset: EvaluationDataset
-  cases: Record<string, unknown>[]
-  next_cursor: string | null
-  total_cases: number
-}
-
-/**
- * 数据集的原始文件内容：files 为文件路径到内容的映射，cases 为解析后的用例。
- */
-export interface EvaluationDatasetRaw {
-  dataset: EvaluationDataset
-  files: Record<string, string>
-  cases: Record<string, unknown>[]
-}
-
-/**
  * 评测批次使用的数据集快照。
  * snapshot_id 为快照编号；bundle_sha256 固定快照内容；
  * files、metadata 为原始文件与元数据；case_count 为用例数。
@@ -256,21 +236,6 @@ export interface EvaluationProfile {
 }
 
 /**
- * 登记算法版本的请求参数，包含评测类型、版本标签、技术栈、检索参数、
- * 提示词快照、代码提交与说明。
- */
-export interface CreateEvalProfilePayload {
-  eval_kind: EvaluationKind
-  version_tag: string
-  tech_stack: Record<string, unknown>
-  retrieval_params: Record<string, unknown>
-  prompt_snapshots: Record<string, unknown>
-  git_sha?: string | null
-  dataset_version?: string
-  notes: string
-}
-
-/**
  * 触发评测的请求参数。
  * dataset_id、profile_id 指定数据集与算法版本；scope、mode 为口径与执行方式；
  * note 为触发说明；parent_run_id、mark_baseline 用于关联父批次与标记基线。
@@ -320,14 +285,6 @@ export interface EvaluationBaseline {
   run_git_sha: string | null
   run_report_sha256: string | null
   algorithm_version: string | null
-}
-
-/**
- * 设置基线的请求参数：run_id 为批次编号，note 为设置说明。
- */
-export interface SetBaselinePayload {
-  run_id: string
-  note: string
 }
 
 /**
@@ -425,14 +382,6 @@ export interface EvaluationAuditLog {
   git_sha: string | null
   summary: Record<string, unknown>
   created_at: string
-}
-
-/**
- * 评测审计的游标分页结果：items 为当前页记录，next_cursor 为下一页游标。
- */
-export interface EvaluationAuditPage {
-  items: EvaluationAuditLog[]
-  next_cursor: string | null
 }
 
 /**

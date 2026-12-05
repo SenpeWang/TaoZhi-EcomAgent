@@ -1,8 +1,5 @@
 .evaluation-filters,
-.evaluation-pager,
-.evaluation-run-title,
-.evaluation-error,
-.evaluation-case-links {
+.evaluation-pager {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -11,8 +8,7 @@
 .evaluation-filters {
   padding-block: 0 15px;
 }
-.evaluation-filters .el-select,
-.evaluation-baseline-header .el-select {
+.evaluation-filters .el-select {
   width: 215px;
   flex: 0 0 auto;
 }
@@ -90,7 +86,6 @@
   margin: 0;
 }
 
-.evaluation-overview-card dt,
 .evaluation-card-label {
   color: var(--tz-ink-muted);
   font-size: 12px;
@@ -148,9 +143,9 @@
 
 .evaluation-metric-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
-  gap: 12px;
-  margin: 12px 0;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 10px;
+  margin: 10px 0;
 }
 .evaluation-metric-card {
   display: flex;
@@ -173,12 +168,6 @@
 
 .evaluation-case-trace {
   margin-bottom: 10px;
-}
-
-@media (max-width: 600px) {
-  .evaluation-control-item .el-select {
-    width: 100%;
-  }
 }
 
 .evaluation-section-head {
@@ -223,12 +212,6 @@
 
 .evaluation-empty-card p {
   margin: 0;
-}
-
-.evaluation-metric-grid {
-  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-  gap: 10px;
-  margin: 10px 0;
 }
 
 .evaluation-metric-card-compact {
@@ -393,6 +376,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
 }
 
 .evaluation-json-btn svg {
@@ -402,19 +386,8 @@
 
 .evaluation-runs-table .el-button {
   margin-left: 0;
-}
-
-.evaluation-runs-table .el-button + .el-button {
-  margin-left: 8px;
-}
-
-.evaluation-runs-table .el-button {
   padding: 0;
   font-size: 12px;
-}
-
-.evaluation-json-btn {
-  white-space: nowrap;
 }
 
 .evaluation-runs-table .el-button + .el-button {
