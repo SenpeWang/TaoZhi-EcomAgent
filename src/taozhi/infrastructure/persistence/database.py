@@ -118,6 +118,31 @@ def fetch_all(conn: Any, sql: str, params: tuple[Any, ...] = ()) -> list[dict[st
     return conn.execute(sql, params).fetchall()
 
 
+def ping(conn: Any) -> None:
+    """在已建立的数据库连接上执行一次最轻量探活查询。
+
+    Args:
+        conn: 数据库连接。
+
+    Raises:
+        psycopg.Error: 连接不可用或查询失败时由驱动抛出。
+    """
+    conn.execute("SELECT 1")
+
+
+def probe(dsn: str) -> None:
+    """以短连接超时新建一次连接并执行探活，用于启动前的依赖就绪探测。
+
+    Args:
+        dsn: PostgreSQL 连接串。
+
+    Raises:
+        psycopg.Error: 无法连接或探活查询失败时抛出。
+    """
+    with psycopg.connect(dsn, connect_timeout=3) as conn:
+        ping(conn)
+
+
 def as_jsonb(value: Any) -> Jsonb:
     """将 Python 对象清洗非法字符后包装为 psycopg JSONB 参数适配器。"""
     return Jsonb(strip_invalid_text(value))

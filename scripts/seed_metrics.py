@@ -6,14 +6,14 @@
 - 必须含 %(tenant_id)s；可含 %(since)s/%(until)s/%(filters)s；禁止自带 LIMIT/分号/注释；
 - 字面量 % 必须写成 %%；维度列必须在 dimensions 白名单内。
 """
-import hashlib
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from taozhi.infrastructure.persistence.database import database_connection, fetch_one
+from taozhi.domain.interfaces.ports import get_bi_store
+from taozhi.interface.container import bootstrap_runtime
 
 METRICS = [
     ("ops.docs_published_total", "已发布文档总数",
@@ -70,31 +70,36 @@ def main() -> int:
     Returns:
         0 表示成功，1 表示缺少租户、老板账号或公司根节点。
     """
-    with database_connection() as c:
-        tenant = fetch_one(c, "SELECT id FROM tenants ORDER BY created_at LIMIT 1")
-        if not tenant:
+    bootstrap_runtime()
+    store = get_bi_store()
+    with store.connection() as c:
+        ctx = store.metric_execution.load_seed_context(c)
+        if not ctx["tenant"]:
             print("未找到租户，请先初始化企业库")
             return 1
-        boss = fetch_one(c, """SELECT u.id FROM users u JOIN memberships m ON m.user_id=u.id
-            WHERE u.tenant_id=%s AND m.role='boss' AND m.active AND u.active ORDER BY u.created_at LIMIT 1""", (tenant["id"],))
-        root = fetch_one(c, "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind='company'", (tenant["id"],))
-        if not boss or not root:
+        if not ctx["boss"] or not ctx["root"]:
             print("未找到老板账号或公司根节点，请先 bootstrap-owner")
             return 1
-        n = 0
         for key, name, aliases, tpl, dims, table, unit, fmt, level, scope, desc in METRICS:
-            mid = "met_" + hashlib.sha256(f"{tenant['id']}:{key}".encode()).hexdigest()[:24]
-            c.execute("""INSERT INTO metrics(id,tenant_id,metric_key,name,aliases,description,sql_template,
-                  dimensions,base_table,unit,format,level,scope,node_id,owner_id,state)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'published')
-                ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,aliases=EXCLUDED.aliases,
-                  description=EXCLUDED.description,sql_template=EXCLUDED.sql_template,
-                  dimensions=EXCLUDED.dimensions,base_table=EXCLUDED.base_table,unit=EXCLUDED.unit,
-                  format=EXCLUDED.format,level=EXCLUDED.level,scope=EXCLUDED.scope,state='published',
-                  updated_at=now()""",
-                (mid, tenant["id"], key, name, aliases, desc, tpl, dims, table, unit, fmt, level, scope, root["id"], boss["id"]))
-            n += 1
-        print(f"已注册/更新 {n} 个运营指标（负责人=老板，归属=公司根节点）")
+            store.metric_execution.upsert_published_metric(
+                c,
+                tenant_id=ctx["tenant"]["id"],
+                metric_key=key,
+                name=name,
+                aliases=aliases,
+                description=desc,
+                sql_template=tpl,
+                dimensions=dims,
+                base_table=table,
+                unit=unit,
+                fmt=fmt,
+                level=level,
+                scope=scope,
+                node_id=ctx["root"]["id"],
+                owner_id=ctx["boss"]["id"],
+            )
+        n = len(METRICS)
+    print(f"已注册/更新 {n} 个运营指标（负责人=老板，归属=公司根节点）")
     return 0
 
 

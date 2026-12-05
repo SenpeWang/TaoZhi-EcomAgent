@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from taozhi.config import Config, load_config, resolve_runtime_dir
+from taozhi.infrastructure.persistence import maintenance_repo
 
 
 def _digest(path: Path) -> str:
@@ -73,19 +74,8 @@ def _run_client(name: str, conn: psycopg.Connection, *arguments: str) -> None:
 
 def signatures(conn: psycopg.Connection) -> dict[str, str]:
     """在当前事务内逐表按固定排序流式计算行签名，涵盖任务、诊断和检查点等应用数据。"""
-    conn.execute("SET LOCAL TIME ZONE 'UTC'")
-    conn.execute("SET LOCAL DateStyle TO 'ISO, YMD'")
-    conn.execute("SET LOCAL IntervalStyle TO 'iso_8601'")
-    conn.execute("SET LOCAL extra_float_digits TO 3")
-    conn.execute("SET LOCAL bytea_output TO 'hex'")
-    tables = conn.execute("""
-        SELECT n.nspname, c.relname FROM pg_class c
-        JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE c.relkind='r' AND n.nspname !~ '^pg_' AND n.nspname<>'information_schema'
-          AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.classid='pg_class'::regclass
-                          AND d.objid=c.oid AND d.deptype='e')
-        ORDER BY n.nspname, c.relname
-    """).fetchall()
+    maintenance_repo.prepare_signature_session(conn)
+    tables = maintenance_repo.list_signature_tables(conn)
     result = {}
     for schema, table in tables:
         identifier = sql.Identifier(schema, table)
@@ -104,8 +94,7 @@ def signatures(conn: psycopg.Connection) -> dict[str, str]:
 def _dump_snapshot(conn: psycopg.Connection, path: Path) -> dict[str, str]:
     """让源库签名与 pg_dump 共享同一导出快照，包括备份期间并发修改的表。"""
     with conn.transaction():
-        conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        snapshot, = conn.execute("SELECT pg_export_snapshot()").fetchone()
+        snapshot = maintenance_repo.export_snapshot(conn)
         _run_client("pg_dump", conn, "--format=custom", "--no-owner", "--no-privileges",
                     "--snapshot", snapshot, "--file", str(path))
         return signatures(conn)
@@ -198,11 +187,11 @@ def verify_restore() -> None:
     target = "ecom_restore_" + uuid4().hex
     admin_dsn = os.environ.get("ECOM_PG_ADMIN_DSN") or make_conninfo(cfg.dsn, dbname="postgres")
     with psycopg.connect(admin_dsn, autocommit=True) as admin:
-        admin.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(target), sql.Identifier(owner)))
+        maintenance_repo.create_database(admin, target, owner)
         try:
-            admin.execute(sql.SQL("REVOKE CONNECT ON DATABASE {} FROM PUBLIC").format(sql.Identifier(target)))
+            maintenance_repo.revoke_public_connect(admin, target)
             with psycopg.connect(make_conninfo(cfg.dsn, dbname=target), autocommit=True) as restored:
-                restored.execute("CREATE EXTENSION IF NOT EXISTS vector")
+                maintenance_repo.ensure_vector_extension(restored)
                 _run_client("pg_restore", restored, "--no-owner", "--no-privileges", "--exit-on-error", str(dump))
                 with restored.transaction():
                     if signatures(restored) != expected:
@@ -213,7 +202,7 @@ def verify_restore() -> None:
                 count = _restore_files(archive, Path(folder))
             print("隔离恢复校验通过，本地附件数", count, "备份目录", dump.parent)
         finally:
-            admin.execute(sql.SQL("DROP DATABASE {}").format(sql.Identifier(target)))
+            maintenance_repo.drop_database(admin, target)
 
 
 if __name__ == "__main__":

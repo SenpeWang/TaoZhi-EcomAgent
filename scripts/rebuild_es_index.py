@@ -13,8 +13,8 @@ import sys
 
 sys.path.insert(0, str(__import__("pathlib").Path(__file__).resolve().parents[1] / "src"))
 
-from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.infrastructure.knowledge import es_index
+from taozhi.domain.interfaces.ports import get_document_store
+from taozhi.interface.container import bootstrap_runtime
 
 
 def main() -> int:
@@ -31,27 +31,20 @@ def main() -> int:
     if not load_config().es_enabled:
         print("ES 未启用：请设置 ECOM_ES_ENABLED=\"true\" 后重试")
         return 1
-    if not es_index.available():
+    bootstrap_runtime()
+    store = get_document_store()
+    if not store.es_index.available():
         print("ES 无法连接，终止重建")
         return 1
     if args.drop:
-        es, index = es_index._client()
-        if es.indices.exists(index=index):
-            es.indices.delete(index=index)
-            print(f"已删除索引 {index}")
-    es_index.ensure_index()
+        deleted = store.es_index.drop_index()
+        if deleted:
+            print(f"已删除索引 {deleted}")
+    store.es_index.ensure_index()
     total, batch = 0, 2000
-    with database_connection() as c:
-        cur = c.cursor()
-        cur.execute("""SELECT c.id,c.tenant_id,c.document_id,c.version,c.ordinal,c.page,c.text,d.title
-            FROM chunks c JOIN documents d ON d.id=c.document_id AND d.current_version=c.version
-            WHERE d.state='published'
-            ORDER BY c.document_id,c.ordinal""")
-        while True:
-            rows = cur.fetchmany(batch)
-            if not rows:
-                break
-            total += es_index.index_chunks(rows)
+    with store.connection() as c:
+        for rows in store.document_repo.iter_published_chunks(c, batch):
+            total += store.es_index.index_chunks(rows)
             print(f"已索引 {total}")
     print(f"完成: 共索引 {total} 个切片")
     return 0

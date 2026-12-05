@@ -37,12 +37,11 @@ class StartupTimeout(RuntimeError):
 
 
 def _probe_database(cfg) -> None:
-    """探测数据库能否建立连接并执行一次查询。"""
-    import psycopg
+    """探测数据库能否建立连接并执行一次探活查询。"""
+    from taozhi.infrastructure.persistence import database
 
     try:
-        with psycopg.connect(cfg.dsn, connect_timeout=3) as conn:
-            conn.execute("SELECT 1")
+        database.probe(cfg.dsn)
     except Exception as exc:
         raise NotReady(f"数据库未就绪（{type(exc).__name__}）") from None
 

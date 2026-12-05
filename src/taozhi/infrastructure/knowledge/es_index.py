@@ -81,6 +81,18 @@ def ensure_index() -> None:
         es.indices.create(index=index,**index_mapping(es))
         es.cluster.health(index=index,wait_for_status="yellow",timeout="30s")
 
+def drop_index() -> str | None:
+    """删除切片索引（存在时），用于重建前的清空。
+
+    Returns:
+        被删除的索引名；索引本不存在时返回 None。
+    """
+    es,index=_client()
+    if not es.indices.exists(index=index):
+        return None
+    es.indices.delete(index=index)
+    return index
+
 def index_chunks(rows) -> int:
     """rows: 数据库 chunks 行（含 id/tenant_id/document_id/version/ordinal/page/text；向量已迁 PG，此处不索引）。"""
     if not rows:return 0

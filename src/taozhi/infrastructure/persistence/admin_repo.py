@@ -1,11 +1,17 @@
 """租户、组织节点、账号、审批与审计日志仓储。"""
 from __future__ import annotations
 
-from typing import Any
+import hashlib
+from typing import Any, Callable
 
 from taozhi.infrastructure.persistence.access_repo import audit
+from taozhi.infrastructure.persistence.database import (
+    as_jsonb,
+    database_connection,
+    fetch_all,
+    fetch_one,
+)
 from taozhi.infrastructure.persistence.job_repo import generate_id
-from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetch_one
 
 
 def invalidate_authorization(conn: Any, tenant_id: str, user_id: str | None = None) -> None:
@@ -68,6 +74,11 @@ def user_exists_by_username(conn: Any, tenant_id: str, username: str) -> bool:
     return bool(fetch_one(conn, "SELECT id FROM users WHERE tenant_id=%s AND username=%s", (tenant_id, username)))
 
 
+def find_user_by_username(conn: Any, tenant_id: str, username: str) -> dict | None:
+    """按租户与用户名查询账号记录。"""
+    return fetch_one(conn, "SELECT id FROM users WHERE tenant_id=%s AND username=%s", (tenant_id, username))
+
+
 def insert_user(conn: Any, *, tenant_id: str, username: str, display_name: str, password_hash: str, must_change: bool) -> dict:
     """插入新用户并返回完整行。"""
     return fetch_one(
@@ -80,6 +91,21 @@ def insert_user(conn: Any, *, tenant_id: str, username: str, display_name: str, 
 def update_user_password(conn: Any, user_id: str, password_hash: str, *, must_change: bool = False) -> None:
     """更新用户口令哈希并重置强制改密标记。"""
     conn.execute("UPDATE users SET password_hash=%s,must_change=%s WHERE id=%s", (password_hash, must_change, user_id))
+
+
+def update_username_password(conn: Any, tenant_id: str, username: str, password_hash: str) -> None:
+    """按用户名重置口令并清除强制改密标记。"""
+    conn.execute(
+        "UPDATE users SET password_hash=%s,must_change=false WHERE tenant_id=%s AND username=%s",
+        (password_hash, tenant_id, username),
+    )
+
+
+def list_active_usernames(conn: Any, tenant_id: str) -> list[dict]:
+    """按用户名排序列出租户内在职账号。"""
+    return fetch_all(
+        conn, "SELECT username FROM users WHERE tenant_id=%s AND active ORDER BY username", (tenant_id,)
+    )
 
 
 def update_user_fields(conn: Any, tenant_id: str, user_id: str, fields: dict[str, Any], *, is_production: bool) -> None:
@@ -128,6 +154,19 @@ def upsert_or_delete_membership(conn: Any, tenant_id: str, user_id: str, node_id
         )
 
 
+def insert_membership(conn: Any, tenant_id: str, user_id: str, node_id: str, role: str) -> None:
+    """为用户写入一条组织隶属关系（不覆盖既有记录）。"""
+    conn.execute(
+        "INSERT INTO memberships(tenant_id,user_id,node_id,role) VALUES(%s,%s,%s,%s)",
+        (tenant_id, user_id, node_id, role),
+    )
+
+
+def clear_user_memberships(conn: Any, tenant_id: str, user_id: str) -> None:
+    """清空用户在租户内的全部组织隶属关系。"""
+    conn.execute("DELETE FROM memberships WHERE tenant_id=%s AND user_id=%s", (tenant_id, user_id))
+
+
 def list_active_company_bosses(conn: Any, tenant_id: str) -> list[dict]:
     """查询公司节点下活跃老板账号，用于防止删除最后一个所有者。"""
     return fetch_all(
@@ -141,6 +180,53 @@ def list_active_company_bosses(conn: Any, tenant_id: str) -> list[dict]:
 def list_active_system_admins(conn: Any, tenant_id: str) -> list[dict]:
     """查询在职系统管理员账号，用于防止停用最后一位管理员。"""
     return fetch_all(conn, "SELECT id FROM users WHERE tenant_id=%s AND active AND system_admin", (tenant_id,))
+
+
+def node_id(tenant: str, name: str) -> str:
+    """按租户与节点名称生成稳定的组织节点标识。"""
+    return "org_" + hashlib.sha256((tenant + ":" + name).encode()).hexdigest()[:24]
+
+
+def find_org_node_by_kind(conn: Any, tenant_id: str, kind: str) -> dict | None:
+    """按组织类型查询租户内按名称排序在前的组织节点。"""
+    return fetch_one(
+        conn,
+        "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind=%s ORDER BY name LIMIT 1",
+        (tenant_id, kind),
+    )
+
+
+def update_provisioned_user(
+    conn: Any,
+    user_id: str,
+    password_hash: str,
+    display_name: str,
+    system_admin: bool,
+) -> None:
+    """重置已存在账号的口令、显示名与系统管理员标记并激活账号。"""
+    conn.execute(
+        "UPDATE users SET password_hash=%s, display_name=%s, system_admin=%s, "
+        "active=true, must_change=false WHERE id=%s",
+        (password_hash, display_name, system_admin, user_id),
+    )
+
+
+def insert_provisioned_user(
+    conn: Any,
+    *,
+    user_id: str,
+    tenant_id: str,
+    username: str,
+    display_name: str,
+    password_hash: str,
+    system_admin: bool,
+) -> None:
+    """插入企业标准角色账号（系统管理员标记显式写入）。"""
+    conn.execute(
+        "INSERT INTO users(id,tenant_id,username,display_name,password_hash,"
+        "system_admin,must_change) VALUES(%s,%s,%s,%s,%s,%s,false)",
+        (user_id, tenant_id, username, display_name, password_hash, system_admin),
+    )
 
 
 def insert_org_node(conn: Any, tenant_id: str, parent_id: str, name: str, kind: str) -> dict:
@@ -191,3 +277,154 @@ def finalize_approval(conn: Any, aid: str, approve: bool, decided_by: str, comme
 def list_audit_events(conn: Any, tenant_id: str) -> list[dict]:
     """按主键倒序查询租户审计事件流水。"""
     return fetch_all(conn, "SELECT * FROM audit_events WHERE tenant_id=%s ORDER BY id DESC LIMIT 500", (tenant_id,))
+
+
+def insert_system_audit_event(conn: Any, tenant_id: str, actor_id: str, action: str, target_id: str) -> None:
+    """写入一条系统级审计事件。"""
+    conn.execute(
+        "INSERT INTO audit_events(tenant_id,actor_id,action,target_id,system) VALUES(%s,%s,%s,%s,true)",
+        (tenant_id, actor_id, action, target_id),
+    )
+
+
+def list_all_tenants(conn: Any) -> list[dict]:
+    """列出全部租户记录，供老板账号巡检使用。"""
+    return fetch_all(conn, "SELECT * FROM tenants")
+
+
+def has_active_boss(conn: Any, tenant_id: str) -> bool:
+    """判断租户是否已有在职老板账号。"""
+    return bool(fetch_one(
+        conn,
+        "SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id "
+        "WHERE m.tenant_id=%s AND m.role='boss' AND m.active AND u.active",
+        (tenant_id,),
+    ))
+
+
+def _pick_org_node(conn: Any, tenant_id: str, kind: str) -> str:
+    """按组织类型挑选一个真实节点，缺失时抛出查找错误。"""
+    row = find_org_node_by_kind(conn, tenant_id, kind)
+    if not row:
+        raise LookupError(f"未找到 kind={kind} 的组织节点，请先初始化企业租户与组织架构")
+    return row["id"]
+
+
+def provision_standard_accounts(
+    tenant_code: str,
+    blueprint: list[tuple[str, str, str, str, bool]],
+    *,
+    reset: bool,
+    password_factory: Callable[[], str],
+    hasher: Callable[[str], str],
+) -> list[dict] | None:
+    """在真实企业租户内创建或补齐标准角色账号，返回按执行顺序排列的事件列表。
+
+    Args:
+        tenant_code: 目标企业租户编码。
+        blueprint: (用户名, 显示名, 角色, 组织节点类型, 是否系统管理员) 蓝图。
+        reset: 已存在账号是否重置口令。
+        password_factory: 生成新口令的回调。
+        hasher: 口令哈希回调。
+
+    Returns:
+        事件列表，元素为跳过（action=skip）或写入（action=write）记录；租户不存在时返回 None。
+
+    Raises:
+        LookupError: 蓝图所需的组织节点缺失。
+    """
+    events: list[dict] = []
+    with database_connection() as conn:
+        tenant = find_tenant_by_code(conn, tenant_code)
+        if tenant is None:
+            return None
+        tenant_id = tenant["id"]
+        nodes = {kind: _pick_org_node(conn, tenant_id, kind) for kind in ("company", "team")}
+        for username, display, role, kind, is_admin in blueprint:
+            existing = find_user_by_username(conn, tenant_id, username)
+            if existing and not reset:
+                events.append({"action": "skip", "username": username})
+                continue
+            password = password_factory()
+            hashed = hasher(password)
+            user_id = existing["id"] if existing else generate_id("user")
+            if existing:
+                update_provisioned_user(conn, user_id, hashed, display, is_admin)
+            else:
+                insert_provisioned_user(
+                    conn,
+                    user_id=user_id,
+                    tenant_id=tenant_id,
+                    username=username,
+                    display_name=display,
+                    password_hash=hashed,
+                    system_admin=is_admin,
+                )
+            if role == "admin":
+                clear_user_memberships(conn, tenant_id, user_id)
+            else:
+                upsert_or_delete_membership(conn, tenant_id, user_id, nodes[kind], role, remove=False)
+            events.append({
+                "action": "write",
+                "username": username,
+                "password": password,
+                "display_name": display,
+                "role": role,
+            })
+    return events
+
+
+def reset_tenant_passwords(tenant_code: str, password_hash: str) -> list[str] | None:
+    """把租户全部在职账号口令统一重置并清除强制改密标记。
+
+    Args:
+        tenant_code: 目标企业租户编码。
+        password_hash: 新的口令哈希。
+
+    Returns:
+        被重置的用户名清单；租户不存在时返回 None。
+    """
+    with database_connection() as conn:
+        tenant = find_tenant_by_code(conn, tenant_code)
+        if tenant is None:
+            return None
+        usernames = [row["username"] for row in list_active_usernames(conn, tenant["id"])]
+        for username in usernames:
+            update_username_password(conn, tenant["id"], username, password_hash)
+        return usernames
+
+
+def bootstrap_missing_owners(
+    credential_factory: Callable[[], tuple[str, str]],
+    record: Callable[[dict], None] | None = None,
+) -> list[dict]:
+    """为缺少老板账号的租户创建 owner 账号，返回已创建的凭据信息列表。
+
+    Args:
+        credential_factory: 生成 (明文口令, 口令哈希) 的回调。
+        record: 每创建一个老板账号后在事务内回调的落盘函数；抛错时整体回滚。
+
+    Returns:
+        每项含 tenant_code、password 与 user_id 的凭据信息列表。
+    """
+    created: list[dict] = []
+    with database_connection() as conn:
+        for tenant in list_all_tenants(conn):
+            if has_active_boss(conn, tenant["id"]):
+                continue
+            password, password_hash = credential_factory()
+            user = insert_user(
+                conn,
+                tenant_id=tenant["id"],
+                username="owner",
+                display_name="公司老板",
+                password_hash=password_hash,
+                must_change=True,
+            )
+            insert_membership(conn, tenant["id"], user["id"], node_id(tenant["id"], "公司"), "boss")
+            item = {"tenant_code": tenant["code"], "password": password, "user_id": user["id"]}
+            if record is not None:
+                record(item)
+            insert_system_audit_event(conn, tenant["id"], user["id"], "受保护工具初始化老板身份", user["id"])
+            created.append(item)
+    return created

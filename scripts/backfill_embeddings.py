@@ -18,15 +18,9 @@ import sys
 from collections import defaultdict
 
 from taozhi.config import load_config
-from taozhi.infrastructure.persistence.database import database_connection, fetch_all
-from taozhi.infrastructure.knowledge.embedding import available as embed_available
-from taozhi.infrastructure.knowledge.index_cache import encode_index
+from taozhi.domain.interfaces.ports import get_document_store, get_services_store
+from taozhi.interface.container import bootstrap_runtime
 
-QUERY = """
-SELECT c.id, c.tenant_id, c.text, d.title
-FROM chunks c JOIN documents d ON d.id = c.document_id
-ORDER BY c.id
-"""
 DIM = 512
 
 
@@ -42,12 +36,14 @@ def main() -> int:
     args = ap.parse_args()
 
     cfg = load_config()
-    if not embed_available():
+    bootstrap_runtime()
+    store = get_document_store()
+    if not get_services_store().embedding.available():
         print(f"嵌入服务不可用（{cfg.embed_service_url} 探测失败），终止；不写半成品向量", file=sys.stderr)
         return 2
 
-    with database_connection() as conn:
-        rows = fetch_all(conn, QUERY)
+    with store.connection() as conn:
+        rows = store.document_repo.list_chunks_for_embedding_backfill(conn)
     total = len(rows)
     print(f"待重算切片 {total} 条（含历史版本；检索只认 current_version，多算无害）")
     if args.dry_run or total == 0:
@@ -58,12 +54,12 @@ def main() -> int:
         by_tenant[r["tenant_id"]].append(r)
 
     done = 0
-    with database_connection() as conn:
+    with store.connection() as conn:
         for tenant_id, items in by_tenant.items():
             for start in range(0, len(items), args.batch):
                 batch = items[start:start + args.batch]
-                vecs = encode_index(conn, tenant_id,
-                                    [(r["title"], r["text"]) for r in batch])
+                vecs = store.index_cache.encode_index(
+                    conn, tenant_id, [(r["title"], r["text"]) for r in batch])
                 if vecs is None:
                     print(f"批次 {tenant_id}/{start} 嵌入服务不可用，终止", file=sys.stderr)
                     return 3
@@ -72,7 +68,7 @@ def main() -> int:
                           file=sys.stderr)
                     return 3
                 for r, v in zip(batch, vecs):
-                    conn.execute("UPDATE chunks SET embedding=%s WHERE id=%s", (v, r["id"]))
+                    store.document_repo.update_chunk_embedding(conn, r["id"], v)
                 done += len(batch)
                 print(f"已重算 {done}/{total}", flush=True)
     print(f"完成：{done} 条切片已按'标题+正文'口径重算")

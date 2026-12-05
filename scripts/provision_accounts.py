@@ -21,9 +21,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from taozhi.config import load_config, resolve_runtime_dir
-from taozhi.infrastructure.persistence.database import database_connection, fetch_one
 from taozhi.domain.passwords import hash_password
-from taozhi.infrastructure.persistence.job_repo import generate_id
+from taozhi.infrastructure.persistence import admin_repo
 
 BLUEPRINT = [
     ("admin", "系统管理员", "admin", "company", True),
@@ -32,13 +31,16 @@ BLUEPRINT = [
 ]
 
 
-def pick_node(conn, tenant: str, kind: str) -> str:
-    """按组织类型挑一个真实节点：company→公司根，team→第一个小组。"""
-    row = fetch_one(conn, "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind=%s ORDER BY name LIMIT 1",
-                    (tenant, kind))
-    if not row:
-        raise SystemExit(f"未找到 kind={kind} 的组织节点，请先初始化企业租户与组织架构")
-    return row["id"]
+def _random_password() -> str:
+    """生成满足生产强度要求的 16 位随机口令。
+
+    Returns:
+        16 位随机口令。
+    """
+    password = secrets.token_urlsafe(12)[:16]
+    if len(password) < 12:
+        password = (password + "Mofa@2026")[:16]
+    return password
 
 
 def main() -> int:
@@ -55,41 +57,32 @@ def main() -> int:
     if cfg.mode != "production":
         print(f"当前模式为 {cfg.mode}；生产账号请用生产模式配置运行", file=sys.stderr)
 
-    result = {}
-    with database_connection() as c:
-        tenant = fetch_one(c, "SELECT id FROM tenants WHERE code=%s", (cfg.tenant_code,))
-        if not tenant:
-            print(f"未找到企业租户 code={cfg.tenant_code}", file=sys.stderr)
-            return 1
-        tid = tenant["id"]
-        company = pick_node(c, tid, "company")
-        team = pick_node(c, tid, "team")
+    try:
+        events = admin_repo.provision_standard_accounts(
+            cfg.tenant_code,
+            BLUEPRINT,
+            reset=args.reset,
+            password_factory=_random_password,
+            hasher=lambda value: hash_password(value, cfg.mode),
+        )
+    except LookupError as exc:
+        raise SystemExit(str(exc)) from None
+    if events is None:
+        print(f"未找到企业租户 code={cfg.tenant_code}", file=sys.stderr)
+        return 1
 
-        for username, display, role, kind, is_admin in BLUEPRINT:
-            node = company if kind == "company" else team
-            existing = fetch_one(c, "SELECT id FROM users WHERE tenant_id=%s AND username=%s", (tid, username))
-            if existing and not args.reset:
-                print(f"  跳过已存在账号：{username}")
-                continue
-            password = secrets.token_urlsafe(12)[:16]
-            if len(password) < 12:
-                password = (password + "Mofa@2026")[:16]
-            hashed = hash_password(password, cfg.mode)
-            uid = existing["id"] if existing else generate_id("user")
-            if existing:
-                c.execute("UPDATE users SET password_hash=%s, display_name=%s, system_admin=%s, "
-                          "active=true, must_change=false WHERE id=%s", (hashed, display, is_admin, uid))
-            else:
-                c.execute("INSERT INTO users(id,tenant_id,username,display_name,password_hash,"
-                          "system_admin,must_change) VALUES(%s,%s,%s,%s,%s,%s,false)",
-                          (uid, tid, username, display, hashed, is_admin))
-            if role == "admin":
-                c.execute("DELETE FROM memberships WHERE tenant_id=%s AND user_id=%s", (tid, uid))
-            else:
-                c.execute("INSERT INTO memberships(tenant_id,user_id,node_id,role) VALUES(%s,%s,%s,%s) "
-                          "ON CONFLICT(user_id,node_id,role) DO UPDATE SET active=true", (tid, uid, node, role))
-            result[username] = {"password": password, "display_name": display, "role": role}
-            print(f"  已创建/更新账号：{username} ({display}, {role})")
+    result = {}
+    for event in events:
+        username = event["username"]
+        if event["action"] == "skip":
+            print(f"  跳过已存在账号：{username}")
+            continue
+        result[username] = {
+            "password": event["password"],
+            "display_name": event["display_name"],
+            "role": event["role"],
+        }
+        print(f"  已创建/更新账号：{username} ({event['display_name']}, {event['role']})")
 
     runtime_dir = resolve_runtime_dir()
     runtime_dir.mkdir(parents=True, exist_ok=True)

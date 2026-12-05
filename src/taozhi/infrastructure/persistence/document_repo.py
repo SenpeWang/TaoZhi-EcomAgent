@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Iterator
 from typing import Any
 
 from taozhi.domain.access import evaluate_read_permission
@@ -236,6 +237,29 @@ def list_version_chunks_for_index(conn: Any, doc_id: str, version: int) -> list[
     )
 
 
+def iter_published_chunks(conn: Any, batch_size: int = 2000) -> Iterator[list[dict]]:
+    """分批迭代当前发布版本的全部切片及所属标题，供全文索引重建。
+
+    Args:
+        conn: 数据库连接。
+        batch_size: 单批返回的切片行数。
+
+    Yields:
+        每批切片行列表（含文档标题）；无数据时立即结束。
+    """
+    with conn.cursor(name="published_chunks") as cur:
+        cur.execute(
+            "SELECT c.id,c.tenant_id,c.document_id,c.version,c.ordinal,c.page,c.text,d.title "
+            "FROM chunks c JOIN documents d ON d.id=c.document_id AND d.current_version=c.version "
+            "WHERE d.state='published' ORDER BY c.document_id,c.ordinal"
+        )
+        while True:
+            rows = cur.fetchmany(batch_size)
+            if not rows:
+                return
+            yield rows
+
+
 def list_version_chunks_with_vectors(conn: Any, doc_id: str, version: int) -> list[dict]:
     """读取指定版本的切片正文与已落库词嵌入，供详情页按原文/向量对照展示。"""
     return fetch_all(
@@ -282,6 +306,20 @@ def index_mentions(conn: Any, tenant: str, doc_id: str, version: int, chunks: li
                 "VALUES(%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                 (fid, tenant, doc_id, version, chunk["id"], name),
             )
+
+
+def list_chunks_for_embedding_backfill(conn: Any) -> list[dict]:
+    """读取全库切片正文及所属文档标题，供词嵌入全量回填。"""
+    return fetch_all(
+        conn,
+        "SELECT c.id,c.tenant_id,c.text,d.title "
+        "FROM chunks c JOIN documents d ON d.id=c.document_id ORDER BY c.id",
+    )
+
+
+def update_chunk_embedding(conn: Any, chunk_id: str, vector: Any) -> None:
+    """写入单个切片的词嵌入向量。"""
+    conn.execute("UPDATE chunks SET embedding=%s WHERE id=%s", (vector, chunk_id))
 
 
 def list_visible_mentions(conn: Any, p: Any) -> list[dict]:

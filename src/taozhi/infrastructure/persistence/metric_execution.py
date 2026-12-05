@@ -9,11 +9,12 @@
 """
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 
 from taozhi.config import load_config
-from taozhi.infrastructure.persistence.database import fetch_all
+from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence.access_repo import can_read_metric
 
@@ -230,6 +231,87 @@ ALLOWED_METRIC_TABLES = frozenset({
 MAX_ROWS = 200
 STATEMENT_TIMEOUT_MS = 5000
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+METRICS_UPSERT_SQL = """INSERT INTO metrics(id,tenant_id,metric_key,name,aliases,description,sql_template,
+      dimensions,base_table,unit,format,level,scope,node_id,owner_id,state)
+    VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,'published')
+    ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name,aliases=EXCLUDED.aliases,
+      description=EXCLUDED.description,sql_template=EXCLUDED.sql_template,
+      dimensions=EXCLUDED.dimensions,base_table=EXCLUDED.base_table,unit=EXCLUDED.unit,
+      format=EXCLUDED.format,level=EXCLUDED.level,scope=EXCLUDED.scope,
+      node_id=EXCLUDED.node_id,state='published',updated_at=now()"""
+
+
+def load_seed_context(conn) -> dict:
+    """读取指标种子写入所需的首个租户、老板账号、公司根节点与组织节点表。
+
+    Args:
+        conn: 数据库连接。
+
+    Returns:
+        含 tenant/boss/root/nodes 的字典；缺失项为 None，nodes 缺失时为空字典。
+    """
+    tenant = fetch_one(conn, "SELECT id FROM tenants ORDER BY created_at LIMIT 1")
+    if not tenant:
+        return {"tenant": None, "boss": None, "root": None, "nodes": {}}
+    tenant_id = tenant["id"]
+    boss = fetch_one(
+        conn,
+        """SELECT u.id FROM users u JOIN memberships m ON m.user_id=u.id
+            WHERE u.tenant_id=%s AND m.role='boss' AND m.active AND u.active ORDER BY u.created_at LIMIT 1""",
+        (tenant_id,),
+    )
+    root = fetch_one(conn, "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind='company'", (tenant_id,))
+    nodes = {r["name"]: r["id"] for r in fetch_all(
+        conn, "SELECT name, id FROM org_nodes WHERE tenant_id=%s", (tenant_id,))}
+    return {"tenant": tenant, "boss": boss, "root": root, "nodes": nodes}
+
+
+def _metric_primary_key(tenant_id: str, metric_key: str) -> str:
+    """按租户与指标键生成稳定的指标主键。"""
+    return "met_" + hashlib.sha256(f"{tenant_id}:{metric_key}".encode()).hexdigest()[:24]
+
+
+def upsert_published_metric(
+    conn,
+    *,
+    tenant_id: str,
+    metric_key: str,
+    name: str,
+    aliases: list,
+    description: str,
+    sql_template: str,
+    dimensions: list,
+    base_table: str,
+    unit: str,
+    fmt: str,
+    level: int,
+    scope: str,
+    node_id: str,
+    owner_id: str,
+) -> None:
+    """幂等写入或更新一条发布态指标定义。"""
+    conn.execute(
+        METRICS_UPSERT_SQL,
+        (
+            _metric_primary_key(tenant_id, metric_key),
+            tenant_id,
+            metric_key,
+            name,
+            aliases,
+            description,
+            sql_template,
+            dimensions,
+            base_table,
+            unit,
+            fmt,
+            level,
+            scope,
+            node_id,
+            owner_id,
+        ),
+    )
 
 
 def list_metrics(conn, p):
