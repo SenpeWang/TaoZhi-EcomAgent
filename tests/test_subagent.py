@@ -2,39 +2,12 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from taozhi.application.agent.context import AgentContext
 from taozhi.application.agent.protocol import WorkspaceMode
 from taozhi.infrastructure.tools.search_web import search_web
 from taozhi.application.research.graph import execute_autonomous_agents
-
-
-def _fake_runtime(mock_llm):
-    """构造模型运行期桩。"""
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    return SimpleNamespace(
-        client=lambda **_: nullcontext(mock_llm),
-        route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")),
-        is_output_delivery_error=lambda exc: False,
-    )
-
-
-@contextmanager
-def _patch_llm(mock_llm):
-    """替换研究编排与子智能体模型客户端为替身。
-
-    Args:
-        mock_llm: 替身模型客户端。
-    """
-    with (
-        patch("taozhi.application.research.planner.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.subagents.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.reporter.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-    ):
-        yield
 
 
 def test_subagent_context_isolation(tmp_path):
@@ -87,7 +60,7 @@ def test_search_web_tool():
         assert "超强吸力" in results[0]["snippet"]
 
 
-def test_full_multi_agent_research_flow():
+def test_full_multi_agent_research_flow(research_llm):
     """测试端到端的真·多智能体调研系统（领域守卫 + MCP tools/call + Orchestrator-Workers 闭环）。
 
     关键词「磁吸手机壳」不含工厂/出厂/1688/跨境等供应链信号，领域硬守卫
@@ -163,7 +136,7 @@ def test_full_multi_agent_research_flow():
         """
         progress_stages.append((stage, pct))
 
-    with _patch_llm(mock_llm):
+    with research_llm(mock_llm):
         with patch(
             "taozhi.infrastructure.tools.search_web.search_web",
             return_value=[{"title": "磁吸壳测评", "snippet": "热销39.9元"}],

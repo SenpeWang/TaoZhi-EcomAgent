@@ -1,38 +1,10 @@
 """速答 Worker：Supervisor 简单问题一次问答、工具边界与研究路径回归。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 from taozhi.application.research.graph import execute_autonomous_agents
 from taozhi.application.research.schemas import _OrchestratorDecisionSchema, _QuickAnswerSchema
-
-
-def _fake_runtime(mock_llm):
-    """构造模型运行期桩。"""
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    return SimpleNamespace(
-        client=lambda **_: nullcontext(mock_llm),
-        route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")),
-        is_output_delivery_error=lambda exc: False,
-    )
-
-
-@contextmanager
-def _patch_llm(mock_llm):
-    """替换研究编排与子智能体模型客户端为替身。
-
-    Args:
-        mock_llm: 替身模型客户端。
-    """
-    with (
-        patch("taozhi.application.research.planner.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.subagents.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.reporter.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.quick_answer.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-    ):
-        yield
 
 
 def _quick_llm(quick_decision: _QuickAnswerSchema, answer_after_tool: str = "") -> MagicMock:
@@ -70,10 +42,10 @@ def _quick_llm(quick_decision: _QuickAnswerSchema, answer_after_tool: str = "") 
     return mock
 
 
-def test_simple_question_uses_quick_answer_without_research_report():
+def test_simple_question_uses_quick_answer_without_research_report(research_llm):
     """Supervisor 选择速答后，不经过研报合成，直接返回简洁答案。"""
     mock = _quick_llm(_QuickAnswerSchema(action="answer", thought="无需工具", answer="USB-C 是可正反插的接口标准。"))
-    with _patch_llm(mock):
+    with research_llm(mock):
         result = execute_autonomous_agents(keyword="USB-C", user_query="什么是 USB-C？")
 
     assert result["report"] == "USB-C 是可正反插的接口标准。"
@@ -88,7 +60,7 @@ def test_simple_question_uses_quick_answer_without_research_report():
     assert any("最多调用一次" in prompt for prompt in mock.prompts)
 
 
-def test_quick_answer_can_use_one_web_tool():
+def test_quick_answer_can_use_one_web_tool(research_llm):
     """速答 Worker 允许一次网页检索，并把结果作为证据回写。"""
     decision = _QuickAnswerSchema(
         action="call_tool",
@@ -98,7 +70,7 @@ def test_quick_answer_can_use_one_web_tool():
     )
     mock = _quick_llm(decision, answer_after_tool="主流价格约 39.9 元。")
     with (
-        _patch_llm(mock),
+        research_llm(mock),
         patch(
             "taozhi.infrastructure.tools.search_web.search_web",
             return_value=[{"title": "价格行情", "snippet": "39.9 元", "url": "https://example.com/a", "source": "test"}],
@@ -114,7 +86,7 @@ def test_quick_answer_can_use_one_web_tool():
     assert result["report"] == "主流价格约 39.9 元。"
 
 
-def test_quick_answer_rejects_sourcing_tool_and_does_not_fabricate():
+def test_quick_answer_rejects_sourcing_tool_and_does_not_fabricate(research_llm):
     """速答 Worker 不得调用 1688/Amazon；越权时如实回答资料不足。"""
     decision = _QuickAnswerSchema(
         action="call_tool",
@@ -123,7 +95,7 @@ def test_quick_answer_rejects_sourcing_tool_and_does_not_fabricate():
         query_or_url="保温杯",
     )
     mock = _quick_llm(decision)
-    with _patch_llm(mock):
+    with research_llm(mock):
         result = execute_autonomous_agents(keyword="保温杯", user_query="保温杯 全网口碑怎么样？")
 
     assert result["subagents"][0]["tools"] == []
@@ -132,7 +104,7 @@ def test_quick_answer_rejects_sourcing_tool_and_does_not_fabricate():
     mock.chat.assert_not_called()
 
 
-def test_quick_answer_empty_tool_result_is_reported_as_gap():
+def test_quick_answer_empty_tool_result_is_reported_as_gap(research_llm):
     """工具空结果时速答回答必须说明缺失，不生成虚假数字。"""
     decision = _QuickAnswerSchema(
         action="call_tool",
@@ -142,7 +114,7 @@ def test_quick_answer_empty_tool_result_is_reported_as_gap():
     )
     mock = _quick_llm(decision, answer_after_tool="")
     with (
-        _patch_llm(mock),
+        research_llm(mock),
         patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[]),
     ):
         result = execute_autonomous_agents(keyword="冷门配件", user_query="冷门配件多少钱？")

@@ -8,6 +8,24 @@ from taozhi.application.research.task_board import TaskBoard, current_task_board
 from taozhi.domain.research import SubagentTaskSpec
 
 
+def _fake_store(**repo_methods) -> SimpleNamespace:
+    """构造与生产 research store 同形状的替身。
+
+    生产组合根只注入 connection() 与 research_task_repo 子命名空间，
+    因此任务板必须通过子命名空间调用仓储；替身不提供扁平方法以避免掩盖该契约。
+
+    Args:
+        repo_methods: research_task_repo 子命名空间上的方法替身。
+
+    Returns:
+        生产形状的 research store 替身。
+    """
+    return SimpleNamespace(
+        connection=lambda: nullcontext(None),
+        research_task_repo=SimpleNamespace(**repo_methods),
+    )
+
+
 def _spec() -> SubagentTaskSpec:
     """构造子智能体任务规格。"""
     return SubagentTaskSpec(
@@ -37,7 +55,7 @@ def test_task_board_create_tasks_persists_brief(monkeypatch):
         captured.update(kwargs)
         return [{"id": "rt_1", "task_key": "t1"}]
 
-    store = SimpleNamespace(connection=lambda: nullcontext(None), create_tasks=fake_create)
+    store = _fake_store(create_tasks=fake_create)
     board = TaskBoard(store=store, tenant_id="tenant", job_id="job", run_version=3)
     rows = board.create_tasks([_spec()])
 
@@ -89,12 +107,7 @@ def test_task_board_start_and_complete_use_latest_revision(monkeypatch):
         calls.append(("finish", task_id, status, result, error))
         return {"id": task_id, "status": status}
 
-    store = SimpleNamespace(
-        connection=lambda: nullcontext(None),
-        find_task=fake_find,
-        claim_task=fake_claim,
-        finish_task=fake_finish,
-    )
+    store = _fake_store(find_task=fake_find, claim_task=fake_claim, finish_task=fake_finish)
     board = TaskBoard(store=store, tenant_id="tenant", job_id="job", run_version=1)
 
     assert board.start("t1", "research.market_intelligence")["status"] == "running"
@@ -105,7 +118,7 @@ def test_task_board_start_and_complete_use_latest_revision(monkeypatch):
 
 def test_task_board_context_binds_per_execution():
     """任务板上下文在退出后必须恢复，避免跨任务串板。"""
-    store = SimpleNamespace()
+    store = _fake_store()
     board = TaskBoard(store=store, tenant_id="a", job_id="job", run_version=1)
     assert current_task_board() is None
     with use_task_board(board):

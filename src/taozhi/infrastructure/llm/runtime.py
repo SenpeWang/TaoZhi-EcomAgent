@@ -76,10 +76,6 @@ class DefaultModelRuntime(ModelRuntime):
         return route_audit_scope(preferred_endpoint_id=preferred_endpoint_id,
                                  on_failover=on_failover)
 
-    def is_output_delivery_error(self, exc: BaseException) -> bool:
-        """判断流式交付异常。"""
-        return isinstance(exc, OutputDeliveryError)
-
 
 def configure_default_model_runtime() -> None:
     """配置默认模型运行期。"""

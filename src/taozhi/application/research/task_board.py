@@ -43,7 +43,7 @@ class TaskBoard:
     def create_tasks(self, specs: Sequence[SubagentTaskSpec]) -> list[dict[str, Any]]:
         """创建本次派工的任务行。"""
         with self._store.connection() as conn:
-            return self._store.create_tasks(
+            return self._store.research_task_repo.create_tasks(
                 conn,
                 tenant_id=self.tenant_id,
                 job_id=self.job_id,
@@ -54,12 +54,12 @@ class TaskBoard:
     def start(self, task_key: str, owner_agent: str) -> dict[str, Any] | None:
         """认领任务并置为 running；任务不存在或已开始返回 None。"""
         with self._store.connection() as conn:
-            row = self._store.find_task(
+            row = self._store.research_task_repo.find_task(
                 conn, job_id=self.job_id, run_version=self.run_version, task_key=task_key
             )
             if row is None:
                 return None
-            return self._store.claim_task(conn, row["id"], owner_agent)
+            return self._store.research_task_repo.claim_task(conn, row["id"], owner_agent)
 
     def complete(self, task_key: str, result: dict[str, Any]) -> dict[str, Any] | None:
         """把任务置为 done 并写入结果。"""
@@ -93,12 +93,12 @@ class TaskBoard:
             更新后的任务行；任务不存在时返回 None。
         """
         with self._store.connection() as conn:
-            row = self._store.find_task(
+            row = self._store.research_task_repo.find_task(
                 conn, job_id=self.job_id, run_version=self.run_version, task_key=task_key
             )
             if row is None:
                 return None
-            return self._store.finish_task(
+            return self._store.research_task_repo.finish_task(
                 conn, row["id"], status=status, result=result, error=error
             )
 
@@ -113,7 +113,7 @@ class TaskBoard:
         """为速答/协调员等临时动作创建并立即认领一条任务。"""
         payload = {"task_id": task_key, "role": role, **brief, "write_scopes": []}
         with self._store.connection() as conn:
-            rows = self._store.create_tasks(
+            rows = self._store.research_task_repo.create_tasks(
                 conn,
                 tenant_id=self.tenant_id,
                 job_id=self.job_id,
@@ -128,26 +128,16 @@ class TaskBoard:
     def cancel_incomplete(self) -> int:
         """取消本次执行仍未结束的任务。"""
         with self._store.connection() as conn:
-            return self._store.cancel_incomplete(
+            return self._store.research_task_repo.cancel_incomplete(
                 conn, job_id=self.job_id, run_version=self.run_version
             )
 
     def list_tasks(self) -> list[dict[str, Any]]:
         """列出本次执行的任务板。"""
         with self._store.connection() as conn:
-            return self._store.list_tasks(
+            return self._store.research_task_repo.list_tasks(
                 conn, tenant_id=self.tenant_id, job_id=self.job_id, run_version=self.run_version
             )
-
-    def comment(self, task_id: str, author_agent: str, body: str) -> dict[str, Any]:
-        """追加任务评论。"""
-        with self._store.connection() as conn:
-            return self._store.add_comment(conn, task_id=task_id, author_agent=author_agent, body=body)
-
-    def comments(self, task_id: str) -> list[dict[str, Any]]:
-        """读取任务评论。"""
-        with self._store.connection() as conn:
-            return self._store.list_comments(conn, task_id)
 
 
 def current_task_board() -> TaskBoard | None:

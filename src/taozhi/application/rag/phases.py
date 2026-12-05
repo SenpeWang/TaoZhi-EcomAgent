@@ -55,8 +55,6 @@ TRANSITIONS: dict[RagNode, frozenset[RagNode]] = {
 
 RAG_GRAPH_VERSION = "v3"
 
-_RETRY_DECISIONS = frozenset({"retry_weak_evidence", "retry_low_confidence"})
-
 
 def _route(current: RagNode, target: RagNode) -> str:
     """校验目标节点属于当前节点的合法转移，并返回 LangGraph 节点 ID。"""

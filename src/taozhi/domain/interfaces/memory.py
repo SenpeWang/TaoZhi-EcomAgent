@@ -1,4 +1,4 @@
-"""会话记忆领域接口：应用层不直接依赖 core.memory 实现。"""
+"""会话记忆领域接口：应用层通过端口访问记忆实现，不直接依赖基础设施。"""
 from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable

@@ -17,10 +17,6 @@ class ParseError(DocumentError):
     """原件解析失败。"""
 
 
-class StorageUnavailable(DocumentError):
-    """原件存储不可用。"""
-
-
 class EmbeddingUnavailable(DocumentError):
     """嵌入服务不可用。"""
 

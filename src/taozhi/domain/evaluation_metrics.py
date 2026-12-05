@@ -217,7 +217,7 @@ def _dig(value: Any, path: tuple[str, ...]) -> Any:
     return current
 
 
-def _number(value: Any) -> float | None:
+def to_number(value: Any) -> float | None:
     """把指标值归一为 float；布尔与非数值返回 None。
 
     Args:
@@ -240,5 +240,5 @@ def extract(eval_kind: str | None, scope: str | None, metrics: dict | None,
             value = (run_fields or {}).get(spec.path[0])
         else:
             value = _dig(metrics or {}, spec.path)
-        summary[spec.key] = _number(value)
+        summary[spec.key] = to_number(value)
     return summary

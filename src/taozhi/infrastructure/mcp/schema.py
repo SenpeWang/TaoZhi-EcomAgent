@@ -5,7 +5,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable, Mapping
+from typing import Any, Dict, Mapping
 
 _TYPE_CHECKS = {
     "string": lambda value: isinstance(value, str),
@@ -13,11 +13,6 @@ _TYPE_CHECKS = {
     "number": lambda value: type(value) in (int, float),
     "boolean": lambda value: type(value) is bool,
 }
-
-
-def property_names(schema: Mapping[str, Any]) -> set[str]:
-    """返回 schema 声明的全部属性名。"""
-    return set((schema.get("properties") or {}).keys())
 
 
 def required_names(schema: Mapping[str, Any]) -> set[str]:
@@ -68,13 +63,3 @@ def _validate_value(name: str, spec: Mapping[str, Any], value: Any) -> None:
             raise ValueError(f"参数 {name} 过短")
         if "maxLength" in spec and len(value) > spec["maxLength"]:
             raise ValueError(f"参数 {name} 过长")
-
-
-def schema_defaults(schema: Mapping[str, Any], names: Iterable[str] | None = None) -> Dict[str, Any]:
-    """读取 schema 中指定属性的默认值，供适配器与契约测试共用。"""
-    selected = set(names) if names is not None else set(property_names(schema))
-    return {
-        name: spec["default"]
-        for name, spec in (schema.get("properties") or {}).items()
-        if name in selected and isinstance(spec, dict) and "default" in spec
-    }

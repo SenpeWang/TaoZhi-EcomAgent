@@ -18,7 +18,6 @@ from taozhi.domain.roles import ROLE_LEVEL_BOSS
 from taozhi.application.evaluation import dataset_snapshots as snapshots
 
 REPORT_MAX_BYTES = 20 * 1024 * 1024
-_DATASET_CASE_PAGE = 50
 
 
 def _require_eval_writer(store: Any, p: Principal) -> None:

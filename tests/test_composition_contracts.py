@@ -48,7 +48,7 @@ def test_stores_expose_required_attributes():
             "get_published_metric_by_id", "load_bi_dimensions", "can_read_metric",
         },
         "evaluation": {
-            "connection", "access", "evaluation_repo", "job_repo",
+            "connection", "access", "evaluation_repo", "job_repo", "evaluation_center",
             "get_job", "get_job_by_id", "update_job_stage", "complete_job", "list_ask_jobs",
         },
         "research": {
@@ -71,8 +71,17 @@ def test_stores_expose_required_attributes():
         assert not missing, f"{name} store 缺少属性：{missing}"
 
 
-def test_store_binding_has_no_reflection():
-    """store 装配不得再用 vars()/setattr() 反射扫描模块成员。"""
-    source = (ROOT / "src/taozhi/infrastructure/persistence/store_bindings.py").read_text(encoding="utf-8")
+def test_composition_root_has_no_reflection():
+    """组合根装配不得再用 vars()/setattr() 反射扫描模块成员。"""
+    source = (ROOT / "src/taozhi/interface/container.py").read_text(encoding="utf-8")
     assert "vars(" not in source
     assert "setattr(" not in source
+
+
+def test_store_binding_adapters_stay_deleted():
+    """store 绑定必须内联在组合根，禁止再回流为独立适配器文件。"""
+    legacy = [
+        ROOT / "src/taozhi/infrastructure/persistence/store_bindings.py",
+        ROOT / "src/taozhi/infrastructure/worker_runtime.py",
+    ]
+    assert not [path for path in legacy if path.exists()]

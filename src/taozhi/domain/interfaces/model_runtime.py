@@ -56,8 +56,6 @@ class ModelRuntime(Protocol):
         """打开路由审计上下文。"""
         ...
 
-    def is_output_delivery_error(self, exc: BaseException) -> bool: """判断是否为流式正文交付失败。"""
-
 
 _runtime: ModelRuntime | None = None
 

@@ -128,3 +128,14 @@ def test_extract_rejects_bool_and_missing_metrics() -> None:
     assert summary["task_completion"] is None
     assert summary["required_tool_coverage"] is None
     assert metrics.extract("rag", "full", None, None)["retrieval.hit@1"] is None
+
+
+def test_to_number_normalizes_numeric_values() -> None:
+    """公开数值归一函数：整数、浮点转为 float，布尔与字符串等非数值返回 None。"""
+    assert metrics.to_number(1) == 1.0
+    assert metrics.to_number(0.25) == 0.25
+    assert metrics.to_number(-2.5) == -2.5
+    assert metrics.to_number(True) is None
+    assert metrics.to_number(False) is None
+    assert metrics.to_number("1") is None
+    assert metrics.to_number(None) is None

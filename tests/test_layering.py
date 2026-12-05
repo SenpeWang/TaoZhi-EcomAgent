@@ -34,15 +34,9 @@ LAYER_MAP = {
     ],
     "application": [
         "application/",
-        "orchestration/",
-        "core/agent/",
     ],
     "infrastructure": [
         "infrastructure/",
-        "ai/",
-        "observability/",
-        "core/memory/",
-        "core/tools/",
         "config.py",
     ],
     "domain": [
@@ -52,7 +46,6 @@ LAYER_MAP = {
 
 PACKAGE_MARKERS = {
     "__init__.py",
-    "core/__init__.py",
 }
 
 FORBIDDEN_IN_DOMAIN = {
@@ -289,6 +282,8 @@ def test_legacy_monolith_files_stay_deleted():
         "application/services/document_service.py",
         "knowledge/__init__.py",
         "orchestration/agent_system.py",
+        "infrastructure/persistence/store_bindings.py",
+        "infrastructure/worker_runtime.py",
     ]
     present = [rel for rel in legacy_paths if (ROOT / rel).exists()]
     assert not present, "禁止保留已废弃的混合旧文件或别名文件：" + ", ".join(present)

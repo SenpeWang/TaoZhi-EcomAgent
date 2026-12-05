@@ -4,7 +4,6 @@ from __future__ import annotations
 import threading
 import time
 from concurrent.futures import Future
-from contextlib import contextmanager
 from datetime import datetime
 from unittest.mock import MagicMock, patch
 
@@ -35,31 +34,43 @@ from taozhi.application.research.graph import (
     execute_autonomous_agents,
 )
 
+_LLM_DEFAULTS = {
+    "base_url": "https://api.sensenova.cn/v1",
+    "api_key": "test-key",
+    "model": "sensenova-6.8-flash",
+    "llm_fast_model": "sensenova-6.8-flash",
+    "llm_strong_model": "sensenova-6.8-flash",
+    "llm_vision_model": "sensenova-6.8-flash",
+    "llm_temperature": 0.0,
+    "llm_max_tokens": 4096,
+    "llm_output_cap": 8192,
+    "llm_timeout": 10,
+    "llm_max_retries": 0,
+    "llm_empty_retries": 0,
+    "llm_max_concurrency": 2,
+    "llm_direct_connection": True,
+    "sensenova_overseas_api_key": "",
+    "sensenova_overseas_base_url": "",
+    "sensenova_fallback_api_keys": "",
+    "sensenova_fallback_base_url": "",
+    "llm_circuit_cooldown_auth": 600,
+    "llm_circuit_cooldown_rate_limit": 45,
+    "llm_circuit_cooldown_transient": 25,
+}
 
-def _fake_runtime(mock_llm):
-    """构造模型运行期桩。"""
-    from contextlib import nullcontext
-    from types import SimpleNamespace
-    return SimpleNamespace(
-        client=lambda **_: nullcontext(mock_llm),
-        route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")),
-        is_output_delivery_error=lambda exc: False,
-    )
 
-
-@contextmanager
-def _patch_llm(mock_llm):
-    """替换研究编排与子智能体使用的模型客户端为替身。
+def _llm_settings(**overrides):
+    """构造 LLM 客户端测试所需的设置命名空间。
 
     Args:
-        mock_llm: 替身模型客户端。
+        overrides: 覆盖默认字段的设置项。
+
+    Returns:
+        与 Settings 同形状的模型设置命名空间。
     """
-    with (
-        patch("taozhi.application.research.planner.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.subagents.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-        patch("taozhi.application.research.reporter.get_model_runtime", return_value=_fake_runtime(mock_llm)),
-    ):
-        yield
+    from types import SimpleNamespace
+
+    return SimpleNamespace(**{**_LLM_DEFAULTS, **overrides})
 
 
 def test_agent_catalog_uses_canonical_business_names():
@@ -199,7 +210,7 @@ def test_steering_impact_classification():
     assert imp_web.invalidate_web
 
 
-def test_parallel_orchestrator_and_react_query_refinement():
+def test_parallel_orchestrator_and_react_query_refinement(research_llm):
     """测试真多智能体并行调度 + 子智能体 ReAct 空结果自主换词重查 + 单调进度推进。"""
     events = []
 
@@ -301,7 +312,7 @@ def test_parallel_orchestrator_and_react_query_refinement():
     mock_llm.chat_json.side_effect = fake_chat_json
     mock_llm.chat.return_value = "# 便携充气泵市场调研报告\n\n## 1. 市场需求与痛点\n散热噪音突出，零售 129 元；1688 出厂 38 元。"
 
-    with _patch_llm(mock_llm):
+    with research_llm(mock_llm):
         with patch("taozhi.infrastructure.tools.search_web.search_web", side_effect=fake_search_web):
             with patch("taozhi.infrastructure.tools.search_1688.search_1688", return_value=[{"title": "东莞充气泵源头厂", "price": 38}]):
                 res = execute_autonomous_agents(
@@ -320,7 +331,7 @@ def test_parallel_orchestrator_and_react_query_refinement():
 
 
 @pytest.mark.parametrize("timezone,with_search", [("UTC", False), (None, True)])
-def test_clock_reading_reaches_report_without_creating_market_data(timezone, with_search):
+def test_clock_reading_reaches_report_without_creating_market_data(timezone, with_search, research_llm):
     """时间出现在工具轨迹与报告中，空的商品检索仍保留空结果。"""
     goal = "核对当前时间并检索商品" if with_search else "查询 UTC 当前时间"
     allowed_tools = ["get_current_time", "search_web"] if with_search else ["get_current_time"]
@@ -340,7 +351,7 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
     llm = MagicMock()
     llm.chat_json.side_effect = steps
     llm.chat.side_effect = RuntimeError("触发基于观测的报告")
-    with _patch_llm(llm), patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[]) as search:
+    with research_llm(llm), patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[]) as search:
         result = execute_autonomous_agents(keyword="耳机", user_query=goal)
 
     evidence, = result["evidence_pool"]
@@ -367,7 +378,7 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
         assert result["platforms"] == []
 
 
-def test_live_cancel_and_mid_flight_steering():
+def test_live_cancel_and_mid_flight_steering(research_llm):
     """测试运行中取消熔断，以及中途动态 Steering 回调驱动主脑增量补采。"""
     mock_llm_cancel = MagicMock()
     mock_llm_cancel.chat_json.side_effect = [
@@ -380,7 +391,7 @@ def test_live_cancel_and_mid_flight_steering():
         _SubagentStepSchema(action="finish", thought="完成", findings_summary="全网销量高。"),
     ]
     cancel_checks = iter([False, True])
-    with _patch_llm(mock_llm_cancel):
+    with research_llm(mock_llm_cancel):
         with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "耳机", "snippet": "热销"}]):
             res_cancel = execute_autonomous_agents(
                 keyword="无线耳机",
@@ -430,7 +441,7 @@ def test_live_cancel_and_mid_flight_steering():
     mock_llm_steer.chat_json.side_effect = steer_chat_json
     mock_llm_steer.chat.return_value = "# 无线鼠标研报\n已按动态干预补充核查 1688 出厂底价 18 元。"
 
-    with _patch_llm(mock_llm_steer):
+    with research_llm(mock_llm_steer):
         res_steer = execute_autonomous_agents(
             keyword="无线鼠标",
             emit_event_fn=lambda s, p: events.append((s, p)),
@@ -752,7 +763,7 @@ def test_sensenova_router_failover_circuit_and_compliance():
     assert hooks.model_calls == 6
 
 
-def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history():
+def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history(research_llm):
     """测试任务失败后跨 run_version 重试能从 LangGraph 检查点恢复证据与路由轨迹，实现断点续跑。"""
     from langgraph.checkpoint.memory import MemorySaver
 
@@ -778,7 +789,7 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history():
     ]
     mock_llm_v1.chat.return_value = "# V1 调研报告"
 
-    with _patch_llm(mock_llm_v1):
+    with research_llm(mock_llm_v1):
         with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "测评", "snippet": "散热好"}]):
             res_v1 = execute_autonomous_agents(
                 keyword="无线充电器",
@@ -798,7 +809,7 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history():
     )
     mock_llm_v2.chat.return_value = "# V2 断点续跑报告\n已复用 V1 采集的磁吸快充实证。"
 
-    with _patch_llm(mock_llm_v2):
+    with research_llm(mock_llm_v2):
         res_v2 = execute_autonomous_agents(
             keyword="无线充电器",
             job_id="job_ckpt_resume_1",
@@ -849,34 +860,11 @@ def test_usage_scope_isolates_concurrent_threads_and_tracks_json_retries():
 
 def test_llm_client_respects_explicit_small_max_tokens():
     """显式小额 max_tokens 不低于 96，220 保持原值，缺省时才使用 2048 保底。"""
-    from types import SimpleNamespace
     from langchain_core.messages import AIMessage
     from taozhi.infrastructure.llm.client import LLMClient, ModelTier
     from taozhi.infrastructure.llm.router import CircuitBreakerRegistry
 
-    fake_settings = SimpleNamespace(
-        base_url="https://api.sensenova.cn/v1",
-        api_key="test-key",
-        model="sensenova-6.8-flash",
-        llm_fast_model="sensenova-6.8-flash",
-        llm_strong_model="sensenova-6.8-flash",
-        llm_vision_model="sensenova-6.8-flash",
-        llm_temperature=0.0,
-        llm_max_tokens=4096,
-        llm_output_cap=8192,
-        llm_timeout=10,
-        llm_max_retries=0,
-        llm_empty_retries=0,
-        llm_max_concurrency=2,
-        llm_direct_connection=True,
-        sensenova_overseas_api_key="",
-        sensenova_overseas_base_url="",
-        sensenova_fallback_api_keys="",
-        sensenova_fallback_base_url="",
-        llm_circuit_cooldown_auth=600,
-        llm_circuit_cooldown_rate_limit=45,
-        llm_circuit_cooldown_transient=25,
-    )
+    fake_settings = _llm_settings()
     bound_budgets = []
     client = LLMClient(settings=fake_settings, allow_overseas=False, registry=CircuitBreakerRegistry())
 
@@ -912,34 +900,11 @@ def test_llm_client_respects_explicit_small_max_tokens():
 
 def test_chat_json_escalates_token_budget_on_parse_retry():
     """结构化输出解析失败重试时必须提升 token 预算，避免推理模型空 JSON。"""
-    from types import SimpleNamespace
     from langchain_core.messages import AIMessage
     from taozhi.infrastructure.llm.client import LLMClient, ModelTier
     from taozhi.infrastructure.llm.router import CircuitBreakerRegistry
 
-    fake_settings = SimpleNamespace(
-        base_url="https://api.sensenova.cn/v1",
-        api_key="test-key",
-        model="sensenova-6.8-flash",
-        llm_fast_model="sensenova-6.8-flash",
-        llm_strong_model="sensenova-6.8-flash",
-        llm_vision_model="sensenova-6.8-flash",
-        llm_temperature=0.0,
-        llm_max_tokens=4096,
-        llm_output_cap=8192,
-        llm_timeout=10,
-        llm_max_retries=0,
-        llm_empty_retries=0,
-        llm_max_concurrency=2,
-        llm_direct_connection=True,
-        sensenova_overseas_api_key="",
-        sensenova_overseas_base_url="",
-        sensenova_fallback_api_keys="",
-        sensenova_fallback_base_url="",
-        llm_circuit_cooldown_auth=600,
-        llm_circuit_cooldown_rate_limit=45,
-        llm_circuit_cooldown_transient=25,
-    )
+    fake_settings = _llm_settings()
     budgets = []
     client = LLMClient(settings=fake_settings, allow_overseas=False, registry=CircuitBreakerRegistry())
 

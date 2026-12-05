@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import ast
-from contextlib import nullcontext
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 from langchain_core.messages import AIMessageChunk
@@ -58,7 +56,7 @@ def test_zero_fake_copy_in_research_workflow():
                 assert any(text.startswith(prefix) for prefix in allowed_prefixes), f"发现未规范的事件输出: {text}"
 
 
-def test_pipeline_a_events_emitted_during_research():
+def test_pipeline_a_events_emitted_during_research(research_llm):
     """测试自治多智能体协同运行全程产生的 stage 100% 来源于真实可审计信标。"""
     captured_stages = []
 
@@ -142,8 +140,7 @@ def test_pipeline_a_events_emitted_during_research():
     with (
         patch("taozhi.infrastructure.observability.tracing.submit_span", side_effect=spans.append),
         job_trace("tenant_test", "research_1", 1, "task.research"),
-        patch("taozhi.application.research.planner.get_model_runtime", return_value=SimpleNamespace(client=lambda **_: nullcontext(mock_llm), route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")))),
-        patch("taozhi.application.research.subagents.get_model_runtime", return_value=SimpleNamespace(client=lambda **_: nullcontext(mock_llm), route_audit_scope=lambda **_: nullcontext(SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")))),
+        research_llm(mock_llm, reporter=False),
         patch.object(LLMClient, "_client_for_endpoint", return_value=report_model),
     ):
         with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "保温杯测评", "snippet": "主流69元" + "x" * 2000}]):

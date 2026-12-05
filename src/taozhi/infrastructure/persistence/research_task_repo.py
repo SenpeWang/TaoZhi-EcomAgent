@@ -132,22 +132,6 @@ def cancel_incomplete(conn: Any, *, job_id: str, run_version: int) -> int:
     return int(cursor.rowcount or 0)
 
 
-def add_comment(conn: Any, *, task_id: str, author_agent: str, body: str) -> dict[str, Any]:
-    """追加一条任务评论。"""
-    row = fetch_one(
-        conn,
-        """
-        INSERT INTO research_task_comments (task_id, author_agent, body)
-        VALUES (%s, %s, %s)
-        RETURNING *
-        """,
-        (task_id, author_agent, body),
-    )
-    if row is None:
-        raise RuntimeError("任务评论写入失败")
-    return row
-
-
 def list_comments(conn: Any, task_id: str) -> list[dict[str, Any]]:
     """按时间列出任务评论。"""
     return fetch_all(
