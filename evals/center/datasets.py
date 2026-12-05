@@ -1,14 +1,12 @@
 """评测中心数据集版本：描述符校验、用例装载、幂等登记与历史版本登记。"""
 from __future__ import annotations
 
-from hashlib import sha256
 import json
 from pathlib import Path
 from typing import Any, Iterable
 
-from psycopg.types.json import Jsonb
-
 from evals import runtime_snapshot
+from taozhi.domain.interfaces.ports import get_evaluation_store
 
 SUITES: tuple[str, ...] = ("agent_research", "rag_core", "rag_adversarial")
 LEGACY_VERSION = "v0_legacy"
@@ -302,46 +300,40 @@ def legacy_dataset_fields(eval_kind: str, suite: str, report_git: str | None,
     }
 
 
-def ensure_legacy_dataset(conn: Any, eval_kind: str, suite: str, report_git: str | None,
+def ensure_legacy_dataset(tx: Any, eval_kind: str, suite: str, report_git: str | None,
                           *, source: str = "live") -> dict:
     """幂等登记历史版本数据集（archived=true，content_sha256 为空）。"""
-    from taozhi.infrastructure.persistence import evaluation_repo
+    return get_evaluation_store().evaluation_center.upsert_dataset(
+        tx, legacy_dataset_fields(eval_kind, suite, report_git, source=source))
 
-    return evaluation_repo.upsert_dataset(conn, legacy_dataset_fields(eval_kind, suite, report_git, source=source))
 
-
-def _assert_refresh_without_runs(conn: Any, fields: dict) -> None:
+def _assert_refresh_without_runs(tx: Any, fields: dict) -> None:
     """拒绝覆盖已被批次引用的数据集版本内容。
 
     已入库批次按数据集编号与版本绑定当时的用例内容，覆盖已登记 payload 会让历史批次
     与当前内容错配，因此该版本一旦存在 eval_runs 引用就只能登记新版本。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         fields: 待覆盖的数据集登记字段，需含 dataset_id、version、eval_kind。
 
     Raises:
         ValueError: 该数据集或版本已被批次引用时抛出，提示内容变更需新版本。
     """
-    from taozhi.infrastructure.persistence.database import fetch_one
-
-    row = fetch_one(conn, """
-        SELECT count(*) AS n FROM eval_runs
-        WHERE dataset_id=%s OR (eval_kind=%s AND dataset_version=%s)
-    """, (fields["dataset_id"], fields["eval_kind"], fields["version"]))
-    count = int((row or {}).get("n") or 0)
+    count = get_evaluation_store().evaluation_center.count_runs_for_dataset(
+        tx, fields["dataset_id"], fields["eval_kind"], fields["version"])
     if count:
         raise ValueError(
             f"数据集 {fields['dataset_id']}（{fields['version']}）已有 {count} 个批次，"
             "内容变更需新版本：请登记新版本后重新执行，禁止刷新已入库版本")
 
 
-def register(conn: Any, versions: dict[str, str] | None, tenant_id: str, actor_id: str,
+def register(tx: Any, versions: dict[str, str] | None, tenant_id: str, actor_id: str,
              *, refresh: bool = False) -> list[dict]:
     """幂等登记当前版本的全部套件数据集，并为首次登记或刷新写审计。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         versions: 按体系或套件指定的版本；缺省使用各体系最新版本。
         tenant_id: 租户编号，写入审计。
         actor_id: 操作账号编号，写入审计。
@@ -354,29 +346,23 @@ def register(conn: Any, versions: dict[str, str] | None, tenant_id: str, actor_i
     Raises:
         ValueError: refresh 命中已被批次引用的数据集版本时抛出。
     """
-    from taozhi.infrastructure.persistence import evaluation_repo
-
+    store = get_evaluation_store().evaluation_center
     registered = []
     resolved = versions or {}
     for suite in SUITES:
         kind = runtime_snapshot.suite_eval_kind(suite)
         version = resolved.get(suite) or resolved.get(kind) or current_version(suite)
         fields = dataset_fields(version, suite)
-        existing = evaluation_repo.dataset_row(conn, fields["dataset_id"])
+        existing = store.dataset_row(tx, fields["dataset_id"])
         if existing is not None and refresh:
-            _assert_refresh_without_runs(conn, fields)
-            conn.execute(
-                "UPDATE eval_datasets SET cases_payload=%s, case_count=%s, metadata=%s, "
-                "content_sha256=%s, suite=%s, updated_at=now() WHERE dataset_id=%s",
-                (Jsonb(fields["cases_payload"]), fields["case_count"], Jsonb(fields["metadata"]),
-                 fields["content_sha256"], fields["suite"], fields["dataset_id"]),
-            )
-            row = evaluation_repo.dataset_row(conn, fields["dataset_id"])
+            _assert_refresh_without_runs(tx, fields)
+            store.refresh_dataset_payload(tx, fields)
+            row = store.dataset_row(tx, fields["dataset_id"])
         else:
-            row = evaluation_repo.upsert_dataset(conn, fields)
+            row = store.upsert_dataset(tx, fields)
         if existing is None or refresh:
-            evaluation_repo.insert_audit_log(
-                conn, tenant_id, actor_id, "register_dataset", fields["dataset_id"],
+            store.insert_audit_log(
+                tx, tenant_id, actor_id, "register_dataset", fields["dataset_id"],
                 {
                     "version": version,
                     "suite": suite,
@@ -388,8 +374,3 @@ def register(conn: Any, versions: dict[str, str] | None, tenant_id: str, actor_i
             )
         registered.append(row)
     return registered
-
-
-def sha256_file(path: Path) -> str:
-    """计算文件字节摘要。"""
-    return sha256(path.read_bytes()).hexdigest()

@@ -1,13 +1,12 @@
 """Agent 评测口径与可入库审阅的最小失败记录。"""
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import re
 from collections import Counter
 from statistics import mean, median
 
+from taozhi.application.evaluation.dataset_snapshots import case_sha256
 from taozhi.domain.research import ALL_RESEARCH_TOOLS, StopReason
 
 from .contracts import REPORT_SCHEMA_VERSION, expectation_notes, required_tool_names
@@ -67,9 +66,11 @@ def _public_tool_steps(result: AgentRunResult | None, rules: list[dict]) -> list
 
 
 def fingerprint(value: object) -> str:
-    """对用例及运行配置求稳定摘要，保留列表中具有语义的顺序。"""
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    """对用例及运行配置求稳定摘要，保留列表中具有语义的顺序。
+
+    复用 application 层唯一规范化 JSON 摘要实现，避免评测侧另写一套口径。
+    """
+    return case_sha256(value)
 
 
 def _rate(numerator: int, denominator: int) -> float | None:

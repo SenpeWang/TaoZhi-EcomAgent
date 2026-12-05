@@ -11,7 +11,10 @@ LIMITS = {
     "application_infra_imports": 0,
     "application_store_locators": 0,
     "interface_infra_imports": 0,
-    "abstraction_lines": 828,
+    "store_adapter_files": 0,
+    "store_adapter_lines": 0,
+    "evaluation_db_access": 0,
+    "abstraction_lines": 653,
 }
 
 

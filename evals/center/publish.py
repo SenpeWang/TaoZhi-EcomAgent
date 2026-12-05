@@ -15,33 +15,16 @@ from pathlib import Path
 from typing import Any
 
 from evals.center import baselines, datasets, profiles
+from taozhi.domain.evaluation_metrics import to_number
 from taozhi.domain.evaluation_modes import REAL_EVAL_MODES
+from taozhi.domain.interfaces.ports import get_evaluation_store
 from taozhi.application.evaluation import dataset_snapshots as snapshots
-from taozhi.infrastructure.persistence import evaluation_repo
-from taozhi.infrastructure.persistence.database import database_connection
 
 AGENT_DATASET = "agent_research"
-AGENT_MIN_SCHEMA = 3
 SCOPE_VALUES = ("full", "quick", "retrieval", "adversarial", "behavior")
 MODE_VALUES = ("live", "synthetic_trace_regrade")
 _RAG_LAYERS = ("retrieval", "adversarial", "behavior", "six_metrics")
 _DROPPED_LAYER_KEYS = ("per_case", "detail")
-
-
-def file_sha256(path: Path) -> str:
-    """计算报告文件字节摘要。"""
-    return sha256(Path(path).read_bytes()).hexdigest()
-
-
-def canonical_json(value: Any) -> bytes:
-    """把对象序列化为规范化 JSON 字节，供稳定摘要使用。"""
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-                      allow_nan=False).encode("utf-8")
-
-
-def case_sha256(value: Any) -> str:
-    """对用例定义求规范化 JSON 摘要。"""
-    return sha256(canonical_json(value)).hexdigest()
 
 
 def resolve_owner(tenant_code: str = DEFAULT_TENANT_CODE,
@@ -58,14 +41,12 @@ def resolve_owner(tenant_code: str = DEFAULT_TENANT_CODE,
     Raises:
         ValueError: 租户或账号不存在时抛出。
     """
-    from taozhi.infrastructure.persistence.database import database_connection, fetch_one
-
-    with database_connection() as conn:
-        tenant = fetch_one(conn, "SELECT id FROM tenants WHERE code=%s", (tenant_code,))
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        tenant = store.find_tenant_by_code(tx, tenant_code)
         if tenant is None:
             raise ValueError(f"租户编码不存在：{tenant_code}")
-        user = fetch_one(conn, "SELECT id FROM users WHERE tenant_id=%s AND username=%s",
-                         (tenant["id"], owner_username))
+        user = store.find_user_by_username(tx, tenant["id"], owner_username)
         if user is None:
             raise ValueError(f"账号不存在：{owner_username}")
     return tenant["id"], user["id"]
@@ -89,20 +70,6 @@ def detect_kind(raw: dict, kind: str = "auto") -> str:
     raise ValueError("无法识别评测报告类型（既非 Agent schema 报告也非 RAG 三层报告）")
 
 
-def _number(value: Any) -> float | None:
-    """把取值规整为浮点数，非数值返回 None。
-
-    Args:
-        value: 待规整的取值。
-
-    Returns:
-        浮点数或 None。
-    """
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    return float(value)
-
-
 def _score(value: Any) -> float | None:
     """把取值裁剪到 0~1 并保留六位小数。
 
@@ -112,7 +79,7 @@ def _score(value: Any) -> float | None:
     Returns:
         规整后的分数或 None。
     """
-    number = _number(value)
+    number = to_number(value)
     if number is None:
         return None
     return round(min(1.0, max(0.0, number)), 6)
@@ -127,7 +94,7 @@ def _milliseconds(seconds: Any) -> int | None:
     Returns:
         毫秒整数或 None。
     """
-    number = _number(seconds)
+    number = to_number(seconds)
     return None if number is None else int(round(number * 1000))
 
 
@@ -165,7 +132,7 @@ def infer_scope(raw: dict) -> str:
     return "full"
 
 
-def _judge_summary(rows: list[dict]) -> list[dict]:
+def judge_summary(rows: list[dict]) -> list[dict]:
     """按判定器与维度汇总逐例结论，作为批次级指标入库。"""
     buckets: dict[tuple[str, str], dict] = {}
     for row in rows:
@@ -244,7 +211,7 @@ def apply_dataset_fields(run: dict, fields: dict) -> None:
     })
 
 
-def _apply_agent_overrides(conn: Any, run: dict, *, dataset_id: str | None, dataset_version: str | None,
+def _apply_agent_overrides(tx: Any, run: dict, *, dataset_id: str | None, dataset_version: str | None,
                            scope: str | None, mode: str | None, legacy: bool) -> None:
     """应用显式口径/方式与数据集覆盖，并校验与报告内嵌版本一致。"""
     report_mode = run["mode"]
@@ -257,7 +224,7 @@ def _apply_agent_overrides(conn: Any, run: dict, *, dataset_id: str | None, data
         apply_dataset_fields(run, fields)
         return
     if dataset_id:
-        row = evaluation_repo.dataset_row(conn, dataset_id)
+        row = get_evaluation_store().evaluation_center.dataset_row(tx, dataset_id)
         if row is None:
             raise ValueError(f"数据集未登记：{dataset_id}")
         if row["eval_kind"] != "agent":
@@ -278,7 +245,7 @@ def _apply_agent_overrides(conn: Any, run: dict, *, dataset_id: str | None, data
         apply_dataset_fields(run, fields)
 
 
-def _resolve_rag_dataset(conn: Any, raw: dict, *, dataset_id: str | None, dataset_version: str | None,
+def _resolve_rag_dataset(tx: Any, raw: dict, *, dataset_id: str | None, dataset_version: str | None,
                          scope: str, mode: str, legacy: bool) -> dict:
     """解析 RAG 报告对应的数据集版本，无法验证内容摘要时归入历史版本。"""
     block = raw.get("dataset") if isinstance(raw.get("dataset"), dict) else {}
@@ -287,7 +254,7 @@ def _resolve_rag_dataset(conn: Any, raw: dict, *, dataset_id: str | None, datase
         raise ValueError(f"RAG 报告的数据集套件非法：{suite}")
     if legacy:
         report_git = raw.get("git") if isinstance(raw.get("git"), str) else ""
-        row = datasets.ensure_legacy_dataset(conn, "rag", suite, report_git, source=mode)
+        row = datasets.ensure_legacy_dataset(tx, "rag", suite, report_git, source=mode)
         return _dataset_row_fields(row, verified=False, catalog_version=datasets.current_version(suite))
     version = block.get("version")
     if version:
@@ -301,7 +268,7 @@ def _resolve_rag_dataset(conn: Any, raw: dict, *, dataset_id: str | None, datase
         if dataset_version and dataset_version != version:
             raise ValueError(f"报告内嵌数据集版本 {version} 与指定 --dataset-version {dataset_version} 不一致")
         if dataset_id and dataset_id != datasets.dataset_id(version, suite):
-            row = evaluation_repo.dataset_row(conn, dataset_id)
+            row = get_evaluation_store().evaluation_center.dataset_row(tx, dataset_id)
             if row is None:
                 raise ValueError(f"数据集未登记：{dataset_id}")
             if row["eval_kind"] != "rag" or row["suite"] != suite:
@@ -311,7 +278,7 @@ def _resolve_rag_dataset(conn: Any, raw: dict, *, dataset_id: str | None, datase
         fields = datasets.dataset_fields(version, suite)
         return {**fields, "_verified": True, "_catalog_version": version}
     if dataset_id:
-        row = evaluation_repo.dataset_row(conn, dataset_id)
+        row = get_evaluation_store().evaluation_center.dataset_row(tx, dataset_id)
         if row is None:
             raise ValueError(f"数据集未登记：{dataset_id}")
         if row["eval_kind"] != "rag":
@@ -344,8 +311,8 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
             continue
         case_id = str(item.get("case_id") or "")
         metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
-        hit8 = _number(metrics.get("hit@8"))
-        recall8 = _number(metrics.get("recall@8"))
+        hit8 = to_number(metrics.get("hit@8"))
+        recall8 = to_number(metrics.get("recall@8"))
         status = "passed" if max(hit8 or 0.0, recall8 or 0.0) > 0 else "failed"
         definition = cases_index.get(case_id)
         retrieved = [
@@ -354,7 +321,7 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
         ]
         rows.append({
             "case_id": f"retrieval:{case_id}",
-            "case_sha256": case_sha256(definition) if definition else case_sha256(
+            "case_sha256": snapshots.case_sha256(definition) if definition else snapshots.case_sha256(
                 {"id": case_id, "expected": item.get("expected_document_ids") or []}),
             "name": str(item.get("question") or "").strip()[:300],
             "category": item.get("category") or "",
@@ -395,7 +362,7 @@ def _rag_behavior_rows(raw: dict, cases_index: dict) -> list[dict]:
         reason = str(item.get("why") or "").strip()
         rows.append({
             "case_id": f"behavior:{case_id}",
-            "case_sha256": case_sha256(definition or {"id": case_id}),
+            "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
             "name": definition.get("name") or "",
             "category": definition.get("category") or item.get("category") or "",
             "suite": "behavior",
@@ -436,7 +403,7 @@ def _rag_adversarial_rows(raw: dict, adv_index: dict) -> list[dict]:
         note = str(item.get("note") or "").strip()
         rows.append({
             "case_id": f"adversarial:{case_id}",
-            "case_sha256": case_sha256(definition or {"id": case_id}),
+            "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
             "name": definition.get("name") or "",
             "category": definition.get("category") or "",
             "suite": "adversarial",
@@ -478,9 +445,9 @@ def _rag_report(raw: dict, payload_sha: str, dataset: dict, *, scope: str, mode:
     counts = Counter(row["status"] for row in rows)
     behavior = raw.get("behavior") if isinstance(raw.get("behavior"), dict) else {}
     adversarial = raw.get("adversarial") if isinstance(raw.get("adversarial"), dict) else {}
-    pass_rate = _number(behavior.get("pass_rate"))
+    pass_rate = to_number(behavior.get("pass_rate"))
     if pass_rate is None:
-        pass_rate = _number(adversarial.get("pass_rate"))
+        pass_rate = to_number(adversarial.get("pass_rate"))
     six = raw.get("six_metrics") if isinstance(raw.get("six_metrics"), dict) else {}
     latency = six.get("latency_e2e_s") if isinstance(six.get("latency_e2e_s"), dict) else {}
     token_cost = six.get("token_cost") if isinstance(six.get("token_cost"), dict) else {}
@@ -514,7 +481,7 @@ def _rag_report(raw: dict, payload_sha: str, dataset: dict, *, scope: str, mode:
         "latency_p50_ms": _milliseconds(latency.get("p50")),
         "latency_p95_ms": _milliseconds(latency.get("p95")),
         "total_tokens": total_tokens,
-        "judges": _judge_summary(rows),
+        "judges": judge_summary(rows),
         "scope": scope,
         "dataset_version": dataset["version"],
     }
@@ -529,12 +496,12 @@ def _agent_report(raw: dict) -> tuple[dict, list[dict]]:
     return project_report(raw)
 
 
-def _store_report_object(conn: Any, tenant_id: str, run_id: str, *, eval_kind: str,
+def _store_report_object(tx: Any, tenant_id: str, run_id: str, *, eval_kind: str,
                          dataset_id: str | None, payload: bytes) -> bool:
     """把原始报告字节写入对象存储。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         tenant_id: 租户编号。
         run_id: 批次编号。
         eval_kind: 评测类型。
@@ -547,19 +514,19 @@ def _store_report_object(conn: Any, tenant_id: str, run_id: str, *, eval_kind: s
     from taozhi.application.services import evaluation_service
     from taozhi.domain.interfaces.ports import get_services_store
 
-    return evaluation_service.store_report(get_services_store(), conn, tenant_id, run_id, eval_kind=eval_kind,
+    return evaluation_service.store_report(get_services_store(), tx, tenant_id, run_id, eval_kind=eval_kind,
                                             dataset_id=dataset_id, payload=payload)
 
 
-def ensure_report_object(conn: Any, tenant_id: str, run_id: str, *, eval_kind: str,
+def ensure_report_object(tx: Any, tenant_id: str, run_id: str, *, eval_kind: str,
                          dataset_id: str | None, payload: bytes) -> bool:
     """幂等补写原始报告对象：已登记且摘要一致时跳过，不一致时拒绝。"""
-    recorded = evaluation_repo.run_report(conn, tenant_id, run_id)
+    recorded = get_evaluation_store().evaluation_center.run_report(tx, tenant_id, run_id)
     if recorded is not None:
         if recorded["sha256"] != sha256(payload).hexdigest():
             raise ValueError(f"同一批次的原始报告内容不一致：{run_id}")
         return False
-    return _store_report_object(conn, tenant_id, run_id, eval_kind=eval_kind,
+    return _store_report_object(tx, tenant_id, run_id, eval_kind=eval_kind,
                                 dataset_id=dataset_id, payload=payload)
 
 
@@ -577,7 +544,7 @@ def _snapshot_suite_metadata(snapshot: dict, dataset_id: str) -> dict:
     return next((item for item in suites if item.get("dataset_id") == dataset_id), {})
 
 
-def _resolve_report_snapshot(conn: Any, tenant_id: str, owner_id: str, run: dict, rows: list[dict],
+def _resolve_report_snapshot(tx: Any, tenant_id: str, owner_id: str, run: dict, rows: list[dict],
                              *, snapshot_id: str | None, run_seq: int | None) -> dict:
     """解析并校验批次的数据集内容快照，无法关联快照时拒绝入库。
 
@@ -585,7 +552,7 @@ def _resolve_report_snapshot(conn: Any, tenant_id: str, owner_id: str, run: dict
     覆盖本次数据集且带内容摘要，逐例结果还需与快照用例一致，任何一步不满足都拒绝入库。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         tenant_id: 租户编号。
         owner_id: 批次发起人编号，作为即时创建快照的创建人。
         run: 待入库批次字段（含 dataset_id、dataset_version、eval_kind、scope、mode）。
@@ -599,16 +566,17 @@ def _resolve_report_snapshot(conn: Any, tenant_id: str, owner_id: str, run: dict
     Raises:
         ValueError: 快照不存在、无法创建、缺少内容摘要，或逐例校验不通过时抛出。
     """
+    store = get_evaluation_store().evaluation_center
     if run.get("dataset_version") == datasets.LEGACY_VERSION:
         return {"dataset_snapshot_id": None, "run_seq": run_seq}
     if snapshot_id:
-        snapshot = snapshots.snapshot_row(evaluation_repo, conn, tenant_id, snapshot_id)
+        snapshot = snapshots.snapshot_row(store, tx, tenant_id, snapshot_id)
         if snapshot is None:
             raise ValueError(f"数据集内容快照不存在：{snapshot_id}")
     else:
         try:
             snapshot = snapshots.ensure_snapshot(
-                evaluation_repo, conn, tenant_id, run["eval_kind"], run["dataset_version"],
+                store, tx, tenant_id, run["eval_kind"], run["dataset_version"],
                 run["dataset_id"], owner_id)
         except ValueError as exc:
             raise ValueError(
@@ -620,23 +588,23 @@ def _resolve_report_snapshot(conn: Any, tenant_id: str, owner_id: str, run: dict
         raise ValueError(f"数据集快照缺少 {run['dataset_id']} 的内容摘要，无法校验批次归属")
     if run.get("dataset_sha256") and run["dataset_sha256"] != expected_sha:
         raise ValueError("报告数据集摘要与快照不一致，可能使用了不同版本的数据集内容")
-    snapshot_cases = snapshots.snapshot_cases(evaluation_repo, conn, tenant_id, snapshot["snapshot_id"])
+    snapshot_cases = snapshots.snapshot_cases(store, tx, tenant_id, snapshot["snapshot_id"])
     snapshots.validate_report_cases(rows, snapshot_cases, run["eval_kind"],
                                     run["scope"], run["mode"])
     return {
         "dataset_snapshot_id": snapshot["snapshot_id"],
-        "run_seq": run_seq or evaluation_repo.next_run_seq(
-            conn, tenant_id, run["dataset_id"], run["eval_kind"],
+        "run_seq": run_seq or store.next_run_seq(
+            tx, tenant_id, run["dataset_id"], run["eval_kind"],
             run["scope"], run["mode"]),
     }
 
 
-def _ensure_run_profile(conn: Any, tenant_id: str, owner_id: str, run: dict, raw: dict, *,
+def _ensure_run_profile(tx: Any, tenant_id: str, owner_id: str, run: dict, raw: dict, *,
                         profile_id: str | None, notes: str) -> None:
     """登记批次的算法版本：显式编号优先，否则按报告内嵌算法信息登记。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         tenant_id: 租户编号。
         owner_id: 批次发起人编号。
         run: 待入库批次字段（原地写入 profile_id）。
@@ -646,21 +614,21 @@ def _ensure_run_profile(conn: Any, tenant_id: str, owner_id: str, run: dict, raw
     """
     if profile_id:
         run["profile_id"] = profiles.ensure_profile(
-            conn, tenant_id, owner_id, run["eval_kind"], run["dataset_version"],
+            tx, tenant_id, owner_id, run["eval_kind"], run["dataset_version"],
             explicit_profile_id=profile_id, notes=notes)
         return
     algorithm = raw.get("algorithm") if isinstance(raw.get("algorithm"), dict) else None
     run["profile_id"] = profiles.ensure_profile(
-        conn, tenant_id, owner_id, run["eval_kind"], run["dataset_version"], notes=notes,
+        tx, tenant_id, owner_id, run["eval_kind"], run["dataset_version"], notes=notes,
         algorithm=algorithm)
 
 
-def _record_publish(conn: Any, tenant_id: str, owner_id: str, run: dict, rows: list[dict], *,
+def _record_publish(tx: Any, tenant_id: str, owner_id: str, run: dict, rows: list[dict], *,
                     payload: bytes, legacy: bool, mark_baseline: bool, notes: str) -> bool:
     """原子写入批次、逐例判定、原始报告与审计，并按需锁定基线。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         tenant_id: 租户编号。
         owner_id: 批次发起人编号。
         run: 已完整的批次字段。
@@ -673,13 +641,14 @@ def _record_publish(conn: Any, tenant_id: str, owner_id: str, run: dict, rows: l
     Returns:
         新建批次返回 True，已存在同摘要批次返回 False。
     """
-    created = evaluation_repo.insert_report(conn, tenant_id, owner_id, run, rows)
+    store = get_evaluation_store().evaluation_center
+    created = store.insert_report(tx, tenant_id, owner_id, run, rows)
     if not created:
         return False
-    _store_report_object(conn, tenant_id, run["run_id"], eval_kind=run["eval_kind"],
+    _store_report_object(tx, tenant_id, run["run_id"], eval_kind=run["eval_kind"],
                          dataset_id=run["dataset_id"], payload=payload)
-    evaluation_repo.insert_audit_log(
-        conn, tenant_id, owner_id, "publish_run", run["run_id"],
+    store.insert_audit_log(
+        tx, tenant_id, owner_id, "publish_run", run["run_id"],
         {
             "eval_kind": run["eval_kind"],
             "dataset_id": run["dataset_id"],
@@ -692,7 +661,7 @@ def _record_publish(conn: Any, tenant_id: str, owner_id: str, run: dict, rows: l
         },
     )
     if mark_baseline:
-        baselines.set_baseline(conn, tenant_id, owner_id, run["run_id"],
+        baselines.set_baseline(tx, tenant_id, owner_id, run["run_id"],
                                notes or "报告入库时锁定基线")
     return True
 
@@ -746,16 +715,17 @@ def publish_report(path: Path, *, tenant_id: str, owner_id: str, kind: str = "au
         raise ValueError(f"执行方式非法：{mode}")
     resolved_kind = detect_kind(raw, kind)
     payload_sha = sha256(payload).hexdigest()
-    with database_connection() as conn:
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
         if resolved_kind == "agent":
             run, rows = _agent_report(raw)
-            _apply_agent_overrides(conn, run, dataset_id=dataset_id, dataset_version=dataset_version,
+            _apply_agent_overrides(tx, run, dataset_id=dataset_id, dataset_version=dataset_version,
                                    scope=scope, mode=mode, legacy=legacy)
         else:
             resolved_scope = scope or (raw.get("scope") if raw.get("scope") in SCOPE_VALUES else None) \
                 or infer_scope(raw)
             resolved_mode = mode or "live"
-            dataset = _resolve_rag_dataset(conn, raw, dataset_id=dataset_id,
+            dataset = _resolve_rag_dataset(tx, raw, dataset_id=dataset_id,
                                            dataset_version=dataset_version, scope=resolved_scope,
                                            mode=resolved_mode, legacy=legacy)
             run, rows = _rag_report(raw, payload_sha, dataset, scope=resolved_scope,
@@ -767,13 +737,13 @@ def publish_report(path: Path, *, tenant_id: str, owner_id: str, kind: str = "au
             run["run_seq"] = run_seq
         else:
             run.update(_resolve_report_snapshot(
-                conn, tenant_id, owner_id, run, rows,
+                tx, tenant_id, owner_id, run, rows,
                 snapshot_id=snapshot_id, run_seq=run_seq))
             run["parent_run_id"] = parent_run_id or None
             run["trigger_note"] = trigger_note or None
-        _ensure_run_profile(conn, tenant_id, owner_id, run, raw,
+        _ensure_run_profile(tx, tenant_id, owner_id, run, raw,
                             profile_id=profile_id, notes=notes)
-        created = _record_publish(conn, tenant_id, owner_id, run, rows, payload=payload,
+        created = _record_publish(tx, tenant_id, owner_id, run, rows, payload=payload,
                                   legacy=legacy, mark_baseline=mark_baseline, notes=notes)
     return {
         "run_id": run["run_id"],

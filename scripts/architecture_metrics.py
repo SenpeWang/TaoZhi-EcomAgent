@@ -7,6 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src/taozhi"
+STORE_BINDING_ADAPTER_NAMES = {"store_bindings.py", "worker_runtime.py"}
 
 
 def _lines(paths) -> int:
@@ -63,10 +64,8 @@ def main() -> int:
         SRC / "application/common/worker_runtime.py",
         SRC / "application/research/mcp_client.py",
     ]
-    adapters = [
-        SRC / "infrastructure/persistence/store_bindings.py",
-        SRC / "infrastructure/worker_runtime.py",
-    ]
+    adapters = [path for path in (SRC / "infrastructure").rglob("*.py")
+                if path.name in STORE_BINDING_ADAPTER_NAMES]
     all_py = [p for p in list((ROOT / "src").rglob("*.py")) + list((ROOT / "evals").rglob("*.py"))
               + list((ROOT / "tests").rglob("*.py")) + list((ROOT / "scripts").rglob("*.py"))
               if "__pycache__" not in str(p)]
@@ -83,7 +82,17 @@ def main() -> int:
     print("application_contract_lines", _lines([p for p in application_contracts if p.is_file()]))
     print("store_adapter_files", len(adapters))
     print("store_adapter_lines", adapter_lines)
+    evaluation_db = 0
+    for path in (ROOT / "evals").rglob("*.py"):
+        if "__pycache__" in str(path):
+            continue
+        source = path.read_text(encoding="utf-8")
+        evaluation_db += sum(source.count(name) for name in (
+            "database_connection(", "fetch_all(", "fetch_one(", "conn.execute("))
+        evaluation_db += sum(1 for module in _imports(path)
+                             if module.startswith("taozhi.infrastructure.persistence"))
     print("abstraction_lines", contract_lines + adapter_lines)
+    print("evaluation_db_access", evaluation_db)
     print("total_python_lines", _lines(all_py))
     return 0
 

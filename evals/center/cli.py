@@ -18,7 +18,6 @@ from evals.center import purge as purge_module
 from evals.center import baselines, datasets, publish, version_migration
 from taozhi.application.evaluation import dataset_snapshots as snapshots
 from taozhi.domain.interfaces.ports import get_evaluation_store
-from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
 SCOPES = publish.SCOPE_VALUES
 MODES = publish.MODE_VALUES
@@ -94,8 +93,9 @@ def _cmd_register(args: argparse.Namespace) -> int:
     if args.agent_version:
         versions["agent"] = args.agent_version
     tenant_id, actor_id = _identity(args)
-    with database_connection() as conn:
-        rows = datasets.register(conn, versions or None, tenant_id, actor_id, refresh=args.refresh)
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        rows = datasets.register(tx, versions or None, tenant_id, actor_id, refresh=args.refresh)
     resolved = {suite: datasets.current_version(suite) for suite in datasets.SUITES}
     _print_json({"versions": resolved, "datasets": [row["dataset_id"] for row in rows]})
     return 0
@@ -158,8 +158,9 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
         进程退出码 0。
     """
     tenant_id, actor_id = _identity(args)
-    with database_connection() as conn:
-        row = baselines.set_baseline(conn, tenant_id, actor_id, args.run_id, args.note)
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        row = baselines.set_baseline(tx, tenant_id, actor_id, args.run_id, args.note)
     _print_json({"baseline_id": row["baseline_id"], "run_id": row["run_id"],
                  "dataset_id": row["dataset_id"], "dataset_version": row["dataset_version"],
                  "scope": row["scope"], "mode": row["mode"]})
@@ -168,8 +169,9 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
 
 def _cmd_migrate_versions(args: argparse.Namespace) -> int:
     """历史数据集版本前缀迁移；默认 dry-run，--apply 才写库。"""
-    with database_connection() as conn:
-        result = version_migration.apply(conn) if args.apply else version_migration.plan(conn)
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        result = version_migration.apply(tx) if args.apply else version_migration.plan(tx)
     _print_json(result)
     return 0
 
@@ -216,14 +218,14 @@ def _check_datasets(failures: list[str]) -> dict:
     return {"version": versions["rag_core"], "versions": versions, "checked_suites": checked}
 
 
-def _check_run_snapshots(conn: Any, tenant_id: str, failures: list[str]) -> dict:
+def _check_run_snapshots(tx: Any, tenant_id: str, failures: list[str]) -> dict:
     """校验批次与数据集内容快照的关联、用例数、运行序号与 legacy 豁免。
 
     非 legacy 批次必须绑定存在的快照且快照用例数大于零；绑定快照的批次必须有
     运行序号，且同一（数据集、类型、口径、方式）分组内序号唯一。
 
     Args:
-        conn: 数据库连接。
+        tx: 评测中心事务句柄。
         tenant_id: 租户编号。
         failures: 失败信息收集列表，原地追加。
 
@@ -232,17 +234,7 @@ def _check_run_snapshots(conn: Any, tenant_id: str, failures: list[str]) -> dict
         "snapshot_missing": n, "runs_without_snapshot": n, "legacy_runs": n,
         "run_seq_duplicates": n}。
     """
-    rows = fetch_all(conn, """
-        SELECT r.run_id, r.dataset_id, r.dataset_version, r.eval_kind, r.scope, r.mode,
-               r.dataset_snapshot_id, r.run_seq,
-               s.snapshot_id AS joined_snapshot_id, s.case_count AS snapshot_case_count,
-               COALESCE(d.archived, false) AS dataset_archived
-        FROM eval_runs r
-        LEFT JOIN eval_dataset_snapshots s ON s.snapshot_id = r.dataset_snapshot_id
-        LEFT JOIN eval_datasets d ON d.dataset_id = r.dataset_id
-        WHERE r.tenant_id=%s
-        ORDER BY r.run_id
-    """, (tenant_id,))
+    rows = get_evaluation_store().evaluation_center.snapshot_integrity_rows(tx, tenant_id)
     stats = {
         "runs_checked": len(rows),
         "runs_with_snapshot": 0,
@@ -300,18 +292,13 @@ def _run_check(tenant_code: str) -> tuple[list[str], dict]:
     """
     failures: list[str] = []
     stats = _check_datasets(failures)
-    from taozhi.infrastructure.knowledge.storage import get_blob_store
-
     tenant_id, _actor_id = publish.resolve_owner(tenant_code, "owner")
-    store = get_blob_store()
-    with database_connection() as conn:
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
         versions = stats["versions"]
         registered: list[dict] = []
         for suite in datasets.SUITES:
-            registered.extend(fetch_all(
-                conn, "SELECT dataset_id, suite, version, archived, case_count, cases_payload "
-                      "FROM eval_datasets WHERE version=%s AND suite=%s ORDER BY dataset_id",
-                (versions[suite], suite)))
+            registered.extend(store.dataset_rows_for_version_suite(tx, versions[suite], suite))
         for row in registered:
             suite = row.get("suite") or ""
             try:
@@ -326,52 +313,35 @@ def _run_check(tenant_code: str) -> tuple[list[str], dict]:
             if payload and len(payload) != actual:
                 failures.append(f"数据集 {row['dataset_id']} 用例 payload 数 {len(payload)} 不一致")
 
-        duplicate_keys = fetch_all(
-            conn,
-            "SELECT eval_kind, dataset_version, scope, mode, count(*) AS n FROM eval_baselines "
-            "WHERE tenant_id=%s AND active GROUP BY eval_kind, dataset_version, scope, mode "
-            "HAVING count(*)>1", (tenant_id,))
+        duplicate_keys = store.duplicate_active_baselines(tx, tenant_id)
         for row in duplicate_keys:
             failures.append(f"基线键存在多条 active：{row['eval_kind']}/{row['dataset_version']}/"
                             f"{row['scope']}/{row['mode']}（{row['n']} 条）")
 
-        missing_runs = fetch_all(
-            conn,
-            "SELECT b.baseline_id FROM eval_baselines b LEFT JOIN eval_runs r "
-            "ON (r.tenant_id, r.run_id)=(b.tenant_id, b.run_id) "
-            "WHERE b.tenant_id=%s AND r.run_id IS NULL", (tenant_id,))
+        missing_runs = store.baselines_missing_runs(tx, tenant_id)
         for row in missing_runs:
             failures.append(f"基线批次不存在：{row['baseline_id']}")
 
-        reports = fetch_all(
-            conn, "SELECT tenant_id, run_id, object_key, sha256 FROM eval_run_reports ORDER BY run_id")
+        reports = store.report_records(tx)
         for record in reports:
             try:
-                payload = store.open_blob(record["tenant_id"], record["object_key"])
+                payload = store.open_report_object(record["tenant_id"], record["object_key"])
             except Exception as exc:
                 failures.append(f"原始报告不可读：{record['run_id']}（{type(exc).__name__}）")
                 continue
             if sha256(payload).hexdigest() != record["sha256"]:
                 failures.append(f"原始报告摘要不匹配：{record['run_id']}")
 
-        orphan_runs = fetch_all(
-            conn,
-            "SELECT r.run_id FROM eval_runs r LEFT JOIN eval_run_reports p "
-            "ON (p.tenant_id, p.run_id)=(r.tenant_id, r.run_id) "
-            "WHERE r.tenant_id=%s AND p.run_id IS NULL ORDER BY r.run_id", (tenant_id,))
+        orphan_runs = store.orphan_runs(tx, tenant_id)
         for row in orphan_runs:
             failures.append(f"批次缺少原始报告：{row['run_id']}")
 
-        snapshot_stats = _check_run_snapshots(conn, tenant_id, failures)
+        snapshot_stats = _check_run_snapshots(tx, tenant_id, failures)
         stats.update({
             "datasets": len(registered),
-            "runs": fetch_all(conn, "SELECT count(*) AS n FROM eval_runs WHERE tenant_id=%s",
-                              (tenant_id,))[0]["n"],
-            "cases": fetch_all(conn, "SELECT count(*) AS n FROM eval_case_results WHERE tenant_id=%s",
-                               (tenant_id,))[0]["n"],
-            "baselines_active": fetch_all(
-                conn, "SELECT count(*) AS n FROM eval_baselines WHERE tenant_id=%s AND active",
-                (tenant_id,))[0]["n"],
+            "runs": store.count_runs(tx, tenant_id),
+            "cases": store.count_case_results(tx, tenant_id),
+            "baselines_active": store.count_active_baselines(tx, tenant_id),
             "reports_checked": len(reports),
             "orphan_runs": len(orphan_runs),
             **snapshot_stats,
@@ -398,10 +368,9 @@ def _cmd_backfill_snapshots(args: argparse.Namespace) -> int:
         进程退出码 0。
     """
     tenant_id, actor_id = _identity(args)
-    with database_connection() as conn:
-        stats = snapshots.backfill_snapshots(
-            get_evaluation_store(),
-            conn, tenant_id, actor_id, dry_run=not args.yes)
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        stats = snapshots.backfill_snapshots(store, tx, tenant_id, actor_id, dry_run=not args.yes)
     _print_json(stats)
     return 0
 

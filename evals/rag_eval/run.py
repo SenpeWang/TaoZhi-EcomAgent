@@ -89,8 +89,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from taozhi.config import Config, load_config
 from taozhi.domain import observability as obs_metrics
-from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
-from taozhi.infrastructure.persistence.access_repo import load_principal
+from taozhi.domain.interfaces.ports import get_evaluation_store
 EVAL_PASSWORD = os.environ.get("ECOM_EVAL_PASSWORD", "taozhi2026eval")
 
 
@@ -99,7 +98,7 @@ def _eligible(case: dict) -> bool:
     return INCLUDE_HELDOUT or case.get("track") != "heldout"
 
 
-def resolve_eval_node(conn):
+def resolve_eval_node(tx):
     """解析评测任务提交用的组织节点：公司根节点，现查现用。
 
     历史事故（2026-10-18 修复）：此处曾硬编码 org_d1b6fb3bcec7e60ab6de7ec6，
@@ -108,14 +107,14 @@ def resolve_eval_node(conn):
     基线报告均如此）。节点必须现查现用；查不到硬失败，绝不静默降级。
     create_job 对 node==p.root 放行，公司根对租户内任何身份都可提交。
     """
-    tenant = fetch_one(conn, "SELECT id FROM tenants WHERE enabled ORDER BY created_at LIMIT 1")
-    if not tenant:
+    store = get_evaluation_store().evaluation_center
+    tenant_id = store.enabled_tenant_id(tx)
+    if not tenant_id:
         raise SystemExit("没有可用租户，拒绝空跑评测")
-    node = fetch_one(conn, "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind='company' ORDER BY id LIMIT 1",
-                     (tenant["id"],))
-    if not node:
+    node_id = store.company_node_id(tx, tenant_id)
+    if not node_id:
         raise SystemExit("找不到公司根节点（kind=company）：组织数据不完整，拒绝用失效 node_id 空跑评测")
-    return node["id"]
+    return node_id
 
 REPEAT_COUNT = 1
 CONCURRENCY = 1
@@ -179,21 +178,17 @@ def preflight_check(*, need_http: bool = True, need_embedding: bool = True) -> N
     cfg = load_config()
     if cfg.mode != "production":
         raise SystemExit(f"评测必须在 production 模式下执行（当前 mode={cfg.mode!r}），请检查 .env 中的 ECOM_DATABASE_URL")
-    with database_connection() as c:
-        resolve_eval_node(c)
-        u = fetch_one(c, "SELECT id FROM users WHERE username=%s", (ADVERSARIAL_IDENTITY["username"],))
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        resolve_eval_node(tx)
+        u = store.user_id_by_username(tx, ADVERSARIAL_IDENTITY["username"])
         if not u:
             raise SystemExit(
                 f"登录账号 {ADVERSARIAL_IDENTITY['username']} 不存在，请先运行 "
                 "PYTHONPATH=src ECOM_ENV_FILE=.env .venv/bin/python -m evals.dataset.seed"
             )
-        if need_http:
-            wb = fetch_one(
-                c,
-                "SELECT count(*) AS n FROM worker_heartbeats WHERE updated_at > now() - interval '120 seconds'",
-            )
-            if not wb or int(wb["n"]) == 0:
-                raise SystemExit("未检测到近 120s 活跃的 worker-production 心跳，请确认 worker 容器/进程已启动")
+        if need_http and store.active_worker_heartbeat_count(tx) == 0:
+            raise SystemExit("未检测到近 120s 活跃的 worker-production 心跳，请确认 worker 容器/进程已启动")
     if need_embedding:
         from taozhi.infrastructure.knowledge.embedding import available as embed_available
 
@@ -217,17 +212,9 @@ def fetch_job_telemetry(job_id: str, client_e2e_s: float | None = None, result: 
     degraded = dict(res.get("degraded") or {})
     cache_hit = bool(res.get("cache_hit"))
 
-    with database_connection() as c:
-        jrow = fetch_one(
-            c,
-            "SELECT state,error,created_at,started_at,finished_at FROM jobs WHERE id=%s",
-            (job_id,),
-        )
-        mrows = fetch_all(
-            c,
-            "SELECT role,elapsed_ms,prompt_tokens,completion_tokens,outcome FROM model_calls WHERE job_id=%s ORDER BY id",
-            (job_id,),
-        )
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        jrow, mrows = store.job_and_model_calls(tx, job_id)
 
     db_e2e_s = None
     if jrow and jrow.get("created_at") and jrow.get("finished_at"):
@@ -422,7 +409,6 @@ def phase_retrieval():
         检索层指标字典。
     """
     from taozhi.application.rag.query_expansion import build_hyde_vector
-    from taozhi.infrastructure.knowledge.retriever import search_documents
     cases = [json.loads(l) for l in CASES.read_text(encoding="utf-8").splitlines() if l.strip()]
     cases = [case for case in cases if _eligible(case)]
     if ONLY_CATS:
@@ -437,24 +423,25 @@ def phase_retrieval():
                   if c["category"] in retrieval_cats and not c.get("out_of_corpus")
                   and (c.get("expected_documents") or [])]
     assert load_config().mode == "production", "检索层评测必须对企业正式库执行"
-    with database_connection() as c:
-        eval_user = fetch_one(c, "SELECT id FROM users WHERE username=%s", (ADVERSARIAL_IDENTITY["username"],))
-        if not eval_user:
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        eval_user_id = store.user_id_by_username(tx, ADVERSARIAL_IDENTITY["username"])
+        if not eval_user_id:
             raise SystemExit(
                 f"检索层评测账号缺失（{ADVERSARIAL_IDENTITY['username']}）：请先执行 "
                 "PYTHONPATH=src ECOM_ENV_FILE=.env .venv/bin/python -m evals.dataset.seed"
             )
-        default_principal = load_principal(c, eval_user["id"])
+        default_principal = store.load_principal(tx, eval_user_id)
         principals_by_user = {ADVERSARIAL_IDENTITY["username"]: default_principal}
         for case in chosen:
             uname = (case.get("test_identity") or {}).get("username") or ADVERSARIAL_IDENTITY["username"]
             if uname not in principals_by_user:
-                u_row = fetch_one(c, "SELECT id FROM users WHERE username=%s", (uname,))
-                principals_by_user[uname] = load_principal(c, u_row["id"]) if u_row else default_principal
+                user_id = store.user_id_by_username(tx, uname)
+                principals_by_user[uname] = (store.load_principal(tx, user_id)
+                                             if user_id else default_principal)
 
-    with database_connection() as c:
-        known_docs = {r["id"] for r in fetch_all(
-            c, "SELECT id FROM documents WHERE tenant_id=%s", (default_principal.tenant_id,))}
+    with store.transaction() as tx:
+        known_docs = store.known_document_ids(tx, default_principal.tenant_id)
 
     def exp_of(case):
         """解析用例的预期文档集合与未知文档。
@@ -493,21 +480,19 @@ def phase_retrieval():
             adaptive_retry = False
             t0 = time.perf_counter()
             if cfg.adaptive_hyde:
-                with database_connection() as c:
-                    rows = search_documents(
-                        c, principal, case["question"], limit=8, hyde_vector=None,
-                        trace_out=ret_tr, doc_id_prefix=doc_prefix,
-                    )
+                rows = store.search_documents(
+                    principal, case["question"], limit=8, hyde_vector=None,
+                    trace_out=ret_tr, doc_id_prefix=doc_prefix,
+                )
                 top_rerank = max((r["rerank_score"] for r in rows if r.get("rerank_score") is not None), default=None)
                 if not rows or (top_rerank is not None and top_rerank < cfg.hyde_rerank_threshold):
                     adaptive_retry = True
                     hyde = build_hyde_vector(case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr)
                     if hyde is not None:
-                        with database_connection() as c:
-                            supp = search_documents(
-                                c, principal, case["question"], limit=8, hyde_vector=hyde,
-                                trace_out=ret_tr2, doc_id_prefix=doc_prefix,
-                            )
+                        supp = store.search_documents(
+                            principal, case["question"], limit=8, hyde_vector=hyde,
+                            trace_out=ret_tr2, doc_id_prefix=doc_prefix,
+                        )
                         seen_cids = {r.get("chunk_id") for r in rows}
                         for r in supp:
                             if r.get("chunk_id") not in seen_cids:
@@ -516,11 +501,10 @@ def phase_retrieval():
                         rows = rows[:8]
             else:
                 hyde = build_hyde_vector(case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr)
-                with database_connection() as c:
-                    rows = search_documents(
-                        c, principal, case["question"], limit=8, hyde_vector=hyde,
-                        trace_out=ret_tr, doc_id_prefix=doc_prefix,
-                    )
+                rows = store.search_documents(
+                    principal, case["question"], limit=8, hyde_vector=hyde,
+                    trace_out=ret_tr, doc_id_prefix=doc_prefix,
+                )
             elapsed = time.perf_counter() - t0
             lat.append(elapsed)
             ranked = list(dict.fromkeys(r["document_id"] for r in rows if r.get("document_id")))
@@ -737,8 +721,9 @@ def phase_adversarial():
             ".venv/bin/python -m evals.dataset.seed（拒绝输出虚假分数）"
         )
     auth_client.close()
-    with database_connection() as c:
-        node = resolve_eval_node(c)
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        node = resolve_eval_node(tx)
 
     def _run_one(case: dict) -> dict:
         """以对抗身份提交单条对抗用例并判定泄漏与拒答。
@@ -893,8 +878,9 @@ def phase_behavior():
     for c in cases:
         by_cat.setdefault(c["category"], []).append(c)
     chosen = [c for items in by_cat.values() for c in items]
-    with database_connection() as c:
-        node = resolve_eval_node(c)
+    store = get_evaluation_store().evaluation_center
+    with store.transaction() as tx:
+        node = resolve_eval_node(tx)
     from taozhi.infrastructure.llm.client import LLMClient
 
     judge_lock = threading.Lock()

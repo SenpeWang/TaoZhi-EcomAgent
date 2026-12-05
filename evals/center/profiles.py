@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any
 
 from evals import runtime_snapshot
+from taozhi.domain.interfaces.ports import get_evaluation_store
 
 RETRIEVAL_FIELDS: tuple[str, ...] = (
     "ann_max_distance",
@@ -142,13 +143,13 @@ def _merge_report_algorithm(snapshot: dict, algorithm: dict | None) -> tuple[str
     return git_sha, tech, prompts
 
 
-def ensure_profile(conn: Any, tenant_id: str, actor_id: str, eval_kind: str, dataset_version: str,
+def ensure_profile(tx: Any, tenant_id: str, actor_id: str, eval_kind: str, dataset_version: str,
                    explicit_profile_id: str | None = None, notes: str = "",
                    *, algorithm: dict | None = None, version_tag: str = "") -> str:
     """登记或复用算法版本，返回 profile_id。
 
     Args:
-        conn: 数据库连接（调用方事务内）。
+        tx: 评测中心事务句柄（调用方事务内）。
         tenant_id: 租户编号。
         actor_id: 操作账号编号。
         eval_kind: 评测类型（agent/rag）。
@@ -164,12 +165,12 @@ def ensure_profile(conn: Any, tenant_id: str, actor_id: str, eval_kind: str, dat
     Raises:
         ValueError: 评测类型非法、显式版本不存在或类型不匹配时抛出。
     """
-    from taozhi.infrastructure.persistence import evaluation_repo
+    store = get_evaluation_store().evaluation_center
 
     if eval_kind not in _EVAL_KINDS:
         raise ValueError(f"未知的评测类型：{eval_kind}")
     if explicit_profile_id:
-        row = evaluation_repo.profile_by_id(conn, tenant_id, explicit_profile_id)
+        row = store.profile_by_id(tx, tenant_id, explicit_profile_id)
         if row is None:
             raise ValueError(f"算法版本不存在：{explicit_profile_id}")
         if row["eval_kind"] != eval_kind:
@@ -187,5 +188,5 @@ def ensure_profile(conn: Any, tenant_id: str, actor_id: str, eval_kind: str, dat
         "prompt_snapshots": prompts,
         "notes": notes,
     }
-    row = evaluation_repo.insert_profile(conn, tenant_id, actor_id, payload)
+    row = store.insert_profile(tx, tenant_id, actor_id, payload)
     return row["profile_id"]

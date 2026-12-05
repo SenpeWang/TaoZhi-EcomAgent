@@ -176,16 +176,6 @@ AGENT_SUBCATEGORIES: Dict[str, Dict[str, Tuple[str, str, str]]] = {
 }
 
 
-def rag_subcategory_to_capability() -> Dict[str, str]:
-    """返回 RAG 子类到大类的反查表。"""
-    return {sub: cap for cap, subs in RAG_SUBCATEGORIES.items() for sub in subs}
-
-
-def agent_subcategory_to_capability() -> Dict[str, str]:
-    """返回 Agent 子类到大类的反查表。"""
-    return {sub: cap for cap, subs in AGENT_SUBCATEGORIES.items() for sub in subs}
-
-
 def validate_registry() -> None:
     """自检登记表：来源存在、状态合法、子类唯一、大类非空。"""
     valid_states = {"adopted", "adapted", "project_defined"}

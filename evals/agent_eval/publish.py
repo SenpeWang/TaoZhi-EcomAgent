@@ -12,7 +12,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
 
 from taozhi.domain.research import ALL_RESEARCH_TOOLS
-from evals.center.publish import apply_dataset_fields
+from evals.center.publish import AGENT_DATASET, SCOPE_VALUES, apply_dataset_fields, judge_summary
 from .cases import AGENT_BENCHMARK_CASES
 from .contracts import REPORT_SCHEMA_VERSION, expectation_notes
 from .reporting import FAILURE_LABELS, TOOL_OUTCOMES, TOOL_PARAMETERS, fingerprint
@@ -20,7 +20,6 @@ from .reporting import FAILURE_LABELS, TOOL_OUTCOMES, TOOL_PARAMETERS, fingerpri
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Count = Annotated[int, Field(ge=0, strict=True)]
-DATASET_NAME = "agent_research"
 SUPPORTED_SCHEMA_VERSIONS = (3, REPORT_SCHEMA_VERSION)
 Status = Literal["passed", "failed", "unassessable"]
 
@@ -191,25 +190,6 @@ def _verdict(check: Verdict) -> dict:
     }
 
 
-def judge_summary(case_results: list) -> list[dict]:
-    """按判定器与维度汇总逐例结论，作为批次级指标入库。
-
-    Args:
-        case_results: 报告中通过校验的逐例结果。
-
-    Returns:
-        每个判定器与维度组合的通过、失败与不可判定计数。
-    """
-    buckets: dict[tuple[str, str], dict] = {}
-    for row in case_results:
-        for verdict in row.verdicts:
-            key = (verdict.judge, verdict.dimension)
-            bucket = buckets.setdefault(key, {"judge": verdict.judge, "dimension": verdict.dimension,
-                                              "passed": 0, "failed": 0, "unassessable": 0})
-            bucket[verdict.status] += 1
-    return [buckets[key] for key in sorted(buckets)]
-
-
 def _milliseconds(seconds: float | None) -> int | None:
     """把报告中的秒级时延换算成毫秒整数。"""
     return None if seconds is None else int(round(float(seconds) * 1000))
@@ -220,19 +200,19 @@ def _dataset_projection(raw: dict) -> tuple[dict, bool]:
     from evals.center import datasets
 
     block = raw.get("dataset")
-    if isinstance(block, dict) and block.get("version") and block.get("suite") == DATASET_NAME:
+    if isinstance(block, dict) and block.get("version") and block.get("suite") == AGENT_DATASET:
         version = str(block["version"])
-        fields = datasets.dataset_fields(version, DATASET_NAME)
+        fields = datasets.dataset_fields(version, AGENT_DATASET)
         expected = fields["content_sha256"]
         embedded = block.get("content_sha256")
         if embedded and expected and embedded != expected:
             raise ValueError(
                 f"报告内嵌数据集摘要与 {version} 描述符不一致：期望 {expected} 实际 {embedded}")
         return fields, True
-    version = datasets.version_for_content_sha(DATASET_NAME, raw.get("dataset_sha256") or "")
+    version = datasets.version_for_content_sha(AGENT_DATASET, raw.get("dataset_sha256") or "")
     if version:
-        return datasets.dataset_fields(version, DATASET_NAME), True
-    return datasets.legacy_dataset_fields("agent", DATASET_NAME, raw.get("git_sha"),
+        return datasets.dataset_fields(version, AGENT_DATASET), True
+    return datasets.legacy_dataset_fields("agent", AGENT_DATASET, raw.get("git_sha"),
                                           source=raw.get("mode") or "live"), False
 
 
@@ -279,22 +259,7 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
         None if prompt_tokens is None and completion_tokens is None else (prompt_tokens or 0) + (completion_tokens or 0)
     )
     selected = len(report.case_results)
-    scope = raw.get("scope") if raw.get("scope") in ("full", "quick", "retrieval", "adversarial", "behavior") else "full"
-    run = {
-        "run_id": report.run_id, "created_at": created_at, "mode": report.mode, "git_sha": report.git_sha,
-        "eval_kind": "agent",
-        "report_sha256": fingerprint(raw), "dataset_sha256": report.dataset_sha256, "judges_sha256": report.judges_sha256,
-        "baseline_sha256": report.comparison.baseline_sha256 if report.comparison else None, "metrics": metrics,
-        "gate_passed": report.gate.passed, **{s + "_cases": counts[s] for s in ("passed", "failed", "unassessable")},
-        "schema_version": report.schema_version, "dataset_name": DATASET_NAME,
-        "pass_rate": round(counts["passed"] / selected, 4) if selected else None,
-        "mean_score": round(sum(scores) / len(scores), 4) if scores else None,
-        "latency_p50_ms": _milliseconds(report.metrics.latency_p50_seconds),
-        "latency_p95_ms": _milliseconds(report.metrics.latency_p95_seconds),
-        "total_tokens": total_tokens, "judges": judge_summary(report.case_results),
-        "scope": scope,
-    }
-    apply_dataset_fields(run, dataset)
+    scope = raw.get("scope") if raw.get("scope") in SCOPE_VALUES else "full"
     catalog = {(case["id"], fingerprint(case)): case for case in AGENT_BENCHMARK_CASES}
     rows = []
     for row in report.case_results:
@@ -312,6 +277,21 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
             "expected": _expected(row, definition), "observed": steps, "steps_complete": row.steps_complete,
             "verdicts": [_verdict(check) for check in row.verdicts],
         })
+    run = {
+        "run_id": report.run_id, "created_at": created_at, "mode": report.mode, "git_sha": report.git_sha,
+        "eval_kind": "agent",
+        "report_sha256": fingerprint(raw), "dataset_sha256": report.dataset_sha256, "judges_sha256": report.judges_sha256,
+        "baseline_sha256": report.comparison.baseline_sha256 if report.comparison else None, "metrics": metrics,
+        "gate_passed": report.gate.passed, **{s + "_cases": counts[s] for s in ("passed", "failed", "unassessable")},
+        "schema_version": report.schema_version, "dataset_name": AGENT_DATASET,
+        "pass_rate": round(counts["passed"] / selected, 4) if selected else None,
+        "mean_score": round(sum(scores) / len(scores), 4) if scores else None,
+        "latency_p50_ms": _milliseconds(report.metrics.latency_p50_seconds),
+        "latency_p95_ms": _milliseconds(report.metrics.latency_p95_seconds),
+        "total_tokens": total_tokens, "judges": judge_summary(rows),
+        "scope": scope,
+    }
+    apply_dataset_fields(run, dataset)
     return run, rows
 
 
@@ -360,6 +340,9 @@ def pending_reports(reports_dir: Path) -> list[Path]:
 
 def main() -> None:
     """命令行入口：把 Agent 报告归档进评测中心。"""
+    from taozhi.interface.container import bootstrap_runtime
+
+    bootstrap_runtime()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path, nargs="?")
     parser.add_argument("--reports-dir", type=Path, help="批量导入目录，默认 evals/reports/agent_eval")

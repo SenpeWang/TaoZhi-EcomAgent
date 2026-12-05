@@ -36,7 +36,6 @@ SUITE_EVAL_KIND: dict[str, str] = {
     "rag_adversarial": "rag",
     "agent_research": "agent",
 }
-EVAL_KINDS: tuple[str, ...] = ("rag", "agent")
 _VERSION_DATE = re.compile(r"_(\d{8})(?:_\d+)?$")
 _VERSION_NUMBER = re.compile(r"v(\d+)(?:[._](\d+))?")
 
