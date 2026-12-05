@@ -51,16 +51,17 @@ _FLAT = {
     "list_published_metrics": bi_repo.list_published_metrics,
     "get_published_metric_by_id": bi_repo.get_published_metric_by_id,
     "load_bi_dimensions": bi_repo.load_bi_dimensions,
+    "get_latest_order_at": bi_repo.get_latest_order_at,
+    "get_published_metric_by_key": bi_repo.get_published_metric_by_key,
+    "list_ask_jobs": job_repo.list_ask_jobs,
     "dataset_row": evaluation_repo.dataset_row,
     "dataset_snapshot_row": evaluation_repo.dataset_snapshot_row,
     "dataset_snapshot_cases": evaluation_repo.dataset_snapshot_cases,
 }
 
-
 def _namespace(**attributes: Any) -> SimpleNamespace:
     """构造显式 store 命名空间，不再反射扫描模块成员。"""
     return SimpleNamespace(**_FLAT, **attributes)
-
 
 def configure_default_services_store() -> None:
     """配置默认服务层数据端口。"""
@@ -75,7 +76,6 @@ def configure_default_services_store() -> None:
             "taozhi.infrastructure.knowledge.retriever", fromlist=["search_documents"]).search_documents)),
     ))
 
-
 def configure_default_document_store() -> None:
     """配置默认文档数据端口。"""
     configure_document_store(_namespace(
@@ -85,18 +85,15 @@ def configure_default_document_store() -> None:
         docx_html=SimpleNamespace(render_docx_html=render_docx_html),
     ))
 
-
 def configure_default_bi_store() -> None:
     """配置默认 BI 数据端口。"""
     configure_bi_store(_namespace(
         access=access_repo, bi_repo=bi_repo, metric_execution=metric_execution, job_repo=job_repo,
     ))
 
-
 def guard_binding() -> Any:
     """返回任务守卫数据端口绑定。"""
     return _namespace(access=access_repo, job_repo=job_repo)
-
 
 def configure_default_evaluation_store() -> None:
     """配置默认评测数据端口。"""
@@ -104,12 +101,10 @@ def configure_default_evaluation_store() -> None:
         access=access_repo, evaluation_repo=evaluation_repo, job_repo=job_repo,
     ))
 
-
 def _research_checkpointer() -> Any:
     """延迟加载 Postgres 检查点，避免接口进程引入执行依赖。"""
     from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
     return postgres_checkpointer()
-
 
 def configure_default_research_store() -> None:
     """配置默认调研数据端口。"""

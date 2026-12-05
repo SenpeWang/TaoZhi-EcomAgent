@@ -35,7 +35,7 @@ def test_stores_expose_required_attributes():
             "list_research_conversation_turns", "delete_research_conversation_records",
             "batch_sources_validity", "can_read_metric", "execute_metric", "jsonable_rows",
             "list_metrics", "list_published_metrics", "get_published_metric_by_id",
-            "load_bi_dimensions",
+            "load_bi_dimensions", "get_latest_order_at", "get_published_metric_by_key",
         },
         "document": {
             "connection", "fetch_one", "access", "admin_repo", "document_repo",
@@ -49,7 +49,7 @@ def test_stores_expose_required_attributes():
         },
         "evaluation": {
             "connection", "access", "evaluation_repo", "job_repo",
-            "get_job", "get_job_by_id", "update_job_stage", "complete_job",
+            "get_job", "get_job_by_id", "update_job_stage", "complete_job", "list_ask_jobs",
         },
         "research": {
             "connection", "access", "job_repo", "research_task_repo",
