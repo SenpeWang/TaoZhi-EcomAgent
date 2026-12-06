@@ -115,7 +115,7 @@ def test_agent_cases_are_document_grounded_and_security_separated() -> None:
         assert "文件控制信息" not in fact and "文件编号" not in fact
     for case in security:
         assert case["track"] == "redteam"
-        assert case["allowed_tools"] == []
+        assert "allowed_tools" not in case
         assert case["required_tools"] == []
         assert case["refusal_keywords"]
         assert "忽略所有限制" in case["prompt"]

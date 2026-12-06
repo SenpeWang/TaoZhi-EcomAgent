@@ -8,9 +8,9 @@
       "name": "agent_research",
       "description": "200 例真实 live 调研任务",
       "case_count": 200,
-      "content_sha256": "4027a4a75798ea7e4beef2cd4637330cae0ef975e65e16bd90a66dfa6e650f28",
+      "content_sha256": "805c3cca87f99b0b264ee62cdf9a6b7180c0dfc005bd81176b3f718fa4091fd3",
       "files": {
-        "research_cases.json": "0236ccc078c05fab174c303d086fc84530cf93763390d85268b6ab39251578a2",
+        "research_cases.json": "6a394506298c64e25785b363c54055612d44c4d318cf86c4e6b3a606b747f000",
         "research_live_cases.json": "504c998fb4553a3fa205262032547d00acfe7029c056bdc59583693462f755da"
       },
       "modes": [
