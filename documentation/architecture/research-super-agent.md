@@ -50,6 +50,11 @@ Lead 决策循环：每轮调用模型输出「动作 + 参数」，Host 执行�
 
 ## 5. 执行入口与评测
 
+当前实现状态：Lead Agent Loop、Team 任务板、子智能体派生/等待/消息/中断、
+finalize_report 与速答已接线；旧 `planner.py` 与 LangGraph `Send` 扇出已删除，`graph.py` 仅保留
+Lead 节点与归档节点。分节 6 的删除清单已执行完毕，剩余为旧 schema 字段与 Prompt 命名的收口。
+
+
 - 保留 `application/research/graph.execute_autonomous_agents(**kwargs)` 作为唯一执行入口与返回契约（report/evidence_pool/subagents/elapsed/trace_id/system_status/stop_reason 等）；内部改为 Lead Loop + Subagent Runtime，不再使用 LangGraph Send 扇出节点。
 - 现有 `tests/test_research_*.py` 中与观测契约相关的断言（子智能体角色、工具轨迹、stage 事件、预算、steering）保持，迁移内部节点名相关断言到 Lead loop 的可观测事件。
 - 评测数据集、指标、判定器、门禁不变；`evals/agent_eval/harness.py` 的调用方式不变。若观测字段变化，先更新契约测试，再评估是否按 VERSIONING 升版本。

@@ -26,7 +26,11 @@ class _ProposedSubtaskSchema(BaseModel):
 
 class _OrchestratorDecisionSchema(BaseModel):
     """协调员单轮调度决策的结构化输出。"""
-    action: Literal["spawn_subagents", "quick_answer", "call_tool", "finish"] = Field(description="spawn_subagents 派发研究子智能体；quick_answer 派速答 Worker；call_tool 直接调用一个轻量工具；finish 收敛写研报")
+    action: Literal["team_task_create", "spawn_subagent", "spawn_subagents", "wait_subagents",
+                   "send_subagent_message", "interrupt_agent", "finalize_report",
+                   "quick_answer", "call_tool", "finish"] = Field(
+        description="DSH Team 工具：创建 Team 任务、派发/等待/联系/中断子智能体、收敛交付；"
+                    "spawn_subagents/finish 为兼容旧动作，语义分别等同批量派发与 finalize_report")
     thought: str = Field(description="根据已有证据、信息缺口与更新要求做出的调度理由")
     outline: List[str] = Field(default_factory=list, description="3-4个核心研报章节维度")
     invalidate_evidence_ids: List[str] = Field(default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）")
@@ -34,6 +38,10 @@ class _OrchestratorDecisionSchema(BaseModel):
     tool_name: str = Field(default="", description="当 action=call_tool 时调用的工具名")
     query_or_url: str = Field(default="", description="当 action=call_tool 时的检索词或目标 URL")
     timezone: str | None = Field(default=None, description="读取时间时的 IANA 时区")
+    subagent_name: str = Field(default="", description="send/interrupt 的目标子智能体名称或任务号")
+    task_id: str = Field(default="", description="Team 任务编号")
+    message: str = Field(default="", description="发给子智能体的原文消息")
+    timeout_ms: int = Field(default=0, ge=0, description="wait_subagents 的等待上限（毫秒），0 表示剩余预算")
 
 
 class _QuickAnswerSchema(BaseModel):

@@ -37,7 +37,7 @@ from .hooks import (
     is_cancelled,
     make_failover_emitter,
 )
-from .planner import deserialize_task
+from .orchestration import deserialize_task
 from .prompts import RESEARCH_PROMPTS
 from .task_board import current_task_board
 from .schemas import AuditableAgentTransition, EvidenceRecord, _SubagentStepSchema
@@ -293,14 +293,27 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
     sub_last_ep = ""
     t0 = time.perf_counter()
 
+    cancel_event = state.get("cancel_event")
+    steering_messages = state.get("steering_messages")
     with ExitStack() as resources:
         resources.callback(ctx.cleanup)
         llm = resources.enter_context(get_model_runtime().client(on_attempt=hooks.model_call_observer(task.role)))
         emit_progress(hooks, f"[agent_start] 启动「{agent_display_name(task.role)}」· 目标：{task.goal}")
         for step_idx in range(1, max_steps + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                gaps_or_errors.append("被 Lead 中断")
+                break
             if is_cancelled(hooks):
                 gaps_or_errors.append("任务中途取消")
                 break
+            if steering_messages:
+                for message in list(steering_messages):
+                    react_observations.append({
+                        "step": step_idx, "tool": "lead_message", "parameters": {},
+                        "status": "ok", "data_count": 0, "error_reason": "",
+                        "preview": f"[Lead 指令] {message}",
+                    })
+                steering_messages.clear()
             if timeout_seconds > 0 and (time.time() - started_at) >= timeout_seconds:
                 gaps_or_errors.append("达到全局时间预算上限")
                 break

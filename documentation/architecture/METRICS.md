@@ -18,7 +18,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | Store 绑定适配器行数 | 0 | 0 |
 | 接口/适配器层总行数（严格口径） | 653 | ≤653（只降不升） |
 | 评测层直连数据库访问数（evals） | 0 | 0 |
-| 全仓库 Python 行数 | 55,103 | 结构性迁移单独说明，其余持续下降 |
+| 全仓库 Python 行数 | 55,307 | 结构性迁移单独说明，其余持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。
 
@@ -49,3 +49,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 >
 > 2026-12-06 最终复核整改：补齐 Host 幂等/冲突、历史任务详情、模型调用账本与 Mission 行锁整改，
 > 全仓 Python 行数 55,109；接口严格口径（653）与分层/评测直连数据库守卫未回退。
+
+> 2026-12-06 调研 Super Agent：Worker 改为 DSH Agent Teams 式 Lead 工具循环（Team 任务板、
+> 子智能体派生/等待/消息/中断、finalize_report），删除旧 `planner.py` 与 LangGraph `Send` 扇出；
+> 全仓 Python 行数 55,307，接口严格口径（653）与分层/评测直连数据库守卫未回退。

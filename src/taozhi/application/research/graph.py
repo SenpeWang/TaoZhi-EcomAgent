@@ -5,67 +5,17 @@ from taozhi.domain import telemetry
 
 import time
 import uuid
-from functools import wraps
 from typing import Any, Callable, Dict, List, Optional
 
 from langgraph.graph import END, START, StateGraph
-from openinference.semconv.trace import SpanAttributes
-from opentelemetry.trace import StatusCode
 
 from taozhi.application.agent.interfaces import AgentSessionPort, get_agent_session_factory
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import ResearchStatus, StopReason
 from .hooks import RuntimeHooks, emit_progress, normalize_steering_item, register_hooks, unregister_hooks
-from .planner import lead_orchestrator_node, orchestrator_router
-from .reporter import archive_research, synthesizer_node
-from .coordinator_tool import coordinator_tool_node
-from .quick_answer import quick_answer_worker_node
+from .lead_agent import lead_agent_node
+from .reporter import archive_research
 from .schemas import AutonomousAgentState
-from .subagents import subagent_worker_node
-
-
-def _traced_research_node(name: str, func: Callable) -> Callable:
-    """在并行分支记录节点耗时，按实际运行实例关联调研结果。"""
-    @wraps(func)
-    def run(state):
-        """为调研图节点建立 span，执行节点并记录运行实例关键属性。
-
-        Args:
-            state: 调研图状态。
-
-        Returns:
-            节点函数返回的状态增量。
-        """
-        operation = f"research.{name}"
-        if name == "archive_research":
-            with telemetry.node_span(operation, "CHAIN"):
-                return func(state)
-        if name == "subagent_worker":
-            role = state["current_task"]["role"]
-        elif name == "quick_answer_worker":
-            role = "research.quick_answer"
-        elif name == "coordinator_tool":
-            role = "research.orchestrator"
-        else:
-            role = operation
-        with telemetry.node_span(operation, "AGENT", {SpanAttributes.AGENT_NAME: role}) as span:
-            result = func(state)
-            if span is not None and name == "orchestrator":
-                next_action = result.get("next_action")
-                if next_action is not None:
-                    span.set_attribute("research.next_action", next_action)
-                tasks = result.get("pending_tasks")
-                if next_action == "dispatch_subagents" and isinstance(tasks, list):
-                    span.set_attribute("research.dispatched_count", len(tasks))
-            transition = next(iter(result.get("audit_trail", [])), None)
-            if span is not None and transition:
-                span.set_attribute("agent_id", transition["agent_id"])
-                if transition["state_to"] == "PARTIAL_OR_FAILED":
-                    span.set_attribute("error.type", "ResearchAgentFailure")
-                    span.set_status(StatusCode.ERROR)
-            return result
-
-    return run
 
 
 def build_autonomous_agent_graph(checkpointer: Any = None, *, require_checkpointer: bool = False) -> Any:
@@ -81,26 +31,11 @@ def build_autonomous_agent_graph(checkpointer: Any = None, *, require_checkpoint
     if require_checkpointer and checkpointer is None:
         raise ValueError("启用持久化或中断恢复时必须传入非空 checkpointer（如 PostgresSaver）")
     builder = StateGraph(AutonomousAgentState)
-    for name, func in (
-        ("orchestrator", lead_orchestrator_node),
-        ("subagent_worker", subagent_worker_node),
-        ("quick_answer_worker", quick_answer_worker_node),
-        ("coordinator_tool", coordinator_tool_node),
-        ("synthesizer", synthesizer_node),
-        ("archive_research", archive_research),
-    ):
-        builder.add_node(name, _traced_research_node(name, func))
+    builder.add_node("lead_agent", lead_agent_node)
+    builder.add_node("archive_research", archive_research)
 
-    builder.add_edge(START, "orchestrator")
-    builder.add_conditional_edges(
-        "orchestrator",
-        orchestrator_router,
-        ["subagent_worker", "quick_answer_worker", "coordinator_tool", "synthesizer", "archive_research"],
-    )
-    builder.add_edge("subagent_worker", "orchestrator")
-    builder.add_edge("quick_answer_worker", "archive_research")
-    builder.add_edge("coordinator_tool", "orchestrator")
-    builder.add_edge("synthesizer", "archive_research")
+    builder.add_edge(START, "lead_agent")
+    builder.add_edge("lead_agent", "archive_research")
     builder.add_edge("archive_research", END)
 
     return builder.compile(checkpointer=checkpointer)

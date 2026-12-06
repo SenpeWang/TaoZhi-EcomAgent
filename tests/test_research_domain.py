@@ -28,7 +28,6 @@ from taozhi.application.research.schemas import (
     _ProposedSubtaskSchema,
     _SubagentStepSchema,
 )
-from taozhi.application.research.planner import lead_orchestrator_node
 from taozhi.application.research.graph import (
     build_autonomous_agent_graph,
     execute_autonomous_agents,
@@ -501,9 +500,11 @@ def test_wall_clock_started_at_triggers_timeout_across_processes():
         "steering_inbox": [],
         "steering_event_ids": [],
     }
-    out = lead_orchestrator_node(state)
+    from taozhi.application.research.lead_agent import lead_agent_node
+
+    out = lead_agent_node(state)
     assert out["stop_reason"] == StopReason.TIMEOUT.value
-    assert out["next_action"] == "archive_research"
+    assert out["system_status"] == "TIMEOUT"
 
 
 def test_expire_stale_reviews_cancels_expired_rows():
