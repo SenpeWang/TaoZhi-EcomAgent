@@ -46,7 +46,7 @@
 | `WorkerRuntime` | `application/common/worker_runtime.py` | Worker 运行期最小契约，组合根注入 |
 | `AgentSessionPort`/`AgentSessionFactory` | `application/agent/interfaces.py` | 智能体会话构造契约 |
 | `MCPClient` | `application/research/mcp_client.py` | MCP 客户端契约 |
-| 数据端口注册表 | `domain/interfaces/ports.py` | services/document/bi/evaluation/research 五类 store，只由组合根 `configure_*_store` 注入；evaluation store 含 `evaluation_center` 评测中心数据端口（归属解析、数据集、批次、基线、审计、清理，评测层不直连数据库） |
+| 数据端口注册表 | `domain/interfaces/ports.py` | services/document/bi/evaluation/research 五类 store，只由组合根 `configure_*_store` 注入；evaluation store 含 `evaluation_center` 评测中心数据端口（归属解析、数据集、批次、基线、审计、清理，评测层不直连数据库）；research store 含 `research_host` 端口（Thread/Mission/Run/Message/Inbox/Delivery/Check/Acceptance/Operation/Evidence） |
 | MCP 客户端注册表 | `domain/interfaces/mcp.py` | 组合根注入，应用层读取 |
 | 模型/记忆/RAG 端口注册 | `domain/interfaces/model_runtime.py`、`memory.py`、`rag.py` | 组合根在进程启动时注入 |
 

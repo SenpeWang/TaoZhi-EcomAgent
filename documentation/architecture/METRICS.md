@@ -18,7 +18,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | Store 绑定适配器行数 | 0 | 0 |
 | 接口/适配器层总行数（严格口径） | 653 | ≤653（只降不升） |
 | 评测层直连数据库访问数（evals） | 0 | 0 |
-| 全仓库 Python 行数 | 51,567 | 结构性迁移单独说明，其余持续下降 |
+| 全仓库 Python 行数 | 55,112 | 结构性迁移单独说明，其余持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。
 
@@ -38,3 +38,8 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 > 结构性迁移说明：全仓 Python 行数由清理前 50,426 增至 51,567（+1,141），系 SQL 从评测层与脚本
 > 移入带契约文档的基础设施适配器所致；接口严格口径（653）与全部分层依赖、服务定位、适配器指标
 > 未回退。
+>
+> 2026-12-06 调研 Host 重构：新增 `application/research/host/`（Router、Mission/Worker、Thread/Run、
+> 消息收件箱、交付/检查/独立验收/操作账本）与 `infrastructure/persistence/research_host_repo.py`，
+> 评测新增 Host 全链路挂架。全仓 Python 行数增至 55,112（+3,545）；接口严格口径（653）、
+> 分层依赖、服务定位、Store 适配器与评测直连数据库守卫均未回退。
