@@ -72,7 +72,7 @@ def upgrade() -> None:
                CASE WHEN COALESCE(j.result->>'report', '') <> '' THEN 'ready' ELSE 'failed' END,
                LEFT(COALESCE(j.result->>'report', ''), 4000),
                COALESCE(j.result->>'report', ''),
-               encode(sha256(COALESCE(j.result->>'report', '')::bytea), 'hex'),
+               encode(sha256(convert_to(COALESCE(j.result->>'report', ''), 'UTF8')), 'hex'),
                '[]'::jsonb, COALESCE(j.finished_at, j.created_at)
         FROM jobs j
         WHERE j.kind = 'research' AND j.result IS NOT NULL AND j.result->>'report' IS NOT NULL
