@@ -11,7 +11,6 @@ from taozhi.domain.research_host import (
     Check,
     CheckOutcome,
     CheckType,
-    MissionPolicy,
 )
 
 _URL = re.compile(r"https?://[^\s)\]}>\"']+")
@@ -86,10 +85,6 @@ def run_self_checks(report: str, result: dict, evidence: list[dict]) -> list[Che
     return checks
 
 
-def required_passed(policy: MissionPolicy, checks: list[Check]) -> bool:
-    """判断必需检查是否全部 pass。"""
-    passed = {check.check_type for check in checks if check.outcome == CheckOutcome.PASS}
-    return set(policy.required_checks) <= passed
 
 
 def run_independent_acceptance(report: str, evidence: list[dict],

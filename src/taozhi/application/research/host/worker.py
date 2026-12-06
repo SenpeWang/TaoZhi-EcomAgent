@@ -5,6 +5,7 @@ import hashlib
 from typing import Any
 
 from taozhi.application.research.graph import execute_autonomous_agents
+from taozhi.application.research.task_board import TaskBoard, use_task_board
 from taozhi.config import get_settings
 from taozhi.domain.research_host import (
     AcceptanceOutcome,
@@ -206,8 +207,10 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         """在运行中继续认领新到消息，作为动态干预返回。"""
         return _claim_steering(store, thread_id, run_id)
 
+    board = TaskBoard(store=store, tenant_id=mission["tenant_id"], job_id=job["id"],
+                      run_version=job["run_version"])
     try:
-        with store.checkpointer() as saver:
+        with use_task_board(board), store.checkpointer() as saver:
             result = execute_autonomous_agents(
                 keyword=mission["title"] or mission["original_request"],
                 user_query=mission["original_request"],

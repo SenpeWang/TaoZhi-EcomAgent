@@ -331,3 +331,37 @@ def test_delivery_negative_cases_do_not_complete():
                                     delivery_revision="rev", outcome=AcceptanceOutcome.UNKNOWN)
     assert not mission_delivered(policy=policy, delivery=delivery, checks=passed_check,
                                  acceptance=unknown_acceptance)
+
+def test_worker_persists_team_subtask_board(principal, monkeypatch):
+    """Worker 运行期激活 Team 子任务板：协调员派工写入 research_subtasks 并可在 Mission 卡读取。"""
+    _assign_router(monkeypatch)
+    from taozhi.application.research.task_board import current_task_board
+    from taozhi.domain.research import SubagentTaskSpec
+
+    def fake_execute(**kwargs):
+        """模拟图内协调员在任务板上创建一条子任务并返回结果。"""
+        board = current_task_board()
+        assert board is not None
+        board.create_tasks([SubagentTaskSpec(
+            task_id="sub_board_1", role="research.market_intelligence",
+            goal="核查价格", suggested_tools=("search_web",), seed_queries=("保温杯",),
+        )])
+        return _fake_graph_result()
+
+    monkeypatch.setattr(host_worker, "execute_autonomous_agents", fake_execute)
+    from taozhi.domain.research_host import AcceptanceOutcome
+    monkeypatch.setattr(host_worker, "run_independent_acceptance",
+                        lambda *_: (AcceptanceOutcome.PASS, "通过", []))
+    store = get_research_store()
+    created = host_service.submit_user_message(
+        store, principal, conversation_id="", content="调研保温杯市场", request_id="req-board")
+    host_service.run_research_job(store, _run_job(store, created["run_id"]))
+    with database_connection() as conn:
+        mission = fetch_one(conn, "SELECT * FROM research_missions WHERE conversation_id=%s",
+                            (created["conversation_id"],))
+        worker_run = fetch_one(conn, "SELECT * FROM research_runs WHERE mission_id=%s "
+                                     "AND phase='submitted'", (mission["id"],))
+    host_service.run_research_job(store, _run_job(store, worker_run["id"]))
+    view = host_service.get_mission(store, principal, mission["id"])
+    assert [row["task_key"] for row in view["subtasks"]] == ["sub_board_1"]
+    assert view["evidence"] and view["evidence"][0]["evidence_id"] == "ev_1"

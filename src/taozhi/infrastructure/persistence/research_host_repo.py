@@ -1,7 +1,6 @@
 """调研 Host 持久化：Thread/Mission/Run/Message/Inbox/Delivery/Check/Acceptance/账本 SQL。"""
 from __future__ import annotations
 
-import hashlib
 import secrets
 from typing import Any
 
@@ -13,12 +12,6 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(12)}"
 
 
-def request_sha256(request: dict[str, Any]) -> str:
-    """计算 Run 请求身份摘要，用于重放校验。"""
-    import json
-
-    payload = json.dumps(request, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 class ResearchHostRepository:
@@ -284,16 +277,6 @@ class ResearchHostRepository:
             (thread_id, limit, run_id),
         )
 
-    def inbox_messages(self, conn: Any, *, run_id: str) -> list[dict]:
-        """读取某个 Run 认领的消息及其原文。"""
-        return fetch_all(
-            conn,
-            """
-            SELECT i.id AS inbox_id, i.message_id, m.*
-            FROM research_inbox i JOIN research_messages m ON m.id=i.message_id
-            WHERE i.run_id=%s ORDER BY i.id
-            """,
-            (run_id,))
 
     def mark_inbox_injected(self, conn: Any, *, run_id: str) -> None:
         """把某 Run 认领的消息标记为已注入模型上下文。"""
@@ -301,12 +284,6 @@ class ResearchHostRepository:
             "UPDATE research_inbox SET status='injected', consumed_at=now() "
             "WHERE run_id=%s AND status='claimed'", (run_id,))
 
-    def pending_inbox_count(self, conn: Any, thread_id: str) -> int:
-        """统计线程待消费消息数。"""
-        row = fetch_one(
-            conn, "SELECT count(*) AS n FROM research_inbox WHERE thread_id=%s AND status='pending'",
-            (thread_id,))
-        return int(row["n"] if row else 0)
 
     def record_model_call(self, conn: Any, job: dict, role: str, event: dict) -> None:
         """把一次调研模型端点尝试写入 model_calls 账本。"""
@@ -399,6 +376,12 @@ class ResearchHostRepository:
             conn, "SELECT * FROM research_operations WHERE mission_id=%s "
                   "ORDER BY created_at DESC, id DESC LIMIT %s", (mission_id, limit))
 
+    def list_evidence(self, conn: Any, mission_id: str, limit: int = 200) -> list[dict]:
+        """列出 Mission 证据账本。"""
+        return fetch_all(
+            conn, "SELECT * FROM research_evidence WHERE mission_id=%s "
+                  "ORDER BY created_at DESC, evidence_id DESC LIMIT %s", (mission_id, limit))
+
     def upsert_evidence(self, conn: Any, **fields: Any) -> dict:
         """写入/更新证据账本。"""
         return fetch_one(
@@ -413,11 +396,6 @@ class ResearchHostRepository:
              fields.get("summary", ""), as_jsonb(fields.get("key_metrics") or []),
              as_jsonb(fields.get("gaps") or [])))
 
-    def list_evidence(self, conn: Any, mission_id: str, limit: int = 200) -> list[dict]:
-        """列出 Mission 证据账本。"""
-        return fetch_all(
-            conn, "SELECT * FROM research_evidence WHERE mission_id=%s "
-                  "ORDER BY created_at DESC, evidence_id DESC LIMIT %s", (mission_id, limit))
 
     def active_user_id(self, conn: Any, tenant_id: str, username: str) -> str | None:
         """按租户与登录名读取个人账号编号（评测等可信调用方使用）。"""
@@ -463,9 +441,3 @@ class ResearchHostRepository:
             "SELECT id, tenant_id, thread_id, run_id, event_type, payload, created_at "
             "FROM research_events WHERE thread_id=%s AND id>%s ORDER BY id LIMIT %s",
             (thread_id, after_id, limit))
-
-    def get_event(self, conn: Any, event_id: int) -> dict | None:
-        """读取单条事件（SSE 回源）。"""
-        return fetch_one(
-            conn, "SELECT id, tenant_id, thread_id, run_id, event_type, payload, created_at "
-                  "FROM research_events WHERE id=%s", (event_id,))

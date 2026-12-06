@@ -334,6 +334,17 @@ def _mission_view(store: Any, mission: dict) -> dict:
         delivery = store.research_host.latest_delivery(conn, mission["id"])
         checks = store.research_host.list_checks(conn, mission["id"])
         operations = store.research_host.list_operations(conn, mission["id"], limit=100)
+        evidence = store.research_host.list_evidence(conn, mission["id"], limit=100)
+        subtasks: list[dict] = []
+        for run in runs:
+            if not run.get("job_id"):
+                continue
+            job = store.job_repo.get_job_by_id(conn, run["job_id"])
+            if job is not None:
+                subtasks = store.research_task_repo.list_tasks(
+                    conn, tenant_id=mission["tenant_id"], job_id=job["id"],
+                    run_version=int(job["run_version"]))
+                break
         acceptance = (store.research_host.latest_acceptance(conn, delivery["id"])
                       if delivery else None)
         return {
@@ -344,6 +355,8 @@ def _mission_view(store: Any, mission: dict) -> dict:
             "checks": checks,
             "acceptance": acceptance,
             "operations": operations,
+            "evidence": evidence,
+            "subtasks": subtasks,
         }
 
 

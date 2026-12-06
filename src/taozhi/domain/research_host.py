@@ -13,10 +13,6 @@ from enum import Enum
 from typing import Any
 
 
-class ThreadKind(str, Enum):
-    """线程类型：会话入口 Router 或 Mission 专属 Worker。"""
-    ROUTER = "router"
-    WORKER = "worker"
 
 
 class MissionStatus(str, Enum):
@@ -79,17 +75,8 @@ class MessagePurpose(str, Enum):
     SYSTEM_EVENT = "system_event"
 
 
-class RoutingStatus(str, Enum):
-    """消息路由状态：routing 表示尚未入队，routed 表示已持久入队。"""
-    ROUTING = "routing"
-    ROUTED = "routed"
 
 
-class InboxStatus(str, Enum):
-    """收件箱消费状态。"""
-    PENDING = "pending"
-    CLAIMED = "claimed"
-    INJECTED = "injected"
 
 
 class InputDecision(str, Enum):
@@ -100,7 +87,6 @@ class InputDecision(str, Enum):
 
 
 MESSAGE_MAX_CHARS = 64000
-INBOX_CONTENT_LIMIT = 12000
 DEFAULT_REQUIRED_CHECKS = (
     CheckType.CITATION_GROUNDED.value,
     CheckType.NUMBERS_SUPPORTED.value,
@@ -109,13 +95,6 @@ DEFAULT_REQUIRED_CHECKS = (
     CheckType.EVIDENCE_COVERAGE.value,
 )
 
-EVENT_STAGE = "stage"
-EVENT_RESULT_DELTA = "result_delta"
-EVENT_MESSAGE = "message"
-EVENT_RUN_STATE = "run_state"
-EVENT_DELIVERY = "delivery"
-EVENT_ACCEPTANCE = "acceptance"
-EVENT_TASK_STATE = "mission_state"
 
 
 @dataclass(frozen=True)
@@ -325,18 +304,3 @@ def truncate_message_content(content: str) -> tuple[str, bool]:
     if len(content) <= MESSAGE_MAX_CHARS:
         return content, False
     return content[:MESSAGE_MAX_CHARS] + "\n[原文过长，已按上限截断]", True
-
-
-def inbox_content(envelope: MessageEnvelope, message_id: str) -> str:
-    """构造投递给 Worker 的收件箱内容：头部元数据 + 原文（超长截断+指针）。"""
-    header = {
-        "source": envelope.source,
-        "source_event_id": envelope.source_event_id,
-        "event_version": envelope.event_version,
-        "purpose": envelope.purpose.value,
-        "message_id": message_id,
-    }
-    content = envelope.content
-    if len(content) > INBOX_CONTENT_LIMIT:
-        content = content[:2000] + "\n[原文过长，按 message_id 读取完整内容]"
-    return json.dumps(header, ensure_ascii=False) + "\n\n" + content
