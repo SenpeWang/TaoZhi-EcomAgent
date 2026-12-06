@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { visibleTaskResult } from './knowledgeAnswers'
 import { ElMessage } from 'element-plus'
 import type { Task } from './types'
@@ -17,14 +17,12 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'update:modelValue', value: boolean): void
   (e: 'inspect', taskId: string): void
-  (e: 'steer', taskId: string, message: string): void
   (e: 'retry', taskId: string): void
   (e: 'cancel', taskId: string): void
   (e: 'review', taskId: string, approve: boolean): void
   (e: 'openDoc', docId: string): void
 }>()
 
-const steerInput = ref('')
 const result = computed(() => visibleTaskResult(props.task))
 
 /**
@@ -38,15 +36,6 @@ async function copyReport(): Promise<void> {
   } catch {
     ElMessage.warning('复制失败，可选中报告正文手动复制')
   }
-}
-
-/**
- * 提交运行时动态干预指引。
- */
-function onSteer() {
-  if (!props.task || !steerInput.value.trim()) return
-  emit('steer', props.task.id, steerInput.value.trim())
-  steerInput.value = ''
 }
 </script>
 
@@ -244,23 +233,6 @@ function onSteer() {
       </template>
 
       <el-empty v-else-if="task.state === 'review'" description="待负责人审核后发布结果" />
-
-      <div
-        v-if="task.state === 'running' && task.kind === 'research'"
-        class="mid-flight-steering-box"
-        style="margin-top: 18px"
-      >
-        <el-input
-          v-model="steerInput"
-          placeholder="发送补充要求（例如：优先筛选浙江产地供应商）"
-          clearable
-          @keyup.enter="onSteer"
-        >
-          <template #append>
-            <el-button type="warning" @click="onSteer">发送补充要求</el-button>
-          </template>
-        </el-input>
-      </div>
 
       <div class="dialog-actions" style="margin-top: 18px">
         <template v-if="task.state === 'review' && task.can_review">

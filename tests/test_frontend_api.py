@@ -335,3 +335,91 @@ await assert.rejects(load(path+'/comparison?baseline_id=test-b',{ changes:{} }),
         input=source, cwd=PROJECT, capture_output=True, text=True,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_research_sse_stream_cursor_and_event_mapping():
+    """验证调研 SSE 按事件编号去重、断线游标续读与事件类型映射。"""
+    executable = _node()
+    module = (PROJECT / "web/src/shared/researchStream.ts").as_uri()
+    source = """
+import assert from 'node:assert/strict'
+
+class FakeEventSource {
+  static instances = []
+  constructor(url) {
+    this.url = url
+    this.listeners = new Map()
+    this.closed = false
+    FakeEventSource.instances.push(this)
+  }
+  addEventListener(name, handler) {
+    this.listeners.set(name, handler)
+  }
+  close() {
+    this.closed = true
+  }
+  emit(name, data, lastEventId = '') {
+    const handler = this.listeners.get(name)
+    if (handler) handler({ data: JSON.stringify(data), lastEventId, type: name })
+  }
+}
+globalThis.EventSource = FakeEventSource
+const { openResearchThreadStream } = await import(MODULE)
+const events = []
+const handle = openResearchThreadStream('thread-a', {
+  after: 5,
+  onEvent: (event) => events.push(event),
+})
+const source = FakeEventSource.instances[0]
+assert.ok(source.url.startsWith('/api/research/threads/thread-a/events?after=5'))
+source.emit('stage', { stage: '正在调研', progress: 30, event_id: 6 })
+assert.deepEqual(events.map((event) => [event.type, event.eventId]), [['stage', 6]])
+source.emit('stage', { stage: '重复事件', progress: 31, event_id: 6 })
+assert.equal(events.length, 1)
+source.emit('result_delta', { text: '正文', event_id: 7 })
+source.emit('result_delta', { text: '', event_id: 8 })
+source.emit('delivery', { mission_id: 'mission-1', status: 'blocked', question_id: 'question-1', event_id: 9 })
+assert.deepEqual(
+  events.slice(1).map((event) => event.type),
+  ['result_delta', 'result_delta', 'delivery'],
+)
+assert.equal(events[2].data.text, '')
+assert.equal(handle.cursor(), 9)
+source.emit('message', { mission_id: 'mission-1' })
+assert.equal(events.length, 4)
+source.listeners.get('stage')({ data: 'not-json', lastEventId: '', type: 'stage' })
+assert.equal(events.length, 4)
+assert.equal(handle.close(), 9)
+source.emit('stage', { stage: '关闭后忽略', progress: 99, event_id: 10 })
+assert.equal(events.length, 4)
+const reopened = openResearchThreadStream('thread-a', {
+  after: handle.cursor(),
+  onEvent: () => {},
+})
+assert.ok(FakeEventSource.instances[1].url.endsWith('after=9'))
+reopened.close()
+let opens = 0
+let errors = 0
+const connected = openResearchThreadStream('thread-b', {
+  onEvent: () => {},
+  onOpen: () => {
+    opens += 1
+  },
+  onError: () => {
+    errors += 1
+  },
+})
+const second = FakeEventSource.instances[2]
+second.onopen()
+second.onerror()
+second.onerror()
+assert.equal(opens, 1)
+assert.equal(errors, 1)
+connected.close()
+"""
+    source = source.replace("MODULE", json.dumps(module))
+    result = subprocess.run(
+        [executable, "--experimental-strip-types", "--input-type=module"],
+        input=source, capture_output=True, text=True,
+    )
+    assert result.returncode == 0, result.stderr

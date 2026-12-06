@@ -226,20 +226,6 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
     })
   }
 
-  /**
-   * 向运行中任务发送补充要求。
-   * @param taskId - 目标任务 ID。
-   * @param message - 补充要求正文。
-   */
-  async function steerTask(taskId: string, message: string): Promise<void> {
-    if (!taskId || !message.trim()) return
-    await action(async () => {
-      await api('/tasks/' + taskId + '/steer', 'POST', { input: message.trim() })
-      ElMessage.success('补充要求已发送')
-      await load()
-    })
-  }
-
   /** 清除会话所属的任务窗口、请求及草稿。 */
   function clearTaskWorkspace(): void {
     taskOpen.value = false
@@ -281,7 +267,6 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
     reviewTask,
     cancelTask,
     retryTask,
-    steerTask,
     clearTaskWorkspace,
   }
 }

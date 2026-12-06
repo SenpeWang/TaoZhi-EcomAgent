@@ -294,7 +294,6 @@
     @review="reviewTask"
     @cancel="cancelTask"
     @retry="retryTask"
-    @steer="steerTask"
   />
 
   <TraceInspector
@@ -746,7 +745,6 @@ const {
   reviewTask,
   cancelTask,
   retryTask,
-  steerTask,
   clearTaskWorkspace,
 } = useTaskWorkspace({ api, user, tasks, knowledgePage, reviewPage, busy, action, load })
 

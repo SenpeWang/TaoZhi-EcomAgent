@@ -177,3 +177,177 @@ export interface Task {
   can_cancel: boolean
   events?: TaskEventItem[]
 }
+
+/**
+ * 调研会话摘要，对应 GET /api/research/conversations 的列表项。
+ * conversation_id 为会话编号；title 为最近 Mission 标题；missions 为会话内 Mission 数量；
+ * latest_status 为最近 Mission 状态；updated_at 为最近更新时间。
+ */
+export interface ResearchConversationSummary {
+  conversation_id: string
+  title: string
+  missions: number
+  latest_status: string
+  updated_at: string
+}
+
+/**
+ * 调研 Mission，对应 research_missions 表行。
+ * 记录原始诉求、授权、策略与生命周期状态（active/completed/stopped）。
+ */
+export interface ResearchMission {
+  id: string
+  router_thread_id: string
+  conversation_id: string
+  tenant_id: string
+  owner_id: string
+  title: string
+  original_request: string
+  authorization_refs?: Record<string, unknown>
+  policy?: Record<string, unknown>
+  mandate_scope?: string
+  parent_mission_id?: string | null
+  status: string
+  created_at?: string
+  updated_at?: string
+  completed_at?: string | null
+  stopped_at?: string | null
+}
+
+/**
+ * 一次调研 Run（执行尝试），阶段为
+ * queued/submitted/running/succeeded/error/timeout/cancelled/interrupted。
+ */
+export interface ResearchRun {
+  id: string
+  thread_id: string
+  mission_id: string | null
+  request?: Record<string, unknown>
+  phase: string
+  attempt?: number
+  job_id?: string
+  created_at?: string
+  started_at?: string | null
+  finished_at?: string | null
+  error?: string
+}
+
+/**
+ * 调研线程内的消息信封；source 区分用户/Router，purpose 表示请求或追问用途。
+ */
+export interface ResearchMessage {
+  id: string
+  source: string
+  purpose: string
+  content: string
+  target_thread_id?: string
+  target_mission_id?: string | null
+  routing_status?: string
+  created_at?: string
+}
+
+/**
+ * Worker 交付：status 为 progress/ready/blocked/failed；
+ * report_text 为报告正文；self_check 为自检摘要；
+ * question_id 非空表示等待用户确认交付。
+ */
+export interface ResearchDelivery {
+  id: string
+  mission_id: string
+  run_id: string
+  revision: string
+  status: string
+  summary: string
+  report_text: string
+  report_sha256?: string
+  self_check: { check: string; outcome: string }[]
+  question_id?: string | null
+  created_at?: string
+}
+
+/**
+ * 通用检查回执；check_type 为检查类型，outcome 为 pass/fail/unknown。
+ */
+export interface ResearchCheck {
+  id: string
+  mission_id: string
+  run_id: string | null
+  check_type: string
+  subject?: string
+  outcome: string
+  coverage?: Record<string, unknown>
+  created_at?: string
+}
+
+/**
+ * 独立验收回执；outcome 为 pass/fail/unknown，checks 内保存理由与逐项发现。
+ */
+export interface ResearchAcceptance {
+  id: string
+  mission_id: string
+  delivery_id: string
+  delivery_revision: string
+  reviewer_role?: string
+  outcome: string
+  checks?: { reason?: string; findings?: string[] }[]
+  created_at?: string
+}
+
+/**
+ * 工具操作账本；记录 tool_name、outcome、data_count 与来源链接。
+ */
+export interface ResearchOperation {
+  id: string
+  mission_id: string
+  run_id: string
+  operation_type?: string
+  tool_name: string
+  request_sha256?: string
+  arguments?: Record<string, unknown>
+  outcome: string
+  data_count: number
+  result_ref?: string
+  source_urls?: string[]
+  created_at?: string
+}
+
+/**
+ * Mission 卡完整视图，对应 GET /api/research/missions/{mission_id}。
+ */
+export interface ResearchMissionView {
+  mission: ResearchMission
+  runs: ResearchRun[]
+  messages: ResearchMessage[]
+  delivery: ResearchDelivery | null
+  checks: ResearchCheck[]
+  acceptance: ResearchAcceptance | null
+  operations: ResearchOperation[]
+}
+
+/**
+ * 会话详情，对应 GET /api/research/conversations/{conversation_id}。
+ * missions 为 Mission 行，missions_view 为每张 Mission 卡的完整视图。
+ */
+export interface ResearchConversationDetail {
+  conversation_id: string
+  missions: ResearchMission[]
+  missions_view: ResearchMissionView[]
+}
+
+/**
+ * 新建会话的返回，conversation_id 为逻辑会话编号，title 为标题。
+ */
+export interface ResearchConversationCreated {
+  conversation_id: string
+  title: string
+}
+
+/**
+ * 提交用户消息的返回：会话、Router 线程、Router Run 与新消息身份。
+ */
+export interface ResearchMessageReceipt {
+  conversation_id: string
+  thread_id: string
+  run_id: string
+  message_id: string
+}
