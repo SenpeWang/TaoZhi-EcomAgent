@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 from taozhi.config import ROOT
 from taozhi.domain.errors import Denied
-from taozhi.interface.routers import admin, auth, documents, evaluations, system, tasks, traces
+from taozhi.interface.routers import admin, auth, documents, evaluations, research, system, tasks, traces
 
 if not logging.getLogger().handlers:
     logging.basicConfig(
@@ -85,6 +85,7 @@ app.include_router(system.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
 app.include_router(documents.router)
+app.include_router(research.router)
 app.include_router(tasks.router)
 app.include_router(traces.router)
 app.include_router(evaluations.router)

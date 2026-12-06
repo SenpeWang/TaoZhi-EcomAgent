@@ -52,7 +52,7 @@ def test_stores_expose_required_attributes():
             "get_job", "get_job_by_id", "update_job_stage", "complete_job", "list_ask_jobs",
         },
         "research": {
-            "connection", "access", "job_repo", "research_task_repo",
+            "connection", "access", "job_repo", "research_task_repo", "research_host",
             "checkpointer", "get_job", "get_job_by_id", "append_steering_to_job",
             "list_research_conversation_summaries", "list_research_conversation_turns",
             "delete_research_conversation_records", "record_research_model_call",

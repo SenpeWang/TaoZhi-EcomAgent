@@ -41,6 +41,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache
     from taozhi.infrastructure.knowledge.storage import get_blob_store
     from taozhi.infrastructure.observability import diagnostics, span_attributes, tracing
+    from taozhi.infrastructure.persistence.research_host_repo import ResearchHostRepository
     from taozhi.infrastructure.persistence import (
         access_repo,
         admin_repo,
@@ -141,6 +142,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
             """配置默认调研数据端口。"""
             configure_research_store(_namespace(
                 access=access_repo, job_repo=job_repo, research_task_repo=research_task_repo,
+                research_host=ResearchHostRepository(),
                 checkpointer=_research_checkpointer,
             ))
 

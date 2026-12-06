@@ -8,13 +8,6 @@ from pydantic import Field, model_validator
 from taozhi.interface.schemas.common import Input
 
 
-class SteerInput(Input):
-    """运行中协同调研任务中途动态干预请求体。"""
-
-    input: str = Field(min_length=1, max_length=2000)
-    request_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
-
-
 class Question(Input):
     """智能问答与市场协同调研任务提交请求体。"""
 

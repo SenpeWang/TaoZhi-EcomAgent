@@ -1178,7 +1178,7 @@ def test_research_history_derives_facts_only_from_visible_turns(clients):
             ]}
             conn.execute("UPDATE jobs SET state='completed',stage=%s,result=%s,sources=%s WHERE id=%s",
                          (summary, as_jsonb(result), as_jsonb(sources), task))
-    reply = staff.get(f"/api/research/conversation/{conv}")
+    reply = staff.get(f"/api/research/legacy/conversation/{conv}")
     assert reply.status_code == 200, reply.text
     body = reply.json()
     assert [f["object"] for f in body["memory_facts"]] == ["本轮可见事实"]
@@ -1187,8 +1187,8 @@ def test_research_history_derives_facts_only_from_visible_turns(clients):
     assert all(secret not in reply.text for secret in ("保密洞察", "保密主题"))
     with database_connection() as conn:
         conn.execute("UPDATE jobs SET sources=%s WHERE id=%s", (as_jsonb([{"document_id": "已撤权"}]), first))
-    assert "公开主题" not in staff.get("/api/research/conversations").text
-    assert "公开主题" not in staff.get(f"/api/research/conversation/{conv}").text
+    assert "公开主题" not in staff.get("/api/research/legacy/conversations").text
+    assert "公开主题" not in staff.get(f"/api/research/legacy/conversation/{conv}").text
 
 
 def test_cancellation_and_permission_change(monkeypatch,clients):

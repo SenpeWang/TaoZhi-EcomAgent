@@ -16,6 +16,7 @@ from taozhi.domain.interfaces.ports import get_document_store
 from taozhi.application.evaluation.execution import process_evaluation_job
 from taozhi.application.rag.execution import process_question_job
 from taozhi.application.research.execution import process_research_job
+from taozhi.application.research.host import service as research_host_service
 from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.application.common.guard import guard_store
 from taozhi.application.common.guard_context import use_guard_store
@@ -76,7 +77,10 @@ def run_job(job: dict) -> None:
                     if job["kind"] == "ingest":
                         process_ingestion_job(get_document_store(), job)
                     elif job["kind"] == "research":
-                        process_research_job(get_research_store(), job, get_services_store())
+                        if (job.get("payload") or {}).get("run_kind"):
+                            research_host_service.run_research_job(get_research_store(), job)
+                        else:
+                            process_research_job(get_research_store(), job, get_services_store())
                     elif job["kind"] == "evaluation":
                         process_evaluation_job(get_evaluation_store(), job)
                     else:
@@ -101,9 +105,13 @@ def process_next_job() -> bool:
 
 
 def sweep() -> None:
-    """Kafka 消费空窗对账回调：续报心跳、超时复核清理并补认领遗留任务。"""
+    """Kafka 消费空窗对账回调：续报心跳、超时复核、补齐调研 Run 后补认领任务。"""
     heartbeat()
     get_worker_runtime().expire_stale_reviews()
+    try:
+        research_host_service.dispatch_pending_runs(get_research_store())
+    except Exception:
+        pass
     process_next_job()
 
 

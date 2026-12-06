@@ -68,20 +68,6 @@ def get_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
         return data
 
 
-def list_research_tasks(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
-    """读取某次调研执行的持久任务板与评论。"""
-    with store.connection() as c:
-        r = store.job_repo.get_job(c, p.tenant_id, task_id)
-        if not r or not can_task(p, r):
-            raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        rows = store.research_task_repo.list_tasks(
-            c, tenant_id=p.tenant_id, job_id=task_id, run_version=int(r["run_version"])
-        )
-        for row in rows:
-            row["comments"] = store.research_task_repo.list_comments(c, row["id"])
-        return {"items": rows}
-
-
 def cancel_task(store: Any, p: Principal, task_id: str) -> dict[str, str]:
     """请求取消正在排队、执行或待审核中的任务。"""
     with store.connection() as c:

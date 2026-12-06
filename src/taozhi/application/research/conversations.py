@@ -1,16 +1,12 @@
 """市场调研的会话查询、记忆展示、中途干预和删除。"""
 from __future__ import annotations
 
-from taozhi.domain.roles import is_system_admin
-
 import logging
-import secrets
 from typing import Any
 
 from taozhi.domain.access import RESTRICTED_QUESTION
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.entities import Principal
-from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
 
 _LOG = logging.getLogger(__name__)
@@ -76,37 +72,3 @@ def delete_research_conversation(store: Any, p: Principal, conversation_id: str)
         store.delete_research_conversation_records(c, p.tenant_id, p.id, conversation_id)
         store.audit(c, p, "删除调研对话", conversation_id, p.root, 1)
     return {"message": "对话已成功删除"}
-
-
-def steer_task(store: Any, p: Principal, task_id: str, *, text: str, request_id: str = "") -> dict[str, Any]:
-    """向运行中的协同调研任务注入幂等中途干预指令。"""
-    steer_id = request_id.strip() or f"steer_{secrets.token_hex(8)}"
-    with store.connection() as c:
-        r = store.get_job(c, p.tenant_id, task_id, for_update=True)
-        if not r:
-            raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        if r["state"] not in ("queued", "running"):
-            raise Denied("只能对进行中的任务追加干预指令", "CONFLICT", 409)
-        if not (r["owner_id"] == p.id or p.superuser or is_system_admin(p.role_level)):
-            raise Denied("无权干预该任务", "FORBIDDEN", 403)
-        existing_items = ((r.get("payload") or {}).get("steering_inputs")) or []
-        if any(isinstance(item, dict) and str(item.get("id") or "") == steer_id for item in existing_items):
-            return {"message": "中途干预指令已受理（幂等命中）", "task_id": task_id, "input": text, "request_id": steer_id}
-        run_ver = r.get("run_version") or 1
-        store.append_steering_to_job(c, r, steer_id, text)
-        store.audit(c, p, "中途动态干预", task_id, r["node_id"], r["input_level"], detail={"request_id": steer_id})
-
-    try:
-        from taozhi.application.research.graph import build_autonomous_agent_graph
-
-        with store.checkpointer() as saver:
-            graph = build_autonomous_agent_graph(checkpointer=saver, require_checkpointer=True)
-            thread_id = f"research_{task_id}_{run_ver}"
-            cfg = {"configurable": {"thread_id": thread_id}}
-            snap = graph.get_state(cfg)
-            seen_ids = set((snap.values or {}).get("steering_event_ids") or []) if snap else set()
-            if steer_id not in seen_ids:
-                graph.update_state(cfg, {"steering_inbox": [text], "steering_event_ids": [steer_id]})
-    except Exception as exc:
-        _LOG.warning("检查点即时注入失败，使用数据库队列（%s）", type(exc).__name__)
-    return {"message": "中途干预指令已发送并生效", "task_id": task_id, "input": text, "request_id": steer_id}
