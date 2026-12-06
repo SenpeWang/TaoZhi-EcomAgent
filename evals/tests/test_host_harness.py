@@ -514,7 +514,10 @@ def test_live_gateway_selects_submitted_worker_run_only():
 def test_live_gateway_job_lookup_rejects_missing_run_or_job():
     """Run 不存在或未绑定 Job 时同步执行入口直接失败，不继续调度。"""
     class _MissingRun(_HostRepoFake):
+        """模拟 Run 记录缺失的 Host 仓储替身。"""
+
         def get_run(self, conn, run_id, for_update=False):
+            """返回 None，表示 Run 不存在。"""
             return None
 
     gateway = LiveHostGateway()
@@ -568,8 +571,13 @@ def test_live_gateway_loads_principal_from_configured_account(monkeypatch):
     calls: dict = {}
 
     class _AccountStore(_LiveStoreFake):
+        """模拟可按账号解析正式主体的数据端口替身。"""
+
         class _Repo(_HostRepoFake):
+            """模拟账号查询仓储替身。"""
+
             def active_user_id(self, conn, tenant_id, username):
+                """记录账号查询参数并返回固定用户编号。"""
                 calls["params"] = (tenant_id, username)
                 return "user_owner"
 
@@ -586,8 +594,13 @@ def test_live_gateway_loads_principal_from_configured_account(monkeypatch):
     assert calls["params"] == ("tenant_test", "owner")
 
     class _MissingAccount(_LiveStoreFake):
+        """模拟配置账号不存在的端口替身。"""
+
         class _Repo(_HostRepoFake):
+            """模拟账号缺失的仓储替身。"""
+
             def active_user_id(self, conn, tenant_id, username):
+                """返回 None，表示配置账号不可用。"""
                 return None
 
         def __init__(self):

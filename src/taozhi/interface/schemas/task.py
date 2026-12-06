@@ -1,4 +1,4 @@
-"""问答、多智能体协同调研、干预指令与工具调用请求模型。"""
+"""智能问答与工具调用请求模型。"""
 from __future__ import annotations
 
 from typing import Literal
@@ -9,11 +9,10 @@ from taozhi.interface.schemas.common import Input
 
 
 class Question(Input):
-    """智能问答与市场协同调研任务提交请求体。"""
+    """智能问答任务提交请求体；调研任务统一走 /api/research 接口。"""
 
     question: str = Field(min_length=1, max_length=4000)
-    kind: Literal["ask", "research"] = "ask"
-    platforms: list[str] = Field(default_factory=list, max_length=8)
+    kind: Literal["ask"] = "ask"
     node_id: str = ""
     input_level: int = Field(default=1, ge=1, le=3)
     conversation_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
@@ -23,7 +22,6 @@ class Question(Input):
     allow_general_knowledge: bool = False
     sku_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
     order_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
-    keyword: str = Field(default="", max_length=100)
 
 
 class Tool(Input):

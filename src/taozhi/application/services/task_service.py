@@ -14,20 +14,19 @@ def submit_task(store: Any,
     p: Principal,
     *,
     question: str,
-    kind: str,
     node_id: str,
     conversation_id: str,
     payload_data: dict[str, Any],
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """提交智能问答或自主协同调研任务，强制由服务端判定密级上限。"""
+    """提交智能问答任务，强制由服务端判定密级上限。"""
     node = node_id or next((m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root)
     input_level = 3 if p.superuser else (2 if p.leader else 1)
     with store.connection() as c:
         job = store.job_repo.create_job(
             c,
             p,
-            kind,
+            "ask",
             node,
             payload_data,
             question,

@@ -461,17 +461,6 @@ def update_model_call(conn: Any, call_id: str, elapsed_ms: int, prompt_tokens: i
     )
 
 
-def record_research_model_call(conn: Any, job: dict, role: str, event: dict) -> None:
-    """将端点尝试的实际结果一次写入账本，以调用起始时间对齐并行阶段。"""
-    conn.execute(
-        "INSERT INTO model_calls(tenant_id,job_id,role,elapsed_ms,prompt_tokens,completion_tokens,outcome,created_at) "
-        "SELECT tenant_id,id,%s,%s,%s,%s,%s,to_timestamp(%s) FROM jobs "
-        "WHERE tenant_id=%s AND id=%s AND kind='research' AND run_version=%s",
-        (role, event["latency_ms"], event.get("prompt_tokens", 0), event.get("completion_tokens", 0),
-         event["outcome"], event["started_at"], job["tenant_id"], job["id"], job["run_version"]),
-    )
-
-
 def conversation_question_reference(
     conn: Any, tenant_id: str, owner_id: str, conversation_id: str, before: tuple[datetime, str], reference_id: str | None = None,
 ) -> dict | None:
@@ -553,23 +542,6 @@ def mark_job_cancelled(conn: Any, job_id: str) -> None:
     )
     if changed:
         _record_job_event(conn, changed)
-
-
-def append_steering_to_job(conn: Any, job: dict, steer_id: str, text: str) -> None:
-    """向运行中任务的 JSON payload 追加幂等干预指令并写入事件流。"""
-    stage_desc = f"【用户中途追加干预指令】：{text}"
-    conn.execute(
-        "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) VALUES(%s,%s,%s,%s,%s,%s)",
-        (job["tenant_id"], job["id"], job["run_version"], stage_desc, job["progress"], job["state"]),
-    )
-    conn.execute(
-        """UPDATE jobs SET payload = jsonb_set(
-            COALESCE(payload, '{}'::jsonb),
-            '{steering_inputs}',
-            COALESCE(payload->'steering_inputs', '[]'::jsonb) || jsonb_build_array(%s)
-        ) WHERE id=%s""",
-        (as_jsonb({"id": steer_id, "text": text}), job["id"]),
-    )
 
 
 def requeue_job(conn: Any, tenant_id: str, job_id: str, new_ver: int) -> None:

@@ -60,7 +60,6 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         _FLAT = {
             "connection": database.database_connection,
             "fetch_one": database.fetch_one,
-            "append_steering_to_job": job_repo.append_steering_to_job,
             "complete_job": job_repo.complete_job,
             "delete_research_conversation_records": job_repo.delete_research_conversation_records,
             "get_job": job_repo.get_job,
@@ -69,7 +68,6 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
             "list_research_conversation_turns": job_repo.list_research_conversation_turns,
             "lock_running_job": job_repo.lock_running_job,
             "present_job": job_repo.present_job,
-            "record_research_model_call": job_repo.record_research_model_call,
             "update_job_stage": job_repo.update_job_stage,
             "audit": access_repo.audit,
             "sources_valid": access_repo.sources_valid,

@@ -521,11 +521,11 @@ def test_expire_stale_reviews_cancels_expired_rows():
     assert args[1] == ("mofa", "job_stale_1", 2)
 
 
-def test_process_research_job_reads_budgets_from_settings():
-    """测试 process_research_job 从 get_settings() 读取 llm_timeout 与调研预算（避免 Config 缺属性报错）。"""
+def test_research_host_worker_reads_budgets_from_settings():
+    """测试 Host Worker 从 get_settings() 读取 llm_timeout 与调研预算（等价覆盖已删除的旧执行入口）。"""
     from types import SimpleNamespace
-    from contextlib import contextmanager
-    from taozhi.application.research.execution import process_research_job
+    from taozhi.application.research.host import worker as host_worker
+    from taozhi.domain.research_host import MissionPolicy
 
     fake_settings = SimpleNamespace(
         llm_timeout=95,
@@ -533,56 +533,40 @@ def test_process_research_job_reads_budgets_from_settings():
         research_max_parallel_subagents=2,
         research_max_subagent_steps=3,
     )
-    fake_conn = MagicMock()
-    fake_conn.execute.return_value = None
-
-    @contextmanager
-    def _fake_db():
-        """提供假数据库连接的上下文管理器。"""
-        yield fake_conn
-
-    @contextmanager
-    def _fake_saver():
-        """提供假检查点保存器的上下文管理器。"""
-        saver = MagicMock()
-        yield saver
-
+    mission = {
+        "id": "mission_1",
+        "tenant_id": "mofa",
+        "title": "蓝牙耳机",
+        "original_request": "分析蓝牙耳机市场",
+        "conversation_id": "conversation_1",
+        "status": "active",
+        "policy": MissionPolicy().to_dict(),
+        "authorization_refs": {},
+    }
+    job = {"id": "job_res_1", "tenant_id": "mofa", "run_version": 1}
+    payload = {"run_id": "run_1", "thread_id": "wthread_1", "mission_id": "mission_1"}
+    store = MagicMock()
+    store.research_host.get_run.return_value = {"id": "run_1", "phase": "submitted"}
+    store.research_host.get_mission.return_value = mission
+    store.research_host.latest_delivery.return_value = None
+    store.research_host.claim_inbox.return_value = []
     captured = {}
 
     def _fake_execute(**kwargs):
-        """替身调研执行入口，记录参数并返回固定报告。
+        """替身调研执行入口，记录预算参数后主动中止，避免依赖真实图执行。
 
         Args:
             kwargs: 关键字参数。
         """
         captured.update(kwargs)
-        return {"cancelled": False, "report": "# 报告", "platforms": []}
+        raise RuntimeError("捕获预算参数后中止")
 
-    job = {
-        "id": "job_res_1",
-        "tenant_id": "mofa",
-        "run_version": 1,
-        "question": "分析蓝牙耳机市场",
-        "conversation_id": "conversation_1",
-        "payload": {"keyword": "蓝牙耳机"},
-    }
-    store = MagicMock()
-    store.connection = _fake_db
-    store.checkpointer = _fake_saver
-    store.get_job_by_id.return_value = {
-        "state": "running", "run_version": 1, "cancel_requested": False,
-        "owner_id": "user_1", "owner_version": 1, "payload": job["payload"],
-    }
-    store.load_principal.return_value = SimpleNamespace(version=1)
-    store.lock_running_job.return_value = {
-        "owner_id": "user_1", "owner_version": 1, "tenant_id": "mofa",
-        "payload": job["payload"], "created_at": None,
-    }
     with (
-        patch("taozhi.application.research.execution.get_settings", return_value=fake_settings),
-        patch("taozhi.application.research.execution.execute_autonomous_agents", side_effect=_fake_execute),
+        patch("taozhi.application.research.host.worker.get_settings", return_value=fake_settings),
+        patch("taozhi.application.research.host.worker.execute_autonomous_agents", side_effect=_fake_execute),
+        pytest.raises(RuntimeError),
     ):
-        process_research_job(store, job, MagicMock())
+        host_worker.run_worker_run(store, job, payload)
 
     assert captured["timeout_seconds"] == 240.0
     assert captured["max_turns"] == 4
@@ -590,6 +574,8 @@ def test_process_research_job_reads_budgets_from_settings():
     assert captured["max_subagent_steps"] == 3
     assert captured["require_checkpointer"] is True
     assert captured["conversation_id"] == "conversation_1"
+    assert captured["keyword"] == "蓝牙耳机"
+    assert captured["initial_steering"] == []
 
 
 def test_sensenova_router_failover_circuit_and_compliance():

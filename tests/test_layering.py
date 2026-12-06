@@ -245,7 +245,6 @@ execution_modules = {
     'taozhi.application.bi.workflow',
     'taozhi.application.rag.execution',
     'taozhi.application.rag.workflow',
-    'taozhi.application.research.execution',
     'taozhi.application.research.graph',
     'taozhi.infrastructure.mcp.server',
     'taozhi.infrastructure.knowledge.retriever',

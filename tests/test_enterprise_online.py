@@ -1,5 +1,5 @@
 """真实 PostgreSQL、会话、接口与 LangGraph 的企业边界验收。"""
-import json,time
+import json
 import subprocess
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
@@ -77,6 +77,21 @@ def task_id(client,question="MC-500 的切幅是多少？",**extra):
     r=client.post("/api/tasks",json={"question":question,**extra})
     assert r.status_code==202,r.text
     return r.json()["id"]
+def research_task_id(client,question="MC-500 的切幅是多少？",conversation_id=""):
+    """直接写入历史调研任务：/api/tasks 已不受理 research，保留原 job、审计与会话语义。
+
+    Args:
+        client: 具有该任务所属身份会话的测试客户端。
+        question: 任务问题文本。
+        conversation_id: 历史调研会话编号。
+    """
+    user_id=client.get("/api/auth/me").json()["id"]
+    with database_connection() as c:
+        owner=load_principal(c,user_id)
+        node=next((m["node_id"] for m in owner.memberships if m["role"] in ("leader","employee")),owner.root)
+        level=3 if owner.superuser else (2 if owner.leader else 1)
+        job=create_job(c,owner,"research",node,{},question=question,level=level,conversation_id=conversation_id)
+    return job["id"]
 def fake_model(monkeypatch,seen=None):
     """用替身模型替换 LLM 客户端并记录收到的提示词。
 
@@ -317,8 +332,12 @@ def test_cross_tenant_documents_tasks_and_tools(clients, kind):
     path = "/api/admin/traces"
     staff = clients["staff"]
     owners, _ = ids()
-    own = task_id(staff, "合成商品售后政策", kind=kind)
-    peer = task_id(clients["boss"], "合成商品包装规格", kind=kind)
+    if kind == "research":
+        own = research_task_id(staff, "合成商品售后政策")
+        peer = research_task_id(clients["boss"], "合成商品包装规格")
+    else:
+        own = task_id(staff, "合成商品售后政策")
+        peer = task_id(clients["boss"], "合成商品包装规格")
     assert {r["id"] for r in admin.get(path, params={"kind": kind, "owner_id": "all"}).json()["items"]} == {own, peer}
     assert [r["id"] for r in admin.get(path, params={"owner_id": owners["boss"]}).json()["items"]] == [peer]
     assert [r["id"] for r in staff.get(path).json()["items"]] == [own]
@@ -333,7 +352,7 @@ def test_trace_owner_scope_and_cursor(clients):
     admin = clients["admin"]
     users, _ = ids()
     first = task_id(clients["staff"], "轨迹检查 商品说明")
-    second = task_id(clients["boss"], "轨迹检查 渠道趋势", kind="research")
+    second = research_task_id(clients["boss"], "轨迹检查 渠道趋势")
     assert TestClient(app).get(path).status_code == 401
     for role, expected in (("staff", [first]), ("leader", []), ("boss", [second])):
         member = clients[role]
@@ -388,7 +407,7 @@ def test_trace_owner_selector_search_and_paging(clients):
 
 def test_admin_trace_projects_question_and_execution_metadata(clients):
     """状态事件可以跨版本翻页，任务结果自报的 ID 与业务计量均不作为采集数据。"""
-    job_id = task_id(clients["boss"], "供应商联系人13812345678", kind="research")
+    job_id = research_task_id(clients["boss"], "供应商联系人13812345678")
     path = f"/api/admin/traces/{job_id}"
     trace_id = "0123456789abcdef0123456789abcdef"
     result = {"report": "保密报告正文", "trace_id": trace_id}
@@ -428,7 +447,7 @@ def test_admin_trace_projects_question_and_execution_metadata(clients):
 def test_admin_run_and_span_paging_across_retries(clients):
     """同一次重试的两条链路分别汇总，类型筛选覆盖默认页之外的真实节点。"""
     staff, admin = clients["staff"], clients["admin"]
-    job_id = task_id(staff, "测试调研调用树", kind="research")
+    job_id = research_task_id(staff, "测试调研调用树")
     path = f"/api/admin/traces/{job_id}/runs"
     assert admin.get(path).json()["items"] == []
     old_trace, sibling_trace, trace_id = "1" * 32, "e" * 32, "f" * 32
@@ -523,7 +542,7 @@ def test_admin_run_and_span_paging_across_retries(clients):
 def test_research_activities_order_and_actor_across_pages(clients):
     """并发调用按开始时间分页，在完整链路中归属最近 Agent，并保留实际结果。"""
     staff, admin = clients["staff"], clients["admin"]
-    job_id = task_id(staff, "按时间查看调研活动", kind="research")
+    job_id = research_task_id(staff, "按时间查看调研活动")
     trace_id, sibling_trace = "a" * 32, "b" * 32
     path = f"/api/admin/traces/{job_id}/runs/{trace_id}/activities"
     start = datetime.now(timezone.utc)
@@ -1014,6 +1033,12 @@ def test_idempotency_conflict_and_queue(clients):
     a=c.post("/api/tasks",json={"question":"规格"},headers=h);b=c.post("/api/tasks",json={"question":"规格"},headers=h)
     assert a.status_code==b.status_code==202 and a.json()["id"]==b.json()["id"]
     assert c.post("/api/tasks",json={"question":"其他问题"},headers=h).status_code==409
+def test_research_submission_is_rejected_by_task_api(clients):
+    """调研统一走 /api/research：/api/tasks 拒绝 kind=research 提交且不创建任务。"""
+    r=clients["staff"].post("/api/tasks",json={"question":"调研保温杯市场","kind":"research"})
+    assert r.status_code==422
+    with database_connection() as c:
+        assert fetch_one(c,"SELECT count(*) AS n FROM jobs WHERE kind='research'")["n"]==0
 def test_worker_lease_fence_and_recovery(monkeypatch,clients):
     """验证租约过期后新进程接管，旧进程写入被围栏拒绝。
 
@@ -1033,10 +1058,10 @@ def test_worker_lease_fence_and_recovery(monkeypatch,clients):
 
 def test_trace_lifecycle_tracks_attempts_and_rejects_stale_callbacks(clients):
     """同一提问只入队一次，旧租约与已取消尝试均不能追加运行事件。"""
-    from taozhi.infrastructure.persistence.job_repo import claim_job_by_id, record_research_model_call, update_job_stage
+    from taozhi.infrastructure.persistence.job_repo import claim_job_by_id, update_job_stage
 
     staff = clients["staff"]
-    request = {"question": "检查调研执行轨迹", "kind": "research"}
+    request = {"question": "检查调研执行轨迹"}
     headers = {"Idempotency-Key": "trace-lifecycle"}
     first = staff.post("/api/tasks", json=request, headers=headers)
     assert first.status_code == 202
@@ -1047,12 +1072,6 @@ def test_trace_lifecycle_tracks_attempts_and_rejects_stale_callbacks(clients):
     with database_connection() as c:
         c.execute("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=%s", (job_id,))
     active = claim_job_by_id(job_id, "second-worker")
-    with database_connection() as c:
-        event = {"outcome": "ok", "latency_ms": 150, "started_at": time.time(), "prompt_tokens": 12, "completion_tokens": 8}
-        record_research_model_call(c, original, "旧角色", event)
-        record_research_model_call(c, active, "调研主协调器", event)
-        calls = fetch_all(c, "SELECT role,prompt_tokens,completion_tokens,outcome FROM model_calls WHERE job_id=%s", (job_id,))
-        assert calls == [{"role": "调研主协调器", "prompt_tokens": 12, "completion_tokens": 8, "outcome": "ok"}]
     with pytest.raises(Denied), database_connection() as c:
         update_job_stage(c, active["tenant_id"], job_id, original["run_version"], "旧回调", 90)
     with database_connection() as c:
@@ -1083,7 +1102,7 @@ def test_report_output_before_completion_resets_and_resumes(clients):
     import asyncio
 
     staff = clients["staff"]
-    task = task_id(staff, "报告正文流", kind="research")
+    task = research_task_id(staff, "报告正文流")
     job = claim_job_by_id(task, "research-worker")
     version = job["run_version"]
     with database_connection() as conn:
@@ -1169,8 +1188,8 @@ def test_research_history_derives_facts_only_from_visible_turns(clients):
     """同一会话内隐藏轮次的结果不得通过会话摘要、阶段日志及记忆事实旁路泄露。"""
     staff = clients["staff"]
     conv = "visible_history"
-    first = task_id(staff, "公开主题", kind="research", conversation_id=conv)
-    hidden = task_id(staff, "保密主题", kind="research", conversation_id=conv)
+    first = research_task_id(staff, "公开主题", conversation_id=conv)
+    hidden = research_task_id(staff, "保密主题", conversation_id=conv)
     with database_connection() as conn:
         for task, summary, sources in ((first, "本轮可见事实", []), (hidden, "保密洞察", [{"document_id": "已撤权"}])):
             result = {"context_summary": summary, "keyword": "测试主题", "evidence_pool": [

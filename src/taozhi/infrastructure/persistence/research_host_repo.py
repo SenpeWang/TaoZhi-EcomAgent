@@ -28,7 +28,6 @@ class ResearchHostRepository:
         """生成业务编号。"""
         return new_id(prefix)
 
-    # ---- thread ----
     def create_thread(self, conn: Any, *, thread_id: str, kind: str, tenant_id: str,
                       user_id: str, conversation_id: str, mission_id: str | None,
                       title: str = "") -> dict:
@@ -64,7 +63,6 @@ class ResearchHostRepository:
         conn.execute("UPDATE research_threads SET status='closed', updated_at=now() WHERE id=%s",
                      (thread_id,))
 
-    # ---- mission ----
     def create_mission(self, conn: Any, *, mission_id: str, router_thread_id: str,
                        conversation_id: str, tenant_id: str, owner_id: str, title: str,
                        original_request: str, authorization: dict, policy: dict,
@@ -131,7 +129,6 @@ class ResearchHostRepository:
             tuple(params),
         )
 
-    # ---- run ----
     def create_run(self, conn: Any, *, run_id: str, thread_id: str, mission_id: str | None,
                    request: dict) -> dict:
         """创建或读取同身份的 Run（admission 幂等）。"""
@@ -204,7 +201,6 @@ class ResearchHostRepository:
             conn, "UPDATE research_runs SET result=%s WHERE id=%s RETURNING *",
             (as_jsonb(result), run_id))
 
-    # ---- message / inbox ----
     def insert_message(self, conn: Any, *, message_id: str, tenant_id: str, source: str,
                        source_event_id: str, event_version: str, target_thread_id: str,
                        target_mission_id: str | None, purpose: str, content: str,
@@ -312,7 +308,6 @@ class ResearchHostRepository:
             (thread_id,))
         return int(row["n"] if row else 0)
 
-    # ---- delivery / check / acceptance ----
     def insert_delivery(self, conn: Any, **fields: Any) -> dict:
         """写入一条交付记录。"""
         keys = ("id", "mission_id", "run_id", "revision", "status", "summary",
@@ -373,7 +368,6 @@ class ResearchHostRepository:
             conn, "SELECT * FROM research_acceptances WHERE delivery_id=%s "
                   "ORDER BY created_at DESC, id DESC LIMIT 1", (delivery_id,))
 
-    # ---- ledger ----
     def insert_operation(self, conn: Any, **fields: Any) -> dict:
         """写入一条工具操作账本。"""
         return fetch_one(
@@ -430,7 +424,6 @@ class ResearchHostRepository:
             "WHERE source_message_id=%s ORDER BY created_at DESC, id DESC LIMIT 1",
             (source_message_id,))
 
-    # ---- input decision / events ----
     def insert_input_decision(self, conn: Any, **fields: Any) -> dict:
         """写入 Router 输入处理决定。"""
         return fetch_one(

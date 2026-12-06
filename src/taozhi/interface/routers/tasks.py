@@ -1,4 +1,4 @@
-"""智能问答、协同调研会话、任务控制流（取消/干预/重试/审核/SSE）与工具路由。"""
+"""智能问答、历史调研会话只读查询、任务控制流（取消/重试/审核/SSE）与工具路由。"""
 from __future__ import annotations
 
 import asyncio
@@ -27,12 +27,11 @@ def ask(
     p=Depends(identity),
     store=Depends(get_services_store),
 ):
-    """提交智能问答或协同调研任务，内容密级由当前登录主体权限自动确定。"""
-    data = payload.model_dump(exclude={"question", "node_id", "input_level", "conversation_id"})
+    """提交智能问答任务，内容密级由当前登录主体权限自动确定。"""
+    data = payload.model_dump(exclude={"question", "kind", "node_id", "input_level", "conversation_id"})
     return task_service.submit_task(store,
         p,
         question=payload.question,
-        kind=payload.kind,
         node_id=payload.node_id,
         conversation_id=payload.conversation_id,
         payload_data=data,

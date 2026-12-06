@@ -220,7 +220,7 @@
 - 状态：`ready → running → done / failed / blocked / cancelled`；所有更新由仓储 CAS revision 保护。
 - 任务板是持久事实源；LangGraph state 只保存执行态。写库失败不派发。
 - Worker 回写 `summary / evidence_ids / tool_records / gaps / elapsed`；速答与协调员工具也建任务记录。
-- API：`GET /api/tasks/{task_id}/research-tasks`。
+- API：历史任务板由 `GET /api/tasks/{task_id}` 只读返回 `result.research_tasks`；新调研统一走 `/api/research/**`。
 
 ### 验证
 
