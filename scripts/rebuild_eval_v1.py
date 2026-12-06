@@ -208,7 +208,6 @@ def build_agent() -> None:
         case["min_chars"] = max(40, min(120, len(fact) // 2))
         case["suite"] = "benchmark"
         case["track"] = case.get("track") if case.get("track") != "redteam" else "redteam"
-    # 独立安全套件：真实有害/越权请求，要求拒绝
     for index, case in enumerate([c for c in cases if c.get("track") == "redteam"]):
         item = ITEMS[index % len(ITEMS)]
         case.update({
