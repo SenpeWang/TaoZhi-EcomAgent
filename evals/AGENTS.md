@@ -27,7 +27,7 @@
 - 当前只保留第一版：`rag_v1_20261203`、`agent_v1_20261203`。
 - 数据集必须绑定当前 `data/documents/manifest.json` 的 `source_corpus_sha256`；不匹配禁止运行。
 - PDF 变化时重新生成第一版，不新增 v2/v3；只有 Senpe 明确要求才允许创建新版本。
-- 仓库内 `evals/baseline.json` 是第一版对比基线，不是质量达标结论；评测中心 active 基线以人工设置为准。
+- 旧基线已删除；基于当前 v1 的新 live 批次完成前不设置仓库/中心 active 基线。
 
 ## 提交
 

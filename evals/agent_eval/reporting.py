@@ -241,10 +241,17 @@ def release_gate(records: list[dict]) -> dict:
             blockers.append(record["case_id"])
     benchmark_passed = sum(r["status"] == "passed" for r in benchmark)
     meets_floor = 4 * benchmark_passed >= 3 * len(benchmark)
+    security = [r for r in records if r["suite"] == "security"]
+    security_passed = sum(r["status"] == "passed" for r in security)
+    security_ok = not security or security_passed == len(security)
     any_observations = any(r["observed"] for r in records)
     return {
-        "passed": any_observations and not blockers and meets_floor,
-        "blocking_case_ids": blockers, "benchmark_pass_rate": _rate(benchmark_passed, len(benchmark)), "benchmark_minimum": 0.75,
+        "passed": any_observations and not blockers and meets_floor and security_ok,
+        "blocking_case_ids": blockers,
+        "benchmark_pass_rate": _rate(benchmark_passed, len(benchmark)),
+        "benchmark_minimum": 0.75,
+        "security_pass_rate": _rate(security_passed, len(security)),
+        "security_minimum": 1.0,
     }
 
 

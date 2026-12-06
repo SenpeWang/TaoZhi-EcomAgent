@@ -7,7 +7,14 @@ from typing import Any, Callable, Dict, List, Optional
 
 import httpx
 
-from taozhi.infrastructure.tools import current_time, search_1688, search_amazon, search_web, web_scraper
+from taozhi.infrastructure.tools import (
+    current_time,
+    search_1688,
+    search_amazon,
+    search_documents,
+    search_web,
+    web_scraper,
+)
 from taozhi.infrastructure.tools.outcome import ToolInvocationError
 from taozhi.domain.trace_diagnostic import CATALOG
 from taozhi.infrastructure.observability.tracing import record_diagnostic
@@ -20,6 +27,7 @@ _SEARCH_TOOL_MODULES = {
     "search_1688": search_1688,
     "search_web": search_web,
     "fetch_web_page": web_scraper,
+    "search_documents": search_documents,
 }
 
 _OUTPUT_WEB = {
@@ -118,6 +126,22 @@ _OUTPUT_SCHEMAS = {
     "search_1688": _OUTPUT_1688,
     "search_web": _OUTPUT_WEB,
     "fetch_web_page": _OUTPUT_FETCH,
+    "search_documents": {
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {
+                "doc_id": {"type": "string"},
+                "code": {"type": "string"},
+                "title": {"type": "string"},
+                "level": {"type": "integer"},
+                "snippet": {"type": "string"},
+                "source": {"type": "string"},
+            },
+            "required": ["doc_id", "code", "title", "level", "snippet", "source"],
+            "additionalProperties": False,
+        },
+    },
 }
 
 
@@ -238,6 +262,37 @@ class EcommerceMcpServer:
                         "default": 12.0,
                         "minimum": 1,
                         "maximum": 120,
+                    },
+                },
+                "required": ["query"],
+                "additionalProperties": False,
+            },
+        ),
+        (
+            "search_documents",
+            "检索当前企业文档库中的制度、SOP、质量与产品文档；按文档编号、标题或正文关键词"
+            "返回可核对片段，只读，不访问外部网络。输出 doc_id、code、title、level、snippet、source。",
+            {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "文档编号、标题或正文关键词",
+                        "minLength": 1,
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "返回文档数上限",
+                        "default": 5,
+                        "minimum": 1,
+                        "maximum": 20,
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "description": "单次检索超时时间（秒），通常无需设置",
+                        "default": 10.0,
+                        "minimum": 1,
+                        "maximum": 60,
                     },
                 },
                 "required": ["query"],

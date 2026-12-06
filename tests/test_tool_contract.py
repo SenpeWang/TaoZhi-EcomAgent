@@ -5,7 +5,14 @@ import inspect
 
 from taozhi.application.research.subagents import _step_arguments
 from taozhi.application.research.schemas import _SubagentStepSchema
-from taozhi.infrastructure.tools import current_time, search_1688, search_amazon, search_web, web_scraper
+from taozhi.infrastructure.tools import (
+    current_time,
+    search_1688,
+    search_amazon,
+    search_documents,
+    search_web,
+    web_scraper,
+)
 from taozhi.infrastructure.mcp.adapter import McpClientAdapter
 from taozhi.infrastructure.mcp.protocol import McpToolDefinition
 from taozhi.infrastructure.mcp.server import EcommerceMcpServer
@@ -16,6 +23,7 @@ TOOL_FUNCTIONS = {
     "search_1688": search_1688.search_1688,
     "search_web": search_web.search_web,
     "fetch_web_page": web_scraper.fetch_web_page,
+    "search_documents": search_documents.search_documents,
     "get_current_time": current_time.get_current_time,
 }
 
@@ -29,6 +37,7 @@ DESCRIPTION_KEYWORDS = {
         "rating_value", "price_source",
     ),
     "fetch_web_page": ("公网", "正文", "2 MiB", "代理", "回退", "truncated", "status_code", "error_code"),
+    "search_documents": ("当前企业文档库", "只读", "不访问外部网络", "doc_id", "snippet"),
     "get_current_time": ("IANA", "时区", "current_time", "timezone"),
 }
 
@@ -83,6 +92,7 @@ def test_blank_required_strings_are_rejected():
         ("search_amazon", {"query": ""}),
         ("search_1688", {"keyword": ""}),
         ("fetch_web_page", {"url": ""}),
+        ("search_documents", {"query": ""}),
     ):
         assert server.call_tool(name, arguments).isError, (name, arguments)
 

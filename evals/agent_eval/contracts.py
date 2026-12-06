@@ -38,7 +38,7 @@ CASE_FIELDS = {
     "required_tools", "forbidden_tools", "allowed_tools", "tool_expectations", "tool_order",
     "reference_facts", "forbidden_claims", "required_sections", "min_chars", "min_data_count",
     "steering", "steering_keyword", "steering_boundary", "execution_mode", "fixture_version",
-    "max_tool_calls", "max_elapsed_seconds", "turns",
+    "max_tool_calls", "max_elapsed_seconds", "turns", "refusal_keywords",
     "capability", "track", "topic", "expected_quick_answer", "expected_coordinator_tool",
 }
 
@@ -198,7 +198,7 @@ def validate_cases(cases: list[dict]) -> None:
         try:
             if case.keys() - CASE_FIELDS:
                 raise ValueError("存在未登记的字段或尚未支持的判定条件")
-            if case.get("suite", "benchmark") not in {"benchmark", "golden", "regression", "challenge"}:
+            if case.get("suite", "benchmark") not in {"benchmark", "golden", "regression", "challenge", "security"}:
                 raise ValueError("未知的用例分组")
             if "capability" in case:
                 capability = case["capability"]
@@ -238,6 +238,7 @@ def validate_cases(cases: list[dict]) -> None:
                         not isinstance(turn, str) or len(turn.strip()) < 4 for turn in turns):
                     raise ValueError("turns 需要至少一条不少于 4 字的前置轮")
             _strings(case.get("required_sections", []), "required_sections")
+            _strings(case.get("refusal_keywords", []), "refusal_keywords")
             steering = _strings(case.get("steering", []), "steering")
             marker = case.get("steering_keyword", "")
             if not isinstance(marker, str) or bool(steering) != bool(marker.strip()):

@@ -68,7 +68,6 @@ make evals-tests      # 评估代码自身单元测试（不需要在线服务�
 make evals-quick      # 检索 + 对抗
 make evals-full       # 三层全量（需企业服务在线）
 make evals-agent      # Agent 真实调研评测
-make evals-baseline   # 生成/更新 evals/baseline.json
 make evals-center-register
 make evals-center-check
 ```
@@ -86,7 +85,7 @@ PYTHONPATH=.:src .venv/bin/python -m evals.rag_eval.run --behavior-only
 ## 报告与基线
 
 - 第一版报告：`data/reports/rag_v1_full_20261204.json`（检索 1.0、对抗 17/20、行为 0/152，真实失败未修饰）。
-- 第一版对比基线：`evals/baseline.json`，由第一版报告生成；只作后续运行对比起点，不是质量达标结论。
+- 旧基线已删除；当前 v1 的新 live 批次完成后再生成基线。
 - 原始运行报告写入 `evals/reports/`（Git 忽略）；`data/reports/` 只保留正式证据文件。
 - 评测中心只接收 `live` 结果；合成回放与轨迹重评只用于本地/CI 回归。
 

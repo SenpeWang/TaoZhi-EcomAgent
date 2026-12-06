@@ -211,7 +211,7 @@ def test_research_scope_filters_mcp_tool_specs():
     web_scope = classify_research_scope("调研无线耳机全网口碑与痛点")
     web_specs = adapter.list_tool_specs(web_scope.allowed_tools)
     web_names = {s["name"] for s in web_specs}
-    assert web_names == {"search_web", "fetch_web_page", "get_current_time"}
+    assert web_names == {"search_web", "fetch_web_page", "search_documents", "get_current_time"}
 
     sourcing_scope = classify_research_scope("调研保温杯1688出厂价与Amazon零售对标")
     sourcing_specs = adapter.list_tool_specs(sourcing_scope.allowed_tools)

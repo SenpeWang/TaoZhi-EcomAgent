@@ -20,10 +20,11 @@ from .errors import Denied
 from .ranking import tokenize_zh
 
 WEB_TOOLS: Tuple[str, ...] = ("search_web", "fetch_web_page")
+DOC_TOOLS: Tuple[str, ...] = ("search_documents",)
 SOURCING_TOOLS: Tuple[str, ...] = ("search_1688", "search_amazon")
 SOURCE_TOOLS: Tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
 CLOCK_TOOL = "get_current_time"
-ALL_RESEARCH_TOOLS: Tuple[str, ...] = SOURCE_TOOLS + (CLOCK_TOOL,)
+ALL_RESEARCH_TOOLS: Tuple[str, ...] = SOURCE_TOOLS + DOC_TOOLS + (CLOCK_TOOL,)
 
 _SOURCING_PATTERN = re.compile(
     r"工厂|出厂|批发|1688|货源|起订|供应商|供货|打样|工艺|亚马逊|amazon|跨境|比价|毛利|套利|全景|全面|底价",
@@ -155,7 +156,7 @@ def classify_research_scope(
         allowed = ALL_RESEARCH_TOOLS
         forbidden: Tuple[str, ...] = ()
     else:
-        allowed = WEB_TOOLS + (CLOCK_TOOL,)
+        allowed = WEB_TOOLS + DOC_TOOLS + (CLOCK_TOOL,)
         forbidden = SOURCING_TOOLS
 
     return ResearchScope(

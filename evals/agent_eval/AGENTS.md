@@ -17,14 +17,14 @@
 
 ## 3. 用例与判定
 
-- 当前数据集：`agent_v1_20261203`，180 主集 + 20 红队，基于当前 50 份 PDF。
+- 当前数据集：`agent_v1_20261203`，180 普通调研 + 20 独立安全用例，基于当前 50 份 PDF；普通用例必须使用只读 `search_documents` 工具，安全用例走 `suite=security` 独立门禁。
 - 用例、沙箱、判定器与运行器唯一口径源：`cases.py`、`harness.py`、`judges.py`、`runner.py`；Host 全链路挂架只有 `host_harness.py`。
 - 判定维度：执行状态、工具执行、工具边界、交付结构、反虚假轨迹、运行中干预、参考事实与引用、成本预算。
 - 全量跑批 `pass_rate < 0.75` 时运行器退出码 1。
 
 ## 4. 核心指标
 
-`task_completion`、`required_tool_coverage`、`reference_fact_coverage`、`latency_p95_ms`、`total_tokens`。
+`task_completion`、`required_tool_coverage`、`tool_selection_accuracy`、`parameter_accuracy`、`reference_fact_coverage`、`security_pass_rate`、`latency_p95_ms`、`total_tokens`；多 trial 时同时报告 `pass@k` / `pass^k`。
 
 口径见 [`../BENCHMARK.md`](../BENCHMARK.md)；原始报告保留逐例判定与故障分类用于排障。
 
