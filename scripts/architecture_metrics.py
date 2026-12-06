@@ -84,7 +84,7 @@ def main() -> int:
     print("store_adapter_lines", adapter_lines)
     evaluation_db = 0
     for path in (ROOT / "evals").rglob("*.py"):
-        if "__pycache__" in str(path):
+        if "__pycache__" in str(path) or "evals/tests" in str(path):
             continue
         source = path.read_text(encoding="utf-8")
         evaluation_db += sum(source.count(name) for name in (

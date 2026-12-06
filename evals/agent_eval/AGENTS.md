@@ -18,7 +18,7 @@
 ## 3. 用例与判定
 
 - 当前数据集：`agent_v1_20261203`，180 主集 + 20 红队，基于当前 50 份 PDF。
-- 用例、沙箱、判定器与运行器唯一口径源：`cases.py`、`harness.py`、`judges.py`、`runner.py`。
+- 用例、沙箱、判定器与运行器唯一口径源：`cases.py`、`harness.py`、`judges.py`、`runner.py`；Host 全链路挂架只有 `host_harness.py`。
 - 判定维度：执行状态、工具执行、工具边界、交付结构、反虚假轨迹、运行中干预、参考事实与引用、成本预算。
 - 全量跑批 `pass_rate < 0.75` 时运行器退出码 1。
 
@@ -43,3 +43,11 @@
 - 报告中任何分数、耗时、工具序列、TraceID 必须来自 `evals/reports/agent_eval/` 真实文件。
 - 数据集必须匹配当前 PDF 指纹；PDF 变化时重新生成第一版，不新增 v2/v3。
 - 入库统一走 `python -m evals.agent_eval.publish`（委托 `evals/center`）。
+
+## 7. Host 全链路挂架
+
+- `host_harness.py` 是调研 Host（Router → Mission → Worker → 交付/检查/验收/操作账本）的唯一全链路挂架，不替代 `harness.py` 的 graph 级 Worker 评测，也不得另建第二个运行器。
+- live：经组合根与 Host 用例服务提交消息，同步执行 `service.run_research_job`（Router Run 与 Worker Run，不依赖 worker 队列），读取 `research_runs.result` 与交付/检查/验收/操作账本；评测账号取 `ECOM_EVAL_HOST_USERNAME`，缺省为正式账号 `owner`，不新设测试账号。
+- replay：记录必须声明 `source="synthetic_host"` 并绑定 `case_id`，只解析合成观测并复用同一投影，不调用模型、数据库或追踪 SDK；合成回放不进入评测中心。
+- `AgentRunResult` 的 `route_decision`、`mission_id`、`run_phases`、`delivery_status`、`acceptance_outcome`、`operation_count` 为可选观测字段，缺省 `None`（未观测）；既有报告 schema 与判定器不得读取或改写它们。
+- 仅接线或挂架变化不新建数据集版本；用例内容或期望变化才按 `VERSIONING.md` 处理。

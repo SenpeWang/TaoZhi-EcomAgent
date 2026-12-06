@@ -41,6 +41,12 @@ class AgentRunResult:
     steering_after_sequence: int | None = None
     subagent_roles: list[str] = field(default_factory=list)
     evidence_roles: list[str] = field(default_factory=list)
+    route_decision: str | None = None
+    mission_id: str | None = None
+    run_phases: list[str] | None = None
+    delivery_status: str | None = None
+    acceptance_outcome: str | None = None
+    operation_count: int | None = None
 
 
 def _run_research(*, observe_trace: Callable[[str], None], **kwargs: Any) -> dict:

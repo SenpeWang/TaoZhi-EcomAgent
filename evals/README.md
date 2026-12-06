@@ -7,7 +7,7 @@
 ```text
 evals/
 ├── rag_eval/                 RAG 三层评测：检索、对抗、行为
-├── agent_eval/               Agent 调研评测：工具、交付、干预、反虚假
+├── agent_eval/               Agent 调研评测：工具、交付、干预、反虚假（含 Host 全链路挂架）
 ├── datasets/                 数据集，只保留当前 PDF 生成的 rag_v1 / agent_v1
 ├── center/                   评测中心入库编排：登记、发布、基线、回填、自检
 ├── metrics.py                指标计算唯一实现
@@ -21,6 +21,7 @@ evals/
 
 - **RAG**：检索层（是否正确召回）、对抗层（注入/越权/泄漏）、行为层（是否有据、切题、正确拒答）。
 - **Agent**：真实调研的执行状态、工具契约、交付结构、反虚假轨迹、中途干预与耗时成本。
+- **Host 全链路**：`agent_eval/host_harness.py` 经 Host 用例服务提交消息并同步执行 Router/Worker Run，读取 `research_runs.result` 与交付/检查/验收/操作账本；默认 `make evals-agent` 仍走 graph 级 harness。
 - 两套体系独立数据集、判定器与基线，不混用。
 
 ## 核心对比指标
@@ -71,6 +72,8 @@ make evals-baseline   # 生成/更新 evals/baseline.json
 make evals-center-register
 make evals-center-check
 ```
+
+Host 全链路挂架（不新增 Makefile 目标，默认运行器仍为 graph 级 harness）：live 用 `HostEvalHarness().run(case)`（需真实库与正式账号），合成回放用 `replay_host_record(case, record)`。
 
 只跑单层：
 

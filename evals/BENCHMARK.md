@@ -54,6 +54,8 @@ RAG 报告最小结构：
 
 Agent 报告由 `evals/agent_eval/reporting.py` 定义 `schema_version`、逐例判定与故障分类；报告入库前必须通过 `evals/center/publish.py` 校验。
 
+Host 全链路观测（不改变上述 Agent 报告 schema）：`evals/agent_eval/host_harness.py` 可从真实 Router 决定、Run 阶段事件与交付/检查/验收/操作账本投影 `AgentRunResult` 的六个可选字段 `route_decision`、`mission_id`、`run_phases`、`delivery_status`、`acceptance_outcome`、`operation_count`；未观测一律为 `None`，既有 graph 级报告不写入这些字段。Host 合成回放记录须声明 `source: "synthetic_host"` 并逐例绑定 `case_id`，只用于本地/CI 回归，不进入评测中心。
+
 ## 3. 判定协议
 
 - 检索层：规则判定，按 `expected_documents` 计算 Recall / MRR / nDCG。
