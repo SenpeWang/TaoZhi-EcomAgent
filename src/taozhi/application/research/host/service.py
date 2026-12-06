@@ -143,6 +143,8 @@ def _apply_stop(conn: Any, store: Any, *, mission: dict, thread_id: str, run_id:
     """执行停止决定：Mission 终态、取消 Run、写事件。"""
     if mission["status"] == MissionStatus.ACTIVE.value:
         store.research_host.update_mission(conn, mission["id"], status=MissionStatus.STOPPED.value)
+        for run in store.research_host.list_runs(conn, mission_id=mission["id"], limit=20):
+            store.research_host.close_thread(conn, run["thread_id"])
         _cancel_runs(conn, store, mission["id"])
         store.research_host.append_event(
             conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,

@@ -36,7 +36,7 @@
 
 Mission：`active -> completed`、`active -> stopped`、`completed -> active`（仅用户追问）。
 
-Run：`queued -> submitted -> running -> succeeded | error | timeout | cancelled | interrupted`；`interrupted -> running`（用户答复后恢复同一 run_id，`attempt+1`）；请求身份（request json）在同一 run 内不可变。
+Run：`queued -> submitted -> running -> succeeded | error | timeout | cancelled | interrupted`；`interrupted` 为历史暂停态，用户答复后在同一 Worker Thread 上新开 Run 并沿用检查点续跑；请求身份（request json）在同一 run 内不可变。
 
 Delivery：`progress -> ready | blocked | failed`；`ready` 必须包含非空 self-check；报告 revision 变更使旧检查与验收失效。
 
@@ -64,7 +64,7 @@ InputDecision：`accept | ignore | stop`；每个输入必须有且只有一个�
 3. 追问：Router 将消息路由到同一 Worker（Mission completed 时先重开为 active）；不得新建重复 Mission 代替追问。
 4. 干预：用户中途输入同样进入 Inbox；Worker 在下一个安全点读取并调整计划。
 5. 暂停/确认：Worker 在策略要求的确认点结束 Run 为 `interrupted` 并交付问题；用户答复作为消息路由回 Worker，新建 Run 从同一 Worker Thread 的检查点续跑，旧 Run 保留 `interrupted` 历史。
-6. 停止：用户 stop → Mission `stopped`，取消 queued/running Run，关闭 Inbox；之后输入被拒绝。
+6. 停止：用户 stop → Mission `stopped`，取消 queued/running Run，关闭 Worker 线程并拒绝后续输入；已入库历史只读保留。
 
 ## 7. Router 契约
 

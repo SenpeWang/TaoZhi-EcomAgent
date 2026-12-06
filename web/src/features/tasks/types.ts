@@ -70,13 +70,6 @@ export interface ResearchSubagent {
  * 调研任务的评论记录。
  * author_agent 为评论智能体，body 为内容，created_at 为提交时间。
  */
-export interface ResearchTaskComment {
-  id: number
-  author_agent: string
-  body: string
-  created_at?: string
-}
-
 /**
  * 调研任务板条目。
  * task_key 为任务编号，role 为分工角色，status 为状态，revision 用于并发更新；
@@ -104,7 +97,6 @@ export interface ResearchTaskBoardItem {
     gaps?: string[]
   } | null
   error?: string
-  comments?: ResearchTaskComment[]
 }
 
 /**

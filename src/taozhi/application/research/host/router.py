@@ -18,6 +18,7 @@ from ..prompts import RESEARCH_PROMPTS
 
 _STOP_PATTERN = re.compile(r"^\s*(停止|结束|取消|终止|停一下|不要继续)")
 _QUESTION_PREFIX = re.compile(r"^\s*(这个|那|它|上述|刚才)")
+_ACK_PATTERN = re.compile(r"^\s*(好的|好|收到|谢谢|明白|了解|可以|ok|OK)[。.!！]?\s*$")
 
 
 class RouterDecisionSchema(BaseModel):
@@ -62,6 +63,8 @@ def _fallback_decision(content: str, missions: list[dict]) -> RouterDecision:
     if completed and _QUESTION_PREFIX.match(content):
         return RouterDecision(InputDecision.ACCEPT, mission_id=completed[0]["id"],
                               reason="用户追问已有 Mission，重开并转交原 Worker")
+    if _ACK_PATTERN.match(content):
+        return RouterDecision(InputDecision.IGNORE, reason="纯确认语，无需派工")
     title = content.strip().replace("\n", " ")[:60] or "市场调研"
     return RouterDecision(InputDecision.ACCEPT, title=title, scope=content.strip()[:500],
                           reason="新调研请求，创建 Mission 并派工")

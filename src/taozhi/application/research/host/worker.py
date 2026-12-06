@@ -134,6 +134,11 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
     with store.connection() as conn:
         run = store.research_host.get_run(conn, run_id, for_update=True)
         if run is None or run["phase"] not in ("queued", "submitted"):
+            try:
+                store.job_repo.mark_job_failed_or_cancelled(
+                    conn, job, "failed", "调研 Run 已结束或不可执行，拒绝重复执行")
+            except Exception:
+                pass
             return
         mission = (store.research_host.get_mission(conn, mission_id, for_update=True)
                    if mission_id else None)
