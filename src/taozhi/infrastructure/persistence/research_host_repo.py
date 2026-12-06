@@ -308,6 +308,18 @@ class ResearchHostRepository:
             (thread_id,))
         return int(row["n"] if row else 0)
 
+    def record_model_call(self, conn: Any, job: dict, role: str, event: dict) -> None:
+        """把一次调研模型端点尝试写入 model_calls 账本。"""
+        conn.execute(
+            "INSERT INTO model_calls(tenant_id,job_id,role,elapsed_ms,prompt_tokens,"
+            "completion_tokens,outcome,created_at) "
+            "SELECT tenant_id,id,%s,%s,%s,%s,%s,to_timestamp(%s) FROM jobs "
+            "WHERE tenant_id=%s AND id=%s AND kind='research' AND run_version=%s",
+            (role, event["latency_ms"], event.get("prompt_tokens", 0),
+             event.get("completion_tokens", 0), event["outcome"], event["started_at"],
+             job["tenant_id"], job["id"], job["run_version"]),
+        )
+
     def insert_delivery(self, conn: Any, **fields: Any) -> dict:
         """写入一条交付记录。"""
         keys = ("id", "mission_id", "run_id", "revision", "status", "summary",

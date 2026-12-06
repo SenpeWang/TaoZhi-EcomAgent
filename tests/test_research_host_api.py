@@ -113,7 +113,7 @@ def test_research_api_end_to_end(client, monkeypatch):
     assert body["acceptance"]["outcome"] == "pass"
     assert body["operations"]
     stopped = client.post(f"/api/research/missions/{mission['id']}/stop")
-    assert stopped.status_code in (200, 409)
+    assert stopped.status_code == 409
 
 
 def test_message_validation(client):
@@ -124,3 +124,45 @@ def test_message_validation(client):
     with database_connection() as conn:
         count = fetch_one(conn, "SELECT count(*) AS n FROM research_runs")["n"]
     assert count == 0
+
+def test_submit_message_is_idempotent_and_conflicts_are_409(client):
+    """同一 Idempotency-Key 重放复用同一 Run；同 key 不同内容返回 409 且不重复派工。"""
+    first = client.post("/api/research/conversations/conv-idem/messages",
+                        json={"input": "调研保温杯市场", "request_id": "idem-1"})
+    second = client.post("/api/research/conversations/conv-idem/messages",
+                         json={"input": "调研保温杯市场", "request_id": "idem-1"})
+    assert first.status_code == 202 and second.status_code == 202
+    assert first.json()["run_id"] == second.json()["run_id"]
+    conflict = client.post("/api/research/conversations/conv-idem/messages",
+                           json={"input": "不同的调研问题", "request_id": "idem-1"})
+    assert conflict.status_code == 409, conflict.text
+    with database_connection() as conn:
+        runs = fetch_one(conn, "SELECT count(*) AS n FROM research_runs")["n"]
+        messages = fetch_one(conn, "SELECT count(*) AS n FROM research_messages")["n"]
+        jobs = fetch_one(conn, "SELECT count(*) AS n FROM jobs WHERE kind='research'")["n"]
+    assert (runs, messages, jobs) == (1, 1, 1)
+
+
+def test_historical_research_task_detail_reads_subtasks_without_comments(client):
+    """已删除评论表后，历史 research 任务详情仍可读子任务板，不抛 500。"""
+    from taozhi.infrastructure.persistence import job_repo
+    from taozhi.infrastructure.persistence.access_repo import load_principal
+
+    with database_connection() as conn:
+        user = fetch_one(conn, "SELECT id FROM users WHERE tenant_id='tenant_test' "
+                               "AND username='boss'")
+        principal = load_principal(conn, user["id"])
+        job = job_repo.create_job(conn, principal, "research", principal.root, {},
+                                  question="历史调研", level=1, key="history-detail")
+        conn.execute("UPDATE jobs SET state='completed', result='{}'::jsonb WHERE id=%s",
+                     (job["id"],))
+        conn.execute(
+            "INSERT INTO research_subtasks (id,tenant_id,job_id,run_version,task_key,role) "
+            "VALUES (%s,%s,%s,%s,%s,%s)",
+            ("sub_hist", "tenant_test", job["id"], job["run_version"], "t1",
+             "research.market_intelligence"))
+    detail = client.get(f"/api/tasks/{job['id']}")
+    assert detail.status_code == 200, detail.text
+    body = detail.json()
+    assert body["result"]["research_tasks"][0]["id"] == "sub_hist"
+    assert "comments" not in body["result"]["research_tasks"][0]

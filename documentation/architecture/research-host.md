@@ -46,7 +46,7 @@ InputDecision：`accept | ignore | stop`；每个输入必须有且只有一个�
 
 ## 4. 数据表
 
-`research_threads`、`research_missions`、`research_runs`、`research_messages`、`research_inbox`、`research_deliveries`、`research_checks`、`research_acceptances`、`research_operations`、`research_evidence`、`research_input_decisions`、`research_events`；旧表 `research_tasks` 改名为 `research_subtasks`（依赖/评论表同步改名）。
+`research_threads`、`research_missions`、`research_runs`、`research_messages`、`research_inbox`、`research_deliveries`、`research_checks`、`research_acceptances`、`research_operations`、`research_evidence`、`research_input_decisions`、`research_events`；旧表 `research_tasks` 改名为 `research_subtasks`（依赖表同步改名；评论表在 Host 上线后随旧评论通道删除）。
 
 约束：所有表带 `tenant_id`；外键引用 `missions`/`threads`/`runs`；删除 Mission 级联删除其 Run/Message/Inbox/Delivery/Check/Acceptance/Operation/Evidence（审计需要时另存归档，不在本规格）。
 
@@ -63,12 +63,12 @@ InputDecision：`accept | ignore | stop`；每个输入必须有且只有一个�
 2. Worker Run：claim Inbox 消息 → 注入 research graph（现有 `execute_autonomous_agents`）→ 工具操作写 Operation/Evidence → 报告/问题写 Delivery → 自检 Check → 需要时 Acceptance Run → 交付通知（原文）→ Mission completed。
 3. 追问：Router 将消息路由到同一 Worker（Mission completed 时先重开为 active）；不得新建重复 Mission 代替追问。
 4. 干预：用户中途输入同样进入 Inbox；Worker 在下一个安全点读取并调整计划。
-5. 暂停/确认：Worker 在策略要求的确认点结束 Run 为 `interrupted` 并交付问题；用户答复作为消息路由回 Worker，恢复同一 Run（`Command(resume=...)`）或按检查点续跑。
+5. 暂停/确认：Worker 在策略要求的确认点结束 Run 为 `interrupted` 并交付问题；用户答复作为消息路由回 Worker，新建 Run 从同一 Worker Thread 的检查点续跑，旧 Run 保留 `interrupted` 历史。
 6. 停止：用户 stop → Mission `stopped`，取消 queued/running Run，关闭 Inbox；之后输入被拒绝。
 
 ## 7. Router 契约
 
-工具（仅这些）：`list_conversation_inputs`、`assign_mission`、`send_to_mission_worker`、`list_missions`、`stop_mission`、`ignore_input`。
+派工决定（结构化输出，语义等价于以下工具契约）：`assign_mission`、`send_to_mission_worker`、`stop_mission`、`ignore_input`、`ask_routing_question`；输入清单由宿主在决策前投影，Router 不读取 Worker 报告或证据。
 
 规则：接收原始引用，不改写需求；目标不明确时提一个路由问题；不复述 Worker 内容；不读报告/证据；不选择研究工具；模型不可用时用确定性兜底：新问题→`assign_mission`；显式停止→`stop_mission`；对 active/completed Mission 的追问→`send_to_mission_worker`（completed 先重开）；否则 `ignore_input` 并记录原因。
 
@@ -77,7 +77,7 @@ InputDecision：`accept | ignore | stop`；每个输入必须有且只有一个�
 - Worker Runtime 复用现有 research graph；保留 `execute_autonomous_agents(**kwargs)` 的返回契约与 stage 事件，评测仍可调用。
 - 自检检查（required_checks）：`citation_grounded`、`numbers_supported`、`tool_trace_complete`、`report_sections`、`evidence_coverage`。
 - `independent_acceptance=true` 时，验收由独立角色/线程执行，读报告 + 证据账本 + 检查回执；输出 pass/fail/unknown 并登记；不得复用 Worker 的自检结论。
-- 交付通知与报告/问题在同一事务写 outbox；用户看到原文，不经 Router 再总结。
+- 交付通知与报告/问题在同一事务写 outbox；用户看到原文，不经 Router 再总结。独立验收由宿主以 `independent_acceptance` 角色串行登记回执，不共享 Worker 自检结论，也不新增长期线程。
 
 ## 9. 接口（破坏性，无别名）
 

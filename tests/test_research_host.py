@@ -271,3 +271,63 @@ def test_confirmation_gate_blocks_and_resumes(principal, monkeypatch):
                                          "ORDER BY created_at DESC LIMIT 1", (mission["id"],))
     assert current["status"] == MissionStatus.COMPLETED.value
     assert final_delivery["status"] == DeliveryStatus.READY.value
+
+def test_worker_records_model_call_ledger(principal, monkeypatch):
+    """Worker 把模型调用账本写回 model_calls，保留调研执行轨迹证据。"""
+    _assign_router(monkeypatch)
+
+    def fake_execute(**kwargs):
+        """模拟图执行并触发一次模型调用账本回调。"""
+        kwargs["model_call_fn"]("research.orchestrator", {
+            "latency_ms": 12, "prompt_tokens": 5, "completion_tokens": 7,
+            "outcome": "ok", "started_at": __import__("time").time(),
+        })
+        return _fake_graph_result()
+
+    monkeypatch.setattr(host_worker, "execute_autonomous_agents", fake_execute)
+    from taozhi.domain.research_host import AcceptanceOutcome
+    monkeypatch.setattr(host_worker, "run_independent_acceptance",
+                        lambda *_: (AcceptanceOutcome.PASS, "通过", []))
+    store = get_research_store()
+    created = host_service.submit_user_message(
+        store, principal, conversation_id="", content="调研保温杯市场", request_id="req-ledger")
+    host_service.run_research_job(store, _run_job(store, created["run_id"]))
+    with database_connection() as conn:
+        mission = fetch_one(conn, "SELECT * FROM research_missions WHERE conversation_id=%s",
+                            (created["conversation_id"],))
+        worker_run = fetch_one(conn, "SELECT * FROM research_runs WHERE mission_id=%s "
+                                     "AND phase='submitted'", (mission["id"],))
+    host_service.run_research_job(store, _run_job(store, worker_run["id"]))
+    with database_connection() as conn:
+        calls = fetch_all(conn, "SELECT * FROM model_calls WHERE job_id=%s",
+                          (worker_run["job_id"],))
+    assert len(calls) == 1
+    assert calls[0]["role"] == "research.orchestrator"
+    assert calls[0]["prompt_tokens"] == 5 and calls[0]["completion_tokens"] == 7
+
+def test_delivery_negative_cases_do_not_complete():
+    """空自检、检查失败、验收失败/未知时 Mission 均不得判定完成。"""
+    from taozhi.domain.research_host import Acceptance, AcceptanceOutcome, Check, Delivery
+
+    policy = MissionPolicy(independent_acceptance=True,
+                           required_checks=("citation_grounded",))
+    no_self_check = Delivery(id="d0", mission_id="m1", run_id="r1", revision="rev",
+                             status=DeliveryStatus.READY, summary="ok", report_text="报告")
+    assert not mission_delivered(policy=policy, delivery=no_self_check, checks=[], acceptance=None)
+    delivery = Delivery(id="d1", mission_id="m1", run_id="r1", revision="rev",
+                        status=DeliveryStatus.READY, summary="ok", report_text="报告",
+                        self_check=({"check": "citation_grounded"},))
+    failed_check = [Check(id="c1", mission_id="m1", run_id="r1",
+                          check_type="citation_grounded", outcome=CheckOutcome.FAIL)]
+    assert not mission_delivered(policy=policy, delivery=delivery, checks=failed_check,
+                                 acceptance=None)
+    passed_check = [Check(id="c2", mission_id="m1", run_id="r1",
+                          check_type="citation_grounded", outcome=CheckOutcome.PASS)]
+    failed_acceptance = Acceptance(id="a1", mission_id="m1", delivery_id="d1",
+                                   delivery_revision="rev", outcome=AcceptanceOutcome.FAIL)
+    assert not mission_delivered(policy=policy, delivery=delivery, checks=passed_check,
+                                 acceptance=failed_acceptance)
+    unknown_acceptance = Acceptance(id="a2", mission_id="m1", delivery_id="d1",
+                                    delivery_revision="rev", outcome=AcceptanceOutcome.UNKNOWN)
+    assert not mission_delivered(policy=policy, delivery=delivery, checks=passed_check,
+                                 acceptance=unknown_acceptance)

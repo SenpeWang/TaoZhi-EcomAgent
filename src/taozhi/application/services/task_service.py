@@ -61,8 +61,6 @@ def get_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
             rows = store.research_task_repo.list_tasks(
                 c, tenant_id=p.tenant_id, job_id=task_id, run_version=int(r["run_version"])
             )
-            for row in rows:
-                row["comments"] = store.research_task_repo.list_comments(c, row["id"])
             data["result"]["research_tasks"] = rows
         return data
 

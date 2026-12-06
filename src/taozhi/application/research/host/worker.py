@@ -132,8 +132,11 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
     mission_id = str(payload.get("mission_id") or "")
     settings = get_settings()
     with store.connection() as conn:
-        store.research_host.get_run(conn, run_id, for_update=True)
-        mission = store.research_host.get_mission(conn, mission_id) if mission_id else None
+        run = store.research_host.get_run(conn, run_id, for_update=True)
+        if run is None or run["phase"] not in ("queued", "submitted"):
+            return
+        mission = (store.research_host.get_mission(conn, mission_id, for_update=True)
+                   if mission_id else None)
         if mission is None:
             store.research_host.transition_run(conn, run_id, phase=RunPhase.ERROR.value,
                                                error="Mission 不存在", job_id=job["id"])
@@ -181,8 +184,10 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         _emit(store, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
               event_type="result_delta", payload={"text": text or ""})
 
-    def model_call(_role: str, _event: dict) -> None:
-        """模型调用账本由 Job 级记录维护，此处无需额外写入。"""
+    def model_call(role: str, event: dict) -> None:
+        """把一次调研模型调用写入账本，供轨迹与用量核对。"""
+        with store.connection() as conn:
+            store.research_host.record_model_call(conn, job, role, event)
 
     def check_cancel() -> bool:
         """检查 Mission 是否停止或 Run 是否已取消。"""

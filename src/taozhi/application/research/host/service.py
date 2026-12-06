@@ -98,16 +98,25 @@ def submit_user_message(store: Any, p: Principal, *, conversation_id: str, conte
     conversation = conversation_id.strip() or store.research_host.new_id("conv")
     with store.connection() as conn:
         thread = _ensure_router_thread(conn, store, p, conversation)
-        message = _create_message(
-            conn, store, tenant_id=p.tenant_id, source="user",
-            source_event_id=request_id or store.research_host.new_id("req"),
-            event_version="1", target_thread_id=thread["id"], target_mission_id=None,
-            purpose=MessagePurpose.USER_REQUEST, content=text)
-        run_id = store.research_host.new_id("run")
+        try:
+            message = _create_message(
+                conn, store, tenant_id=p.tenant_id, source="user",
+                source_event_id=request_id or store.research_host.new_id("req"),
+                event_version="1", target_thread_id=thread["id"], target_mission_id=None,
+                purpose=MessagePurpose.USER_REQUEST, content=text)
+        except ValueError as exc:
+            raise Denied("同一幂等标识对应不同内容", "IDEMPOTENCY_CONFLICT", 409) from exc
+        request = {"message_id": message["id"], "conversation_id": conversation,
+                   "content": text}
+        run_id = f"runr_{message['id'][:24]}"
+        existing = store.research_host.get_run(conn, run_id)
+        if existing is not None:
+            if existing["request"] != request:
+                raise Denied("同一幂等标识对应不同内容", "IDEMPOTENCY_CONFLICT", 409)
+            return {"conversation_id": conversation, "thread_id": thread["id"],
+                    "run_id": run_id, "message_id": message["id"]}
         store.research_host.create_run(
-            conn, run_id=run_id, thread_id=thread["id"], mission_id=None,
-            request={"message_id": message["id"], "conversation_id": conversation,
-                     "content": text})
+            conn, run_id=run_id, thread_id=thread["id"], mission_id=None, request=request)
         job = _enqueue_job(
             conn, store, p, payload={"run_kind": "router", "run_id": run_id,
                                      "thread_id": thread["id"], "conversation_id": conversation},
@@ -305,6 +314,8 @@ def stop_mission(store: Any, p: Principal, mission_id: str) -> dict:
             raise Denied("调研任务不存在", "NOT_FOUND", 404)
         if mission["owner_id"] != p.id and not p.superuser:
             raise Denied("无权停止该调研任务", "FORBIDDEN", 403)
+        if mission["status"] == MissionStatus.COMPLETED.value:
+            raise Denied("已完成的调研任务无需停止", "CONFLICT", 409)
         if mission["status"] != MissionStatus.STOPPED.value:
             _apply_stop(conn, store, mission=mission, thread_id=mission["router_thread_id"],
                         run_id="")
