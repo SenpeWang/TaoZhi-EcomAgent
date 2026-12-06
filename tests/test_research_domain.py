@@ -24,8 +24,8 @@ from taozhi.domain.research import (
 )
 from taozhi.application.research.hooks import RuntimeHooks, collect_new_steering
 from taozhi.application.research.schemas import (
-    _OrchestratorDecisionSchema,
-    _ProposedSubtaskSchema,
+    LeadDecisionSchema,
+    LeadSubtaskSchema,
     _SubagentStepSchema,
 )
 from taozhi.application.research.graph import (
@@ -248,24 +248,24 @@ def test_parallel_orchestrator_and_react_query_refinement(research_llm):
             prompt: 提示词文本。
             schema: 期望的结构化输出模式。
         """
-        if schema is _OrchestratorDecisionSchema:
+        if schema is LeadDecisionSchema:
             with lock:
                 state_counters["orch"] += 1
                 n = state_counters["orch"]
             if n == 1:
-                return _OrchestratorDecisionSchema(
-                    action="spawn_subagents",
+                return LeadDecisionSchema(
+                    action="spawn_subagent",
                     thought="同时启动全网差评深挖与1688出厂价核查两路并行调查",
                     outline=["市场需求与痛点", "供应链成本结构", "选品策略"],
                     subtasks=[
-                        _ProposedSubtaskSchema(
+                        LeadSubtaskSchema(
                             role="research.market_intelligence",
                             goal="查明便携充气泵消费者痛点与零售定价",
                             suggested_tools=["search_web", "fetch_web_page"],
                             seed_queries=["便携充气泵 极致窄词 差评"],
                             channel_hint="web",
                         ),
-                        _ProposedSubtaskSchema(
+                        LeadSubtaskSchema(
                             role="research.sourcing",
                             goal="核查1688便携充气泵出厂底价与MOQ",
                             suggested_tools=["search_1688"],
@@ -274,8 +274,8 @@ def test_parallel_orchestrator_and_react_query_refinement(research_llm):
                         ),
                     ],
                 )
-            return _OrchestratorDecisionSchema(
-                action="finish",
+            return LeadDecisionSchema(
+                action="finalize_report",
                 thought="双路证据包均已齐备且数据有效，移交合成研报",
                 outline=["市场需求与痛点", "供应链成本结构", "选品策略"],
             )
@@ -335,9 +335,9 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
     goal = "核对当前时间并检索商品" if with_search else "查询 UTC 当前时间"
     allowed_tools = ["get_current_time", "search_web"] if with_search else ["get_current_time"]
     steps = [
-        _OrchestratorDecisionSchema(
-            action="spawn_subagents", thought=goal,
-            subtasks=[_ProposedSubtaskSchema(role="research.generalist", goal=goal, suggested_tools=allowed_tools)],
+        LeadDecisionSchema(
+            action="spawn_subagent", thought=goal,
+            subtasks=[LeadSubtaskSchema(role="research.generalist", goal=goal, suggested_tools=allowed_tools)],
         ),
         _SubagentStepSchema(action="call_tool", thought="读系统时钟", tool_name="get_current_time", timezone=timezone),
     ]
@@ -345,7 +345,7 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
         steps.append(_SubagentStepSchema(action="call_tool", thought="检索商品", tool_name="search_web", query_or_url="耳机"))
     steps.extend([
         _SubagentStepSchema(action="finish", thought="已完成", findings_summary="工具执行完毕"),
-        _OrchestratorDecisionSchema(action="finish", thought="回答用户"),
+        LeadDecisionSchema(action="finalize_report", thought="回答用户"),
     ])
     llm = MagicMock()
     llm.chat_json.side_effect = steps
@@ -381,10 +381,10 @@ def test_live_cancel_and_mid_flight_steering(research_llm):
     """测试运行中取消熔断，以及中途动态 Steering 回调驱动主脑增量补采。"""
     mock_llm_cancel = MagicMock()
     mock_llm_cancel.chat_json.side_effect = [
-        _OrchestratorDecisionSchema(
-            action="spawn_subagents",
+        LeadDecisionSchema(
+            action="spawn_subagent",
             thought="首轮调研",
-            subtasks=[_ProposedSubtaskSchema(role="research.market_intelligence", goal="查趋势", suggested_tools=["search_web"], seed_queries=["无线耳机"])],
+            subtasks=[LeadSubtaskSchema(role="research.market_intelligence", goal="查趋势", suggested_tools=["search_web"], seed_queries=["无线耳机"])],
         ),
         _SubagentStepSchema(action="call_tool", thought="搜全网", tool_name="search_web", query_or_url="无线耳机"),
         _SubagentStepSchema(action="finish", thought="完成", findings_summary="全网销量高。"),
@@ -418,20 +418,20 @@ def test_live_cancel_and_mid_flight_steering(research_llm):
             prompt: 提示词文本。
             schema: 期望的结构化输出模式。
         """
-        if schema is _OrchestratorDecisionSchema:
+        if schema is LeadDecisionSchema:
             if "补充核查 1688" not in prompt:
-                return _OrchestratorDecisionSchema(
-                    action="spawn_subagents",
+                return LeadDecisionSchema(
+                    action="spawn_subagent",
                     thought="先查全网口碑",
-                    subtasks=[_ProposedSubtaskSchema(role="research.market_intelligence", goal="查口碑", suggested_tools=["search_web"], seed_queries=["无线鼠标"])],
+                    subtasks=[LeadSubtaskSchema(role="research.market_intelligence", goal="查口碑", suggested_tools=["search_web"], seed_queries=["无线鼠标"])],
                 )
             if "1688 采购分析师" not in prompt:
-                return _OrchestratorDecisionSchema(
-                    action="spawn_subagents",
+                return LeadDecisionSchema(
+                    action="spawn_subagent",
                     thought="收到用户中途干预，增派1688采购专员核查出厂底价",
-                    subtasks=[_ProposedSubtaskSchema(role="research.sourcing", goal="查1688底价", suggested_tools=["search_1688"], seed_queries=["无线鼠标"])],
+                    subtasks=[LeadSubtaskSchema(role="research.sourcing", goal="查1688底价", suggested_tools=["search_1688"], seed_queries=["无线鼠标"])],
                 )
-            return _OrchestratorDecisionSchema(action="finish", thought="证据与干预均已落地，合成研报")
+            return LeadDecisionSchema(action="finalize_report", thought="证据与干预均已落地，合成研报")
 
         if "1688" in prompt:
             return _SubagentStepSchema(action="finish", thought="完成1688", findings_summary="1688出厂价18元。")
@@ -757,12 +757,12 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history(res
     saver = MemorySaver()
     mock_llm_v1 = MagicMock()
     mock_llm_v1.chat_json.side_effect = [
-        _OrchestratorDecisionSchema(
-            action="spawn_subagents",
+        LeadDecisionSchema(
+            action="spawn_subagent",
             thought="首轮派遣全网研究专员",
             outline=["市场格局"],
             subtasks=[
-                _ProposedSubtaskSchema(
+                LeadSubtaskSchema(
                     role="research.market_intelligence",
                     goal="检索消费者核心评价",
                     suggested_tools=["search_web"],
@@ -772,7 +772,7 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history(res
         ),
         _SubagentStepSchema(action="call_tool", thought="搜索全网", tool_name="search_web", query_or_url="无线充电器"),
         _SubagentStepSchema(action="finish", thought="完成采集", findings_summary="磁吸快充散热需求高。"),
-        _OrchestratorDecisionSchema(action="finish", thought="证据充分，直接生成报告", outline=["市场格局", "竞品建议"]),
+        LeadDecisionSchema(action="finalize_report", thought="证据充分，直接生成报告", outline=["市场格局", "竞品建议"]),
     ]
     mock_llm_v1.chat.return_value = "# V1 调研报告"
 
@@ -789,8 +789,8 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history(res
 
     resume_events = []
     mock_llm_v2 = MagicMock()
-    mock_llm_v2.chat_json.return_value = _OrchestratorDecisionSchema(
-        action="finish",
+    mock_llm_v2.chat_json.return_value = LeadDecisionSchema(
+        action="finalize_report",
         thought="从检查点继承既有证据，直接合成本轮终审研报",
         outline=["市场格局", "断点续跑汇总"],
     )

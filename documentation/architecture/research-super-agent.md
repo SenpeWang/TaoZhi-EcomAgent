@@ -52,7 +52,8 @@ Lead 决策循环：每轮调用模型输出「动作 + 参数」，Host 执行�
 
 当前实现状态：Lead Agent Loop、Team 任务板、子智能体派生/等待/消息/中断、
 finalize_report 与速答已接线；旧 `planner.py` 与 LangGraph `Send` 扇出已删除，`graph.py` 仅保留
-Lead 节点与归档节点。分节 6 的删除清单已执行完毕，剩余为旧 schema 字段与 Prompt 命名的收口。
+Lead 节点与归档节点。分节 6 的删除清单已执行完毕：旧 planner/Send、旧 orchestrator 决策 schema、
+旧历史只读接口、评论/依赖表与相关测试均已删除；Lead 决策命名为 LeadDecisionSchema，动作收敛为 DSH Team 工具。
 
 
 - 保留 `application/research/graph.execute_autonomous_agents(**kwargs)` 作为唯一执行入口与返回契约（report/evidence_pool/subagents/elapsed/trace_id/system_status/stop_reason 等）；内部改为 Lead Loop + Subagent Runtime，不再使用 LangGraph Send 扇出节点。

@@ -158,41 +158,6 @@ def test_agent_session_after_tool_sanitize_flags_indirect_injection():
     assert "外部文本疑似包含提示注入特征" in cleaned
 
 
-def test_delete_research_conversation_cascades_children_and_checkpoints():
-    """验证删除调研会话按序清理全部外键子表与 LangGraph PostgresSaver 检查点。"""
-    fake_conn = MagicMock()
-    executed_sqls: list[str] = []
-
-    def _fake_exec(sql, params=None):
-        """替身 SQL 执行入口，记录语句。
-
-        Args:
-            sql: 要执行的 SQL 语句。
-            params: SQL 绑定参数。
-        """
-        executed_sqls.append(sql)
-        return MagicMock()
-
-    fake_conn.execute.side_effect = _fake_exec
-
-    with (
-        patch(
-            "taozhi.infrastructure.persistence.job_repo.fetch_all",
-            return_value=[{"id": "task_res_1"}],
-        ),
-        patch(
-            "taozhi.infrastructure.persistence.job_repo.fetch_one",
-            return_value={"tbl": "checkpoints"},
-        ),
-    ):
-        job_repo.delete_research_conversation_records(fake_conn, "t1", "u1", "conv_1")
-
-    joined = "\n".join(executed_sqls)
-    assert "DELETE FROM task_reviews" in joined
-    assert "DELETE FROM model_calls" in joined
-    assert "DELETE FROM task_events" in joined
-    assert "DELETE FROM jobs" in joined
-    assert "DELETE FROM checkpoints" in joined
 
 
 def test_database_connection_reuses_outer_connection_and_pool():

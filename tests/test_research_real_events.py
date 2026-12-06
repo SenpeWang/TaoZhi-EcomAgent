@@ -10,8 +10,8 @@ from langchain_core.messages import AIMessageChunk
 from taozhi.infrastructure.llm.client import LLMClient
 from taozhi.application.research.graph import execute_autonomous_agents
 from taozhi.application.research.schemas import (
-    _OrchestratorDecisionSchema,
-    _ProposedSubtaskSchema,
+    LeadDecisionSchema,
+    LeadSubtaskSchema,
     _SubagentStepSchema,
 )
 from taozhi.infrastructure.observability.tracing import job_trace
@@ -80,15 +80,15 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
             prompt: 提示词文本。
             schema: 期望的结构化输出模式。
         """
-        if schema is _OrchestratorDecisionSchema:
+        if schema is LeadDecisionSchema:
             orch_calls["n"] += 1
             if orch_calls["n"] == 1:
-                return _OrchestratorDecisionSchema(
-                    action="spawn_subagents",
+                return LeadDecisionSchema(
+                    action="spawn_subagent",
                     thought="派发全网舆情子智能体收集测评",
                     outline=["市场概况", "消费者痛点", "选品建议"],
                     subtasks=[
-                        _ProposedSubtaskSchema(
+                        LeadSubtaskSchema(
                             role="research.market_intelligence",
                             goal="采集测试保温杯全网评价",
                             suggested_tools=["search_web"],
@@ -97,8 +97,8 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
                         )
                     ],
                 )
-            return _OrchestratorDecisionSchema(
-                action="finish",
+            return LeadDecisionSchema(
+                action="finalize_report",
                 thought="证据足够生成研报",
                 outline=["市场概况", "消费者痛点", "选品建议"],
             )

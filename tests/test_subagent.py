@@ -67,8 +67,8 @@ def test_full_multi_agent_research_flow(research_llm):
     仅放行全网 MCP 工具并裁掉越权货源子任务，最终收敛生成研报。
     """
     from taozhi.application.research.schemas import (
-        _OrchestratorDecisionSchema,
-        _ProposedSubtaskSchema,
+        LeadDecisionSchema,
+        LeadSubtaskSchema,
         _SubagentStepSchema,
     )
 
@@ -83,15 +83,15 @@ def test_full_multi_agent_research_flow(research_llm):
             prompt: 提示词文本。
             schema: 期望的结构化输出模式。
         """
-        if schema is _OrchestratorDecisionSchema:
+        if schema is LeadDecisionSchema:
             orch_calls["n"] += 1
             if orch_calls["n"] == 1:
-                return _OrchestratorDecisionSchema(
-                    action="spawn_subagents",
+                return LeadDecisionSchema(
+                    action="spawn_subagent",
                     thought="检索全网磁吸手机壳主流款式与用户评价",
                     outline=["市场概览", "竞品痛点", "选品建议"],
                     subtasks=[
-                        _ProposedSubtaskSchema(
+                        LeadSubtaskSchema(
                             role="research.market_intelligence",
                             goal="采集磁吸手机壳全网口碑与价位",
                             suggested_tools=["search_web", "search_1688"],
@@ -100,8 +100,8 @@ def test_full_multi_agent_research_flow(research_llm):
                         )
                     ],
                 )
-            return _OrchestratorDecisionSchema(
-                action="finish",
+            return LeadDecisionSchema(
+                action="finalize_report",
                 thought="已获得充分全网实证",
                 outline=["市场概览", "竞品痛点", "选品建议"],
             )

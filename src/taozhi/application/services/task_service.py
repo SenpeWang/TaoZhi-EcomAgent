@@ -56,13 +56,7 @@ def get_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
         r = store.job_repo.get_job(c, p.tenant_id, task_id)
         if not r:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        data = store.job_repo.present_job(c, p, r)
-        if r.get("kind") == "research" and isinstance(data.get("result"), dict):
-            rows = store.research_task_repo.list_tasks(
-                c, tenant_id=p.tenant_id, job_id=task_id, run_version=int(r["run_version"])
-            )
-            data["result"]["research_tasks"] = rows
-        return data
+        return store.job_repo.present_job(c, p, r)
 
 
 def cancel_task(store: Any, p: Principal, task_id: str) -> dict[str, str]:

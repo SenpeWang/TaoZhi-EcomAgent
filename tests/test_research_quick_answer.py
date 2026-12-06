@@ -4,7 +4,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 from taozhi.application.research.graph import execute_autonomous_agents
-from taozhi.application.research.schemas import _OrchestratorDecisionSchema, _QuickAnswerSchema
+from taozhi.application.research.schemas import LeadDecisionSchema, _QuickAnswerSchema
 
 
 def _quick_llm(quick_decision: _QuickAnswerSchema, answer_after_tool: str = "") -> MagicMock:
@@ -27,8 +27,8 @@ def _quick_llm(quick_decision: _QuickAnswerSchema, answer_after_tool: str = "") 
             schema: 期望的结构化输出模式。
         """
         prompts.append(prompt)
-        if schema is _OrchestratorDecisionSchema:
-            return _OrchestratorDecisionSchema(
+        if schema is LeadDecisionSchema:
+            return LeadDecisionSchema(
                 action="quick_answer",
                 thought="简单问题，一次回答即可",
                 outline=[],

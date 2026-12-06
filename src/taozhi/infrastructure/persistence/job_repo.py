@@ -480,53 +480,10 @@ def conversation_question_reference(
     )
 
 
-def list_research_conversation_summaries(conn: Any, tenant_id: str, owner_id: str) -> list[dict]:
-    """按会话分组列出市场调研对话概览。"""
-    return fetch_all(
-        conn,
-        "WITH summaries AS (SELECT conversation_id,min(created_at) AS started_at,max(created_at) AS last_active, "
-        "count(*) AS turns,(array_agg(id ORDER BY created_at,id))[1] AS id, "
-        "(array_agg(state ORDER BY created_at DESC,id DESC))[1] AS latest_state "
-        "FROM jobs WHERE tenant_id=%s AND owner_id=%s AND kind='research' AND conversation_id!='' "
-        "GROUP BY conversation_id ORDER BY last_active DESC LIMIT 100) "
-        "SELECT summaries.*,j.question AS title,j.payload AS first_payload,j.state AS first_state,j.sources "
-        "FROM summaries JOIN jobs j USING (id) ORDER BY last_active DESC",
-        (tenant_id, owner_id),
-    )
 
 
-def list_research_conversation_turns(conn: Any, tenant_id: str, owner_id: str, conversation_id: str) -> list[dict]:
-    """按创建时间顺序读取单个调研会话下的全部轮次。"""
-    return fetch_all(
-        conn,
-        "SELECT * FROM jobs WHERE tenant_id=%s AND owner_id=%s AND kind='research' AND conversation_id=%s ORDER BY created_at,id",
-        (tenant_id, owner_id, conversation_id),
-    )
 
 
-def delete_research_conversation_records(conn: Any, tenant_id: str, owner_id: str, conversation_id: str) -> None:
-    """级联删除个人调研会话下全部任务、外键子表及对应 LangGraph 检查点记录。
-
-    Args:
-        conn: 事务中的数据库连接。
-        tenant_id: 所属租户标识。
-        owner_id: 会话所属用户标识。
-        conversation_id: 待删除的调研会话编号。
-    """
-    rows = fetch_all(
-        conn,
-        "SELECT id FROM jobs WHERE tenant_id=%s AND owner_id=%s AND kind='research' AND conversation_id=%s",
-        (tenant_id, owner_id, conversation_id),
-    )
-    job_ids = [r["id"] for r in rows]
-    if not job_ids:
-        return
-    conn.execute("DELETE FROM task_reviews WHERE job_id = ANY(%s)", (job_ids,))
-    conn.execute("DELETE FROM model_calls WHERE job_id = ANY(%s)", (job_ids,))
-    conn.execute("DELETE FROM task_events WHERE tenant_id=%s AND job_id = ANY(%s)", (tenant_id, job_ids))
-    conn.execute("DELETE FROM jobs WHERE tenant_id=%s AND id = ANY(%s)", (tenant_id, job_ids))
-
-    delete_checkpoint_threads(conn, [f"research_{jid}_%" for jid in job_ids])
 
 
 def mark_job_cancelled(conn: Any, job_id: str) -> None:

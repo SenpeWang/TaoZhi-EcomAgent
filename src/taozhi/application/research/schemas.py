@@ -7,7 +7,7 @@ from typing_extensions import TypedDict
 from pydantic import BaseModel, Field
 
 
-class _ProposedSubtaskSchema(BaseModel):
+class LeadSubtaskSchema(BaseModel):
     """协调员动态派发子任务的结构化规约。"""
     role: Literal[
         "research.market_intelligence", "research.sourcing",
@@ -24,17 +24,16 @@ class _ProposedSubtaskSchema(BaseModel):
     model_tier: Literal["fast", "strong"] = Field(default="fast", description="该子任务使用的模型层级")
 
 
-class _OrchestratorDecisionSchema(BaseModel):
+class LeadDecisionSchema(BaseModel):
     """协调员单轮调度决策的结构化输出。"""
-    action: Literal["team_task_create", "spawn_subagent", "spawn_subagents", "wait_subagents",
+    action: Literal["team_task_create", "spawn_subagent", "wait_subagents",
                    "send_subagent_message", "interrupt_agent", "finalize_report",
-                   "quick_answer", "call_tool", "finish"] = Field(
-        description="DSH Team 工具：创建 Team 任务、派发/等待/联系/中断子智能体、收敛交付；"
-                    "spawn_subagents/finish 为兼容旧动作，语义分别等同批量派发与 finalize_report")
+                   "quick_answer", "call_tool"] = Field(
+        description="DSH Team 工具：创建 Team 任务、派发/等待/联系/中断子智能体、收敛交付")
     thought: str = Field(description="根据已有证据、信息缺口与更新要求做出的调度理由")
     outline: List[str] = Field(default_factory=list, description="3-4个核心研报章节维度")
     invalidate_evidence_ids: List[str] = Field(default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）")
-    subtasks: List[_ProposedSubtaskSchema] = Field(default_factory=list, description="当 action=spawn_subagents 时动态派发的并行子任务列表")
+    subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="当 action=team_task_create/spawn_subagent 时的 Team 子任务列表")
     tool_name: str = Field(default="", description="当 action=call_tool 时调用的工具名")
     query_or_url: str = Field(default="", description="当 action=call_tool 时的检索词或目标 URL")
     timezone: str | None = Field(default=None, description="读取时间时的 IANA 时区")

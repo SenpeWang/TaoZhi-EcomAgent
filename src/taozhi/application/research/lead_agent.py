@@ -37,8 +37,8 @@ from .hooks import (
     is_cancelled,
 )
 from .orchestration import (
-    _build_orchestrator_prompt,
-    _decide_orchestrator_action,
+    build_lead_prompt,
+    decide_lead_action,
     default_fallback_tasks,
     serialize_task,
 )
@@ -225,7 +225,7 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
                         "context.evidence_count": len(active_evidence(work)),
                         "context.tool_count": len(mcp_specs),
                 }) as prepare_span:
-                    system, prompt = _build_orchestrator_prompt(
+                    system, prompt = build_lead_prompt(
                         keyword=keyword, query=query, newly_arrived=delta_texts,
                         all_inbox=work["steering_inbox"], notices=guard_rejections,
                         mcp_specs=mcp_specs,
@@ -249,17 +249,17 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
                               + ("\n".join(subagent_lines) or "（暂无在跑子智能体）"))
                     if prepare_span is not None:
                         prepare_span.set_attribute("context.output_chars", len(prompt))
-                parsed, route_events, last_ep = _decide_orchestrator_action(
+                parsed, route_events, last_ep = decide_lead_action(
                     state={**state, **work}, hooks=hooks, system=system, prompt=prompt,
                     keyword=keyword, scope=scope, all_inbox=work["steering_inbox"],
                     outline=work["outline"], active_ev=active_evidence(work))
                 if lead_span is not None:
                     next_action = {
-                        "spawn_subagents": "dispatch_subagents",
-                        "finish": "synthesizer",
+                        "spawn_subagent": "dispatch_subagents",
+                        "finalize_report": "synthesizer",
                     }.get(parsed.action, parsed.action)
                     lead_span.set_attribute("research.next_action", next_action)
-                    if parsed.action in ("spawn_subagents", "spawn_subagent", "team_task_create"):
+                    if parsed.action in ("spawn_subagent", "team_task_create"):
                         lead_span.set_attribute("research.dispatched_count", len(parsed.subtasks))
             work["llm_route_history"].extend(route_events)
             if last_ep:
@@ -283,11 +283,11 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
             if invalid_delta:
                 work["invalidated_evidence_ids"].extend(invalid_delta)
 
-            if parsed.action in ("spawn_subagents", "spawn_subagent", "team_task_create"):
+            if parsed.action in ("spawn_subagent", "team_task_create"):
                 if parsed.action == "team_task_create":
                     specs = _specs_from_decision(parsed, keyword, scope, turn)
                 elif parsed.action == "spawn_subagent":
-                    specs = _specs_from_decision(parsed, keyword, scope, turn)[:1]
+                    specs = _specs_from_decision(parsed, keyword, scope, turn)
                     if not specs and parsed.task_id in team_tasks:
                         specs = [team_tasks[parsed.task_id]]
                 else:
@@ -378,7 +378,7 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
                     _merge_subagent_result(work, delta)
                     continue
                 parsed = parsed.model_copy(update={
-                    "action": "finish" if active_evidence(work) else "spawn_subagents"})
+                    "action": "finalize_report" if active_evidence(work) else "spawn_subagent"})
 
             if parsed.action == "quick_answer":
                 if turn == 1 and not active_evidence(work) and not work["steering_inbox"]:
@@ -387,9 +387,9 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
                     work["turn_count"] = turn
                     return work
                 parsed = parsed.model_copy(update={
-                    "action": "finish" if active_evidence(work) else "spawn_subagents"})
+                    "action": "finalize_report" if active_evidence(work) else "spawn_subagent"})
 
-            if parsed.action in ("finish", "finalize_report") and active_evidence(work):
+            if parsed.action == "finalize_report" and active_evidence(work):
                 wait_all(max(1.0, budget.timeout_seconds - (time.time() - started_at)))
                 _merge_subagent_result(work, _run_synthesizer(state, work))
                 work["turn_count"] = turn

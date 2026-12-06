@@ -14,7 +14,7 @@ from taozhi.domain.research import WEB_TOOLS, ResearchScope, SubagentTaskSpec
 from taozhi.domain.text_guard import sanitize
 from .hooks import RuntimeHooks, make_failover_emitter
 from .prompts import RESEARCH_PROMPTS
-from .schemas import AutonomousAgentState, _OrchestratorDecisionSchema, _ProposedSubtaskSchema
+from .schemas import AutonomousAgentState, LeadDecisionSchema, LeadSubtaskSchema
 
 
 
@@ -92,7 +92,7 @@ def deserialize_task(raw: Dict[str, Any]) -> SubagentTaskSpec:
     )
 
 
-def _build_orchestrator_prompt(
+def build_lead_prompt(
     *,
     keyword: str,
     query: str,
@@ -140,7 +140,7 @@ def _build_orchestrator_prompt(
     return system or "", user or ""
 
 
-def _decide_orchestrator_action(
+def decide_lead_action(
     *,
     state: AutonomousAgentState,
     hooks: RuntimeHooks,
@@ -151,10 +151,10 @@ def _decide_orchestrator_action(
     all_inbox: List[str],
     outline: List[str],
     active_ev: List[Dict[str, Any]],
-) -> Tuple[_OrchestratorDecisionSchema, List[Dict[str, Any]], str]:
+) -> Tuple[LeadDecisionSchema, List[Dict[str, Any]], str]:
     """调用调研协调员模型获取结构化规划，解析失败时降级至安全规则决策。"""
     planning_error = None
-    parsed: Optional[_OrchestratorDecisionSchema] = None
+    parsed: Optional[LeadDecisionSchema] = None
     route_events: List[Dict[str, Any]] = []
     last_ep = ""
     with get_model_runtime().client(on_attempt=hooks.model_call_observer("research.orchestrator")) as llm, get_model_runtime().route_audit_scope(
@@ -164,15 +164,15 @@ def _decide_orchestrator_action(
         try:
             raw_decision = llm.chat_json(
                 prompt=prompt,
-                schema=_OrchestratorDecisionSchema,
+                schema=LeadDecisionSchema,
                 tier=ModelTier.FAST,
                 system=system,
                 retries=2,
             )
-            if isinstance(raw_decision, _OrchestratorDecisionSchema):
+            if isinstance(raw_decision, LeadDecisionSchema):
                 parsed = raw_decision
             elif isinstance(raw_decision, dict) and raw_decision.get("action"):
-                parsed = _OrchestratorDecisionSchema.model_validate(raw_decision)
+                parsed = LeadDecisionSchema.model_validate(raw_decision)
         except Exception as exc:
             planning_error = exc
         route_events = route_rec.snapshot()
@@ -181,12 +181,12 @@ def _decide_orchestrator_action(
     if parsed is None:
         telemetry.record_diagnostic("workflow.plan", "fallback", planning_error)
         if not active_ev:
-            parsed = _OrchestratorDecisionSchema(
-                action="spawn_subagents",
+            parsed = LeadDecisionSchema(
+                action="spawn_subagent",
                 thought="调研协调员结构化输出降级，按当前合法工具边界并发启动基础调研子智能体",
                 outline=outline or ["市场需求与消费者痛点分析", "产品价格带与竞争格局", "供应链成本与选品建议"],
                 subtasks=[
-                    _ProposedSubtaskSchema(
+                    LeadSubtaskSchema(
                         role=t.role,
                         goal=t.goal,
                         suggested_tools=list(t.suggested_tools),
@@ -197,8 +197,8 @@ def _decide_orchestrator_action(
                 ],
             )
         else:
-            parsed = _OrchestratorDecisionSchema(
-                action="finish",
+            parsed = LeadDecisionSchema(
+                action="finalize_report",
                 thought="调研协调员结构化输出降级，基于黑板既有有效证据收敛生成研报",
                 outline=outline or ["市场需求与竞品格局", "多渠道数据汇总", "选品与操盘建议"],
             )

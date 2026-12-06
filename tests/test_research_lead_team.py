@@ -6,8 +6,8 @@ from unittest.mock import MagicMock
 from taozhi.application.research import lead_agent
 from taozhi.application.research.task_board import use_task_board
 from taozhi.application.research.schemas import (
-    _OrchestratorDecisionSchema,
-    _ProposedSubtaskSchema,
+    LeadDecisionSchema,
+    LeadSubtaskSchema,
     _SubagentStepSchema,
 )
 
@@ -49,15 +49,15 @@ class _Board:
         self.cancelled += 1
 
 
-def _subtask(goal: str = "采集保温杯评价") -> _ProposedSubtaskSchema:
+def _subtask(goal: str = "采集保温杯评价") -> LeadSubtaskSchema:
     """构造一个 Team 子任务提案。"""
-    return _ProposedSubtaskSchema(role="research.market_intelligence", goal=goal,
+    return LeadSubtaskSchema(role="research.market_intelligence", goal=goal,
                                   suggested_tools=["search_web"], seed_queries=["保温杯"])
 
 
-def _decision(action: str, **kwargs) -> _OrchestratorDecisionSchema:
+def _decision(action: str, **kwargs) -> LeadDecisionSchema:
     """构造 Lead 决策对象。"""
-    return _OrchestratorDecisionSchema(action=action, thought=f"执行 {action}", **kwargs)
+    return LeadDecisionSchema(action=action, thought=f"执行 {action}", **kwargs)
 
 
 def _state() -> dict:
@@ -97,7 +97,7 @@ def test_lead_team_tool_loop(research_llm):
 
     def fake_chat_json(*, prompt, schema=None, **kwargs):
         """按 schema 分发 Lead 决策与子智能体步骤。"""
-        if schema is _OrchestratorDecisionSchema:
+        if schema is LeadDecisionSchema:
             return decisions.pop(0)
         if schema is _SubagentStepSchema:
             return steps.pop(0)

@@ -8,10 +8,8 @@ import time
 from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
-from taozhi.application.research import conversations
 from taozhi.application.services import task_output, task_service, tool_service
 from taozhi.domain.interfaces.ports import get_services_store
-from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.common import Decision
 from taozhi.interface.schemas.task import Question, Tool
@@ -43,24 +41,6 @@ def ask(
 def tasks(kind: str = Query(default=""), p=Depends(identity), store=Depends(get_services_store)):
     """列出用户有权查看的问答与协同调研任务摘要。"""
     return {"items": task_service.list_tasks(store, p, kind=kind)}
-
-
-@router.get("/research/legacy/conversations")
-def research_conversations(p=Depends(identity), store=Depends(get_services_store)):
-    """列出个人协同调研多轮对话会话清单。"""
-    return {"items": conversations.list_research_conversations(get_research_store(), p)}
-
-
-@router.get("/research/legacy/conversation/{conversation_id}")
-def research_conversation(conversation_id: str, p=Depends(identity), store=Depends(get_services_store)):
-    """加载单个协同调研会话的历史轮次、摘要及记忆事实。"""
-    return conversations.get_research_conversation(get_research_store(), p, conversation_id)
-
-
-@router.delete("/research/legacy/conversation/{conversation_id}")
-def delete_research_conversation(conversation_id: str, p=Depends(identity), store=Depends(get_services_store)):
-    """删除个人协同调研会话及关联任务与事件流水。"""
-    return conversations.delete_research_conversation(get_research_store(), p, conversation_id)
 
 
 @router.get("/tasks/{task_id}")

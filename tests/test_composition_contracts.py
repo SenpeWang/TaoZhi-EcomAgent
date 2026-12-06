@@ -31,8 +31,6 @@ def test_stores_expose_required_attributes():
             "embedding", "semantic_cache", "blob_store", "business_gateway", "retriever",
             "audit", "load_principal", "get_job", "get_job_by_id", "update_job_stage",
             "complete_job", "lock_running_job", "present_job",
-            "list_research_conversation_summaries",
-            "list_research_conversation_turns", "delete_research_conversation_records",
             "batch_sources_validity", "can_read_metric", "execute_metric", "jsonable_rows",
             "list_metrics", "list_published_metrics", "get_published_metric_by_id",
             "load_bi_dimensions", "get_latest_order_at", "get_published_metric_by_key",
@@ -54,8 +52,6 @@ def test_stores_expose_required_attributes():
         "research": {
             "connection", "access", "job_repo", "research_task_repo", "research_host",
             "checkpointer", "get_job", "get_job_by_id",
-            "list_research_conversation_summaries", "list_research_conversation_turns",
-            "delete_research_conversation_records",
         },
     }
     stores = {
