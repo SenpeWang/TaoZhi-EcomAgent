@@ -8,6 +8,7 @@
 - `BENCHMARK.md`：指标、报告 schema 与门禁唯一口径。
 - `datasets/AGENTS.md` 与 `datasets/VERSIONING.md`：数据集创建、冻结与当前 PDF 绑定规则。
 - 不新增第五份说明文档；内容重复时合并到上述文件，删除旧副本。
+- 详细实验记录只写 `../docs/private/评测实验记录.md`（已忽略，不入 GitHub）；仓库内只保留摘要、口径和可复现命令。
 
 ## 实现唯一
 
