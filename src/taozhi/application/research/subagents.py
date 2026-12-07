@@ -261,7 +261,7 @@ def _synthesize_subagent_summary(
                     synth_prompt or "",
                     tier=ModelTier.FAST,
                     system=system or "",
-                    max_tokens=800,
+                    max_tokens=4096,
                 ).strip()
             except Exception as exc:
                 telemetry.record_diagnostic("workflow.summary", "fallback", exc)

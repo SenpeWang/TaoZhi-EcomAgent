@@ -68,7 +68,7 @@ class AdaptiveLimiter:
     def reset(self) -> None:
         """重置状态，供测试与进程内重跑使用。"""
         with self._cond:
-            self.limit = max(1, min(2, self.maximum))
+            self.limit = 1
             self.active = 0
             self._successes = 0
             self._paused_until = 0.0
@@ -84,7 +84,7 @@ def get_adaptive_limiter(maximum: int) -> AdaptiveLimiter:
     global _GLOBAL_LIMITER
     with _LIMITER_LOCK:
         if _GLOBAL_LIMITER is None:
-            _GLOBAL_LIMITER = AdaptiveLimiter(initial=min(2, maximum), maximum=maximum)
+            _GLOBAL_LIMITER = AdaptiveLimiter(initial=1, maximum=maximum)
         return _GLOBAL_LIMITER
 
 
