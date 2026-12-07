@@ -14,6 +14,11 @@ from taozhi.application.rag.phases import RAG_GRAPH_VERSION
 from taozhi.domain.errors import Denied
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question, requested_business_resources
 from taozhi.domain.interfaces.rag import get_rag_ports
+from taozhi.config import get_settings
+from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.memory import merge_digest
+from taozhi.application.memory.context import token_profile
+from taozhi.application.memory.recall import digest_claims
 
 
 def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
@@ -22,6 +27,48 @@ def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> in
         return 0
     end_dt = end_dt if end_dt is not None else datetime.now(timezone.utc)
     return max(0, int((end_dt - start_dt).total_seconds() * 1000))
+
+
+def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict[str, Any],
+                     *, is_bi: bool) -> None:
+    """把本轮已核验结论合并进会话摘要；失败只记诊断，不影响作答结果。
+
+    Args:
+        conn: 数据库连接。
+        principal: 当前提问主体。
+        job: 已完成任务行。
+        state: RAG 图终态。
+        is_bi: 是否走 ChatBI 分支（该分支不写入问答摘要）。
+    """
+    if is_bi or not job.get("conversation_id"):
+        return
+    try:
+        settings = get_settings()
+        memory = get_conversation_memory()
+        conversation_id = str(job["conversation_id"])
+        existing = memory.load_digest(conn, principal, conversation_id) or {}
+        claims = digest_claims(state.get("findings") or [], state.get("evidence") or [])
+        if not claims:
+            return
+        profile = token_profile(settings)
+        goal_cap = int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01))
+        digest = merge_digest(
+            existing,
+            new_claims=claims,
+            source_documents=[
+                str(item.get("document_id") or "")
+                for item in (state.get("sources") or [])
+                if item.get("document_id")
+            ],
+            max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
+        )
+        if not digest.get("goal"):
+            digest["goal"] = str(state.get("question") or "")[:goal_cap]
+        covered = sorted({str(job["id"])} | {str(item) for item in (existing.get("covered_job_ids") or [])})
+        digest["covered_job_ids"] = covered
+        memory.save_digest(conn, principal, conversation_id, digest, covered)
+    except Exception as exc:
+        telemetry.record_diagnostic("storage.memory", "skipped", exc)
 
 
 def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_ms: int) -> bool:
@@ -196,6 +243,13 @@ def process_question_job(job: dict[str, Any]) -> None:
             epoch = get_rag_ports().execution.tenant_epoch(c, p.tenant_id)
         if status == "completed":
             get_rag_ports().execution.delete_checkpoint_threads(c, [thread_id])
+
+    if status == "completed" and not is_bi and job.get("conversation_id"):
+        try:
+            with get_rag_ports().execution.connection() as digest_conn:
+                _remember_digest(digest_conn, p, job, state, is_bi=is_bi)
+        except Exception as exc:
+            telemetry.record_diagnostic("storage.memory", "skipped", exc)
 
     if cache is not None and status == "completed" and state["findings"] and not state["missing"]:
         try:

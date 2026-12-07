@@ -88,6 +88,13 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
                 )
                 if span is not None:
                     span.set_attribute("context.evidence_count", len(recalled))
+            digest: dict = {}
+            if job.get("conversation_id"):
+                try:
+                    digest = get_conversation_memory().load_digest(
+                        conn, principal, str(job["conversation_id"])) or {}
+                except Exception as exc:
+                    telemetry.record_diagnostic("storage.memory", "skipped", exc)
         if recalled:
             seen = {doc["chunk_id"] for doc in evidence}
             extra = [doc for doc in recalled if doc["chunk_id"] not in seen and not detect_injection(doc["quote"])[0]]
@@ -126,6 +133,7 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
         "external_blocked": blocked,
         "retrieval_decision": decision,
         "has_recalled_context": bool(recalled or recalled_sources),
+        "conversation_digest": digest,
         "degraded": {**state["degraded"], "ann_blocked": not evidence and state["degraded"]["ann_blocked"]},
     }
     if hard_block or blocked:

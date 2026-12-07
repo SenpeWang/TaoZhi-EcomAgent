@@ -21,6 +21,8 @@ from taozhi.domain.rag_verification import SPECIALIST_AGENTS, cited_paragraphs, 
 from taozhi.domain.text_guard import detect_injection
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.application.common.task_guard import authorized_running_task, empty_token_usage, merge_token_usage, validate_task_execution
+from taozhi.application.memory.context import token_profile
+from taozhi.application.memory.recall import render_digest
 from taozhi.application.services.task_output import publish_answer_delta
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
@@ -88,14 +90,19 @@ def run_specialists(state: State) -> dict:
             }
 
         quote_cap = config.quote_max_chars
+        profile = token_profile(settings)
+        digest_text = render_digest(
+            state.get("conversation_digest"),
+            max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
+        )
         with telemetry.node_span("context.prepare_specialist", "CHAIN", {"context.evidence_count": len(indices)}) as span:
-            prompt = json.dumps(
-                {
-                    "问题": redact(state["question"]),
-                    "授权资料": [{"index": i, "quote": redact(e["quote"][:quote_cap]), "title": redact(e["title"])} for i, e in enumerate(evidence) if i in indices],
-                },
-                ensure_ascii=False,
-            )
+            payload: dict = {
+                "问题": redact(state["question"]),
+                "授权资料": [{"index": i, "quote": redact(e["quote"][:quote_cap]), "title": redact(e["title"])} for i, e in enumerate(evidence) if i in indices],
+            }
+            if digest_text:
+                payload["会话摘要（非证据，不得引用）"] = digest_text
+            prompt = json.dumps(payload, ensure_ascii=False)
             if span is not None:
                 span.set_attribute("context.output_chars", len(prompt))
         system, _ = RAG_PROMPTS.render(

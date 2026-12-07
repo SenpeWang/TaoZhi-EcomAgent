@@ -27,6 +27,7 @@ class State(TypedDict, total=False):
     selected_agents: list
     live_fields: dict[str, dict[str, str]]
     has_recalled_context: bool
+    conversation_digest: dict
     evidence: list
     prior_question_id: str | None
     retrieval_decision: RetrievalDecision

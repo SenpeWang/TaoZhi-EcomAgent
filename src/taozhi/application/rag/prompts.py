@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec
 
-RAG_PROMPT_VERSION = "v1"
+RAG_PROMPT_VERSION = "v2"
 
 _HYDE_SYSTEM = (
     "你是商品资料检索助手。根据用户问题，写一段可能出现在商品资料库中的正文段落："
@@ -18,6 +18,7 @@ _SPECIALIST_SYSTEM = (
     "需要验算时，quote 给出计算依据，claim 只填四则算式，如 299 - 39 - 12 = 248；操作数必须来自该引用或用户明确给出的输入。"
     '返回 JSON：{"findings":[{"claim":"原句或算式","evidence_index":0,"quote":"逐字原文"}],"missing":["未覆盖的子问"]}。'
     "资料无法回答时，将该子问记入 missing。"
+    "会话摘要不是证据，不得作为 quote 或 claim 的来源。"
 )
 
 _GENERAL_FALLBACK_SYSTEM = (
@@ -25,6 +26,17 @@ _GENERAL_FALLBACK_SYSTEM = (
     "请基于通用常识客观、简洁地回答用户问题。\n"
     "注意：你没有访问任何企业内部资料，严禁冒充企业官方政策、商品价格、售后承诺或经营数据。"
 )
+
+_DIGEST_COMPACT_SYSTEM = (
+    "你是会话摘要压缩器。只压缩已核验结论，不新增结论、不改写数字与文档编号。"
+)
+
+_DIGEST_COMPACT_USER = """请把下面的会话结论压成不超过 {{max_tokens}} token 的要点清单：
+1. 保留结论中的数字、条件与文档编号，不得合并或改写；
+2. 删除重复结论，保留未解决问题；
+3. 只输出要点正文。
+原文：
+{{payload}}"""
 
 RAG_PROMPTS = PromptCatalog(
     [
@@ -45,6 +57,16 @@ RAG_PROMPTS = PromptCatalog(
             model_tier="fast",
             system_template=_SPECIALIST_SYSTEM,
             output_schema="json:specialist_output",
+        ),
+        PromptSpec(
+            id="rag.context.compact",
+            owner="runtime",
+            version=RAG_PROMPT_VERSION,
+            purpose="会话摘要压缩（预留：后续开启模型摘要时使用）",
+            model_tier="fast",
+            system_template=_DIGEST_COMPACT_SYSTEM,
+            user_template=_DIGEST_COMPACT_USER,
+            output_schema="text",
         ),
         PromptSpec(
             id="rag.general.fallback",
