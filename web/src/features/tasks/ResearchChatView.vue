@@ -14,6 +14,8 @@ import type {
   ResearchMissionView,
   ResearchOperation,
   ResearchRun,
+  ResearchTaskStepStatus,
+  ResearchWorkingMemory as ResearchWorkingMemoryState,
   TaskEventItem,
 } from './types'
 import { traceTime } from '../../shared/labels'
@@ -26,6 +28,7 @@ import {
 } from '../../shared/researchStream'
 import type { ApiClient, Items } from '../../shared/apiTypes'
 import ResearchStageList from './ResearchStageList.vue'
+import ResearchWorkingMemory from './ResearchWorkingMemory.vue'
 
 /** 一张 Mission 卡在聊天区的可渲染状态；events/draft 由 SSE 实时补充。 */
 interface ResearchTurn {
@@ -46,6 +49,8 @@ interface ResearchTurn {
   draft: string
   stage: string
   progress: number
+  workingMemory: ResearchWorkingMemoryState | null
+  workingOpen: boolean
   runPhase: string
   workerThreadId: string
   streamError: boolean
@@ -668,6 +673,8 @@ function missionTurn(view: ResearchMissionView, previous?: ResearchTurn): Resear
     draft: '',
     stage: '',
     progress: initialProgress(mission, latest),
+    workingMemory: null,
+    workingOpen: mission.status === 'active',
     runPhase: latest?.phase || '',
     workerThreadId: latest?.thread_id || '',
     streamError: false,
@@ -679,6 +686,8 @@ function missionTurn(view: ResearchMissionView, previous?: ResearchTurn): Resear
     turn.progress = Math.max(turn.progress, previous.progress)
     turn.runPhase = turn.runPhase || previous.runPhase
     turn.streamError = previous.streamError
+    turn.workingMemory = previous.workingMemory
+    turn.workingOpen = previous.workingOpen
     turn.optimistic = previous.optimistic.filter((text) => !followups.includes(text))
   }
   return turn
@@ -844,6 +853,29 @@ async function settlePending(version: number): Promise<void> {
 }
 
 /**
+ * 把工作记忆事件载荷解析为步骤树；字段缺失或非法时返回 null。
+ * @param data - SSE 事件载荷。
+ * @returns 工作记忆快照或 null。
+ */
+function parseWorkingMemory(data: Record<string, unknown>): ResearchWorkingMemoryState | null {
+  const goal = typeof data.goal === 'string' ? data.goal : ''
+  const rawSteps = Array.isArray(data.steps) ? data.steps : []
+  const steps = rawSteps
+    .filter((item): item is Record<string, unknown> => typeof item === 'object' && item !== null)
+    .map((item) => ({
+      id: Number(item.id),
+      title: typeof item.title === 'string' ? item.title : '',
+      status: (item.status === 'completed' || item.status === 'in_progress'
+        ? item.status
+        : 'pending') as ResearchTaskStepStatus,
+      notes: typeof item.notes === 'string' ? item.notes : '',
+    }))
+    .filter((step) => Number.isFinite(step.id) && step.title.length > 0)
+  if (!steps.length) return null
+  return { goal, steps, turn: typeof data.turn === 'number' ? data.turn : undefined }
+}
+
+/**
  * 处理 Worker 线程事件：把阶段、正文增量与状态变化合并到对应 Mission 卡。
  * @param missionId - Mission 编号。
  * @param event - Worker 线程事件。
@@ -851,6 +883,14 @@ async function settlePending(version: number): Promise<void> {
 function applyMissionEvent(missionId: string, event: ResearchStreamEvent): void {
   const turn = turns.value.find((item) => item.id === missionId)
   if (!turn) return
+  if (event.type === 'working_memory') {
+    const snapshot = parseWorkingMemory(event.data)
+    if (snapshot) {
+      turn.workingMemory = snapshot
+      if (turn.status === 'active') turn.workingOpen = true
+    }
+    return
+  }
   if (event.type === 'stage') {
     const stage = typeof event.data.stage === 'string' ? event.data.stage : ''
     const progress = event.data.progress
@@ -882,7 +922,10 @@ function applyMissionEvent(missionId: string, event: ResearchStreamEvent): void 
     if (run) run.phase = phase
     if (phase) turn.runPhase = phase
     if (phase === 'succeeded') turn.progress = 100
-    if (isTerminalPhase(phase)) scheduleRefresh(conversationVersion)
+    if (isTerminalPhase(phase)) {
+      turn.workingOpen = false
+      scheduleRefresh(conversationVersion)
+    }
   } else {
     scheduleRefresh(conversationVersion)
   }
@@ -1340,6 +1383,14 @@ onUnmounted(() => {
                   <span v-if="turn.workerThreadId">Worker {{ shortId(turn.workerThreadId) }}</span>
                   <span v-if="turn.status === 'active'">已用时 {{ elapsedSeconds(turn) }}s</span>
                 </div>
+
+                <ResearchWorkingMemory
+                  v-if="turn.workingMemory?.steps.length"
+                  :memory="turn.workingMemory"
+                  :collapsible="turn.status !== 'active'"
+                  :open="turn.workingOpen"
+                  @update:open="turn.workingOpen = $event"
+                />
 
                 <el-progress
                   v-if="turn.status === 'active' || turn.progress > 0"

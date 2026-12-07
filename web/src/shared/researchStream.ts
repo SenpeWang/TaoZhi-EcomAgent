@@ -2,7 +2,14 @@ import { isRecord, type JsonRecord } from './response.ts'
 
 /** 调研 Host 线程事件类型，与后端 research_events.event_type 一一对应。 */
 export type ResearchEventType =
-  'stage' | 'result_delta' | 'message' | 'delivery' | 'acceptance' | 'run_state' | 'mission_state'
+  | 'stage'
+  | 'result_delta'
+  | 'working_memory'
+  | 'message'
+  | 'delivery'
+  | 'acceptance'
+  | 'run_state'
+  | 'mission_state'
 
 /** 单条调研事件：type 为事件名，eventId 为持久事件游标，data 为事件载荷。 */
 export interface ResearchStreamEvent {
@@ -32,6 +39,7 @@ export interface ResearchStreamHandle {
 const EVENT_TYPES: ResearchEventType[] = [
   'stage',
   'result_delta',
+  'working_memory',
   'message',
   'delivery',
   'acceptance',

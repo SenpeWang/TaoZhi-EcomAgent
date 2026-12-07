@@ -144,6 +144,24 @@ export interface TaskEventItem {
   created_at?: string | null
 }
 
+/** 工作记忆步骤状态：待办、进行中、已完成。 */
+export type ResearchTaskStepStatus = 'pending' | 'in_progress' | 'completed'
+
+/** 工作记忆步骤：编号、标题、状态与备注。 */
+export interface ResearchTaskStep {
+  id: number
+  title: string
+  status: ResearchTaskStepStatus
+  notes: string
+}
+
+/** 调研工作记忆快照：目标与步骤清单，由 working_memory 事件推送。 */
+export interface ResearchWorkingMemory {
+  goal: string
+  steps: ResearchTaskStep[]
+  turn?: number
+}
+
 /**
  * 任务列表与详情的记录。
  * kind 为任务类型，question 为原始提问；state、stage、progress 为执行状态；
