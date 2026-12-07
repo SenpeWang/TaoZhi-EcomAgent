@@ -40,13 +40,13 @@ def test_lead_prompt_parameters_have_no_fallback_defaults():
 def test_prompt_catalog_declares_memory_layers():
     """Lead 与子智能体模板必须声明长期记忆、工作记忆与观测摘要段。"""
     lead = RESEARCH_PROMPTS.get("research.lead.decision")
-    for token in ("{{memory_block}}", "{{working_block}}", "{{context_note}}"):
+    for token in ("{{memory_block}}", "{{working_block}}", "{{context_note}}", "working_steps"):
         assert token in (lead.user_template or ""), token
     subagent = RESEARCH_PROMPTS.get("research.subagent.step")
     for token in ("{{memory_block}}", "{{observations_digest}}"):
         assert token in (subagent.user_template or ""), token
-    assert lead.version == "v2"
-    assert RESEARCH_PROMPTS.get("research.context.compact").version == "v2"
+    assert lead.version == "v3"
+    assert RESEARCH_PROMPTS.get("research.context.compact").version == "v3"
 
 
 def test_agent_state_has_no_recall_compat_flag():

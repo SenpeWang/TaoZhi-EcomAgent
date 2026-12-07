@@ -27,6 +27,7 @@ class RuntimeHooks:
     model_calls: int = 0
     result_delta_fn: Optional[Callable[[str], None]] = None
     result_reset_fn: Optional[Callable[[], None]] = None
+    working_memory_fn: Optional[Callable[[Dict[str, Any]], None]] = None
 
     def model_call_observer(self, role: str) -> Callable[[Dict[str, Any]], None]:
         """绑定本次节点角色，供并行子任务分别登记端点调用。"""
@@ -79,6 +80,18 @@ def emit_progress(hooks: RuntimeHooks, stage: str, target_pct: Optional[int] = N
             hooks.emit_fn(stage, pct)
         except Exception as exc:
             telemetry.record_diagnostic("workflow.progress", "skipped", exc)
+
+
+def emit_working_memory(hooks: RuntimeHooks, payload: Dict[str, Any]) -> None:
+    """线程安全地广播工作记忆快照，回调异常只记诊断。"""
+    if hooks.working_memory_fn is None:
+        return
+    with hooks._lock:
+        snapshot = dict(payload)
+    try:
+        hooks.working_memory_fn(snapshot)
+    except Exception as exc:
+        telemetry.record_diagnostic("workflow.memory", "skipped", exc)
 
 
 def bump_progress(hooks: RuntimeHooks, delta: int, cap: int, stage: str) -> None:

@@ -5,9 +5,11 @@ from unittest.mock import MagicMock
 
 from taozhi.application.research import lead_agent
 from taozhi.application.research.task_board import use_task_board
+from taozhi.application.research.hooks import RuntimeHooks, register_hooks, unregister_hooks
 from taozhi.application.research.schemas import (
     LeadDecisionSchema,
     LeadSubtaskSchema,
+    LeadTaskStepSchema,
     _SubagentStepSchema,
 )
 
@@ -115,3 +117,49 @@ def test_lead_team_tool_loop(research_llm):
                for item in result["audit_trail"])
     assert result["evidence_pool"][0]["summary"] == "主流价格 69 元"
     assert not decisions and not steps
+
+def test_lead_updates_working_memory_steps_and_emits_once(research_llm):
+    """Lead 把工作步骤写入工作记忆，并在步骤变化时只推送一次快照。"""
+    board = _Board()
+    steps = [
+        LeadTaskStepSchema(id=1, title="采集定价", status="in_progress"),
+        LeadTaskStepSchema(id=2, title="核查货源", status="pending"),
+    ]
+    decisions = [
+        _decision("team_task_create", outline=["市场概览"], subtasks=[_subtask()],
+                  working_steps=steps),
+        _decision("wait_subagents", timeout_ms=10, working_steps=steps),
+        _decision("finalize_report", outline=["市场概览"], working_steps=steps),
+    ]
+    child_steps = [
+        _SubagentStepSchema(action="call_tool", thought="先检索", tool_name="search_web",
+                            query_or_url="保温杯"),
+        _SubagentStepSchema(action="finish", thought="证据足够", findings_summary="主流价格 69 元"),
+    ]
+    mock_llm = MagicMock()
+
+    def fake_chat_json(*, prompt, schema=None, **kwargs):
+        """按 schema 分发 Lead 决策与子智能体步骤。"""
+        if schema is LeadDecisionSchema:
+            return decisions.pop(0)
+        if schema is _SubagentStepSchema:
+            return child_steps.pop(0)
+        raise AssertionError(f"unexpected schema {schema}")
+
+    mock_llm.chat_json.side_effect = fake_chat_json
+    mock_llm.chat.return_value = "# 保温杯市场调研报告"
+    emitted: list = []
+    hooks = RuntimeHooks(working_memory_fn=emitted.append)
+    register_hooks("run_working_memory", hooks)
+    state = {**_state(), "hook_run_id": "run_working_memory"}
+    try:
+        with research_llm(mock_llm), use_task_board(board):
+            result = lead_agent.lead_agent_node(state)
+    finally:
+        unregister_hooks("run_working_memory")
+    stored = result["working_memory"]["steps"]
+    assert [step["id"] for step in stored] == [1, 2]
+    assert stored[0]["status"] == "in_progress"
+    assert len(emitted) == 1
+    assert emitted[0]["goal"] == "调研保温杯"
+    assert emitted[0]["steps"] == stored

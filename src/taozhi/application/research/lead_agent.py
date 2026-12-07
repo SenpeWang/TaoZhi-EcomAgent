@@ -34,13 +34,14 @@ from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.application.memory.compression import compact_evidence
 from taozhi.application.memory.context import ContextWindow, context_budget, token_profile
 from taozhi.application.memory.recall import render_long_term
-from taozhi.application.memory.working import WorkingMemory
+from taozhi.application.memory.working import WorkingMemory, normalize_working_steps
 from .prompts import RESEARCH_PROMPTS
 
 from .hooks import (
     bump_progress,
     collect_new_steering,
     emit_progress,
+    emit_working_memory,
     get_hooks,
     is_cancelled,
 )
@@ -387,6 +388,23 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
             elif not work["outline"]:
                 work["outline"] = ["市场概况与消费者痛点", "竞品价格带与卖点格局", "选品优化与落地建议"]
             work["decision_reason"] = parsed.thought or ""
+            if parsed.working_steps:
+                normalized, dropped = normalize_working_steps(
+                    [step.model_dump() for step in parsed.working_steps],
+                    working.steps,
+                    max_steps=int(settings.research_task_max_steps),
+                    title_chars=int(settings.research_task_step_title_chars),
+                    notes_chars=int(settings.research_task_step_notes_chars),
+                )
+                if normalized != working.steps:
+                    working.steps = normalized
+                    work["working_memory"] = working.to_dict()
+                    emit_working_memory(hooks, {
+                        "goal": working.goal,
+                        "steps": normalized,
+                        "turn": turn,
+                        "dropped": dropped,
+                    })
 
             invalid_delta = [str(eid) for eid in parsed.invalidate_evidence_ids if eid]
             if delta_texts and not invalid_delta and active_evidence(work):

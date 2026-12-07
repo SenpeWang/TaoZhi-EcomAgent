@@ -24,6 +24,15 @@ class LeadSubtaskSchema(BaseModel):
     model_tier: Literal["fast", "strong"] = Field(default="fast", description="该子任务使用的模型层级")
 
 
+class LeadTaskStepSchema(BaseModel):
+    """Lead 维护的工作记忆步骤：三态进度与可追溯备注。"""
+
+    id: int = Field(description="步骤编号，从 1 开始，服务端按编号去重排序")
+    title: str = Field(description="具体可执行的子步骤名称")
+    status: Literal["pending", "in_progress", "completed"] = Field(description="步骤状态")
+    notes: str = Field(default="", description="失败尝试、关键结论或避坑记录")
+
+
 class LeadDecisionSchema(BaseModel):
     """协调员单轮调度决策的结构化输出。"""
     action: Literal["team_task_create", "spawn_subagent", "wait_subagents",
@@ -33,6 +42,10 @@ class LeadDecisionSchema(BaseModel):
     thought: str = Field(description="根据已有证据、信息缺口与更新要求做出的调度理由")
     outline: List[str] = Field(default_factory=list, description="3-4个核心研报章节维度")
     invalidate_evidence_ids: List[str] = Field(default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）")
+    working_steps: List[LeadTaskStepSchema] = Field(
+        default_factory=list,
+        description="调研需要 2 步及以上时的工作步骤清单；每轮回写最新状态，单步速答可留空",
+    )
     subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="当 action=team_task_create/spawn_subagent 时的 Team 子任务列表")
     tool_name: str = Field(default="", description="当 action=call_tool 时调用的工具名")
     query_or_url: str = Field(default="", description="当 action=call_tool 时的检索词或目标 URL")
