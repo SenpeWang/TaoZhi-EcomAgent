@@ -76,6 +76,27 @@ class Settings(BaseSettings):
     research_max_parallel_subagents: int = Field(default=4, ge=1, le=8)
     research_max_subagent_steps: int = Field(default=3, ge=1, le=8)
 
+    memory_recall_enabled: bool = True
+    memory_long_term_limit: int = Field(default=8, ge=1, le=50)
+    memory_min_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    memory_recency_half_life_days: float = Field(default=30.0, gt=0.0)
+    memory_context_budget_tokens: int = Field(default=1200, ge=200, le=8000)
+    memory_report_excerpt_chars: int = Field(default=250, ge=50, le=4000)
+    memory_evidence_excerpt_chars: int = Field(default=300, ge=50, le=4000)
+
+    context_compression_enabled: bool = True
+    context_budget_tokens: int = Field(default=6000, ge=1000, le=64000)
+    context_compact_threshold: float = Field(default=0.75, gt=0.0, le=1.0)
+    context_keep_recent_items: int = Field(default=2, ge=0, le=20)
+    context_observation_preview_chars: int = Field(default=1500, ge=100, le=8000)
+    context_observation_budget_tokens: int = Field(default=1800, ge=200, le=32000)
+    context_evidence_budget_tokens: int = Field(default=2500, ge=200, le=32000)
+    context_conversation_digest_tokens: int = Field(default=600, ge=100, le=8000)
+    context_summary_max_tokens: int = Field(default=400, ge=64, le=2048)
+    context_compaction_history_limit: int = Field(default=20, ge=1, le=200)
+    token_estimate_cjk_weight: float = Field(default=1.0, gt=0.0, le=4.0)
+    token_estimate_other_chars: float = Field(default=3.5, gt=0.5, le=10.0)
+
     tool_channel_max_retries: int = Field(default=1, ge=0, le=3)
     tool_channel_cooldown_seconds: int = Field(default=30, ge=5, le=600)
     tool_channel_failure_threshold: int = Field(default=2, ge=1, le=10)
