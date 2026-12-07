@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     research_max_turns: int = Field(default=5, ge=1, le=20)
     research_max_parallel_subagents: int = Field(default=4, ge=1, le=8)
     research_max_subagent_steps: int = Field(default=3, ge=1, le=8)
+    research_task_max_steps: int = Field(default=12, ge=2, le=50)
+    research_task_step_title_chars: int = Field(default=120, ge=10, le=500)
+    research_task_step_notes_chars: int = Field(default=500, ge=0, le=2000)
 
     memory_recall_enabled: bool = True
     memory_long_term_limit: int = Field(default=8, ge=1, le=50)
