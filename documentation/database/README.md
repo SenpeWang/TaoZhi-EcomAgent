@@ -11,6 +11,7 @@
 | 审批与授权 | `approvals`、`document_grants`、`metric_grants` | 审批和明确授权均按租户处理，读取时复核对象及期效。 |
 | 异步任务 | `jobs`、`task_events`、`task_outbox`、`task_reviews`、`worker_heartbeats` | 任务按租户与发起人归属，执行版本和租约用于隔离重试。结果与事件按当前资料权限读取。 |
 | 经营数据 | `metrics`、`products`、`skus`、`channels`、`orders`、`after_sales`、`stock` | ChatBI 通过获授权的指标模板执行只读查询，结果保留指标来源。实时订单和库存也可经企业网关读取。 |
+| 记忆与摘要 | `conversation_digests` | 会话摘要按租户、发起人与会话唯一；只存已核验结论与来源文档编号，不作为回答证据。 |
 | 审计与轨迹 | `audit_events`、`model_calls`、`task_spans` | 通过任务编号、执行版本和 Trace ID 查调用步骤、用量和诊断。 |
 | 评测 | `eval_datasets`、`eval_profiles`、`eval_runs`、`eval_case_results`、`eval_run_reports`、`eval_baselines`、`eval_audit_logs` | 数据集按 `version`/`suite`/`content_sha256` 登记版本，`archived` 区分历史；批次记录发起人、`scope`、`dataset_version`、算法版本（`profile_id`）、门禁与主指标；`eval_run_reports` 存原始报告对象位置与 sha256；`eval_baselines` 按数据集版本 + 口径 + 执行方式保留 active 基线与历史；`eval_audit_logs` 记录受控写入。批次、明细与数据集同事务写入，可按数据集版本和批次追溯。 |
 

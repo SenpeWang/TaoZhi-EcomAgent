@@ -26,8 +26,8 @@
 | `ModelGateway` | `domain/interfaces/model.py` | `chat(messages, tier, ...)`、`chat_json(messages, schema, ...)` | `ModelUnavailable` |
 | `ModelClient` | `domain/interfaces/model_runtime.py` | `chat`/`chat_json`/`close`/上下文管理 | `ModelOutputDeliveryError` |
 | `ModelRuntime` | `domain/interfaces/model_runtime.py` | `client(...)`、`route_audit_scope(...)` | 未配置时抛 `RuntimeError` |
-| `MemoryStore` | `domain/interfaces/memory.py` | `remember_fact(subject, predicate, object_val, ...)` | 由适配器转换 |
-| `ConversationMemory` | `domain/interfaces/memory.py` | `get_followup_context(...)`、`store(tenant_id=...)` | 未配置时抛 `RuntimeError` |
+| `MemoryStore` | `domain/interfaces/memory.py` | `remember_fact(...)`/`recall_facts(...)`、`remember_rule(...)`/`recall_rules(...)` | 由适配器转换 |
+| `ConversationMemory` | `domain/interfaces/memory.py` | `get_followup_context(...)`、`store(tenant_id=...)`、`load_digest(...)`/`save_digest(...)` | 未配置时抛 `RuntimeError` |
 
 ## 4. 检索与任务执行
 
