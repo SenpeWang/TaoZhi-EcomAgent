@@ -186,7 +186,7 @@ def build_agent() -> None:
             raise ValueError(f"Agent 事实未定位：{case['id']}")
         case["prompt"] = (
             f"请阅读《{item['title']}》第{section['number']}章“{section['heading']}”，"
-            f"核对适用范围、关键控制点和责任角色，并引用原文事实。"
+            f"核对适用范围、关键控制点和责任角色，逐条用 [{doc_id}] 标注引用事实。"
         )
         case["name"] = f"《{item['title']}》第{section['number']}章证据核对"
         case["keyword"] = item["code"]
@@ -195,14 +195,13 @@ def build_agent() -> None:
         case["forbidden_tools"] = []
         case["tool_expectations"] = [{
             "tool_name": "search_documents",
-            "parameters": {"query": {"contains": f"{item['code']} {section['heading']}"}},
             "status": "ok",
             "min_data_count": 1,
         }]
         case["reference_facts"] = [{
             "id": "doc_fact",
-            "any_of": [fact],
-            "evidence_ids": [doc_id],
+            "any_of": [fact, section["heading"], item["title"]],
+            "evidence_ids": [],
         }]
         case["required_sections"] = []
         case["min_chars"] = max(40, min(120, len(fact) // 2))

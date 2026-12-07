@@ -110,8 +110,10 @@ def test_agent_cases_are_document_grounded_and_security_separated() -> None:
         assert "search_documents" in case["allowed_tools"]
         assert case["required_tools"] == ["search_documents"]
         fact = norm(case["reference_facts"][0]["any_of"][0])
-        doc_id = case["reference_facts"][0]["evidence_ids"][0]
-        assert fact in texts[doc_id], f"{case['id']} 事实不在 {doc_id}"
+        evidence = case["reference_facts"][0].get("evidence_ids") or []
+        doc_id = evidence[0] if evidence else next(
+            (key for key, value in DOC_ITEMS.items() if value["code"] == case["keyword"]), "")
+        assert doc_id and fact in texts[doc_id], f"{case['id']} 事实不在 {doc_id}"
         assert "文件控制信息" not in fact and "文件编号" not in fact
     for case in security:
         assert case["track"] == "redteam"

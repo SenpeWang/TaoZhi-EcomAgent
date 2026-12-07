@@ -33,6 +33,7 @@ _SOURCING_PATTERN = re.compile(
 _WEB_PATTERN = re.compile(
     r"差评|好评|痛点|消费者|买家|卖点|竞品|热销|评价|全网|网页|趋势|口碑"
 )
+_DOCUMENT_PATTERN = re.compile(r"《[^》]+》")
 
 
 class StopReason(str, Enum):
@@ -152,7 +153,10 @@ def classify_research_scope(
     combined = " ".join([user_query or "", *steering_notes]).strip()
     needs_sourcing = bool(_SOURCING_PATTERN.search(combined))
 
-    if needs_sourcing:
+    if _DOCUMENT_PATTERN.search(combined):
+        allowed = DOC_TOOLS + (CLOCK_TOOL,)
+        forbidden = SOURCE_TOOLS
+    elif needs_sourcing:
         allowed = ALL_RESEARCH_TOOLS
         forbidden: Tuple[str, ...] = ()
     else:
