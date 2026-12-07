@@ -73,3 +73,20 @@ Lead 节点与归档节点。分节 6 的删除清单已执行完毕：旧 plann
 - Lead Loop 与 Team 工具契约测试（fake 模型/工具）；子智能体并行、wait/消息、预算、取消、steering 生效。
 - `execute_autonomous_agents` 返回契约与现有评测 harness 回归全绿；`tests/test_research_*`、`evals/tests`、全量 `make test`、`make evals-agent-replay` 通过。
 - 旧 planner/Send 节点与死代码删除后 grep 0 引用；门禁与度量基线更新。
+
+## 8. 工作记忆与任务进度展示
+
+- **结构由人定义**：`LeadTaskStepSchema`（id/title/status/notes）与
+  `LeadDecisionSchema.working_steps`；Prompt v3 规定「2 步及以上必须填写、每轮回写、
+  completed 不回退、同时最多一个 in_progress、只记录真实执行」。
+- **服务端归一**：`normalize_working_steps` 去重、按配置截断
+  （`research_task_max_steps`、`research_task_step_title_chars`、
+  `research_task_step_notes_chars`）、保留旧 completed/in_progress、丢弃非法项并计数。
+- **独立存储与抗压缩**：步骤保存在图状态 `working_memory.steps`，每轮渲染在 Lead
+  Prompt 的证据块之前；上下文压缩只处理证据与工具观测，不触碰工作记忆。
+- **实时展示**：`working_memory` 事件写入 `research_events`（载荷 goal/turn/steps/dropped），
+  前端 `ResearchWorkingMemory.vue` 渲染任务进度树；运行中展开，完成后折叠，刷新由 SSE
+  重放历史事件恢复。
+- **验收**：`tests/test_working_memory.py`、`test_research_lead_team.py`、
+  `test_research_domain.py` 覆盖归一、注入、事件推送与持久化；前端过 ESLint/Prettier/
+  生产构建。
