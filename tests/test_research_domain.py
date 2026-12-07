@@ -919,3 +919,60 @@ def test_chat_json_escalates_token_budget_on_parse_retry():
 
     assert result == {}
     assert budgets == [1024, 2048, 3072]
+
+
+def test_research_host_worker_emits_working_memory_event():
+    """Host Worker 把 Lead 的工作记忆快照写入线程事件流。"""
+    from types import SimpleNamespace
+    from taozhi.application.research.host import worker as host_worker
+    from taozhi.domain.research_host import MissionPolicy
+
+    fake_settings = SimpleNamespace(
+        llm_timeout=95,
+        research_max_turns=4,
+        research_max_parallel_subagents=2,
+        research_max_subagent_steps=3,
+        memory_recall_enabled=True,
+    )
+    mission = {
+        "id": "mission_wm",
+        "tenant_id": "mofa",
+        "title": "蓝牙耳机",
+        "original_request": "分析蓝牙耳机市场",
+        "conversation_id": "conversation_wm",
+        "status": "active",
+        "policy": MissionPolicy().to_dict(),
+        "authorization_refs": {},
+    }
+    job = {"id": "job_wm", "tenant_id": "mofa", "run_version": 1}
+    payload = {"run_id": "run_wm", "thread_id": "wthread_wm", "mission_id": "mission_wm"}
+    store = MagicMock()
+    store.research_host.get_run.return_value = {"id": "run_wm", "phase": "submitted"}
+    store.research_host.get_mission.return_value = mission
+    store.research_host.latest_delivery.return_value = None
+    store.research_host.claim_inbox.return_value = []
+    store.connection.return_value.__enter__.return_value = object()
+    captured = {}
+
+    def _fake_execute(**kwargs):
+        """记录执行参数并触发工作记忆回调后中止。
+
+        Args:
+            kwargs: 关键字参数。
+        """
+        captured.update(kwargs)
+        kwargs["working_memory_fn"]({
+            "goal": "蓝牙耳机",
+            "steps": [{"id": 1, "title": "采集定价", "status": "in_progress", "notes": ""}],
+        })
+        raise RuntimeError("捕获回调后中止")
+
+    with (
+        patch("taozhi.application.research.host.worker.get_settings", return_value=fake_settings),
+        patch("taozhi.application.research.host.worker.execute_autonomous_agents", side_effect=_fake_execute),
+        pytest.raises(RuntimeError),
+    ):
+        host_worker.run_worker_run(store, job, payload)
+    events = [call.kwargs for call in store.research_host.append_event.call_args_list
+              if call.kwargs.get("event_type") == "working_memory"]
+    assert events and events[0]["payload"]["goal"] == "蓝牙耳机"

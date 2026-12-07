@@ -99,6 +99,8 @@ def _resume_from_prior_checkpoint(
                     init_state[list_k] = list(vals.get(list_k) or [])
             if vals.get("active_llm_endpoint"):
                 init_state["active_llm_endpoint"] = str(vals.get("active_llm_endpoint") or "")
+            if vals.get("working_memory"):
+                init_state["working_memory"] = dict(vals.get("working_memory") or {})
             for txt, eid in zip(vals.get("steering_inbox") or [], vals.get("steering_event_ids") or []):
                 if eid not in seen_init_ids:
                     seen_init_ids.add(eid)
@@ -219,6 +221,7 @@ def _build_research_result_payload(
         "active_llm_endpoint": merged_state.get("active_llm_endpoint", ""),
         "llm_route_history": merged_state.get("llm_route_history", []),
         "evidence_pool": active_ev,
+        "working_memory": merged_state.get("working_memory", {}),
         "context_stats": merged_state.get("context_stats", {}),
         "conversation_id": conversation_id,
         "keyword": keyword,
@@ -250,6 +253,7 @@ def execute_autonomous_agents(
     model_call_fn: Optional[Callable[[str, Dict[str, Any]], None]] = None,
     result_delta_fn: Optional[Callable[[str], None]] = None,
     result_reset_fn: Optional[Callable[[], None]] = None,
+    working_memory_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """在 AgentSession 与检查点保护下启动电商市场自主协同调研系统。
 
@@ -274,6 +278,7 @@ def execute_autonomous_agents(
         model_call_fn: 可选的逐次模型调用计量回调，独立运行时可省略。
         result_delta_fn: 收取报告分析师运行中生成的可见正文。
         result_reset_fn: 撤回未成功的端点尝试已输出的草稿。
+        working_memory_fn: 工作记忆快照推送回调，供前端渲染任务步骤树。
 
     Returns:
         包含终审 Markdown 研报、平台分布、子智能体审计轨迹及路由记录的结果字典。
@@ -288,6 +293,7 @@ def execute_autonomous_agents(
         check_cancel_fn=check_cancel_fn, fetch_steering_fn=fetch_steering_fn,
         emit_fn=emit_event_fn, model_call_fn=model_call_fn,
         result_delta_fn=result_delta_fn, result_reset_fn=result_reset_fn,
+        working_memory_fn=working_memory_fn,
     )
     session = get_agent_session_factory().create(
         conversation_id=conversation_id or job_id or hook_run_id,

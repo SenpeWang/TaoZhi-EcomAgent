@@ -190,6 +190,11 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         _emit(store, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
               event_type="result_delta", payload={"text": text or ""})
 
+    def working_memory(payload: dict) -> None:
+        """把工作记忆快照写入线程事件流，供前端渲染任务步骤树。"""
+        _emit(store, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
+              event_type="working_memory", payload=payload)
+
     def model_call(role: str, event: dict) -> None:
         """把一次调研模型调用写入账本，供轨迹与用量核对。"""
         with store.connection() as conn:
@@ -225,6 +230,7 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
                 result_delta_fn=delta,
                 result_reset_fn=lambda: delta(None),
                 model_call_fn=model_call,
+                working_memory_fn=working_memory,
                 initial_steering=steering,
                 timeout_seconds=max(240.0, float(settings.llm_timeout or 90.0) * 2.5),
                 max_turns=int(settings.research_max_turns),
