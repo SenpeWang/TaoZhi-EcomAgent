@@ -78,6 +78,31 @@ def test_report_failover_replaces_partial_output():
         client.close()
 
 
+def test_empty_output_falls_back_to_next_endpoint(monkeypatch):
+    """空正文必须切换到下一个端点，而不是静默返回空字符串。"""
+    from langchain_core.messages import AIMessage
+    from taozhi.config import get_settings
+
+    settings = get_settings().model_copy(update={"llm_empty_retries": 0, "llm_output_cap": 4096})
+    client = LLMClient(settings=settings, registry=CircuitBreakerRegistry())
+    endpoints = [
+        ModelEndpoint(endpoint_id=label, label=label, region="domestic",
+                      base_url="https://example.test", api_key="test", model="test")
+        for label in ("bailian", "fallback")
+    ]
+    try:
+        with (patch.object(client, "_client_for_endpoint") as provider,
+              patch("taozhi.infrastructure.llm.client.build_model_endpoints", return_value=endpoints),
+              patch.object(client._registry, "select_candidates", return_value=endpoints)):
+            provider.return_value.bind.return_value.invoke.side_effect = [AIMessage(content=""), AIMessage(content="已完成")]
+            client.last_route_events.clear()
+            assert client.chat("提问", max_tokens=128) == "已完成"
+        assert [event["outcome"] for event in client.last_route_events] == ["failed", "ok"]
+        assert client.last_route_events[0]["reason"] == "empty_output"
+    finally:
+        client.close()
+
+
 def test_empty_model_output_is_diagnosed_on_the_attempt(monkeypatch):
     """空答重试归入返回空正文的模型节点，第二次请求保留独立结果。"""
     from langchain_core.messages import AIMessage
@@ -98,7 +123,7 @@ def test_empty_model_output_is_diagnosed_on_the_attempt(monkeypatch):
     calls = [row for row in rows if row["kind"] == "LLM" and row["ended_at"]]
     assert [row["status"] for row in calls] == ["error", "ok"]
     assert calls[0]["diagnostics"][0]["code"] == "model.empty_output"
-    assert calls[0]["diagnostics"][0]["outcome"] == "retry" and not calls[1]["diagnostics"]
+    assert calls[0]["diagnostics"][0]["outcome"] == "fallback" and not calls[1]["diagnostics"]
 
 
 @pytest.mark.parametrize("review,hard,expected_deltas", [(False, False, 2), (True, False, 0), (False, True, 0)])

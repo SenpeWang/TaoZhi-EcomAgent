@@ -331,20 +331,42 @@ class LLMClient:
                                 record_llm_error(tier.value)
                                 raise
                         else:
-                            used_failover = endpoint_index > 0
-                            reason = "failover_recovered" if used_failover else "primary_ok"
-                            self._on_invoke_success(
-                                endpoint, tier, usage, time.perf_counter() - attempt_started_at, failover=used_failover,
-                                reason="single_endpoint_retry_ok" if retried_endpoint else reason,
-                            )
                             text = result.content if isinstance(result.content, str) else str(result.content)
                             text = text.strip() if on_delta is not None else clean_model_output(text)
                             if not text:
-                                retry_empty = (_empty_retry < self.settings.llm_empty_retries
+                                has_next = endpoint_index < len(candidates) - 1
+                                retry_empty = (not has_next and _empty_retry < self.settings.llm_empty_retries
                                                and output_token_limit < self.settings.llm_output_cap)
-                                record_diagnostic("model.empty_output", "retry" if retry_empty else "failed", publish_now=False)
+                                outcome = "fallback" if has_next else "retry" if retry_empty else "failed"
+                                record_diagnostic("model.empty_output", outcome, publish_now=False)
+                                self._registry.record_failure(
+                                    endpoint, "empty_output", self.settings.llm_circuit_cooldown_transient,
+                                )
+                                self._record_route({
+                                    "endpoint_id": endpoint.endpoint_id,
+                                    "label": endpoint.label,
+                                    "region": endpoint.region,
+                                    "model": endpoint.model,
+                                    "outcome": "failed",
+                                    "reason": "empty_output",
+                                    "latency_ms": int((time.perf_counter() - attempt_started_at) * 1000),
+                                    "failover": has_next,
+                                })
                                 if span is not None:
                                     span.set_status(StatusCode.ERROR)
+                                if has_next:
+                                    result = None
+                                    break
+                                if not retry_empty:
+                                    raise RuntimeError("模型返回空正文且没有可用的备用通道")
+                            else:
+                                used_failover = endpoint_index > 0
+                                reason = "failover_recovered" if used_failover else "primary_ok"
+                                self._on_invoke_success(
+                                    endpoint, tier, usage, time.perf_counter() - attempt_started_at,
+                                    failover=used_failover,
+                                    reason="single_endpoint_retry_ok" if retried_endpoint else reason,
+                                )
                     if retry:
                         retried_endpoint = True
                         time.sleep(0.5)
@@ -354,7 +376,7 @@ class LLMClient:
                     break
 
         if result is None:
-            raise RuntimeError("所有商汤模型通道均不可用")
+            raise RuntimeError("所有模型通道均不可用")
 
         if retry_empty:
             return self.chat(
