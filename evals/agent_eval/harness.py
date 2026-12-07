@@ -209,6 +209,7 @@ class AgentEvalHarness:
         try:
             raw = self.execute(
                 keyword=keyword, user_query=prompt, job_id=f"eval_{uuid4().hex}", tenant_id="eval_tenant",
+                memory_recall=False,
                 observe_trace=observer.observe_trace, model_call_fn=observer.observe_model,
                 emit_event_fn=observer.observe_progress, fetch_steering_fn=observer.fetch_steering,
             )
