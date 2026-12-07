@@ -101,6 +101,8 @@ def test_recall_long_term_degrades_when_store_raises(monkeypatch):
     from taozhi.application.research import graph
 
     class _Broken:
+        """模拟不可用的记忆适配器。"""
+
         def store(self, *, tenant_id):
             """模拟记忆库不可用。"""
             raise RuntimeError("memory down")
