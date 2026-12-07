@@ -153,6 +153,11 @@ class AutonomousAgentState(TypedDict):
     evidence_pool: Annotated[List[EvidenceRecord], operator.add]
     invalidated_evidence_ids: Annotated[List[str], operator.add]
 
+    long_term_memory: List[Dict[str, Any]]
+    working_memory: Dict[str, Any]
+    compactions: Annotated[List[Dict[str, Any]], operator.add]
+    context_stats: Dict[str, Any]
+
     audit_trail: Annotated[List[AuditableAgentTransition], operator.add]
     active_llm_endpoint: Annotated[str, _keep_last_str]
     llm_route_history: Annotated[List[Dict[str, Any]], operator.add]

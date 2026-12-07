@@ -10,12 +10,43 @@ from typing import Any, Callable, Dict, List, Optional
 from langgraph.graph import END, START, StateGraph
 
 from taozhi.application.agent.interfaces import AgentSessionPort, get_agent_session_factory
+from taozhi.config import get_settings
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.application.memory.recall import recall_long_term
 from taozhi.domain.research import ResearchStatus, StopReason
 from .hooks import RuntimeHooks, emit_progress, normalize_steering_item, register_hooks, unregister_hooks
 from .lead_agent import lead_agent_node
 from .reporter import archive_research
 from .schemas import AutonomousAgentState
+
+
+def _recall_long_term(*, tenant_id: str, keyword: str, memory_recall: bool) -> list[dict]:
+    """在执行入口统一召回租户长期记忆；关闭或失败时返回空列表。
+
+    Args:
+        tenant_id: 租户标识符。
+        keyword: 召回关键词。
+        memory_recall: 是否启用长期记忆召回。
+
+    Returns:
+        排序后的长期事实列表。
+    """
+    if not memory_recall:
+        return []
+    try:
+        store = get_conversation_memory().store(tenant_id=tenant_id)
+    except Exception as exc:
+        telemetry.record_diagnostic("storage.memory", "skipped", exc)
+        return []
+    settings = get_settings()
+    return recall_long_term(
+        store=store,
+        query=keyword,
+        limit=int(settings.memory_long_term_limit),
+        min_confidence=float(settings.memory_min_confidence),
+        half_life_days=float(settings.memory_recency_half_life_days),
+    )
 
 
 def build_autonomous_agent_graph(checkpointer: Any = None, *, require_checkpointer: bool = False) -> Any:
@@ -162,6 +193,7 @@ def _build_research_result_payload(
             }
         )
 
+    settings = get_settings()
     if merged_state.get("cancelled"):
         emit_progress(hooks, f"[system] 任务已按用户取消请求提前终止 (耗时 {total_elapsed}s)", 100)
     else:
@@ -170,7 +202,7 @@ def _build_research_result_payload(
                 session.record_fact(
                     subject=keyword,
                     predicate=agent_display_name(str(ev.get("role") or "调研洞察")),
-                    obj=str(ev["summary"])[:300],
+                    obj=str(ev["summary"])[: int(settings.memory_evidence_excerpt_chars)],
                     source=str(ev.get("evidence_id") or conversation_id or "research"),
                 )
         emit_progress(hooks, f"[agent_end] 协同调研已完成，终审报告已生成（总耗时 {total_elapsed}s）", 100)
@@ -187,6 +219,7 @@ def _build_research_result_payload(
         "active_llm_endpoint": merged_state.get("active_llm_endpoint", ""),
         "llm_route_history": merged_state.get("llm_route_history", []),
         "evidence_pool": active_ev,
+        "context_stats": merged_state.get("context_stats", {}),
         "conversation_id": conversation_id,
         "keyword": keyword,
         "system_status": merged_state.get("system_status", ResearchStatus.COMPLETED.value),
@@ -202,6 +235,7 @@ def execute_autonomous_agents(
     tenant_id: str = "default",
     run_version: int = 1,
     conversation_id: str = "",
+    memory_recall: bool = True,
     checkpointer: Any = None,
     emit_event_fn: Optional[Callable[[str, int], None]] = None,
     initial_steering: Optional[List[Any]] = None,
@@ -226,6 +260,7 @@ def execute_autonomous_agents(
         tenant_id: 租户标识符。
         run_version: 当前执行版本号。
         conversation_id: 多轮协同调研会话标识。
+        memory_recall: 是否在首轮召回租户长期记忆（评测回放可关闭以保证可复现）。
         checkpointer: LangGraph PostgreSQL 检查点持久化器。
         emit_event_fn: 运行期阶段进度与审计信标推送回调。
         initial_steering: 启动前已入队的用户动态干预列表。
@@ -301,6 +336,11 @@ def execute_autonomous_agents(
         "llm_route_history": [],
         "artifacts": [],
         "report": "",
+        "long_term_memory": _recall_long_term(
+            tenant_id=tenant_id, keyword=keyword, memory_recall=memory_recall),
+        "working_memory": {},
+        "compactions": [],
+        "context_stats": {},
     }
 
     graph = build_autonomous_agent_graph(checkpointer=checkpointer, require_checkpointer=require_checkpointer)
@@ -319,7 +359,8 @@ def execute_autonomous_agents(
     config = {"configurable": {"thread_id": thread_id}}
     emit_progress(hooks, f"[agent_start] {agent_display_name('research.orchestrator')}启动选品调研 · 调研主题：【{keyword}】", 5)
 
-    list_fields = ("steering_inbox", "steering_event_ids", "evidence_pool", "invalidated_evidence_ids", "audit_trail", "llm_route_history", "artifacts")
+    list_fields = ("steering_inbox", "steering_event_ids", "evidence_pool", "invalidated_evidence_ids",
+                   "audit_trail", "llm_route_history", "artifacts", "compactions")
     merged_state: Dict[str, Any] = dict(init_state)
     for list_key in list_fields:
         merged_state[list_key] = list(init_state[list_key])

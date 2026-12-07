@@ -39,6 +39,10 @@ from .hooks import (
 )
 from .orchestration import deserialize_task
 from .prompts import RESEARCH_PROMPTS
+from taozhi.config import get_settings
+from taozhi.application.memory.compression import compact_observations
+from taozhi.application.memory.context import token_profile
+from taozhi.application.memory.recall import render_long_term
 from .task_board import current_task_board
 from .schemas import AuditableAgentTransition, EvidenceRecord, _SubagentStepSchema
 
@@ -145,6 +149,8 @@ def _plan_subagent_step(
     react_observations: List[Dict[str, Any]],
     tools_records: List[Dict[str, Any]],
     last_endpoint: str,
+    settings: Any,
+    memory_block: str,
     hooks: RuntimeHooks,
     route_events_out: List[Dict[str, Any]],
 ) -> Tuple[_SubagentStepSchema, str]:
@@ -157,6 +163,17 @@ def _plan_subagent_step(
             for observation in react_observations
             if observation.get("parameters")
         ]
+        profile = token_profile(settings)
+        compaction = compact_observations(
+            react_observations,
+            budget_tokens=int(settings.context_observation_budget_tokens),
+            keep_recent=int(settings.context_keep_recent_items),
+            preview_chars=int(settings.context_observation_preview_chars),
+            profile=profile,
+        )
+        if span is not None:
+            span.set_attribute("context.compacted_steps", len(compaction.dropped_ids))
+            span.set_attribute("context.tokens_after", compaction.tokens_after)
         system, step_prompt = RESEARCH_PROMPTS.render(
             "research.subagent.step",
             {
@@ -174,7 +191,9 @@ def _plan_subagent_step(
                 "queries_seen": queries_seen,
                 "step_idx": step_idx,
                 "max_steps": max_steps,
-                "observations_json": json.dumps(react_observations, ensure_ascii=False),
+                "observations_json": json.dumps(compaction.kept, ensure_ascii=False),
+                "observations_digest": compaction.summary,
+                "memory_block": memory_block,
             },
         )
         if span is not None:
@@ -275,6 +294,11 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
     rationale = str(state.get("decision_reason") or "")
 
     scope = classify_research_scope(query, steering)
+    settings = get_settings()
+    memory_block = render_long_term(
+        state["long_term_memory"],
+        max_chars=int(settings.memory_context_budget_tokens),
+    )
     mcp_client = get_mcp_client()
     mcp_specs = mcp_client.list_tool_specs(tools_for_caller(ToolCaller.RESEARCH_WORKER, scope))
     session = get_agent_session_factory().create(
@@ -329,6 +353,8 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
                 react_observations=react_observations,
                 tools_records=tools_records,
                 last_endpoint=sub_last_ep,
+                settings=settings,
+                memory_block=memory_block,
                 hooks=hooks,
                 route_events_out=sub_route_events,
             )
@@ -356,9 +382,10 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
                 platform_buckets=platform_buckets,
             )
             preview = outcome.text_preview
-            if len(preview) > 1500:
+            preview_cap = int(settings.context_observation_preview_chars)
+            if len(preview) > preview_cap:
                 with telemetry.node_span("context.trim_observation", "CHAIN", {"context.input_chars": len(preview)}) as span:
-                    preview = preview[:1500]
+                    preview = preview[:preview_cap]
                     if span is not None:
                         span.set_attribute("context.output_chars", len(preview))
             cleaned_preview, inj_hits = sanitize_tool_preview(preview)

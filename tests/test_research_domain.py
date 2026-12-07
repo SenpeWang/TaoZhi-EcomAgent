@@ -499,6 +499,10 @@ def test_wall_clock_started_at_triggers_timeout_across_processes():
         "evidence_pool": [],
         "steering_inbox": [],
         "steering_event_ids": [],
+        "long_term_memory": [],
+        "working_memory": {},
+        "compactions": [],
+        "context_stats": {},
     }
     from taozhi.application.research.lead_agent import lead_agent_node
 
@@ -533,6 +537,7 @@ def test_research_host_worker_reads_budgets_from_settings():
         research_max_turns=4,
         research_max_parallel_subagents=2,
         research_max_subagent_steps=3,
+        memory_recall_enabled=True,
     )
     mission = {
         "id": "mission_1",

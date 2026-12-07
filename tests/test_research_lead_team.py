@@ -74,6 +74,7 @@ def _state() -> dict:
         "guard_rejections": [], "evidence_pool": [], "invalidated_evidence_ids": [],
         "audit_trail": [], "active_llm_endpoint": "", "llm_route_history": [],
         "artifacts": [], "report": "", "system_status": "RUNNING",
+        "long_term_memory": [], "working_memory": {}, "compactions": [], "context_stats": {},
     }
 
 

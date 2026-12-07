@@ -218,6 +218,7 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
                 tenant_id=mission["tenant_id"],
                 run_version=1,
                 conversation_id=mission["conversation_id"],
+                memory_recall=bool(settings.memory_recall_enabled),
                 checkpointer=saver,
                 require_checkpointer=True,
                 emit_event_fn=emit_event,

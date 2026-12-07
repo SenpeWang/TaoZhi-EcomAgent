@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from typing import Any, Dict, List
 
 
+from taozhi.config import get_settings
 from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.interfaces.model_runtime import ModelOutputDeliveryError
@@ -157,12 +158,19 @@ def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:
     if evidence and all(ev.get("channel") == "clock" for ev in evidence):
         return {"system_status": final_status}
     outline = state.get("outline") or []
+    settings = get_settings()
+    refs = [str(ev.get("evidence_id") or "") for ev in evidence if ev.get("evidence_id")]
     try:
         mem = get_conversation_memory().store(tenant_id=tenant_id)
         if keyword and outline:
-            mem.remember_fact(subject=keyword, predicate="全景调研大纲", object_val="；".join(outline), confidence=1.0)
+            mem.remember_fact(subject=keyword, predicate="全景调研大纲", object_val="；".join(outline),
+                              confidence=1.0, source="research_archive", source_refs=refs)
         if keyword and report:
-            mem.remember_fact(subject=keyword, predicate="全景调研报告摘要", object_val=report[:250], confidence=0.95)
+            mem.remember_fact(
+                subject=keyword, predicate="全景调研报告摘要",
+                object_val=report[: int(settings.memory_report_excerpt_chars)],
+                confidence=0.95, source="research_archive", source_refs=refs,
+            )
     except Exception as exc:
         telemetry.record_diagnostic("storage.memory", "skipped", exc)
 

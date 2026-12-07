@@ -28,6 +28,14 @@ from taozhi.domain.research import (
 )
 from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.research import ToolCaller, tools_for_caller
+from taozhi.config import get_settings
+from taozhi.domain.context_budget import plan_sections
+from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
+from taozhi.application.memory.compression import compact_evidence
+from taozhi.application.memory.context import ContextWindow, context_budget, token_profile
+from taozhi.application.memory.recall import render_long_term
+from taozhi.application.memory.working import WorkingMemory
+from .prompts import RESEARCH_PROMPTS
 
 from .hooks import (
     bump_progress,
@@ -81,6 +89,7 @@ def _run_subagent(state: Dict[str, Any], task: SubagentTaskSpec,
         "decision_reason": state.get("decision_reason", ""),
         "cancel_event": cancel_event,
         "steering_messages": steering_messages,
+        "long_term_memory": list(state["long_term_memory"]),
     }
     token = otel_context.attach(parent_context) if parent_context is not None else None
     try:
@@ -157,6 +166,10 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
         "active_llm_endpoint": str(state.get("active_llm_endpoint") or ""),
         "llm_route_history": [],
         "decision_reason": str(state.get("decision_reason") or ""),
+        "working_memory": dict(state["working_memory"]),
+        "long_term_memory": list(state["long_term_memory"]),
+        "compactions": list(state["compactions"]),
+        "context_stats": dict(state["context_stats"]),
     }
     turn = int(state.get("turn_count", 0))
     coordinator_calls = int(state.get("coordinator_tool_calls", 0))
@@ -165,6 +178,31 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
     queued_messages: Dict[str, List[str]] = {}
     running: Dict[str, tuple[Future, threading.Event, List[str]]] = {}
     board = current_task_board()
+    settings = get_settings()
+    profile = token_profile(settings)
+    window_budget = context_budget(settings)
+    working = WorkingMemory.from_dict(work["working_memory"])
+    working.goal = query or keyword
+
+    def summarize_context(payload: str) -> str:
+        """用快模型压缩上下文摘要；失败返回空串，由调用方回退确定性结果。"""
+        system, prompt = RESEARCH_PROMPTS.render(
+            "research.context.compact",
+            {"max_tokens": int(settings.context_summary_max_tokens), "payload": payload},
+        )
+        try:
+            with get_model_runtime().client(
+                    on_attempt=hooks.model_call_observer("memory.compact")) as llm:
+                return llm.chat(
+                    prompt or "",
+                    tier=ModelTier.FAST,
+                    system=system or "",
+                    max_tokens=int(settings.context_summary_max_tokens),
+                ).strip()
+        except Exception as exc:
+            telemetry.record_diagnostic("context.compact", "fallback", exc)
+            return ""
+
     executor = ThreadPoolExecutor(max_workers=budget.max_parallel_subagents,
                                   thread_name_prefix="research-team")
 
@@ -221,8 +259,84 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
             mcp_specs = get_mcp_client().list_tool_specs(tools_for_caller(ToolCaller.ORCHESTRATOR, scope))
             with telemetry.node_span("research.orchestrator", "AGENT",
                                      {"agent.name": "research.orchestrator"}) as lead_span:
+                active_for_prompt = active_evidence(work)
+                working.update_from_turn(
+                    decision_reason=str(work.get("decision_reason") or ""),
+                    outline=work.get("outline") or [],
+                    steering=work["steering_inbox"],
+                    tasks=[
+                        {
+                            "task_id": task_id,
+                            "status": (
+                                ("running" if not running[task_id][0].done() else "done")
+                                if task_id in running else "pending"
+                            ),
+                            "goal": task.goal,
+                        }
+                        for task_id, task in team_tasks.items()
+                    ],
+                    evidence=active_for_prompt,
+                    open_questions=guard_rejections,
+                )
+                work["working_memory"] = working.to_dict()
+                working_block = working.render(max_chars=int(settings.memory_context_budget_tokens))
+                memory_block = render_long_term(
+                    work["long_term_memory"],
+                    max_chars=int(settings.memory_context_budget_tokens),
+                )
+                compaction = compact_evidence(
+                    active_for_prompt,
+                    budget_tokens=int(settings.context_evidence_budget_tokens),
+                    keep_recent=int(settings.context_keep_recent_items),
+                    excerpt_chars=int(settings.memory_evidence_excerpt_chars),
+                    profile=profile,
+                )
+                window = ContextWindow(sections={
+                    "working": working_block,
+                    "long_term": memory_block,
+                    "short_term": "".join(
+                        str(item.get("summary") or "") for item in active_for_prompt),
+                })
+                section_tokens = window.tokens(profile=profile)
+                if (settings.context_compression_enabled
+                        and bool(plan_sections(section_tokens, window_budget))):
+                    compaction = compact_evidence(
+                        active_for_prompt,
+                        budget_tokens=int(settings.context_evidence_budget_tokens),
+                        keep_recent=int(settings.context_keep_recent_items),
+                        excerpt_chars=int(settings.memory_evidence_excerpt_chars),
+                        profile=profile,
+                        summarizer=summarize_context,
+                    )
+                context_note = ""
+                if compaction.dropped_ids:
+                    context_note = (
+                        "较早证据压缩摘要（原文以证据编号保存在操作账本，禁止改写其中数字）：\n"
+                        + compaction.summary
+                    )
+                    work["compactions"].append(compaction.to_dict())
+                    work["compactions"] = work["compactions"][
+                        -int(settings.context_compaction_history_limit):
+                    ]
+                work["context_stats"] = {
+                    "turn": turn,
+                    "evidence_total": len(active_for_prompt),
+                    "evidence_kept": len(compaction.kept),
+                    "evidence_tokens_before": compaction.tokens_before,
+                    "evidence_tokens_after": compaction.tokens_after,
+                    "dropped": len(compaction.dropped_ids),
+                    "used_model": compaction.used_model,
+                    "section_tokens": section_tokens,
+                }
+                with telemetry.node_span("context.compact", "CHAIN", {
+                        "context.tokens_before": compaction.tokens_before,
+                        "context.tokens_after": compaction.tokens_after,
+                        "context.dropped": len(compaction.dropped_ids),
+                        "context.used_model": compaction.used_model,
+                }):
+                    pass
                 with telemetry.node_span("context.prepare_coordinator", "CHAIN", {
-                        "context.evidence_count": len(active_evidence(work)),
+                        "context.evidence_count": len(active_for_prompt),
                         "context.tool_count": len(mcp_specs),
                 }) as prepare_span:
                     system, prompt = build_lead_prompt(
@@ -233,7 +347,11 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
                         remaining_sec=max(0.0, budget.timeout_seconds - elapsed),
                         max_parallel_subagents=budget.max_parallel_subagents,
                         remaining_coordinator_calls=max(0, budget.max_coordinator_tool_calls - coordinator_calls),
-                        active_ev=active_evidence(work),
+                        active_ev=compaction.kept,
+                        memory_block=memory_block,
+                        working_block=working_block,
+                        context_note=context_note,
+                        evidence_total=len(active_for_prompt),
                     )
                     team_board_lines = [
                         f"- {task_id}: {agent_display_name(task.role)} | {task.goal[:80]}"

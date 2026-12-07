@@ -105,6 +105,10 @@ def build_lead_prompt(
     max_parallel_subagents: int,
     remaining_coordinator_calls: int,
     active_ev: List[Dict[str, Any]],
+    memory_block: str,
+    working_block: str,
+    context_note: str,
+    evidence_total: int,
 ) -> Tuple[str, str]:
     """渲染主协调代理本轮调度决策提示词，清洗外部摘要防止间接提示注入。"""
     ev_digest = [
@@ -133,8 +137,11 @@ def build_lead_prompt(
             "remaining_sec": f"{remaining_sec:.1f}",
             "max_parallel_subagents": max_parallel_subagents,
             "remaining_coordinator_calls": remaining_coordinator_calls,
-            "evidence_count": len(ev_digest),
+            "evidence_count": int(evidence_total),
             "evidence_json": json.dumps(ev_digest, ensure_ascii=False),
+            "memory_block": memory_block,
+            "working_block": working_block,
+            "context_note": context_note,
         },
     )
     return system or "", user or ""

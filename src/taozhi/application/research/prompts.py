@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec
 
-RESEARCH_PROMPT_VERSION = "v1"
+RESEARCH_PROMPT_VERSION = "v2"
 
 _LEAD_SYSTEM = (
     "你是调研 Lead Agent。你只通过 Team 任务板与子智能体工具编排工作，"
@@ -13,12 +13,16 @@ _LEAD_SYSTEM = (
 _LEAD_USER = """你是电商选品调研的 Lead Agent（DSH Agent Teams 形态）。
 目标品类：【{{keyword}}】
 用户完整诉求：{{query}}
-{{steer_block}}当前 MCP 工具目录（供子智能体选择，禁止越界）：
+{{steer_block}}长期记忆（跨任务已核验事实，仅作线索，禁止当作本轮证据或直接引用）：
+{{memory_block}}
+本轮工作记忆（目标/计划/任务/决策/开放问题）：
+{{working_block}}
+当前 MCP 工具目录（供子智能体选择，禁止越界）：
 {{mcp_specs}}
 剩余调度轮次：{{remaining_turns}}；剩余时间预算：{{remaining_sec}}s；单轮最多并发子智能体：{{max_parallel_subagents}}；剩余协调员直接工具调用：{{remaining_coordinator_calls}}。
 当前黑板已有有效证据（{{evidence_count}} 份）：
 {{evidence_json}}
-
+{{context_note}}
 你的 Team 工具（每轮选择一个动作，动作字段见输出 schema）：
 - team_task_create：把调研拆成互不重叠的 Team 任务写入共享任务板；填写 outline 与 subtasks。
 - spawn_subagent：为 Team 任务派发一个子智能体（需要 subtasks[0]，可复用已有 task_id）。
@@ -44,11 +48,15 @@ _SUBAGENT_USER = """你是电商调研子智能体：【{{role_name}}】。
 - 预期证据：{{expected_evidence}}
 - 建议工具（建议，不强制）：{{suggested_tools}}
 品类词：【{{keyword}}】；用户原诉求：{{user_query}}
+历史线索（跨任务记忆，非本轮证据，需自行核实）：
+{{memory_block}}
 当前 scope 可自主选择的 MCP 工具（tools/list 契约，严禁越界）：
 {{mcp_specs}}
 建议起步词：{{seed_queries}}
 已使用查询：{{queries_seen}}
 当前进度：第 {{step_idx}}/{{max_steps}} 步。
+历史观测摘要（较早步骤，原始结果保存在 scratch 文件，可据工具与步骤复查）：
+{{observations_digest}}
 历史观测记录：
 {{observations_json}}
 
@@ -106,6 +114,18 @@ _SYNTHESIZER_USER = """目标品类：【{{keyword}}】
 2. 若某渠道 status 为 empty/error 或 gaps_or_errors 非空，必须在报告对应章节客观说明数据缺失原因与可替代方案，严禁粉饰或凭空补齐；
 3. time_references 仅表示读取系统时间的时刻；用户只询问时间时，直接回答带时区的读数。
 4. 结合用户诉求给出可落地的差异化与风险提示。"""
+
+_MEMORY_COMPACT_SYSTEM = (
+    "你是上下文压缩器。只做信息压缩，不新增结论、不补全未出现的数据、不改写数字与来源编号。"
+)
+
+_MEMORY_COMPACT_USER = """请把下面的多智能体运行摘要压缩为不超过 {{max_tokens}} token 的要点清单：
+要求：
+1. 保留每条证据编号、工具名、状态、条数与关键数字，不得合并或改写数字；
+2. 删除重复表述与寒暄，保留未覆盖的信息缺口；
+3. 只输出要点清单正文，不要前言。
+原文：
+{{payload}}"""
 
 _ROUTER_SYSTEM = (
     "你是调研会话的 Router。你只负责派工：接受输入、创建或复用 Mission、"
@@ -188,6 +208,16 @@ RESEARCH_PROMPTS = PromptCatalog(
             system_template=_SYNTHESIZER_SYSTEM,
             user_template=_SYNTHESIZER_USER,
             output_schema="markdown",
+        ),
+        PromptSpec(
+            id="research.context.compact",
+            owner="runtime",
+            version=RESEARCH_PROMPT_VERSION,
+            purpose="上下文压缩：把较早观测与证据摘要压成要点清单",
+            model_tier="fast",
+            system_template=_MEMORY_COMPACT_SYSTEM,
+            user_template=_MEMORY_COMPACT_USER,
+            output_schema="text",
         ),
         PromptSpec(
             id="research.router.dispatch",
