@@ -7,6 +7,7 @@ from taozhi.application.research.mcp_client import MCPClient
 from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import json
+import os
 import time
 from contextlib import ExitStack
 from typing import Any, Dict, List, Optional, Tuple
@@ -248,24 +249,27 @@ def _synthesize_subagent_summary(
     next_ep = last_endpoint
     if react_observations:
         with get_model_runtime().route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as synth_rec:
-            try:
-                system, synth_prompt = RESEARCH_PROMPTS.render(
-                    "research.subagent.summary",
-                    {
-                        "role_name": agent_display_name(task.role),
-                        "goal": task.goal,
-                        "observations_json": json.dumps(react_observations, ensure_ascii=False),
-                    },
-                )
-                summary = llm.chat(
-                    synth_prompt or "",
-                    tier=ModelTier.FAST,
-                    system=system or "",
-                    max_tokens=4096,
-                ).strip()
-            except Exception as exc:
-                telemetry.record_diagnostic("workflow.summary", "fallback", exc)
+            if os.environ.get("ECOM_EVAL_DISABLE_SUMMARY") == "1":
                 summary = ""
+            else:
+                try:
+                    system, synth_prompt = RESEARCH_PROMPTS.render(
+                        "research.subagent.summary",
+                        {
+                            "role_name": agent_display_name(task.role),
+                            "goal": task.goal,
+                            "observations_json": json.dumps(react_observations, ensure_ascii=False),
+                        },
+                    )
+                    summary = llm.chat(
+                        synth_prompt or "",
+                        tier=ModelTier.FAST,
+                        system=system or "",
+                        max_tokens=4096,
+                    ).strip()
+                except Exception as exc:
+                    telemetry.record_diagnostic("workflow.summary", "fallback", exc)
+                    summary = ""
             route_events_out.extend(synth_rec.snapshot())
             if synth_rec.last_active_endpoint:
                 next_ep = synth_rec.last_active_endpoint
