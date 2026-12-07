@@ -23,6 +23,7 @@ from ...config import Settings, get_settings
 from opentelemetry.trace import StatusCode
 from ..observability.tracing import node_span, record_diagnostic
 from taozhi.domain.observability import get_active_usage, record_llm_call, record_llm_error
+from .adaptive import get_adaptive_limiter
 from .parsers import _JSON_RULES, clean_model_output, get_pydantic_parser
 from .router import (
     _PREFERRED_ENDPOINT,
@@ -46,6 +47,20 @@ class ModelTier(str, Enum):
     STRONG = "strong"
     VISION = "vision"
 
+
+
+
+def _retry_after_seconds(exc: Exception) -> Optional[float]:
+    """从 429 异常读取 Retry-After 秒数；缺失时返回 None。"""
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None)
+    if headers is None:
+        return None
+    try:
+        value = headers.get("retry-after") or headers.get("Retry-After")
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
 
 class LLMClient:
     """大模型调用客户端，接入百炼首选与多通道故障转移中间件及熔断恢复机制。"""
@@ -71,6 +86,7 @@ class LLMClient:
         self._on_attempt = on_attempt
         self._clients: Dict[str, ChatOpenAI] = {}
         self._slots = threading.BoundedSemaphore(self.settings.llm_max_concurrency)
+        self._limiter = get_adaptive_limiter(self.settings.llm_max_concurrency)
         self._client_lock = threading.Lock()
         req_timeout = httpx.Timeout(float(self.settings.llm_timeout or 90), connect=8.0)
         self._http_by_trust_env: Dict[bool, httpx.Client] = {
@@ -193,6 +209,7 @@ class LLMClient:
             failover=failover,
         )
         self._registry.record_success(ep)
+        self._limiter.on_success()
         self._record_route(
             {
                 "endpoint_id": ep.endpoint_id,
@@ -271,7 +288,7 @@ class LLMClient:
             candidates = [fallback_endpoint]
 
         retry_empty = False
-        with self._slots:
+        with self._limiter.slot():
             result: Optional[AIMessage] = None
             for endpoint_index, endpoint in enumerate(candidates):
                 retried_endpoint = False
@@ -303,6 +320,8 @@ class LLMClient:
                             result = None
                             latency_ms = int((time.perf_counter() - attempt_started_at) * 1000)
                             reason, cooldown = self._registry.classify_error(exc, self.settings)
+                            if reason == "rate_limit":
+                                self._limiter.on_rate_limit(_retry_after_seconds(exc))
                             self._registry.record_failure(endpoint, reason, cooldown)
                             has_next = endpoint_index < len(candidates) - 1
                             transient_failure = reason in ("rate_limit", "network_timeout", "upstream_error")
