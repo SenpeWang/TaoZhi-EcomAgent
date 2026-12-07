@@ -114,8 +114,16 @@ def test_empty_model_output_is_diagnosed_on_the_attempt(monkeypatch):
     monkeypatch.setenv("TAOZHI_TRACING", "1")
     settings = get_settings().model_copy(update={"llm_empty_retries": 1, "llm_output_cap": 4096})
     client = LLMClient(settings=settings, registry=CircuitBreakerRegistry())
+    endpoints = [
+        ModelEndpoint(endpoint_id=label, label=label, region="domestic",
+                      base_url="https://example.test", api_key="test", model="test")
+        for label in ("bailian", "fallback")
+    ]
     try:
-        with tracing.job_trace("tenant", "task", 1, "task.research"), patch.object(client, "_client_for_endpoint") as provider:
+        with (tracing.job_trace("tenant", "task", 1, "task.research"),
+              patch("taozhi.infrastructure.llm.client.build_model_endpoints", return_value=endpoints),
+              patch.object(client._registry, "select_candidates", return_value=endpoints),
+              patch.object(client, "_client_for_endpoint") as provider):
             provider.return_value.bind.return_value.invoke.side_effect = [AIMessage(content=""), AIMessage(content="已完成")]
             assert client.chat("提问", max_tokens=128) == "已完成"
     finally:
