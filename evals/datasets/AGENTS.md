@@ -47,7 +47,13 @@ agent_v1_20261203/
 - `suites` 的 `eval_kind/name/description/case_count/content_sha256/files/modes/scopes`；
 - `files` 的 sha256 与实际文件一致。
 
-## 4. 完成定义
+## 4. 实验记录
+
+- 数据集目录只保存数据、描述符、README 和冻结规则；
+- 详细逐例实验结果、失败日志与 Trace 只写 `../../docs/private/评测实验记录.md`（已忽略，禁止上传 GitHub）；
+- 受版本控制的文件只保留摘要、来源、版本和可复现命令。
+
+## 5. 完成定义
 
 - `evals.runtime_snapshot.verify_corpus(version)` 通过；
 - `verify_suite_files(version, suite)` 通过；
@@ -56,7 +62,7 @@ agent_v1_20261203/
 - 报告中内嵌的数据集版本与 sha256 可校验；
 - 不设置评测中心 active 基线，除非人工明确要求。
 
-## 5. 禁止事项
+## 6. 禁止事项
 
 - 禁止用旧 PDF 生成的数据集跑分；
 - 禁止无 `dataset.json`、无 `README.md`、无来源的数据集；
