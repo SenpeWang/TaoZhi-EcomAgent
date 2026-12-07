@@ -1,4 +1,4 @@
-"""按租户存储调研事实和规则，通过文件锁串行化并发更新。"""
+"""按租户存储长期事实与规则，通过文件锁串行化并发更新。"""
 from __future__ import annotations
 
 import datetime
@@ -6,10 +6,12 @@ import fcntl
 import json
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+from taozhi.domain.memory import rank_facts
 
 
 @contextmanager
@@ -51,7 +53,7 @@ def _next_id(prefix: str, entries: list[dict]) -> str:
 
 
 class LongTermMemoryStore:
-    """持久化长效记忆仓库，管理租户级规则、偏好设定与电商知识事实。"""
+    """持久化长期记忆仓库，管理租户级规则、偏好设定与电商知识事实。"""
 
     def __init__(
         self,
@@ -82,9 +84,9 @@ class LongTermMemoryStore:
                     if not path.exists():
                         _write_entries(path, [])
 
-    def learn_rule(
+    def remember_rule(
         self,
-        rule_text: str,
+        text: str,
         category: str = "general",
         source: str = "user_instruction",
         confidence: float = 1.0,
@@ -92,24 +94,24 @@ class LongTermMemoryStore:
         """沉淀一条持久化学习规则。
 
         Args:
-            rule_text: 规则具体表述。
+            text: 规则具体表述。
             category: 类别（如 style, constraint, tool_policy, ecom_rule）。
             source: 来源说明。
             confidence: 置信度。
 
         Returns:
-            Dict[str, Any]: 新增的规则条目。
+            Dict[str, Any]: 新增或已存在的规则条目。
         """
-        text = rule_text.strip()
+        rule_text = text.strip()
         with _write_lock(self.rules_file):
             rules = _read_entries(self.rules_file)
             for rule in rules:
-                if rule.get("text") == text:
+                if rule.get("text") == rule_text:
                     return rule
             entry = {
                 "id": _next_id("rule", rules),
                 "tenant_id": self.tenant_id,
-                "text": text,
+                "text": rule_text,
                 "category": category,
                 "source": source,
                 "confidence": confidence,
@@ -119,19 +121,21 @@ class LongTermMemoryStore:
             _write_entries(self.rules_file, rules)
             return entry
 
-    def get_rules(self, category: Optional[str] = None) -> List[Dict[str, Any]]:
-        """获取当前租户所有已学得的持久化规则。
+    def recall_rules(self, *, category: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
+        """按类别与时间倒序返回租户规则。
 
         Args:
-            category: 可选按类别筛选。
+            category: 可选类别过滤。
+            limit: 返回条数上限。
 
         Returns:
             List[Dict[str, Any]]: 规则列表。
         """
         items = _read_entries(self.rules_file)
         if category:
-            return [it for it in items if it.get("category") == category]
-        return items
+            items = [item for item in items if item.get("category") == category]
+        items.sort(key=lambda item: str(item.get("learned_at") or ""), reverse=True)
+        return items[: max(0, int(limit))]
 
     def remember_fact(
         self,
@@ -141,6 +145,7 @@ class LongTermMemoryStore:
         confidence: float = 1.0,
         source: str = "agent_discovery",
         allow_overwrite: bool = True,
+        source_refs: Sequence[str] = (),
     ) -> Dict[str, Any]:
         """记录一条实体知识三元组事实。
 
@@ -151,11 +156,13 @@ class LongTermMemoryStore:
             confidence: 置信度。
             source: 来源渠道。
             allow_overwrite: 是否在主谓完全相同时允许覆盖。
+            source_refs: 证据引用（证据编号、URL 或文档编号），用于回溯。
 
         Returns:
             Dict[str, Any]: 知识事实字典。
         """
         subject, predicate = subject.strip(), predicate.strip()
+        refs = [str(item) for item in source_refs if item]
         with _write_lock(self.facts_file):
             facts = _read_entries(self.facts_file)
             entry = next((
@@ -166,53 +173,36 @@ class LongTermMemoryStore:
                 entry = {"id": _next_id("fact", facts), "tenant_id": self.tenant_id,
                          "subject": subject, "predicate": predicate}
                 facts.append(entry)
-            entry.update(object=object_val, confidence=confidence, source=source,
+            entry.update(object=object_val, confidence=confidence, source=source, source_refs=refs,
                          updated_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
             _write_entries(self.facts_file, facts)
             return entry
 
-    def query_facts(
+    def recall_facts(
         self,
-        subject: Optional[str] = None,
-        predicate: Optional[str] = None,
+        *,
+        query: str,
+        limit: int,
+        min_confidence: float,
+        half_life_days: float,
     ) -> List[Dict[str, Any]]:
-        """查询当前租户符合主体或关系条件的事实条目。
+        """按相关度、置信度与时效召回租户事实。
 
         Args:
-            subject: 主体过滤词。
-            predicate: 关系属性过滤词。
+            query: 检索关键词。
+            limit: 返回条数上限。
+            min_confidence: 低于该置信度的事实直接丢弃。
+            half_life_days: 时间衰减半衰期（天）。
 
         Returns:
-            List[Dict[str, Any]]: 匹配的事实列表。
+            List[Dict[str, Any]]: 排序后的事实列表。
         """
-        results = _read_entries(self.facts_file)
-        if subject:
-            results = [r for r in results if subject.lower() in r.get("subject", "").lower()]
-        if predicate:
-            results = [r for r in results if r.get("predicate") == predicate]
-        return results
-
-    def search(self, keyword: str) -> Dict[str, Any]:
-        """全局模糊检索包含特定关键词的长效记忆与知识事实。
-
-        Args:
-            keyword: 检索词。
-
-        Returns:
-            Dict[str, Any]: 包含匹配 rules 与 facts 的综合字典。
-        """
-        kw = keyword.lower()
-        matched_rules = [
-            r for r in self.get_rules()
-            if kw in r.get("text", "").lower() or kw in r.get("category", "").lower()
-        ]
-        matched_facts = [
-            f for f in self.query_facts()
-            if kw in f.get("subject", "").lower()
-            or kw in str(f.get("object", "")).lower()
-            or kw in f.get("predicate", "").lower()
-        ]
-        return {
-            "rules": matched_rules,
-            "facts": matched_facts,
-        }
+        entries = _read_entries(self.facts_file)
+        return rank_facts(
+            entries,
+            query=query,
+            now=datetime.datetime.now(datetime.timezone.utc),
+            half_life_days=half_life_days,
+            min_confidence=min_confidence,
+            limit=limit,
+        )

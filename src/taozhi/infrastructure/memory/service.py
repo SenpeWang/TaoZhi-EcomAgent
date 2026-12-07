@@ -35,6 +35,12 @@ def get_memory_store(tenant_id: str = "default") -> LongTermMemoryStore:
         return _stores[tid]
 
 
+def reset_memory_stores() -> None:
+    """清空进程内租户记忆库缓存，供测试在切换存储目录后重建实例。"""
+    with _STORES_LOCK:
+        _stores.clear()
+
+
 def get_followup_context(
     conn: Any,
     p: Any,

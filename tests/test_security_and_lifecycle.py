@@ -312,6 +312,7 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
                 "current_task": {"task_id": "t_err", "role": "专员", "goal": "测试", "suggested_tools": ["search_web"]},
                 "user_query": "test",
                 "keyword": "test",
+                "long_term_memory": [],
             }
         )
     assert not sandbox.scratch_dir.exists()
@@ -334,10 +335,11 @@ def test_concurrent_memory_updates_preserve_facts_and_stable_ids(tmp_path):
     with ThreadPoolExecutor(max_workers=8) as executor:
         stored = list(executor.map(store_fact, range(32)))
     memory = LongTermMemoryStore(storage_dir=tmp_path, tenant_id="tenant_a")
-    assert len(memory.query_facts()) == len({entry["id"] for entry in stored}) == 32
+    recalled = memory.recall_facts(query="", limit=100, min_confidence=0.0, half_life_days=30)
+    assert len(recalled) == len({entry["id"] for entry in stored}) == 32
     updated = memory.remember_fact("商品0", "价格", 90, source="新一轮")
     assert updated["id"] == stored[0]["id"] and updated["source"] == "新一轮"
-    assert memory.learn_rule("使用人民币") == memory.learn_rule("使用人民币")
+    assert memory.remember_rule("使用人民币") == memory.remember_rule("使用人民币")
     memory.facts_file.write_text("{", encoding="utf-8")
     with pytest.raises(ValueError):
         memory.remember_fact("商品1", "价格", 100)

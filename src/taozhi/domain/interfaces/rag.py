@@ -14,15 +14,12 @@ from taozhi.domain.interfaces.model import ModelGateway
 class RagDataStore(Protocol):
     """RAG 检索所需的数据访问端口。"""
     def connection(self) -> Any: """返回数据库事务上下文。"""
-    def conversation_question_reference(self, conn: Any, tenant_id: str, owner_id: str,
-                                         conversation_id: str, before: Any,
-                                         reference_id: str | None = None) -> Any:
+    def conversation_question_reference(self, conn: Any, tenant_id: str, owner_id: str, conversation_id: str,
+                                        before: Any, reference_id: str | None = None) -> Any:
         """返回会话中此前的问题引用。"""
-        ...
     def search_documents(self, conn: Any, principal: Any, query: str, limit: int,
                          hyde_vector: Any = None, trace_out: dict | None = None) -> list[dict]:
         """执行混合检索并返回候选证据。"""
-        ...
     def sources_valid(self, conn: Any, principal: Any, sources: list[dict], external: bool) -> bool: """校验证据来源仍对当前主体可见。"""
     def lookup(self, principal: Any, kind: str, identifier: str) -> dict: """读取业务记录。"""
 
@@ -47,13 +44,11 @@ class TaskExecutionStore(Protocol):
     def connection(self) -> Any: """返回事务上下文管理器。"""
     def count_model_calls(self, conn: Any, job_id: str) -> int: """返回任务已发生的模型调用次数。"""
     def lock_running_job(self, conn: Any, job_id: str, run_version: int) -> dict[str, Any]: """锁定并返回运行中的任务。"""
-
     def insert_model_call(self, conn: Any, tenant_id: str, job_id: str, role: str) -> str | None: """插入模型调用占位记录。"""
 
     def update_model_call(self, conn: Any, call_id: str, elapsed_ms: int, prompt_tokens: int,
                           completion_tokens: int, outcome: str) -> None:
         """更新模型调用结果。"""
-        ...
 
 
 @dataclass(frozen=True)
