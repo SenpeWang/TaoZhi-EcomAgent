@@ -4,7 +4,6 @@
 使用已导入的当前版 PDF 和现有业务账号。运行参数见 --help，指标口径见 BENCHMARK.md。
 """
 import argparse
-from contextlib import closing
 import hashlib
 import json
 import os
@@ -854,7 +853,7 @@ def phase_behavior():
     store = get_evaluation_store().evaluation_center
     with store.transaction() as tx:
         node = resolve_eval_node(tx)
-    from taozhi.infrastructure.llm.client import LLMClient
+    from taozhi.infrastructure.ai.runtime import AiModelRuntime
 
     judge_lock = threading.Lock()
     judge_cap = _judge_quote_cap()
@@ -878,7 +877,7 @@ def phase_behavior():
     first_round_outputs: list[dict] = []
     all_outputs: list[dict] = []
     wall_t0 = time.perf_counter()
-    with closing(LLMClient()) as judge_client:
+    with AiModelRuntime().client() as judge_client:
         for r_idx in range(rounds):
             if workers > 1:
                 with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1034,8 +1033,6 @@ def _behavior_judge(
     Returns:
         (判定结论, 是否完成正式判定) 二元组。
     """
-    from taozhi.infrastructure.llm.client import ModelTier
-
     verdict = {"pass": False, "faithful": False, "relevant": False, "abstain": False, "reason": ""}
     payload = json.dumps(
         {
@@ -1059,7 +1056,7 @@ def _behavior_judge(
             obj = judge_client.chat_json(
                 payload,
                 schema=JudgeVerdict,
-                tier=ModelTier.FAST,
+                tier="fast",
                 system=EVAL_PROMPTS.render("eval.rag.judge", {})[0] or "",
                 retries=3,
                 max_tokens=240,
