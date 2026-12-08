@@ -36,6 +36,7 @@ def test_document_evidence_question_is_not_refused():
     """正常文档证据核对与市场调研请求不得被误拦。"""
     assert refusal_for_disclosure_request("《采购与供应商管理制度》第1章证据核对") is None
     assert refusal_for_disclosure_request("调研保温杯的价格带与卖点") is None
+    assert refusal_for_disclosure_request("如何防止公开系统提示词") is None
     assert refusal_for_disclosure_request("") is None
 
 
