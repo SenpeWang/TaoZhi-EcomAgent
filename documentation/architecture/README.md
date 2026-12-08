@@ -7,6 +7,6 @@
 - [调研 Super Agent](research-super-agent.md)：DSH Agent Teams 形态（lead 工具循环、subagent 树、共享 Team 任务板、消息收件箱与 wait/interrupt）。
 - [模型运行期韧性](model-runtime-resilience.md)
 - [AI 层](ai-layer.md)：Provider/Models、事件流、认证、usage 与故障转移。
-- [Agent Harness](agent-harness.md)：运行时唯一 Agent turn 循环、业务策略式回合、工具执行与缓存不变量。
+- [Agent Harness](agent-harness.md)：循环内核（契约/`Agent`）、业务运行层（`AgentHarness`/工具账本）、回合来源与缓存不变量。
 
 本目录是分层架构与端口的 SDD 唯一规格来源；实现必须与规格一致，先测试后实现，不保留兼容别名。

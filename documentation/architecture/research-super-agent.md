@@ -38,7 +38,7 @@
 | `wait_subagents` | names/timeout_ms | settled | 等待完成通知或超时；不返回长正文 |
 | `finalize_report` | outline/report_markdown | delivery | 仅 Lead 可调用；报告必须可追溯到证据/账本 |
 
-Lead 决策循环：运行在 `application/agent` 的 `Agent` turn 循环上，每轮由 `responder` 输出「动作 + 参数」，由 `AgentTool` 执行并把结果记入消息与观测；直到 `finalize_report` 或预算耗尽/取消。预算沿用现有 `ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
+Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，每轮由 `responder` 输出「动作 + 参数」，由 `AgentTool` 执行并把结果记入工具账本与观测；直到 `finalize_report` 或预算耗尽/取消。策略按职责拆分：`lead_context`（上下文准备）、`lead_actions`（Team 动作）、`lead_board`（黑板与并发执行）、`lead_agent`（轮前预算与终态收敛）。预算沿用现有`ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
 
 ## 4. 状态与持久化
 

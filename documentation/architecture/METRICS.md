@@ -70,3 +70,9 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 > 循环（策略式 responder + AgentTool + before_turn 预算检查），删除 `domain/prompt_harness.py`、
 > `application/agent/tool_registry.py` 与三处手写循环；同时删除 `ModelClient.generate` 兼容别名，
 > 接口严格口径降至 650，分层/评测直连数据库守卫保持 0，全仓 Python 行数 58,411。
+
+> 2026-12-08 Agent 架构收口：`application/agent` 拆为 contracts（契约与 AgentStop）、loop（唯一
+> turn 循环）、harness（AgentHarness + ToolLedger）、workspace（隔离工作区）；Research 侧新增
+> evidence（证据/审计/任务板统一构建）、progress（进度文案）并把 Lead 拆为 lead_board/lead_context/
+> lead_actions/lead_agent；删除空路由审计兼容层 route_audit_scope、黑板死字段与重复的会话净化包装；
+> 接口严格口径降至 645，分层/评测直连数据库守卫保持 0，全仓 Python 行数 59,694。

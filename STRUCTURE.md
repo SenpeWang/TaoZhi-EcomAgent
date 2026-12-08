@@ -33,7 +33,7 @@
 | `src/taozhi/infrastructure/mcp/` | 电商与情报类标准 MCP 协议服务端（tools/list & tools/call）与智能体客户端适配器 |
 | `src/taozhi/infrastructure/rag/` | RAG 端口适配器与运行时配置 |
 | `src/taozhi/infrastructure/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |
-| `src/taozhi/application/agent/` | 智能体运行时核心：唯一 `Agent` turn 循环、`AgentTool` 工具契约、AgentSession 会话组合根与隔离沙箱 |
+| `src/taozhi/application/agent/` | 智能体运行时核心：`contracts` 契约、`loop` 唯一 turn 循环、`harness` 工具账本、`workspace` 隔离工作区与 AgentSession 会话组合根 |
 | `src/taozhi/infrastructure/tools/` | 原子工具集与统一结构化 ToolOutcome / 行边界截断工具 |
 | `src/taozhi/infrastructure/memory/` | 租户物理隔离长期记忆库：文件锁原子写入、召回排序适配与会话摘要持久化 |
 | `src/taozhi/application/` | 应用层：业务用例服务、RAG 问答工作流与多智能体自主调研执行图 |
@@ -45,7 +45,7 @@
 | `src/taozhi/application/evaluation/` | 评测任务执行：Worker 内运行器子进程、进度回传、取消与超时、报告自动入库 |
 | `src/taozhi/application/memory/` | 记忆分层：任务工作记忆、短期上下文窗口、预算压缩与长期记忆召回渲染 |
 | `src/taozhi/application/rag/` | 知识问答工作流、受控问数分发、查询扩展与引文发布 |
-| `src/taozhi/application/research/` | 调研任务执行：DSH Agent Teams 式 Lead 工具循环、子智能体、Team 任务板、消息收件箱与研报合成 |
+| `src/taozhi/application/research/` | 调研任务执行：Lead 策略（board/context/actions 分层）、子智能体、速答、统一证据与进度构建、Team 任务板与研报合成 |
 | `src/taozhi/application/research/host/` | 调研 Host：Router 派工、Mission/Worker/Thread/Run、持久收件箱、交付/检查/独立验收与操作账本 |
 | `src/taozhi/application/services/` | 账号审批、任务生命周期、流式输出、工具调用、轨迹与评测查询 |
 | `src/taozhi/application/orchestration/` | 应用编排：知识问答确定性控制器与离散决策引擎 |
