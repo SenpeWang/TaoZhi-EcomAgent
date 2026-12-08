@@ -5,9 +5,7 @@ import ast
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from langchain_core.messages import AIMessageChunk
 
-from taozhi.infrastructure.llm.client import LLMClient
 from taozhi.application.research.graph import execute_autonomous_agents
 from taozhi.application.research.schemas import (
     LeadDecisionSchema,
@@ -15,6 +13,7 @@ from taozhi.application.research.schemas import (
     _SubagentStepSchema,
 )
 from taozhi.infrastructure.observability.tracing import job_trace
+from taozhi.domain.ai.types import Model, StreamEvent, Usage
 
 
 def test_zero_fake_copy_in_research_workflow():
@@ -118,30 +117,31 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
         )
 
     mock_llm.chat_json.side_effect = fake_chat_json
-    report_model = MagicMock()
     deltas = []
-    def report_stream(*args, **kwargs):
-        """替身流式输出：校验流式用量参数并输出含思考片段与最终报告的分块。
+    model_obj = Model(id="report-test", name="report-test", provider="taozhi",
+                      api="openai-completions", base_url="", context_window=8192, max_tokens=1024)
 
-        Args:
-            args: 位置参数。
-            kwargs: 关键字参数。
-        """
-        assert kwargs == {"stream_usage": True}
-        yield AIMessageChunk(content="<thi")
-        yield AIMessageChunk(content="nk>内部草稿</th")
-        yield AIMessageChunk(content="ink># 测试保温杯市场调研报告")
-        assert deltas == ["# 测试保温杯市场调研报告"]
-        yield AIMessageChunk(content=[{"type": "reasoning", "reasoning": "内部草稿"}, {"type": "text", "text": "\n\n## 1. 市场概览\n需求旺盛。"}])
-        yield AIMessageChunk(content="", usage_metadata={"input_tokens": 15, "output_tokens": 4, "total_tokens": 19})
-    report_model.bind.return_value.stream.side_effect = report_stream
+    class FakeModels:
+        """报告合成阶段的模型流替身。"""
+
+        def list_models(self):
+            """返回默认模型。"""
+            return (model_obj,)
+
+        def stream(self, model, context):
+            """输出最终报告文本与 19 token usage。"""
+            assert model == model_obj
+            yield StreamEvent(type="text_delta", delta="# 测试保温杯市场调研报告")
+            yield StreamEvent(type="text_delta", delta="\n\n## 1. 市场概览\n需求旺盛。")
+            yield StreamEvent(type="done", usage=Usage(input_tokens=15, output_tokens=4, total_tokens=19))
+
     spans = []
 
     with (
         patch("taozhi.infrastructure.observability.tracing.submit_span", side_effect=spans.append),
         job_trace("tenant_test", "research_1", 1, "task.research"),
         research_llm(mock_llm, reporter=False),
-        patch.object(LLMClient, "_client_for_endpoint", return_value=report_model),
+        patch("taozhi.infrastructure.ai.runtime.build_default_models", return_value=FakeModels()),
     ):
         with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "保温杯测评", "snippet": "主流69元" + "x" * 2000}]):
             result = execute_autonomous_agents(
