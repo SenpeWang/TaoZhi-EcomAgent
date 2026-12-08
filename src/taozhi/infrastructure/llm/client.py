@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 
-import threading
 import time
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional, Type, Union
@@ -24,6 +23,7 @@ from opentelemetry.trace import StatusCode
 from ..observability.tracing import node_span, record_diagnostic
 from taozhi.domain.observability import get_active_usage, record_llm_call, record_llm_error
 from .adaptive import get_adaptive_limiter
+from .deadline import ModelDeadlineExceeded, model_call_deadline, remaining_call_seconds
 from .parsers import _JSON_RULES, clean_model_output, get_pydantic_parser
 from .router import (
     _PREFERRED_ENDPOINT,
@@ -35,7 +35,7 @@ from .router import (
 )
 
 from .usage import extract_usage
-from .text_stream import OutputDeliveryError, stream_answer
+from .text_stream import OutputDeliveryError, collect_stream, stream_answer
 
 Message = Union[str, BaseMessage, Dict[str, str]]
 
@@ -84,10 +84,7 @@ class LLMClient:
         self.allow_overseas = allow_overseas
         self._registry = registry or get_circuit_registry()
         self._on_attempt = on_attempt
-        self._clients: Dict[str, ChatOpenAI] = {}
-        self._slots = threading.BoundedSemaphore(self.settings.llm_max_concurrency)
         self._limiter = get_adaptive_limiter(self.settings.llm_max_concurrency)
-        self._client_lock = threading.Lock()
         req_timeout = httpx.Timeout(float(self.settings.llm_timeout or 90), connect=8.0)
         self._http_by_trust_env: Dict[bool, httpx.Client] = {
             False: httpx.Client(trust_env=False, timeout=req_timeout),
@@ -111,26 +108,30 @@ class LLMClient:
         }.get(tier, "")
         return mapped or cfg.model or "sensenova-6.8-flash"
 
-    def _client_for_endpoint(self, ep: ModelEndpoint) -> ChatOpenAI:
-        """为指定模型端点构建/复用绑定独立网络策略的 ChatOpenAI 客户端。"""
+    def _client_for_endpoint(self, ep: ModelEndpoint, timeout_seconds: float) -> ChatOpenAI:
+        """为指定端点构建一次尝试专用客户端：独立网络策略、独立超时且不做 SDK 重试。
+
+        Args:
+            ep: 模型端点。
+            timeout_seconds: 本次尝试可用的网络超时秒数。
+
+        Returns:
+            绑定本次尝试超时的模型客户端。
+        """
         cfg = self.settings
         direct = cfg.llm_direct_connection if ep.direct_connection is None else ep.direct_connection
         trust_env = not bool(direct)
-        key = ep.cache_key()
-        with self._client_lock:
-            if key not in self._clients:
-                self._clients[key] = ChatOpenAI(
-                    base_url=ep.base_url,
-                    api_key=ep.api_key,
-                    model=ep.model or self._model_for_tier(ModelTier.FAST),
-                    temperature=cfg.llm_temperature,
-                    max_tokens=cfg.llm_max_tokens,
-                    timeout=cfg.llm_timeout,
-                    max_retries=cfg.llm_max_retries,
-                    http_client=self._http_by_trust_env[trust_env],
-                    http_async_client=self._async_http_by_trust_env[trust_env],
-                )
-            return self._clients[key]
+        return ChatOpenAI(
+            base_url=ep.base_url,
+            api_key=ep.api_key,
+            model=ep.model or self._model_for_tier(ModelTier.FAST),
+            temperature=cfg.llm_temperature,
+            max_tokens=cfg.llm_max_tokens,
+            timeout=max(0.05, float(timeout_seconds)),
+            max_retries=cfg.llm_max_retries,
+            http_client=self._http_by_trust_env[trust_env],
+            http_async_client=self._async_http_by_trust_env[trust_env],
+        )
 
     @staticmethod
     def _to_messages(payload: Union[str, List[Message]]) -> List[BaseMessage]:
@@ -234,6 +235,7 @@ class LLMClient:
         max_tokens: Optional[int] = None,
         _empty_retry: int = 0,
         allow_overseas: Optional[bool] = None,
+        _deadline: Optional[float] = None,
         *,
         on_delta: Optional[Callable[[str], None]] = None,
         on_reset: Optional[Callable[[], None]] = None,
@@ -247,6 +249,7 @@ class LLMClient:
             temperature: 采样温度。
             max_tokens: 最大生成 Token 数（显式传入时按调用方上限控制，不再被强拉高至 2048）。
             _empty_retry: 空回复内部重试计数器。
+            _deadline: 内部使用的绝对截止时刻，供空正文重试复用同一调用预算。
             allow_overseas: 可选覆盖是否允许转移至商汤海外版。
             on_delta: 从模型实时读取并交付可展示的正文。
             on_reset: 已输出文字的通道中断时撤回该次尝试的草稿。
@@ -287,12 +290,19 @@ class LLMClient:
             )
             candidates = [fallback_endpoint]
 
+        call_deadline = _deadline if _deadline is not None else model_call_deadline(
+            float(self.settings.llm_call_budget_seconds)
+        )
         retry_empty = False
-        with self._limiter.slot():
+        last_error: Optional[Exception] = None
+        with self._limiter.slot(timeout=max(0.0, remaining_call_seconds(call_deadline))):
             result: Optional[AIMessage] = None
             for endpoint_index, endpoint in enumerate(candidates):
                 retried_endpoint = False
                 while True:
+                    remaining = remaining_call_seconds(call_deadline)
+                    if remaining <= 0:
+                        raise ModelDeadlineExceeded("模型调用预算耗尽") from last_error
                     attempt_started_at = time.perf_counter()
                     retry = False
                     model_attributes = {
@@ -301,14 +311,17 @@ class LLMClient:
                     }
                     with node_span("llm.chat", "LLM", model_attributes) as span:
                         try:
-                            model_client = self._client_for_endpoint(endpoint)
+                            model_client = self._client_for_endpoint(
+                                endpoint, min(remaining, float(self.settings.llm_timeout))
+                            )
                             bound = model_client.bind(
                                 temperature=sampling_temperature, max_tokens=output_token_limit,
                             )
+                            stream = bound.stream(messages, stream_usage=True)
                             if on_delta is not None and on_reset is not None:
-                                result = stream_answer(bound.stream(messages, stream_usage=True), on_delta, on_reset)
+                                result = stream_answer(stream, on_delta, on_reset, deadline=call_deadline)
                             else:
-                                result = bound.invoke(messages)
+                                result = collect_stream(stream, deadline=call_deadline)
                             usage = extract_usage(result)
                             if span is not None:
                                 span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT, usage["prompt_tokens"])
@@ -316,8 +329,27 @@ class LLMClient:
                                 span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL, usage["total_tokens"])
                         except OutputDeliveryError:
                             raise
+                        except ModelDeadlineExceeded as exc:
+                            last_error = exc
+                            if span is not None:
+                                span.set_attribute("error.type", type(exc).__name__)
+                                span.set_status(StatusCode.ERROR)
+                            self._record_route(
+                                {
+                                    "endpoint_id": endpoint.endpoint_id,
+                                    "label": endpoint.label,
+                                    "region": endpoint.region,
+                                    "model": endpoint.model,
+                                    "outcome": "failed",
+                                    "reason": "deadline_exceeded",
+                                    "latency_ms": int((time.perf_counter() - attempt_started_at) * 1000),
+                                    "failover": False,
+                                }
+                            )
+                            raise
                         except Exception as exc:
                             result = None
+                            last_error = exc
                             latency_ms = int((time.perf_counter() - attempt_started_at) * 1000)
                             reason, cooldown = self._registry.classify_error(exc, self.settings)
                             if reason == "rate_limit":
@@ -352,10 +384,15 @@ class LLMClient:
                         else:
                             text = result.content if isinstance(result.content, str) else str(result.content)
                             text = text.strip() if on_delta is not None else clean_model_output(text)
+                            metadata = result.response_metadata if isinstance(result.response_metadata, dict) else {}
+                            truncated = str(metadata.get("finish_reason") or "") == "length"
                             if not text:
                                 has_next = endpoint_index < len(candidates) - 1
-                                retry_empty = (not has_next and _empty_retry < self.settings.llm_empty_retries
-                                               and output_token_limit < self.settings.llm_output_cap)
+                                retry_empty = (
+                                    not has_next
+                                    and _empty_retry < self.settings.llm_empty_retries
+                                    and (output_token_limit < self.settings.llm_output_cap or truncated)
+                                )
                                 outcome = "fallback" if has_next else "retry" if retry_empty else "failed"
                                 record_diagnostic("model.empty_output", outcome, publish_now=False)
                                 self._registry.record_failure(
@@ -395,6 +432,8 @@ class LLMClient:
                     break
 
         if result is None:
+            if remaining_call_seconds(call_deadline) <= 0:
+                raise ModelDeadlineExceeded("模型调用预算耗尽") from last_error
             raise RuntimeError("所有模型通道均不可用")
 
         if retry_empty:
@@ -408,6 +447,7 @@ class LLMClient:
                 allow_overseas=allow_overseas,
                 on_delta=on_delta,
                 on_reset=on_reset,
+                _deadline=call_deadline,
             )
         return text
 
@@ -464,6 +504,8 @@ class LLMClient:
                         max(int(max_tokens), 1024) * (attempt + 1),
                     )} if max_tokens else {}),
                 )
+            except ModelDeadlineExceeded:
+                raise
             except Exception as exc:
                 with node_span("llm.structured_output", "CHAIN"):
                     record_diagnostic("model.structured_request", outcome, exc)

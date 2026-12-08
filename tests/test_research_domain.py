@@ -44,6 +44,7 @@ _LLM_DEFAULTS = {
     "llm_max_tokens": 4096,
     "llm_output_cap": 8192,
     "llm_timeout": 10,
+    "llm_call_budget_seconds": 10,
     "llm_max_retries": 0,
     "llm_empty_retries": 0,
     "llm_max_concurrency": 2,
@@ -604,6 +605,7 @@ def test_sensenova_router_failover_circuit_and_compliance():
         llm_temperature=0.2,
         llm_max_tokens=4096,
         llm_timeout=30,
+        llm_call_budget_seconds=30,
         llm_max_retries=1,
         llm_empty_retries=0,
         llm_output_cap=4096,
@@ -645,16 +647,17 @@ def test_sensenova_router_failover_circuit_and_compliance():
 
     called_urls = []
 
-    def _make_fake_chat_openai(ep):
+    def _make_fake_chat_openai(ep, _timeout_seconds=None):
         """构造按端点返回结果或触发限流的 OpenAI 兼容客户端工厂。
 
         Args:
             ep: 模型端点配置。
+            _timeout_seconds: 本次尝试租用的网络超时。
         """
         bound = MagicMock()
 
-        def _invoke(_msgs):
-            """记录所选端点并按端点注入限流异常或固定回复。
+        def _stream(_msgs, **_kwargs):
+            """记录所选端点并按端点注入限流异常或固定流式回复。
 
             Args:
                 _msgs: 被忽略的消息列表。
@@ -664,12 +667,12 @@ def test_sensenova_router_failover_circuit_and_compliance():
                 raise RuntimeError("Error code: 429 - {'error': {'type': 'rate_limit_error'}}")
             if ep.endpoint_id == "dots":
                 raise TimeoutError("ConnectTimeout: The handshake operation timed out")
-            return AIMessage(
+            return iter([AIMessage(
                 content="CN_PRIMARY_FLASH_OK",
                 response_metadata={"token_usage": {"prompt_tokens": 100, "completion_tokens": 50, "total_tokens": 150}},
-            )
+            )])
 
-        bound.invoke.side_effect = _invoke
+        bound.stream.side_effect = _stream
         raw = MagicMock()
         raw.bind.return_value = bound
         return raw
@@ -714,15 +717,16 @@ def test_sensenova_router_failover_circuit_and_compliance():
     strict_client = LLMClient(settings=fake_settings, allow_overseas=False, registry=reg)
     strict_calls = []
 
-    def _make_failing_domestic(ep):
+    def _make_failing_domestic(ep, _timeout_seconds=None):
         """构造国内端点限流失败的 OpenAI 兼容客户端工厂。
 
         Args:
             ep: 模型端点配置。
+            _timeout_seconds: 本次尝试租用的网络超时。
         """
         bound = MagicMock()
 
-        def _invoke(_msgs):
+        def _stream(_msgs, **_kwargs):
             """记录严格模式下的端点调用并抛出限流异常。
 
             Args:
@@ -731,7 +735,7 @@ def test_sensenova_router_failover_circuit_and_compliance():
             strict_calls.append(ep.endpoint_id)
             raise RuntimeError("429 rate_limit_error")
 
-        bound.invoke.side_effect = _invoke
+        bound.stream.side_effect = _stream
         raw = MagicMock()
         raw.bind.return_value = bound
         return raw
@@ -860,11 +864,12 @@ def test_llm_client_respects_explicit_small_max_tokens():
     bound_budgets = []
     client = LLMClient(settings=fake_settings, allow_overseas=False, registry=CircuitBreakerRegistry())
 
-    def _fake_client(_ep):
+    def _fake_client(_ep, _timeout_seconds=None):
         """构造记录预算绑定的 OpenAI 兼容客户端桩。
 
         Args:
             _ep: 被忽略的模型端点配置。
+            _timeout_seconds: 本次尝试租用的网络超时。
         """
         raw = MagicMock()
 
@@ -876,7 +881,7 @@ def test_llm_client_respects_explicit_small_max_tokens():
             """
             bound_budgets.append(kw.get("max_tokens"))
             b = MagicMock()
-            b.invoke.return_value = AIMessage(content="ok", response_metadata={})
+            b.stream.return_value = iter([AIMessage(content="ok", response_metadata={})])
             return b
 
         raw.bind.side_effect = _bind
@@ -900,7 +905,7 @@ def test_chat_json_escalates_token_budget_on_parse_retry():
     budgets = []
     client = LLMClient(settings=fake_settings, allow_overseas=False, registry=CircuitBreakerRegistry())
 
-    def _fake_client(_ep):
+    def _fake_client(_ep, _timeout_seconds=None):
         """构造始终返回非法 JSON 的模型客户端桩。"""
         raw = MagicMock()
 
@@ -908,7 +913,7 @@ def test_chat_json_escalates_token_budget_on_parse_retry():
             """记录 token 预算并返回非法 JSON 客户端。"""
             budgets.append(kw.get("max_tokens"))
             bound = MagicMock()
-            bound.invoke.return_value = AIMessage(content="not-json", response_metadata={})
+            bound.stream.return_value = iter([AIMessage(content="not-json", response_metadata={})])
             return bound
 
         raw.bind.side_effect = _bind

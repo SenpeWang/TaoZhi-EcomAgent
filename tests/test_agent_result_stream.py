@@ -94,7 +94,9 @@ def test_empty_output_falls_back_to_next_endpoint(monkeypatch):
         with (patch.object(client, "_client_for_endpoint") as provider,
               patch("taozhi.infrastructure.llm.client.build_model_endpoints", return_value=endpoints),
               patch.object(client._registry, "select_candidates", return_value=endpoints)):
-            provider.return_value.bind.return_value.invoke.side_effect = [AIMessage(content=""), AIMessage(content="已完成")]
+            provider.return_value.bind.return_value.stream.side_effect = [
+                iter([AIMessage(content="")]), iter([AIMessage(content="已完成")]),
+            ]
             client.last_route_events.clear()
             assert client.chat("提问", max_tokens=128) == "已完成"
         assert [event["outcome"] for event in client.last_route_events] == ["failed", "ok"]
@@ -124,7 +126,9 @@ def test_empty_model_output_is_diagnosed_on_the_attempt(monkeypatch):
               patch("taozhi.infrastructure.llm.client.build_model_endpoints", return_value=endpoints),
               patch.object(client._registry, "select_candidates", return_value=endpoints),
               patch.object(client, "_client_for_endpoint") as provider):
-            provider.return_value.bind.return_value.invoke.side_effect = [AIMessage(content=""), AIMessage(content="已完成")]
+            provider.return_value.bind.return_value.stream.side_effect = [
+                iter([AIMessage(content="")]), iter([AIMessage(content="已完成")]),
+            ]
             assert client.chat("提问", max_tokens=128) == "已完成"
     finally:
         client.close()

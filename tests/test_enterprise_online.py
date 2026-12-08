@@ -839,12 +839,27 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
         seen_prompts.append(prompt)
         evidence = json.loads(prompt.split("\n\n", 1)[0])["授权资料"][0]
         findings = [{"claim": evidence["quote"], "evidence_index": evidence["index"], "quote": evidence["quote"]}]
+        answer = json.dumps({"findings": findings, "missing": []}, ensure_ascii=False)
+        usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
+        if body.get("stream"):
+            frames = [
+                {"id": "test-completion", "object": "chat.completion.chunk", "created": 1, "model": model,
+                 "choices": [{"index": 0, "delta": {"role": "assistant", "content": answer}, "finish_reason": None}]},
+                {"id": "test-completion", "object": "chat.completion.chunk", "created": 1, "model": model,
+                 "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}], "usage": usage},
+            ]
+            payload = "".join(
+                f"data: {json.dumps(frame, ensure_ascii=False)}\n\n" for frame in frames
+            ) + "data: [DONE]\n\n"
+            return httpx.Response(
+                200, content=payload.encode("utf-8"), headers={"content-type": "text/event-stream"},
+            )
         return httpx.Response(200, json={
             "id": "test-completion", "object": "chat.completion", "created": 1, "model": model,
             "choices": [{"index": 0, "finish_reason": "stop", "message": {
-                "role": "assistant", "content": json.dumps({"findings": findings, "missing": []}, ensure_ascii=False),
+                "role": "assistant", "content": answer,
             }}],
-            "usage": {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18},
+            "usage": usage,
         })
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)

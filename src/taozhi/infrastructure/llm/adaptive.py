@@ -10,6 +10,8 @@ import threading
 import time
 from typing import Iterator, Optional
 
+from .deadline import ModelDeadlineExceeded
+
 
 class AdaptiveLimiter:
     """可动态收紧/恢复的全局并发限制器。"""
@@ -29,15 +31,27 @@ class AdaptiveLimiter:
         self._cond = threading.Condition()
 
     @contextmanager
-    def slot(self) -> Iterator[None]:
-        """获取一个并发槽；限流冷却期间阻塞等待。"""
+    def slot(self, timeout: Optional[float] = None) -> Iterator[None]:
+        """获取一个并发槽；限流冷却期间阻塞等待，可限定最长等待时间。
+
+        Args:
+            timeout: 可选的最大等待秒数；None 表示无限等待。
+
+        Raises:
+            ModelDeadlineExceeded: 在给定等待时间内未取得并发槽。
+        """
+        deadline = None if timeout is None else time.monotonic() + max(0.0, float(timeout))
         with self._cond:
             while True:
                 now = time.monotonic()
                 if self.active < self.limit and now >= self._paused_until:
                     self.active += 1
                     break
+                if deadline is not None and now >= deadline:
+                    raise ModelDeadlineExceeded("等待模型并发槽超出调用预算")
                 wait = 0.2 if now >= self._paused_until else min(2.0, self._paused_until - now)
+                if deadline is not None:
+                    wait = min(wait, max(0.001, deadline - now))
                 self._cond.wait(timeout=wait)
         try:
             yield

@@ -46,7 +46,8 @@ class Settings(BaseSettings):
     llm_temperature: float = 0.2
     llm_max_tokens: int = 8192
     llm_timeout: int = 180
-    llm_max_retries: int = 1
+    llm_call_budget_seconds: float = Field(default=150.0, gt=0.0, le=600.0)
+    llm_max_retries: int = 0
     llm_empty_retries: int = Field(default=1, ge=0, le=2)
     llm_output_cap: int = Field(default=8192, ge=2048, le=32000)
     llm_max_concurrency: int = 6

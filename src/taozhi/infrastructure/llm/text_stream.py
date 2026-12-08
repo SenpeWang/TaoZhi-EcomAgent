@@ -5,13 +5,15 @@ import re
 import time
 from collections.abc import Callable, Iterable, Iterator
 from itertools import chain
+from typing import Any
 
 from langchain_core.messages import AIMessage, BaseMessage
 
+from .deadline import ModelDeadlineExceeded
 from .usage import extract_usage
 
 _THINK_TAG = re.compile(r"</?think(?:ing)?>", re.IGNORECASE)
-_TAG_PREFIXES = {tag[:i] for tag in ("<think>", "</think>", "<thinking>", "</thinking>") for i in range(1, len(tag))}
+_TAG_PREFIXES = {tag[:i] for tag in (" thinking", "", "<thinking>", "</thinking>") for i in range(1, len(tag))}
 
 
 class OutputDeliveryError(RuntimeError):
@@ -76,29 +78,103 @@ def _unwrap_markdown(parts: Iterator[str]) -> Iterator[str]:
         yield tail
 
 
+def _cancel_chunks(messages: Iterable[Any]) -> Iterator[Any]:
+    """顺序产出消息分片；关闭流时回收底层迭代器。
+
+    Args:
+        messages: 供应商消息流。
+
+    Yields:
+        单个消息分片。
+    """
+    iterator = iter(messages)
+    try:
+        for message in iterator:
+            yield message
+    finally:
+        close = getattr(iterator, "close", None)
+        if callable(close):
+            close()
+
+
+def _raise_if_expired(messages: Iterable[Any], deadline: float | None) -> Iterator[Any]:
+    """把可选的墙钟截止检查包在分片迭代外层。
+
+    Args:
+        messages: 供应商消息流。
+        deadline: monotonic 截止时刻；None 表示不限制。
+
+    Yields:
+        未过期的消息分片。
+
+    Raises:
+        ModelDeadlineExceeded: 超过调用预算。
+    """
+    for message in _cancel_chunks(messages):
+        if deadline is not None and time.monotonic() > deadline:
+            raise ModelDeadlineExceeded("流式正文超过模型调用预算")
+        yield message
+
+
+def _record_chunk(message: Any, usage: dict[str, int], state: dict[str, str]) -> list[str]:
+    """累计分片用量与结束原因，并返回该分片可见的文本块。
+
+    Args:
+        message: 单个消息分片。
+        usage: 累计用量字典。
+        state: 记录 finish_reason 的共享状态。
+
+    Returns:
+        本分片的文本块列表。
+    """
+    for key, count in extract_usage(message).items():
+        usage[key] += count
+    metadata = getattr(message, "response_metadata", {}) or {}
+    if isinstance(metadata, dict) and metadata.get("finish_reason"):
+        state["finish_reason"] = str(metadata["finish_reason"])
+    content = message.content
+    if isinstance(content, str):
+        return [content]
+    blocks: list[str] = []
+    if isinstance(content, list):
+        for block in content:
+            if isinstance(block, str):
+                blocks.append(block)
+            elif isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
+                blocks.append(block["text"])
+    return blocks
+
+
 def stream_answer(
     messages: Iterable[BaseMessage], on_delta: Callable[[str], None], on_reset: Callable[[], None],
+    *, deadline: float | None = None,
 ) -> AIMessage:
-    """转发单次模型尝试的可见文本和真实用量，在中断时撤回该次草稿。"""
+    """转发单次模型尝试的可见文本和真实用量，在中断时撤回该次草稿。
+
+    Args:
+        messages: 供应商消息流。
+        on_delta: 正文增量交付回调。
+        on_reset: 中断时撤回本次草稿的回调。
+        deadline: 可选的 monotonic 截止时刻。
+
+    Returns:
+        聚合后的模型消息。
+
+    Raises:
+        OutputDeliveryError: 正文增量交付或草稿撤回失败。
+        ModelDeadlineExceeded: 超过调用预算。
+    """
     usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    state = {"finish_reason": ""}
 
     def text_chunks() -> Iterator[str]:
         """迭代模型消息流，累加真实 token 用量并按顺序产出文本片段。
 
-        Returns:
-            模型输出文本片段的迭代器。
+        Yields:
+            模型输出文本片段。
         """
-        for message in messages:
-            for key, count in extract_usage(message).items():
-                usage[key] += count
-            if isinstance(message.content, str):
-                yield message.content
-            else:
-                for block in message.content:
-                    if isinstance(block, str):
-                        yield block
-                    elif isinstance(block, dict) and block.get("type") == "text" and isinstance(block.get("text"), str):
-                        yield block["text"]
+        for message in _raise_if_expired(messages, deadline):
+            yield from _record_chunk(message, usage, state)
 
     parts: list[str] = []
     pending = ""
@@ -139,6 +215,8 @@ def stream_answer(
             publish(pending)
     except OutputDeliveryError:
         raise
+    except ModelDeadlineExceeded:
+        raise
     except Exception:
         if last_flush is not None:
             try:
@@ -146,4 +224,31 @@ def stream_answer(
             except Exception as exc:
                 raise OutputDeliveryError("撤回模型草稿失败") from exc
         raise
-    return AIMessage(content="".join(parts), response_metadata={"token_usage": usage})
+    return AIMessage(
+        content="".join(parts),
+        response_metadata={"token_usage": usage, "finish_reason": state["finish_reason"]},
+    )
+
+
+def collect_stream(messages: Iterable[BaseMessage], *, deadline: float | None = None) -> AIMessage:
+    """不交付增量时收集流式正文、真实用量与结束原因。
+
+    Args:
+        messages: 供应商消息流。
+        deadline: 可选的 monotonic 截止时刻。
+
+    Returns:
+        聚合后的模型消息。
+
+    Raises:
+        ModelDeadlineExceeded: 超过调用预算。
+    """
+    usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    state = {"finish_reason": ""}
+    parts: list[str] = []
+    for message in _raise_if_expired(messages, deadline):
+        parts.extend(_record_chunk(message, usage, state))
+    return AIMessage(
+        content="".join(parts),
+        response_metadata={"token_usage": usage, "finish_reason": state["finish_reason"]},
+    )
