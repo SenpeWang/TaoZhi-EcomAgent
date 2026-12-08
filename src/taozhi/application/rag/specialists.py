@@ -12,7 +12,6 @@ from opentelemetry import context as otel_context
 from opentelemetry.trace import StatusCode
 from pydantic import BaseModel, Field
 
-from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.observability import usage_scope
 from taozhi import config as taozhi_config
 from taozhi.domain.agent_catalog import agent_display_name
@@ -27,7 +26,6 @@ from taozhi.application.services.task_output import publish_answer_delta
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
-from taozhi.domain.prompt_harness import build_prompt_plan
 
 class _SpecialistFinding(BaseModel):
     """单个核验结论：证据下标、逐字原句与可核验事实。"""
@@ -61,16 +59,6 @@ def run_specialists(state: State) -> dict:
         return {"findings": [], "missing": ["本任务已达到模型调用预算。"], "model_calls": 0,
                 "usage": [], "verification_issue": "budget_exhausted",
                 "phase": RagPhase.CLAIMS_EXTRACTED.value}
-    client_settings = settings.model_copy(
-        update={
-            "llm_timeout": config.specialist_timeout,
-            "llm_max_retries": 0,
-            "llm_empty_retries": 0,
-            "llm_max_tokens": config.specialist_max_tokens,
-            "llm_output_cap": max(config.specialist_max_tokens, settings.llm_output_cap),
-        }
-    )
-
     def _run_specialist_agent(specialist_id: str) -> dict:
         """运行单个专家智能体的完整核验流程并登记模型调用。
 
@@ -125,17 +113,12 @@ def run_specialists(state: State) -> dict:
         outcome = "ok"
         with usage_scope() as specialist_usage:
             try:
-                with get_model_runtime().client(settings=client_settings, allow_overseas=False) as client:
-                    plan = build_prompt_plan(
-                        system=system or "",
-                        schema_text="",
-                        user=prompt,
-                    )
-                    data = client.generate(
-                        plan,
-                        schema=SpecialistOutput,
-                        max_tokens=config.specialist_max_tokens,
-                    )
+                data = get_rag_ports().model.chat_json(
+                    [{"role": "user", "content": prompt}],
+                    schema=SpecialistOutput,
+                    tier="fast",
+                    system=system or "",
+                )
                 if isinstance(data, SpecialistOutput):
                     data = data.model_dump()
                 if not isinstance(data, dict):

@@ -5,8 +5,8 @@ from __future__ import annotations
 from taozhi.domain import telemetry
 
 
-from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.observability import usage_scope
+from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.application.common.task_guard import merge_token_usage, validate_task_execution
 from taozhi.config import get_settings
 from taozhi.domain.knowledge_answer import (
@@ -64,14 +64,12 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
     prompt = f"当前系统时间：{current_shanghai_clock()}\n\n用户问题：{redact(question)}"
     with usage_scope() as usage:
         try:
-            with get_model_runtime().client() as llm:
-                reply = llm.chat(
-                    prompt,
-                    tier=ModelTier.FAST,
-                    system=system or "",
-                    max_tokens=1024,
-                    allow_overseas=False,
-                ).strip()
+            reply = get_rag_ports().model.chat(
+                [{"role": "user", "content": prompt}],
+                tier="fast",
+                system=system or "",
+                max_tokens=1024,
+            ).strip()
         except Exception as exc:
             telemetry.record_diagnostic("model.general_fallback", "skipped", exc)
             return None

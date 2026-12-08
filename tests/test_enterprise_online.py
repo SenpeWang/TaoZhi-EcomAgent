@@ -93,28 +93,37 @@ def research_task_id(client,question="MC-500 的切幅是多少？",conversation
         job=create_job(c,owner,"research",node,{},question=question,level=level,conversation_id=conversation_id)
     return job["id"]
 def fake_model(monkeypatch,seen=None):
-    """用替身模型替换 LLM 客户端并记录收到的提示词。
+    """用替身模型替换旧 LLMClient 与新 AI Gateway 并记录提示词。
 
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         seen: 收集提示词的列表。
     """
     from taozhi.infrastructure.llm.client import LLMClient
+    from taozhi.infrastructure.rag.adapters import LLMModelGateway
     import taozhi.config as cfg
     settings=cfg.get_settings().model_copy(update={"api_key":"offline-test-placeholder"})
     monkeypatch.setattr(cfg,"get_settings",lambda:settings)
-    def chat(self,prompt,**kw):
-        """替身模型对话方法：记录提示词并按首段 JSON 返回结构化响应。
 
-        Args:
-            prompt: 提示词文本。
-            kw: 附加关键字参数。
-        """
+    def respond(prompt):
+        """记录提示词并按首段 JSON 返回结构化响应。"""
         if seen is not None:seen.append(prompt)
         raw_json=prompt.split("\n\n")[0] if "\n\n" in prompt else prompt
         data=json.loads(raw_json);ev=data["授权资料"]
         return json.dumps({"findings":[{"claim":ev[0]["quote"],"evidence_index":0,"quote":ev[0]["quote"]}],"missing":[]},ensure_ascii=False) if ev else '{"findings":[],"missing":[]}'
+
+    def chat(self,prompt,**kw):
+        """旧 LLMClient 的替身对话方法。"""
+        return respond(prompt)
+
+    def gateway_chat(self,messages,**kw):
+        """新 ModelGateway 的替身对话方法。"""
+        prompt = messages[-1]["content"] if isinstance(messages, list) and messages else str(messages)
+        return respond(prompt)
+
     monkeypatch.setattr(LLMClient,"chat",chat)
+    monkeypatch.setattr(LLMModelGateway,"chat",gateway_chat)
+
 def test_chinese_info_login_cookie(clients):
     """验证中文信息登录后下发受限会话 Cookie，且首页为中文页面。
 
@@ -1266,22 +1275,24 @@ def test_active_revocation_stops_publication_and_events(monkeypatch,clients):
         clients: 按 admin/staff/leader/boss 四种正式账号登录并带 CSRF 头的测试客户端映射。
     """
     from taozhi.infrastructure.llm.client import LLMClient
+    from taozhi.infrastructure.rag.adapters import LLMModelGateway
     fake_model(monkeypatch)
     original=LLMClient.chat
+    original_gateway=LLMModelGateway.chat
     users,_=ids()
-    def revoke(self,prompt,**kw):
-        """替身模型对话方法：先取正常回答，再撤销文档权限以模拟执行中失权。
-
-        Args:
-            prompt: 提示词文本。
-            kw: 附加关键字参数。
-        """
-        result=original(self,prompt,**kw)
+    def revoke_db():
+        """撤销当前租户全部已发布文档的个人授权。"""
         with database_connection() as c:
             for d in fetch_all(c,"SELECT id FROM documents WHERE tenant_id='tenant_test' AND state='published'"):
                 c.execute("INSERT INTO document_grants(tenant_id,document_id,user_id,effect,granted_by) VALUES('tenant_test',%s,%s,'deny',%s) ON CONFLICT(document_id,user_id) DO UPDATE SET effect='deny'",(d["id"],users["staff"],users["boss"]))
-        return result
+    def revoke(self,prompt,**kw):
+        """旧客户端替身：返回结果后撤销授权。"""
+        result=original(self,prompt,**kw);revoke_db();return result
+    def revoke_gateway(self,messages,**kw):
+        """新网关替身：返回结果后撤销授权。"""
+        result=original_gateway(self,messages,**kw);revoke_db();return result
     monkeypatch.setattr(LLMClient,"chat",revoke)
+    monkeypatch.setattr(LLMModelGateway,"chat",revoke_gateway)
     tid=task_id(clients["staff"]);process_next_job()
     r=clients["staff"].get("/api/tasks/"+tid).json()
     assert r["state"]=="failed" and r["result"] is None
