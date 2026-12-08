@@ -31,6 +31,7 @@ def test_agent_executes_tool_and_continues_loop() -> None:
     seen = {"count": 0}
 
     def stream(model, context):
+        """第一轮返回 tool call，第二轮返回工具结果后的文本。"""
         seen["count"] += 1
         if seen["count"] == 1:
             return iter((StreamEvent(type="tool_call", tool_call=ToolCall(id="c1", name="search", arguments={"q": "x"})), StreamEvent(type="done")))
@@ -54,6 +55,7 @@ def test_agent_executes_tool_and_continues_loop() -> None:
 def test_tool_error_is_recorded_as_tool_error_message() -> None:
     """工具异常不中断循环，toolResult 标记 is_error。"""
     def stream(model, context):
+        """工具执行前后返回不同事件流。"""
         if not any(getattr(message, "tool_call_id", "") for message in context.messages):
             return iter((StreamEvent(type="tool_call", tool_call=ToolCall(id="c1", name="bad", arguments={})), StreamEvent(type="done")))
         return iter((StreamEvent(type="text_delta", delta="降级"), StreamEvent(type="done")))
