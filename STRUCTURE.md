@@ -26,6 +26,7 @@
 | `src/` | Python 源码根目录 |
 | `src/taozhi/` | 淘智 (TaoZhi) 智能体工程核心根包 |
 | `src/taozhi/domain/` | 领域层：核心实体、权限规则、口令策略、注入防线、排序切片与数学/引文校验（零外部框架） |
+| `src/taozhi/infrastructure/ai/` | AI Provider 注册表与 OpenAI-compatible 适配器；唯一模型访问实现 |
 | `src/taozhi/infrastructure/` | 基础设施层：数据库、知识、MCP、Kafka 队列及实时业务网关 |
 | `src/taozhi/infrastructure/persistence/` | PostgreSQL 连接、业务仓储、受控指标 SQL 和工作流检查点 |
 | `src/taozhi/infrastructure/knowledge/` | 文档解析、附件存储、混合检索、索引与语义缓存 |
@@ -37,6 +38,7 @@
 | `src/taozhi/infrastructure/tools/` | 原子工具集与统一结构化 ToolOutcome / 行边界截断工具 |
 | `src/taozhi/infrastructure/memory/` | 租户物理隔离长期记忆库：文件锁原子写入、召回排序适配与会话摘要持久化 |
 | `src/taozhi/application/` | 应用层：业务用例服务、RAG 问答工作流与多智能体自主调研执行图 |
+| `src/taozhi/domain/ai/` | AI 层公共类型与 Provider 契约：Model、Context、Message、Tool、StreamEvent、Usage |
 | `src/taozhi/domain/interfaces/` | 领域接口：文档、模型、搜索、评测与通用契约 |
 | `src/taozhi/application/bi/` | 指标意图识别、受控问数工作流、工作台概览与经营看板查询 |
 | `src/taozhi/application/common/` | 应用层公共任务守卫、Token 用量聚合与 OpenTelemetry 节点埋点 |
