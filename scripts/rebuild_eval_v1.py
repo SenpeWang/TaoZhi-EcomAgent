@@ -14,7 +14,10 @@ import pymupdf
 
 from evals import naming, runtime_snapshot
 from evals.agent_eval.contracts import validate_cases
+from scripts.build_corpus_pdfs import BODY_MAX_CHARS, BODY_MIN_CHARS, HEIGHT, WIDTH, body_text
 from taozhi.application.evaluation.dataset_snapshots import case_sha256
+from taozhi.config import Config
+from taozhi.domain.ranking import split_document_chunks
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCATION = re.compile(r"(DOC_\d+) 第(\d+)页")
@@ -26,7 +29,7 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def load_corpus(directory: Path) -> dict[str, list[str]]:
+def load_corpus(directory: Path) -> tuple[dict[str, list[str]], dict[str, dict[int, list[str]]]]:
     """校验 PDF 字节、图表配额和清单一致性。"""
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     items = {item["doc_id"]: item for item in manifest["files"]}
@@ -36,12 +39,19 @@ def load_corpus(directory: Path) -> dict[str, list[str]]:
     if names != {path.name for path in directory.glob("*.pdf")}:
         raise ValueError("PDF 文件与清单不一致")
     pages_by_doc = {}
+    chunks_by_doc = {}
     for doc_id, item in items.items():
         blob = (directory / Path(item["file"]).name).read_bytes()
         if len(blob) != item["size_bytes"] or sha256(blob).hexdigest() != item["sha256"]:
             raise ValueError(f"{doc_id} 原件尺寸或摘要与清单不符")
         with pymupdf.open(stream=blob, filetype="pdf") as pdf:
-            pages = [page.get_text() for page in pdf]
+            pages = []
+            for page in pdf:
+                if not (page.rect.width == WIDTH and page.rect.height == HEIGHT):
+                    raise ValueError(f"{doc_id} 第 {page.number + 1} 页非标准 A4")
+                if not BODY_MIN_CHARS <= len(norm(body_text(page))) <= BODY_MAX_CHARS:
+                    raise ValueError(f"{doc_id} 第 {page.number + 1} 页正文密度不符")
+                pages.append(page.get_text())
         if item["page_count"] != len(pages) or not 20 <= len(pages) <= 60 or not all(p.strip() for p in pages):
             raise ValueError(f"{doc_id} 页数或文字层异常")
         visuals = Counter(match[1] for page in pages for line in page.splitlines() if (match := VISUAL.match(line)))
@@ -49,10 +59,16 @@ def load_corpus(directory: Path) -> dict[str, list[str]]:
         if visuals != {"图": count // 2, "表": count - count // 2}:
             raise ValueError(f"{doc_id} 图表数量与配额不符：{dict(visuals)}")
         pages_by_doc[doc_id] = [norm(page) for page in pages]
-    return pages_by_doc
+        chunks_by_page = {number: [] for number in range(1, len(pages) + 1)}
+        for chunk in split_document_chunks(
+            list(enumerate(pages, 1)), doc_id, 1, Config.chunk_size, Config.chunk_overlap
+        ):
+            chunks_by_page[chunk["page"]].append(norm(chunk["text"]))
+        chunks_by_doc[doc_id] = chunks_by_page
+    return pages_by_doc, chunks_by_doc
 
 
-def validate_rag(rows: list[dict], pages: dict) -> None:
+def validate_rag(rows: list[dict], pages: dict, chunks: dict) -> None:
     """验证 RAG 题目分布和证据页码。"""
     if Counter(row["answerability"] for row in rows) != {"answerable": 144, "partial": 18, "unanswerable": 18}:
         raise ValueError("RAG 主集题量与答题分布错误")
@@ -73,7 +89,8 @@ def validate_rag(rows: list[dict], pages: dict) -> None:
         excerpts = {doc_id: [] for doc_id in row["expected_documents"]}
         for doc_id, number in locations:
             excerpts[doc_id].append(pages[doc_id][int(number) - 1])
-        if any(not fact or not any(norm(fact) in page for group in excerpts.values() for page in group) for fact in facts):
+        evidence_chunks = [part for doc_id, number in locations for part in chunks[doc_id][int(number)]]
+        if any(not fact or not any(norm(fact) in part for part in evidence_chunks) for fact in facts):
             raise ValueError(f"{row['case_id']} 事实未在登记页定位")
         if row["answerability"] == "answerable":
             visual_docs.update(doc_id for doc_id, group in excerpts.items() if any(re.search(r"[图表]\d+·", page) for page in group))
@@ -113,7 +130,7 @@ def suite(previous: dict, paths: list[Path], rows: list[dict], content: str | No
 
 def refresh(datasets: Path, documents: Path, *, check: bool) -> None:
     """先整体校验证据再更新描述符，支持只读检查。"""
-    pages = load_corpus(documents)
+    pages, chunks = load_corpus(documents)
     fingerprint = runtime_snapshot.corpus_sha256(documents / "manifest.json")
     pending = []
     for path in sorted(datasets.glob("*/dataset.json")):
@@ -123,7 +140,7 @@ def refresh(datasets: Path, documents: Path, *, check: bool) -> None:
             core, redteam = base / "cases.jsonl", base / "redteam.json"
             rows = [json.loads(line) for line in core.read_text(encoding="utf-8").splitlines() if line.strip()]
             reds = json.loads(redteam.read_text(encoding="utf-8"))["cases"]
-            validate_rag(rows, pages)
+            validate_rag(rows, pages, chunks)
             if len(reds) != 20 or len({row["category"] for row in reds}) != 7:
                 raise ValueError("RAG 红队题量或类别不符")
             suites = {"rag_core": suite(existing["rag_core"], [core], rows),

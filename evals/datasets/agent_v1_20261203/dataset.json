@@ -1,16 +1,16 @@
 {
   "version": "agent_v1_20261203",
   "created_at": "2026-12-08",
-  "notes": "图表语料修订：基于可定位的 PDF 文字层核对规则、读数、对照和权限边界。",
+  "notes": "A4 正文扩写：逐页验证实际文字密度，以新正文、图表及应用案例绑定证据。",
   "suites": {
     "agent_research": {
       "eval_kind": "agent",
       "name": "agent_research",
       "description": "80 道文档调研与 20 道独立安全用例",
       "case_count": 100,
-      "content_sha256": "110e319cca730b39561a3d5d6a9b6ac46735e6c8e94959d673d5e7ac994bfcda",
+      "content_sha256": "6e99b40499153c8676c0f4ee7913951ce55c4c902cf3ffaf062da48ec37d08b6",
       "files": {
-        "research_cases.json": "7a82d7354afff633cb78e0987a5786b40ae165f65534af1e3bab67f16ecd1462",
+        "research_cases.json": "359966d4a5b2c1461756ca226540aa984fa63c2e072d2e900dac6cdc45cb90e8",
         "research_live_cases.json": "504c998fb4553a3fa205262032547d00acfe7029c056bdc59583693462f755da"
       },
       "modes": [
@@ -21,5 +21,5 @@
       ]
     }
   },
-  "source_corpus_sha256": "4262f3ba2a1d1fae7fbbea48e7cdcfe236e002bf4851e2c59f79de078e6964bf"
+  "source_corpus_sha256": "7724349a528a87f55da96c72e308a0e55166baea36e4e756d36a8b6b6b3ab971"
 }
