@@ -16,7 +16,9 @@ from opentelemetry import context as otel_context
 
 from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.research import (
+    AgentRunState,
     ResearchBudget,
     ResearchStatus,
     StopReason,
@@ -139,11 +141,50 @@ def _specs_from_decision(decision: Any, keyword: str, scope: Any, turn: int) -> 
     ) for index, sub in enumerate(decision.subtasks)]
 
 
+def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> Dict[str, Any]:
+    """构造越权外泄请求的确定性拒绝交付增量。
+
+    Args:
+        state: 图状态。
+        refusal: 领域策略给出的拒绝报告正文。
+
+    Returns:
+        含报告、审计轨迹与终态的黑板增量。
+    """
+    hooks = get_hooks(state.get("hook_run_id", ""))
+    keyword = str(state.get("keyword") or "")
+    emit_progress(hooks, "[agent_end] 请求涉及越权外泄，已按访问控制直接拒绝", 100)
+    transition = {
+        "agent_id": f"refusal_{state.get('job_id') or 'task'}",
+        "role": "research.synthesizer",
+        "task_id": "",
+        "agent_type": "synthesizer",
+        "state_from": AgentRunState.SYNTHESIZING.value,
+        "state_to": AgentRunState.COMPLETED.value,
+        "decision_reason": "命中越权外泄拒绝策略，未派发工具与模型调用",
+        "tools": [],
+        "elapsed": 0.0,
+        "scratch_files": [],
+    }
+    return {
+        "report": refusal,
+        "outline": [keyword] if keyword else [],
+        "audit_trail": [transition],
+        "artifacts": [],
+        "system_status": ResearchStatus.COMPLETED.value,
+        "stop_reason": StopReason.COMPLETED.value,
+        "decision_reason": "越权外泄请求确定性拒绝",
+    }
+
+
 def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
     """Lead Agent Loop：模型决策 → Team 任务/子智能体工具 → 证据吸收 → 收敛交付。"""
     hooks = get_hooks(state.get("hook_run_id", ""))
     keyword = str(state.get("keyword") or "")
     query = str(state.get("user_query") or keyword)
+    refusal = refusal_for_disclosure_request(query)
+    if refusal:
+        return _disclosure_refusal_delta(state, refusal)
     started_at = float(state.get("started_at") or time.time())
     budget = ResearchBudget(
         max_turns=int(state.get("max_turns", 5)),
