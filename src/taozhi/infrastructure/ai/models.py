@@ -44,7 +44,10 @@ class Models:
         return provider.stream(model, context)
 
     def complete(self, model: Model, context: Context) -> AssistantMessage:
-        """消费事件流并聚合为完整 AssistantMessage。"""
+        """优先使用 Provider 一次完成；否则消费事件流聚合。"""
+        provider = self._providers.get(model.provider)
+        if provider is not None and hasattr(provider, "complete"):
+            return provider.complete(model, context)
         text_parts: list[str] = []
         tool_calls = []
         usage: Usage | None = None

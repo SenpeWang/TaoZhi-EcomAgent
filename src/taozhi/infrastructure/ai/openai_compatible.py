@@ -106,6 +106,55 @@ class OpenAICompatibleProvider:
             yield StreamEvent(type="error", error=message)
             yield StreamEvent(type="done", error=message)
 
+    def complete(self, model: Model, context: Context) -> AssistantMessage:
+        """非流式完成：直接走 HTTP，便于网关/测试复用同一传输层。"""
+        import httpx
+
+        try:
+            request: dict[str, Any] = {
+                "model": model.id,
+                "messages": self._messages(context),
+                "stream": False,
+            }
+            if context.tools:
+                request["tools"] = [self._tool(tool) for tool in context.tools]
+            response = httpx.post(
+                self._config.base_url.rstrip("/") + "/chat/completions",
+                headers={"Authorization": f"Bearer {self._config.api_key}"},
+                json=request,
+                timeout=self._config.timeout,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            choice = payload["choices"][0]
+            message = choice.get("message") or {}
+            calls = []
+            for call in message.get("tool_calls") or []:
+                function = call.get("function") or {}
+                calls.append(ToolCall(
+                    id=str(call.get("id") or ""),
+                    name=str(function.get("name") or ""),
+                    arguments=json.loads(function.get("arguments") or "{}"),
+                ))
+            finish = str(choice.get("finish_reason") or "")
+            usage = payload.get("usage") or {}
+            details = usage.get("prompt_tokens_details") or {}
+            return AssistantMessage(
+                content=str(message.get("content") or ""),
+                tool_calls=tuple(calls),
+                stop_reason=(
+                    "tool_calls" if calls else "length" if finish == "length" else "stop"
+                ),
+                usage=Usage(
+                    input_tokens=int(usage.get("prompt_tokens") or 0),
+                    output_tokens=int(usage.get("completion_tokens") or 0),
+                    cache_read_tokens=(int(details["cached_tokens"]) if details.get("cached_tokens") is not None else None),
+                    total_tokens=int(usage.get("total_tokens") or 0) or None,
+                ),
+            )
+        except Exception as exc:
+            return AssistantMessage(stop_reason="error", error=f"{type(exc).__name__}: {exc}")
+
     @staticmethod
     def _tool(tool: Tool) -> dict[str, Any]:
         """把公共 Tool 转为 Chat Completions 声明。"""
