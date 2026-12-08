@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 from typing import Any
-from contextlib import closing
-
-from taozhi.infrastructure.llm.client import LLMClient, ModelTier
 from taozhi.config import Config, load_config
+from taozhi.domain.ai.types import Context, UserMessage
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.ports import get_bi_store
 from taozhi.domain.interfaces.ports import get_services_store
@@ -142,28 +140,48 @@ class DiagnosticTraceSink(TraceSink):
 
 
 class LLMModelGateway(ModelGateway):
-    """通过现有 LLMClient 实现模型网关。"""
+    """通过 AI 层 Models 实现模型网关。"""
+
+    def __init__(self, models: Any | None = None) -> None:
+        """构造网关；默认使用当前配置的回退 Provider 链。"""
+        if models is None:
+            from taozhi.infrastructure.ai.catalog import build_default_models
+
+            models = build_default_models(load_config(), allow_overseas=False)
+        self._models = models
+        self._model = models.get_model("taozhi", "default")
 
     def chat(self, messages: list[dict[str, str]], *, tier: str = "fast",
              system: str = "", max_tokens: int | None = None) -> str:
         """调用模型并返回正文。"""
-        prompt = messages[-1]["content"] if messages else ""
-        try:
-            with closing(LLMClient(allow_overseas=False)) as client:
-                return client.chat(prompt, tier=ModelTier(tier), system=system,
-                                   max_tokens=max_tokens or int(Config.llm_output_cap))
-        except Exception as exc:
-            raise ModelUnavailable(str(exc)) from exc
+        context = Context(
+            system_prompt=system,
+            messages=tuple(UserMessage(content=str(item.get("content") or "")) for item in messages),
+        )
+        result = self._models.complete(self._model, context)
+        if result.stop_reason == "error":
+            raise ModelUnavailable(result.error or "模型调用失败")
+        return result.content
 
     def chat_json(self, messages: list[dict[str, str]], *, schema: Any,
                   tier: str = "fast", system: str = "") -> dict[str, Any]:
-        """调用模型并返回结构化 JSON。"""
-        prompt = messages[-1]["content"] if messages else ""
+        """调用模型并解析为结构化 JSON。"""
+        import json
+
+        schema_text = ""
+        if schema is not None and hasattr(schema, "model_json_schema"):
+            schema_text = json.dumps(schema.model_json_schema(), ensure_ascii=False)
+        guidance = f"{system}\n\n只输出严格 JSON，字段结构：{schema_text}" if schema_text else system
+        raw = self.chat(messages, tier=tier, system=guidance)
+        text = raw.strip()
+        if text.startswith("```"):
+            text = text.split("\n", 1)[-1]
+            if text.rstrip().endswith("```"):
+                text = text.rsplit("```", 1)[0]
         try:
-            with closing(LLMClient(allow_overseas=False)) as client:
-                return client.chat_json(prompt, schema=schema, tier=ModelTier(tier), system=system)
-        except Exception as exc:
-            raise ModelUnavailable(str(exc)) from exc
+            return json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ModelUnavailable(f"模型返回非法 JSON：{type(exc).__name__}") from exc
 
 
 class SimpleEmbeddingEncoder:

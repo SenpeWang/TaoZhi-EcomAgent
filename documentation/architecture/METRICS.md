@@ -18,7 +18,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | Store 绑定适配器行数 | 0 | 0 |
 | 接口/适配器层总行数（严格口径） | 653 | ≤653（只降不升） |
 | 评测层直连数据库访问数（evals） | 0 | 0 |
-| 全仓库 Python 行数 | 59,917 | 结构性迁移单独说明，其余持续下降 |
+| 全仓库 Python 行数 | 60,146 | 结构性迁移单独说明，其余持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。
 
@@ -62,3 +62,6 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 
 > 2026-12-08 AI 层：新增 domain/ai 公共类型与 infrastructure/ai Models 注册表；
 > 接口严格口径保持 653，分层/评测直连数据库守卫未回退。
+
+> 2026-12-08 Provider 回退链与 RAG 网关：新增 FallbackProvider/Provider 目录，
+> RAG LLMModelGateway 改用 AI Models；接口严格口径保持 653，分层守卫未回退。
