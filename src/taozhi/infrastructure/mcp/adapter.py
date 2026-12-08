@@ -56,7 +56,7 @@ class McpClientAdapter:
             if tool_def.outputSchema is not None:
                 spec["outputSchema"] = tool_def.outputSchema
             specs.append(spec)
-        return specs
+        return sorted(specs, key=lambda item: item["name"])
 
     def call_tool(
         self,

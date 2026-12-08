@@ -33,7 +33,7 @@
 | `src/taozhi/infrastructure/mcp/` | 电商与情报类标准 MCP 协议服务端（tools/list & tools/call）与智能体客户端适配器 |
 | `src/taozhi/infrastructure/rag/` | RAG 端口适配器与运行时配置 |
 | `src/taozhi/infrastructure/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |
-| `src/taozhi/application/agent/` | 智能体运行时核心：Piagent `AgentSession` 会话组合根、隔离沙箱（Scratch / Artifacts）与工作区通信协议 |
+| `src/taozhi/application/agent/` | 智能体运行时核心：`AgentHarness` 循环、`PromptPlan` 静态前缀、ToolRegistry、AgentSession 会话组合根与隔离沙箱 |
 | `src/taozhi/infrastructure/tools/` | 原子工具集与统一结构化 ToolOutcome / 行边界截断工具 |
 | `src/taozhi/infrastructure/memory/` | 租户物理隔离长期记忆库：文件锁原子写入、召回排序适配与会话摘要持久化 |
 | `src/taozhi/application/` | 应用层：业务用例服务、RAG 问答工作流与多智能体自主调研执行图 |

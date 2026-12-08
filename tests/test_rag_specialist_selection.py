@@ -88,7 +88,7 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     pool = Mock(wraps=specialists.ThreadPoolExecutor)
     monkeypatch.setattr(specialists, "ThreadPoolExecutor", pool)
     client = Mock()
-    client.chat_json.return_value = {"findings": [], "missing": []}
+    client.generate.return_value = {"findings": [], "missing": []}
     monkeypatch.setattr(specialists, "get_model_runtime", lambda: SimpleNamespace(client=lambda **kwargs: nullcontext(client)))
 
     from taozhi.application.common.guard_context import use_guard_store
@@ -100,5 +100,5 @@ def test_waiting_expert_rechecks_external_permission_before_reserving_model_call
     pool.assert_called_once_with(max_workers=1)
     assert [call.args[2:] for call in checks.call_args_list] == [(state["sources"], True)] * 2
     reserve.assert_called_once_with(None, "tenant", "task", "product")
-    client.chat_json.assert_called_once()
+    client.generate.assert_called_once()
     assert update.call_args.args[-1] == "ok"

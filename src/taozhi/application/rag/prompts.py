@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec
 
-RAG_PROMPT_VERSION = "v2"
+RAG_PROMPT_VERSION = "v3"
 
 _HYDE_SYSTEM = (
     "你是商品资料检索助手。根据用户问题，写一段可能出现在商品资料库中的正文段落："
@@ -22,7 +22,7 @@ _SPECIALIST_SYSTEM = (
 )
 
 _GENERAL_FALLBACK_SYSTEM = (
-    "你是通用知识助手。当前系统时间为 {{current_clock}}。\n"
+    "你是通用知识助手。\n"
     "请基于通用常识客观、简洁地回答用户问题。\n"
     "注意：你没有访问任何企业内部资料，严禁冒充企业官方政策、商品价格、售后承诺或经营数据。"
 )

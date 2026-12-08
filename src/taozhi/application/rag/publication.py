@@ -60,15 +60,13 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
     """在非企业专有事项且已授权外部模型时，使用通用模型能力补充回答。"""
     if not get_settings().has_llm:
         return None
-    system, _ = RAG_PROMPTS.render(
-        "rag.general.fallback",
-        {"current_clock": current_shanghai_clock()},
-    )
+    system, _ = RAG_PROMPTS.render("rag.general.fallback", {})
+    prompt = f"当前系统时间：{current_shanghai_clock()}\n\n用户问题：{redact(question)}"
     with usage_scope() as usage:
         try:
             with get_model_runtime().client() as llm:
                 reply = llm.chat(
-                    redact(question),
+                    prompt,
                     tier=ModelTier.FAST,
                     system=system or "",
                     max_tokens=1024,

@@ -75,7 +75,7 @@ def test_unavailable_specialists_publish_only_relevant_excerpts(monkeypatch, kno
     tasks.update_model_call = Mock()
     monkeypatch.setattr(specialists, "get_rag_ports", lambda: SimpleNamespace(tasks=tasks))
     client = Mock()
-    client.chat_json.side_effect = TimeoutError("合成模型请求超时")
+    client.generate.side_effect = TimeoutError("合成模型请求超时")
     monkeypatch.setattr(specialists, "get_model_runtime", lambda: SimpleNamespace(client=lambda **kwargs: nullcontext(client)))
     state = knowledge_state
     state.update(specialists.run_specialists(state))
@@ -85,7 +85,7 @@ def test_unavailable_specialists_publish_only_relevant_excerpts(monkeypatch, kno
     assert state["verification_issue"] == issue and action in result["guidance"]
     assert result["answer_basis"] == "source_excerpt" and "自动核验未完成" in result["answer"]
     assert state["review"] and not state["findings"] and result["missing"] and not result["public_sources"]
-    assert result["model_calls"] == reserve.call_count == client.chat_json.call_count == calls
+    assert result["model_calls"] == reserve.call_count == client.generate.call_count == calls
     assert [citation["cited"] for citation in result["citations"]] == [False, False, True]
     assert state["evidence"][2]["quote"] + " [3]" in result["answer"]
     assert "一年" not in result["answer"] and "六个月" not in result["answer"]

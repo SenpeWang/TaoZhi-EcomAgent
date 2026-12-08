@@ -12,7 +12,7 @@ from opentelemetry import context as otel_context
 from opentelemetry.trace import StatusCode
 from pydantic import BaseModel, Field
 
-from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
+from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.observability import usage_scope
 from taozhi import config as taozhi_config
 from taozhi.domain.agent_catalog import agent_display_name
@@ -27,6 +27,7 @@ from taozhi.application.services.task_output import publish_answer_delta
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
+from taozhi.domain.prompt_harness import build_prompt_plan
 
 class _SpecialistFinding(BaseModel):
     """单个核验结论：证据下标、逐字原句与可核验事实。"""
@@ -125,7 +126,16 @@ def run_specialists(state: State) -> dict:
         with usage_scope() as specialist_usage:
             try:
                 with get_model_runtime().client(settings=client_settings, allow_overseas=False) as client:
-                    data = client.chat_json(prompt, system=system or "", tier=ModelTier.FAST, retries=3, schema=SpecialistOutput, max_tokens=config.specialist_max_tokens)
+                    plan = build_prompt_plan(
+                        system=system or "",
+                        schema_text="",
+                        user=prompt,
+                    )
+                    data = client.generate(
+                        plan,
+                        schema=SpecialistOutput,
+                        max_tokens=config.specialist_max_tokens,
+                    )
                 if isinstance(data, SpecialistOutput):
                     data = data.model_dump()
                 if not isinstance(data, dict):

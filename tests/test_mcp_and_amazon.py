@@ -182,7 +182,7 @@ def test_mcp_client_adapter_integration():
 
     specs = adapter.list_tool_specs(["search_web", "fetch_web_page"])
     spec_names = [s["name"] for s in specs]
-    assert spec_names == ["search_web", "fetch_web_page"]
+    assert spec_names == ["fetch_web_page", "search_web"]
     assert "inputSchema" in specs[0]
     assert "outputSchema" in specs[0]
 

@@ -18,7 +18,7 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 | Store 绑定适配器行数 | 0 | 0 |
 | 接口/适配器层总行数（严格口径） | 653 | ≤653（只降不升） |
 | 评测层直连数据库访问数（evals） | 0 | 0 |
-| 全仓库 Python 行数 | 55,167 | 结构性迁移单独说明，其余持续下降 |
+| 全仓库 Python 行数 | 59,316 | 结构性迁移单独说明，其余持续下降 |
 
 每完成一个工作包重新采集并更新本文件；任何指标不得回退。
 
@@ -56,3 +56,6 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 
 > 2026-12-06 收口删除：移除旧 research 历史只读接口、旧会话/仓储函数、旧 orchestrator 决策命名、
 > 子任务依赖表与对应测试；Lead 动作收敛为 DSH Team 工具。全仓 Python 行数 55,167，其余指标未回退。
+
+> 2026-12-08 Agent Harness 核心：新增 PromptPlan、AgentHarness、McpToolRegistry 与静态前缀契约；
+> 接口严格口径保持 653，分层/评测直连数据库守卫未回退。

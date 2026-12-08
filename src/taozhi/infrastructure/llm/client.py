@@ -22,6 +22,7 @@ from ...config import Settings, get_settings
 from opentelemetry.trace import StatusCode
 from ..observability.tracing import node_span, record_diagnostic
 from taozhi.domain.observability import get_active_usage, record_llm_call, record_llm_error
+from taozhi.domain.prompt_harness import PromptPlan
 from .adaptive import get_adaptive_limiter
 from .deadline import ModelDeadlineExceeded, model_call_deadline, remaining_call_seconds
 from .parsers import _JSON_RULES, clean_model_output, get_pydantic_parser
@@ -483,7 +484,7 @@ class LLMClient:
         """
         parser = get_pydantic_parser(schema)
         hint = schema_hint or (parser.get_format_instructions() if parser is not None else "")
-        full_prompt = f"{prompt}\n\n{hint}\n{_JSON_RULES}".strip()
+        static_system = "\n\n".join(part for part in (system or "你是严谨的电商业务结构化信息抽取引擎。", hint, _JSON_RULES) if part)
         last_raw = ""
 
         for attempt in range(retries):
@@ -493,11 +494,11 @@ class LLMClient:
             outcome = "retry" if attempt + 1 < retries else "fallback"
             try:
                 raw = self.chat(
-                    full_prompt
+                    prompt
                     if attempt == 0
-                    else f"{full_prompt}\n\n上一次输出无法解析为合法 JSON：\n{last_raw[:400]}\n请严格重新输出规范 JSON。",
+                    else f"{prompt}\n\n上一次输出无法解析为合法 JSON：\n{last_raw[:400]}\n请严格重新输出规范 JSON。",
                     tier=tier,
-                    system=system or "你是严谨的电商业务结构化信息抽取引擎。",
+                    system=static_system,
                     allow_overseas=allow_overseas,
                     **({"max_tokens": min(
                         self.settings.llm_output_cap,
@@ -518,6 +519,19 @@ class LLMClient:
                     record_diagnostic("model.invalid_output", outcome, exc)
 
         return default if default is not None else ({} if expect == "object" else [])
+
+    def generate(self, plan: PromptPlan, *, schema: Any = None,
+                 max_tokens: int | None = None) -> Any:
+        """按 PromptPlan 调用模型：静态前缀进 system，动态内容进 user。"""
+        if schema is not None:
+            return self.chat_json(
+                plan.user,
+                schema=schema,
+                schema_hint=plan.schema_text,
+                system=plan.system_content(include_schema=False),
+                max_tokens=max_tokens,
+            )
+        return self.chat(plan.user, system=plan.system_content(), max_tokens=max_tokens)
 
     def close(self) -> None:
         """关闭底层同步 HTTP 连接池。"""

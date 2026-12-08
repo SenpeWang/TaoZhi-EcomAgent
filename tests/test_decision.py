@@ -87,7 +87,7 @@ def test_decision_uses_model_client_for_structured_choice(monkeypatch):
             max_tokens: 最大生成 token 数。
         """
         assert "钢化膜" in context
-        assert "product" in system
+        assert "product" in context
         assert tier is ModelTier.FAST
         assert max_tokens == 250
         return '{"selected":["product"],"confidence":0.92}'

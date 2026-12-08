@@ -43,6 +43,10 @@ class _Client(ModelClient):
                                       default=default, expect=expect, max_tokens=max_tokens,
                                       allow_overseas=allow_overseas)
 
+    def generate(self, plan: Any, *, schema: Any = None, max_tokens: int | None = None) -> Any:
+        """按 PromptPlan 调用模型。"""
+        return self._client.generate(plan, schema=schema, max_tokens=max_tokens)
+
     def close(self) -> None:
         """关闭客户端。"""
         self._client.close()
