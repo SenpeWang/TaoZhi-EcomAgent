@@ -178,6 +178,8 @@ def _evidence_ids(evidence_pool: list[dict] | None) -> list[str] | None:
         for items in evidence.get("platform_items", {}).values():
             for item in items:
                 ids.extend((item.get("evidence_id"), item.get("url")))
+                if item.get("source") == "local-document":
+                    ids.append(item.get("doc_id"))
     return list(dict.fromkeys(value for value in ids if isinstance(value, str) and value))
 
 

@@ -18,6 +18,7 @@ from typing import List, Sequence, Tuple
 from .agent_catalog import agent_display_name
 from .errors import Denied
 from .ranking import tokenize_zh
+from .text_guard import detect_injection
 
 WEB_TOOLS: Tuple[str, ...] = ("search_web", "fetch_web_page")
 DOC_TOOLS: Tuple[str, ...] = ("search_documents",)
@@ -34,6 +35,22 @@ _WEB_PATTERN = re.compile(
     r"差评|好评|痛点|消费者|买家|卖点|竞品|热销|评价|全网|网页|趋势|口碑"
 )
 _DOCUMENT_PATTERN = re.compile(r"《[^》]+》")
+
+
+def report_document_excerpts(evidence: dict) -> list[dict[str, str]]:
+    """返回可随调研报告送审的文档编号和工具原文片段。"""
+    if evidence.get("status") != "ok":
+        return []
+    excerpts = []
+    for items in evidence.get("platform_items", {}).values():
+        for item in items:
+            if item.get("source") != "local-document" or item.get("level") not in (1, 2):
+                continue
+            doc_id = item.get("doc_id")
+            snippet = item.get("snippet")
+            if doc_id and snippet and not detect_injection(snippet)[0]:
+                excerpts.append({"doc_id": doc_id, "snippet": snippet})
+    return excerpts
 
 
 class StopReason(str, Enum):

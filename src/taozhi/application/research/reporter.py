@@ -15,7 +15,7 @@ from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.interfaces.model_runtime import ModelOutputDeliveryError
 from taozhi.application.agent.context import AgentContext, ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason
+from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason, report_document_excerpts
 from .hooks import attach_route_delta, emit_progress, get_hooks, make_failover_emitter
 from .prompts import RESEARCH_PROMPTS
 from .task_board import current_task_board
@@ -65,6 +65,10 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             }
             for ev in active_ev
         ]
+        for evidence, payload in zip(active_ev, evidence_payload):
+            excerpts = report_document_excerpts(evidence)
+            if excerpts:
+                payload["document_excerpts"] = excerpts
 
         steer_block = f"\n【运行期动态干预要求（必须显式回应落地）】：{'；'.join(inbox)}\n" if inbox else ""
         system, prompt = RESEARCH_PROMPTS.render(
