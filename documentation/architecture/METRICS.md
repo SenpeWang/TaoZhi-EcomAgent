@@ -65,3 +65,8 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 
 > 2026-12-08 Provider 回退链与 RAG 网关：新增 FallbackProvider/Provider 目录，
 > RAG LLMModelGateway 改用 AI Models；接口严格口径保持 653，分层守卫未回退。
+
+> 2026-12-08 调研 Agent 收口：Lead、子智能体与速答改为复用 `application/agent` 的 `Agent` turn
+> 循环（策略式 responder + AgentTool + before_turn 预算检查），删除 `domain/prompt_harness.py`、
+> `application/agent/tool_registry.py` 与三处手写循环；同时删除 `ModelClient.generate` 兼容别名，
+> 接口严格口径降至 650，分层/评测直连数据库守卫保持 0，全仓 Python 行数 58,411。
