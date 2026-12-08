@@ -74,25 +74,26 @@ def test_decision_offline_safe_fallback():
 
 def test_decision_uses_model_client_for_structured_choice(monkeypatch):
     """离线执行模型决策路径，验证结构化结果与正式客户端接线。"""
-    from taozhi.infrastructure.llm.client import LLMClient, ModelTier
+    from taozhi.infrastructure.rag.adapters import LLMModelGateway
 
-    def chat(_client, context, *, system, tier, max_tokens):
-        """伪造模型对话函数，校验上下文含商品信息、系统提示与快速档位。
+    def chat(_client, messages, *, system, tier, max_tokens):
+        """伪造模型对话函数，校验消息含商品信息、系统提示与快速档位。
 
         Args:
             _client: 被忽略的模型客户端。
-            context: 对话上下文文本。
+            messages: 对话消息列表。
             system: 系统提示词。
             tier: 模型档位。
             max_tokens: 最大生成 token 数。
         """
+        context = messages[-1]["content"]
         assert "钢化膜" in context
         assert "product" in context
-        assert tier is ModelTier.FAST
+        assert tier == "fast"
         assert max_tokens == 250
         return '{"selected":["product"],"confidence":0.92}'
 
-    monkeypatch.setattr(LLMClient, "chat", chat)
+    monkeypatch.setattr(LLMModelGateway, "chat", chat)
     result = get_decision_engine().choice("这款钢化膜有多厚？", SPECIALIST_OPTIONS, force_llm=True)
 
     assert result.path is DecisionPath.FAST_LLM

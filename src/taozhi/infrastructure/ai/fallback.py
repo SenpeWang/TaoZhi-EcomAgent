@@ -24,7 +24,7 @@ class FallbackProvider:
         last_error = "all providers failed"
         for provider, actual_model in self._entries:
             try:
-                iterator = provider.stream(actual_model, context)  # type: ignore[attr-defined]
+                iterator = provider.stream(actual_model, context)
                 first = next(iterator, None)
             except Exception as exc:
                 last_error = f"{type(exc).__name__}: {exc}"
