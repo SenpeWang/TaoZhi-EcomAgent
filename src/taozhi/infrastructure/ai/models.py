@@ -78,7 +78,7 @@ class Models:
         return AssistantMessage(
             content="".join(text_parts),
             tool_calls=tuple(tool_calls),
-            stop_reason=stop_reason,  # type: ignore[arg-type]
+            stop_reason=stop_reason,
             usage=usage,
             error=error,
         )
