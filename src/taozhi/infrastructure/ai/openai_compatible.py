@@ -1,0 +1,166 @@
+"""OpenAI-compatible Provider：把 OpenAI Chat Completions 归一为 StreamEvent。"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+from typing import Any, Callable, Iterator
+
+from taozhi.domain.ai.types import (
+    AssistantMessage,
+    Context,
+    Model,
+    StreamEvent,
+    SystemMessage,
+    Tool,
+    ToolCall,
+    ToolResultMessage,
+    Usage,
+    UserMessage,
+)
+
+
+@dataclass(frozen=True)
+class ProviderConfig:
+    """单个 OpenAI-compatible 通道配置。"""
+
+    id: str
+    name: str
+    base_url: str
+    api_key: str
+    models: tuple[Model, ...]
+    timeout: float = 120.0
+
+
+class OpenAICompatibleProvider:
+    """一个 Provider 对应一个 OpenAI-compatible 端点。"""
+
+    def __init__(self, config: ProviderConfig, *, client_factory: Callable[[], Any] | None = None) -> None:
+        """保存配置；client_factory 便于测试与组合根注入。"""
+        self.id = config.id
+        self.name = config.name
+        self._config = config
+        self._client_factory = client_factory or self._default_client
+
+    def _default_client(self) -> Any:
+        """按配置创建 OpenAI 客户端。"""
+        from openai import OpenAI
+
+        return OpenAI(api_key=self._config.api_key, base_url=self._config.base_url,
+                      timeout=self._config.timeout, max_retries=2)
+
+    def models(self) -> tuple[Model, ...]:
+        """返回该通道模型目录。"""
+        return self._config.models
+
+    def stream(self, model: Model, context: Context) -> Iterator[StreamEvent]:
+        """调用 Chat Completions 并返回归一化事件流。"""
+        tool_buffers: dict[int, dict[str, Any]] = {}
+        usage: Usage | None = None
+        try:
+            client = self._client_factory()
+            request: dict[str, Any] = {
+                "model": model.id,
+                "messages": self._messages(context),
+                "stream": True,
+                "stream_options": {"include_usage": True},
+            }
+            if context.tools:
+                request["tools"] = [self._tool(tool) for tool in context.tools]
+            for chunk in client.chat.completions.create(**request):
+                usage = self._usage(chunk) or usage
+                if not getattr(chunk, "choices", None):
+                    continue
+                choice = chunk.choices[0]
+                delta = getattr(choice, "delta", None)
+                if delta is None:
+                    continue
+                content = getattr(delta, "content", None)
+                if content:
+                    yield StreamEvent(type="text_delta", delta=str(content))
+                for call in getattr(delta, "tool_calls", None) or []:
+                    index = int(getattr(call, "index", 0) or 0)
+                    buffer = tool_buffers.setdefault(index, {"id": "", "name": "", "arguments": ""})
+                    if getattr(call, "id", None):
+                        buffer["id"] = str(call.id)
+                    function = getattr(call, "function", None)
+                    if function is not None:
+                        if getattr(function, "name", None):
+                            buffer["name"] = str(function.name)
+                        if getattr(function, "arguments", None):
+                            buffer["arguments"] += str(function.arguments)
+            for index in sorted(tool_buffers):
+                buffer = tool_buffers[index]
+                try:
+                    arguments = json.loads(buffer["arguments"] or "{}")
+                except json.JSONDecodeError:
+                    yield StreamEvent(type="error", error="tool arguments 不是合法 JSON")
+                    yield StreamEvent(type="done", error="tool arguments 不是合法 JSON")
+                    return
+                yield StreamEvent(
+                    type="tool_call",
+                    tool_call=ToolCall(id=buffer["id"] or f"call_{index}", name=buffer["name"], arguments=arguments),
+                )
+            yield StreamEvent(type="done", usage=usage)
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            yield StreamEvent(type="error", error=message)
+            yield StreamEvent(type="done", error=message)
+
+    @staticmethod
+    def _tool(tool: Tool) -> dict[str, Any]:
+        """把公共 Tool 转为 Chat Completions 声明。"""
+        declaration: dict[str, Any] = {
+            "type": "function",
+            "function": {
+                "name": tool.name,
+                "description": tool.description,
+                "parameters": dict(tool.parameters),
+            },
+        }
+        return declaration
+
+    @staticmethod
+    def _messages(context: Context) -> list[dict[str, Any]]:
+        """把 Context 转为 Chat Completions 消息。"""
+        messages: list[dict[str, Any]] = []
+        if context.system_prompt:
+            messages.append({"role": "system", "content": context.system_prompt})
+        for message in context.messages:
+            if isinstance(message, SystemMessage):
+                messages.append({"role": "system", "content": message.content})
+            elif isinstance(message, UserMessage):
+                messages.append({"role": "user", "content": message.content})
+            elif isinstance(message, AssistantMessage):
+                payload: dict[str, Any] = {"role": "assistant", "content": message.content or None}
+                if message.tool_calls:
+                    payload["tool_calls"] = [
+                        {"id": call.id, "type": "function",
+                         "function": {"name": call.name, "arguments": json.dumps(dict(call.arguments), ensure_ascii=False)}}
+                        for call in message.tool_calls
+                    ]
+                messages.append(payload)
+            elif isinstance(message, ToolResultMessage):
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": message.tool_call_id,
+                    "content": message.content,
+                })
+        return messages
+
+    @staticmethod
+    def _usage(chunk: Any) -> Usage | None:
+        """从 chunk 读取 usage 与 cached tokens。"""
+        raw = getattr(chunk, "usage", None)
+        if raw is None:
+            return None
+        details = getattr(raw, "prompt_tokens_details", None)
+        cached = getattr(details, "cached_tokens", None) if details is not None else None
+        return Usage(
+            input_tokens=int(getattr(raw, "prompt_tokens", 0) or 0),
+            output_tokens=int(getattr(raw, "completion_tokens", 0) or 0),
+            cache_read_tokens=(int(cached) if cached is not None else None),
+            total_tokens=int(getattr(raw, "total_tokens", 0) or 0) or None,
+        )
+
+
+__all__ = ["OpenAICompatibleProvider", "ProviderConfig"]
