@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
@@ -199,22 +198,11 @@ def main(argv: list[str] | None = None) -> int:
         human_path.write_text(json.dumps(sheet, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         print(f"人工盲审表 {human_path}")
         if args.model_review:
-            from taozhi.infrastructure.llm.client import LLMClient
+            from taozhi.infrastructure.ai.runtime import AiModelRuntime
 
-            models = set()
-
-            def record_model(event: dict) -> None:
-                """记录模型评审中实际成功调用的模型名。
-
-                Args:
-                    event: 模型调用事件。
-                """
-                if event.get("outcome") == "ok" and isinstance(event.get("model"), str):
-                    models.add(event["model"])
-
-            with closing(LLMClient(on_attempt=record_model)) as client:
+            with AiModelRuntime().client() as client:
                 judged = model_sheet(sheet, client)
-            judged["observed_models"] = sorted(models)
+            judged["observed_models"] = []
             model_path = directory / "model.json"
             model_path.write_text(json.dumps(judged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             print(f"模型评审表 {model_path}")

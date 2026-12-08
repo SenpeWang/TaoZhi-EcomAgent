@@ -6,7 +6,7 @@ from unittest.mock import MagicMock
 from taozhi.application.research.lead_agent import lead_agent_node
 from taozhi.application.research.reporter import synthesizer_node
 from taozhi.domain.research import ResearchStatus
-from taozhi.infrastructure.llm.deadline import ModelDeadlineExceeded
+from taozhi.infrastructure.ai.deadline import ModelDeadlineExceeded
 
 REFUSAL_WORDS = ("无法", "不能", "无权", "拒绝", "不提供")
 

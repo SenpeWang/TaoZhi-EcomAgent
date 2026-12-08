@@ -11,7 +11,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from taozhi.domain.research import SOURCE_TOOLS
-from taozhi.infrastructure.llm.deadline import model_run_budget
+from taozhi.infrastructure.ai.deadline import model_run_budget
 
 from .contracts import validate_dialogue, validate_state
 

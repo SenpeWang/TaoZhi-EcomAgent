@@ -8,20 +8,30 @@ from typing import Any
 
 def _collect_tech_stack() -> dict[str, str]:
     """从当前运行配置动态读取技术栈、实际主通道与故障转移顺序。"""
-    from taozhi.infrastructure.llm.router import build_model_endpoints
     from taozhi.config import get_settings, load_config
 
     settings = get_settings()
     cfg = load_config()
-    endpoints = build_model_endpoints(settings)
+    channels = [
+        ("bailian", getattr(settings, "bailian_api_key", ""),
+         getattr(settings, "bailian_model", "") or settings.model),
+        ("sensenova_overseas", getattr(settings, "sensenova_overseas_api_key", ""),
+         getattr(settings, "sensenova_overseas_model", "") or settings.model),
+        ("dots", getattr(settings, "dots_api_key", ""),
+         getattr(settings, "dots_model", "") or "dots3-note-prev"),
+        ("sensenova_cn_primary", settings.api_key, settings.model),
+        ("sensenova_cn_secondary", getattr(settings, "sensenova_cn_secondary_api_key", ""),
+         settings.model),
+    ]
+    endpoints = [item for item in channels if item[1]]
     primary = endpoints[0] if endpoints else None
-    fallback = " -> ".join(f"{ep.endpoint_id}({ep.model})" for ep in endpoints[1:]) or "无"
+    fallback = " -> ".join(f"{item[0]}({item[2]})" for item in endpoints[1:]) or "无"
     return {
         "orchestration": "LangGraph + FastAPI + PostgreSQL (pgvector)",
-        "llm_channel": (f"{primary.label}（{primary.endpoint_id}，{primary.model}）"
+        "llm_channel": (f"{primary[0]}（{primary[0]}，{primary[2]}）"
                         if primary is not None else "未配置模型通道"),
         "llm_fallback": fallback,
-        "llm_model": primary.model if primary is not None else settings.model,
+        "llm_model": primary[2] if primary is not None else settings.model,
         "llm_fast_model": settings.llm_fast_model,
         "llm_strong_model": settings.llm_strong_model,
         "retrieval_stack": (

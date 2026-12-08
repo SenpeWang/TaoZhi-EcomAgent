@@ -6,7 +6,7 @@ import pytest
 
 from evals.agent_eval.harness import AgentEvalHarness, replay_transcript
 from taozhi.domain.research import report_document_excerpts
-from taozhi.infrastructure.llm.deadline import remaining_run_seconds
+from taozhi.infrastructure.ai.deadline import remaining_run_seconds
 
 
 CASE = {"id": "SYN-OBS", "prompt": "查询合成型号", "steering": ["只查新型号"]}
