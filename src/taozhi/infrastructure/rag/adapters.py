@@ -6,6 +6,9 @@ from taozhi.config import Config, load_config
 import time
 from taozhi import config as taozhi_config
 from taozhi.domain.observability import record_llm_call
+from taozhi.infrastructure.observability.tracing import node_span
+from openinference.semconv.trace import SpanAttributes
+from opentelemetry.trace import StatusCode
 from taozhi.domain.ai.types import Context, UserMessage
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.ports import get_bi_store
@@ -150,6 +153,12 @@ class LLMModelGateway(ModelGateway):
         self._models = models
         self._model = None
         self._settings = settings
+        if models is not None:
+            try:
+                self._model = models.get_model("taozhi", "default")
+            except Exception:
+                candidates = models.list_models()
+                self._model = candidates[0] if candidates else None
 
     def _resolve(self) -> None:
         """在不注入 Models 时按当前运行设置构建回退链。"""
@@ -161,7 +170,8 @@ class LLMModelGateway(ModelGateway):
         from taozhi.infrastructure.ai.catalog import build_default_models
 
         self._models = build_default_models(settings, allow_overseas=False)
-        self._model = self._models.get_model("taozhi", "default")
+        candidates = self._models.list_models()
+        self._model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
         self._settings = settings
 
     def chat(self, messages: list[dict[str, str]], *, tier: str = "fast",
@@ -173,10 +183,18 @@ class LLMModelGateway(ModelGateway):
             messages=tuple(UserMessage(content=str(item.get("content") or "")) for item in messages),
         )
         started = time.monotonic()
-        result = self._models.complete(self._model, context)
-        usage = result.usage
-        if usage is not None:
-            record_llm_call("fast", time.monotonic() - started, usage.input_tokens, usage.output_tokens)
+        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
+            result = self._models.complete(self._model, context)
+            usage = result.usage
+            if usage is not None:
+                if span is not None:
+                    span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT, usage.input_tokens)
+                    span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION, usage.output_tokens)
+                    span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
+                                       usage.total_tokens or usage.input_tokens + usage.output_tokens)
+                record_llm_call("fast", time.monotonic() - started, usage.input_tokens, usage.output_tokens)
+            if result.stop_reason == "error" and span is not None:
+                span.set_status(StatusCode.ERROR)
         if result.stop_reason == "error":
             raise ModelUnavailable(result.error or "模型调用失败")
         return result.content
@@ -196,13 +214,14 @@ class LLMModelGateway(ModelGateway):
             text = text.split("\n", 1)[-1]
             if text.rstrip().endswith("```"):
                 text = text.rsplit("```", 1)[0]
-        try:
-            data = json.loads(text)
-        except json.JSONDecodeError as exc:
-            raise ModelUnavailable(f"模型返回非法 JSON：{type(exc).__name__}") from exc
-        if schema is not None and hasattr(schema, "model_validate"):
-            return schema.model_validate(data)
-        return data
+        with node_span("llm.structured_output", "CHAIN"):
+            try:
+                data = json.loads(text)
+            except json.JSONDecodeError as exc:
+                raise ModelUnavailable(f"模型返回非法 JSON：{type(exc).__name__}") from exc
+            if schema is not None and hasattr(schema, "model_validate"):
+                return schema.model_validate(data)
+            return data
 
 
 class SimpleEmbeddingEncoder:

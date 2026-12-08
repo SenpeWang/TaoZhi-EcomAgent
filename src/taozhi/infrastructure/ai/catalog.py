@@ -59,7 +59,7 @@ def build_default_fallback(settings: Any, *, allow_overseas: bool = True) -> Fal
          model_id=target,
          max_tokens=max_tokens)
     default = Model(
-        id="default", name="default", provider="taozhi",
+        id=target, name=target, provider="taozhi",
         api="openai-completions", base_url="", context_window=131072,
         max_tokens=max_tokens,
     )
