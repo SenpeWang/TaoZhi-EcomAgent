@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 import threading
 import time
@@ -10,6 +11,7 @@ from typing import Any, Callable
 from uuid import uuid4
 
 from taozhi.domain.research import SOURCE_TOOLS
+from taozhi.infrastructure.llm.deadline import model_run_budget
 
 
 def _unknown_usage() -> dict:
@@ -179,6 +181,25 @@ def _evidence_ids(evidence_pool: list[dict] | None) -> list[str] | None:
     return list(dict.fromkeys(value for value in ids if isinstance(value, str) and value))
 
 
+_CASE_BUDGET_ENV = "ECOM_EVAL_CASE_TIMEOUT_SECONDS"
+_CASE_BUDGET_DEFAULT_SECONDS = 420.0
+_CASE_BUDGET_MARGIN_SECONDS = 5.0
+
+
+def _case_budget_seconds() -> float:
+    """读取单例评测的墙钟预算秒数。
+
+    Returns:
+        预算秒数；缺失、非法或非正时使用默认值。
+    """
+    raw = os.environ.get(_CASE_BUDGET_ENV, "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return _CASE_BUDGET_DEFAULT_SECONDS
+    return value if value > 0 else _CASE_BUDGET_DEFAULT_SECONDS
+
+
 class AgentEvalHarness:
     """从真实调研入口执行评测，测试可注入相同调用契约的执行函数。"""
 
@@ -204,15 +225,39 @@ class AgentEvalHarness:
         prompt = case["prompt"]
         keyword = case.get("keyword") or prompt
         observer = _RunObservation(case.get("steering", []))
+        budget = _case_budget_seconds()
         started = time.perf_counter()
         result = AgentRunResult(report="", system_status="UNKNOWN")
-        try:
-            raw = self.execute(
-                keyword=keyword, user_query=prompt, job_id=f"eval_{uuid4().hex}", tenant_id="eval_tenant",
-                memory_recall=False,
-                observe_trace=observer.observe_trace, model_call_fn=observer.observe_model,
-                emit_event_fn=observer.observe_progress, fetch_steering_fn=observer.fetch_steering,
-            )
+        outcome: dict = {}
+
+        def execute_scoped() -> None:
+            """在单例模型预算内执行被测入口并保存结果或异常。"""
+            with model_run_budget(max(1.0, budget - _CASE_BUDGET_MARGIN_SECONDS)):
+                try:
+                    outcome["raw"] = self.execute(
+                        keyword=keyword, user_query=prompt, job_id=f"eval_{uuid4().hex}", tenant_id="eval_tenant",
+                        memory_recall=False,
+                        observe_trace=observer.observe_trace, model_call_fn=observer.observe_model,
+                        emit_event_fn=observer.observe_progress, fetch_steering_fn=observer.fetch_steering,
+                    )
+                except Exception as exc:
+                    outcome["error"] = exc
+
+        worker = threading.Thread(target=execute_scoped, name="agent-eval-case", daemon=True)
+        worker.start()
+        worker.join(budget)
+        timed_out = worker.is_alive()
+        raw = outcome.get("raw")
+        error = outcome.get("error")
+        if timed_out:
+            result.system_status = "TIMEOUT"
+            result.error = "EvaluationTimeout"
+            result.tool_trace_complete = False
+        elif isinstance(error, Exception):
+            result.error = type(error).__name__
+            result.system_status = "FAILED"
+            result.tool_trace_complete = False
+        elif isinstance(raw, dict):
             result.report = raw.get("report", "")
             subagents = raw.get("subagents")
             result.tool_trace_complete = isinstance(subagents, list) and all(
@@ -232,12 +277,7 @@ class AgentEvalHarness:
                 )
             result.system_status = raw.get("system_status") or "UNKNOWN"
             result.stop_reason = raw.get("stop_reason")
-            result.token_usage = observer.usage(raw.get("model_calls"))
-        except Exception as exc:
-            result.error = type(exc).__name__
-            result.system_status = "FAILED"
-            result.tool_trace_complete = False
-            result.token_usage = observer.usage()
+        result.token_usage = observer.usage(raw.get("model_calls") if isinstance(raw, dict) else None)
         result.trace_id = observer.trace_id
         result.elapsed = time.perf_counter() - started
         result.steering_applied = observer.received

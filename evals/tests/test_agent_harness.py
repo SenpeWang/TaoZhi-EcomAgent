@@ -1,9 +1,11 @@
 """Agent 执行采集、运行中干预与离线记录重评分的契约。"""
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 from evals.agent_eval.harness import AgentEvalHarness, replay_transcript
+from taozhi.infrastructure.llm.deadline import remaining_run_seconds
 
 
 CASE = {"id": "SYN-OBS", "prompt": "查询合成型号", "steering": ["只查新型号"]}
@@ -142,3 +144,45 @@ def test_malformed_transcript_fails_before_scoring(overrides):
     """
     with pytest.raises(ValueError):
         replay_transcript(CASE, {**TRANSCRIPT, **overrides})
+
+
+def test_case_budget_marks_timeout_and_keeps_partial_usage(monkeypatch):
+    """单例超出预算时按超时记录并保留已观测用量，保证整批继续判定。"""
+    monkeypatch.setenv("ECOM_EVAL_CASE_TIMEOUT_SECONDS", "0.3")
+
+    def run(**hooks):
+        """记录一次用量后长时间阻塞，模拟模型调用卡死。
+
+        Args:
+            hooks: 测试注入的回调集合。
+        """
+        hooks["model_call_fn"]("agent", {"prompt_tokens": 3, "completion_tokens": 2})
+        time.sleep(5)
+
+    result = AgentEvalHarness(execute=run).run(CASE)
+    assert result.system_status == "TIMEOUT"
+    assert result.error == "EvaluationTimeout"
+    assert result.token_usage["prompt_tokens"] == 3
+    assert result.elapsed is not None and result.elapsed >= 0.3
+    assert not result.tool_trace_complete
+
+
+def test_case_execution_runs_inside_declared_budget(monkeypatch):
+    """单例执行期间模型调用可见评测预算，执行结束后预算复位。"""
+    monkeypatch.setenv("ECOM_EVAL_CASE_TIMEOUT_SECONDS", "5")
+    seen: dict = {}
+
+    def run(**hooks):
+        """记录执行期可见的剩余预算并直接返回。
+
+        Args:
+            hooks: 测试注入的回调集合。
+        """
+        seen["remaining"] = remaining_run_seconds()
+        return {"report": "回答", "system_status": "COMPLETED", "subagents": []}
+
+    result = AgentEvalHarness(execute=run).run(CASE)
+    assert result.system_status == "COMPLETED"
+    assert seen["remaining"] is not None
+    assert 0 < seen["remaining"] <= 5
+    assert remaining_run_seconds() is None
