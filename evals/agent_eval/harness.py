@@ -13,6 +13,8 @@ from uuid import uuid4
 from taozhi.domain.research import SOURCE_TOOLS
 from taozhi.infrastructure.llm.deadline import model_run_budget
 
+from .contracts import validate_dialogue, validate_state
+
 
 def _unknown_usage() -> dict:
     """返回未计量调用的 Token 使用占位值。
@@ -49,6 +51,8 @@ class AgentRunResult:
     delivery_status: str | None = None
     acceptance_outcome: str | None = None
     operation_count: int | None = None
+    dialogue: list[dict] | None = None
+    final_state: dict | None = None
 
 
 def _run_research(*, observe_trace: Callable[[str], None], **kwargs: Any) -> dict:
@@ -356,6 +360,10 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
             raise ValueError("dispatched 必须是布尔值")
         if call.get("data_count") is not None and not _nonnegative_integer(call["data_count"]):
             raise ValueError("data_count 必须是非负整数")
+        if "started_ms" in call or "finished_ms" in call:
+            start, finish = call.get("started_ms"), call.get("finished_ms")
+            if not _nonnegative_integer(start) or not _nonnegative_integer(finish) or start >= finish:
+                raise ValueError("并行观测须提供有效的工具起止时间")
         sequence = call.get("sequence")
         if sequence is not None:
             if not _nonnegative_integer(sequence) or sequence in sequences:
@@ -388,10 +396,18 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
     error, stop_reason = transcript.get("error"), transcript.get("stop_reason")
     if not isinstance(trace_id, str) or any(value is not None and not isinstance(value, str) for value in (error, stop_reason)):
         raise ValueError("trace_id、stop_reason 和 error 必须是字符串")
+    dialogue, final_state = transcript.get("dialogue"), transcript.get("final_state")
+    if dialogue is not None:
+        validate_dialogue(dialogue)
+        if dialogue[-1]["calls_so_far"] > sum(call.get("dispatched") is True for call in calls):
+            raise ValueError("对话记录的工具次数超出已观测调用")
+    if final_state is not None:
+        validate_state(final_state)
     return AgentRunResult(
         report=report, tool_calls=calls, elapsed=elapsed,
         trace_id=trace_id, system_status=status, steering_applied=steering, error=error,
         evidence_ids=ids, token_usage=_transcript_usage(transcript.get("token_usage")),
         stop_reason=stop_reason, tool_trace_complete=complete, model_names=sorted(set(model_names)),
         steering_after_sequence=boundary, subagent_roles=list(subagent_roles), evidence_roles=list(evidence_roles),
+        dialogue=dialogue, final_state=final_state,
     )

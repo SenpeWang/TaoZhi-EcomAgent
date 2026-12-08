@@ -17,7 +17,9 @@ def apply_counterexample(observation: dict, variant: dict) -> dict:
     if not isinstance(edit, dict) or edit.keys() != {"path", "value"}:
         raise ValueError("反例须指定唯一替换路径和值")
     path = edit["path"]
-    if not isinstance(path, list) or not path or path[0] not in ("report", "tool_calls", "evidence_ids", "steering_after_sequence", "steering_applied", "system_status"):
+    observed = {"report", "tool_calls", "evidence_ids", "steering_after_sequence", "steering_applied",
+                "system_status", "dialogue", "final_state", "token_usage", "elapsed"}
+    if not isinstance(path, list) or not path or path[0] not in observed:
         raise ValueError("反例只允许替换业务观测字段")
     result = copy.deepcopy(observation)
     parent = result

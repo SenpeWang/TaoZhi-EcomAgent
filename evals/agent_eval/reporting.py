@@ -189,7 +189,7 @@ def group_metrics(records: list[dict]) -> dict:
     dimensions = {}
     for record in records:
         for verdict in record["verdicts"]:
-            counts.update(verdict["counts"])
+            counts.update({key: value for key, value in verdict["counts"].items() if value is not None})
             dimensions.setdefault(verdict["dimension"], Counter())[verdict["status"]] += 1
     dimension_metrics = {}
     for dimension in ("outcome", "trajectory", "governance"):

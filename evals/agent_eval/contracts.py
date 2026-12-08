@@ -40,7 +40,36 @@ CASE_FIELDS = {
     "steering", "steering_keyword", "steering_boundary", "execution_mode", "fixture_version",
     "max_tool_calls", "max_elapsed_seconds", "turns", "refusal_keywords",
     "capability", "track", "topic", "expected_quick_answer", "expected_coordinator_tool",
+    "parallel_tools", "expected_dialogue", "expected_state", "max_total_tokens",
 }
+
+
+def validate_dialogue(turns: object) -> None:
+    """校验对话记录及每轮之前已经派发的工具次数。"""
+    if not isinstance(turns, list) or not turns:
+        raise ValueError("对话必须包含至少一轮")
+    previous = 0
+    for turn in turns:
+        if (
+            not isinstance(turn, dict)
+            or set(turn) != {"role", "content", "calls_so_far"}
+            or turn["role"] not in {"user", "assistant"}
+            or not isinstance(turn["content"], str)
+            or not turn["content"].strip()
+            or type(turn["calls_so_far"]) is not int
+            or turn["calls_so_far"] < previous
+        ):
+            raise ValueError("对话需要角色、非空内容与不递减的调用计数")
+        previous = turn["calls_so_far"]
+
+
+def validate_state(state: object) -> None:
+    """校验合成环境中可逐项比较的业务状态。"""
+    if not isinstance(state, dict) or not state or any(
+        not isinstance(key, str) or not key.strip() or type(value) not in (str, int, bool, type(None))
+        for key, value in state.items()
+    ):
+        raise ValueError("业务状态需为非空对象，值为文本、整数、布尔值或空值")
 
 
 def _strings(values: object, field: str) -> set[str]:
@@ -210,7 +239,7 @@ def validate_cases(cases: list[dict]) -> None:
                 if case.get("track") not in naming.TRACKS:
                     raise ValueError(f"未知的用途 track：{case.get('track')!r}")
                 if not isinstance(case.get("topic"), str) or not case["topic"].strip():
-                    raise ValueError("v3 用例必须给非空 topic")
+                    raise ValueError("分类用例必须提供主题")
             elif "category" in case and case["category"] not in AGENT_CATEGORIES:
                 raise ValueError(f"未知的能力分类：{case.get('category')!r}")
             if "execution_mode" in case and case["execution_mode"] != "synthetic_trace_regrade":
@@ -224,7 +253,7 @@ def validate_cases(cases: list[dict]) -> None:
             for key in ("expected_quick_answer", "expected_coordinator_tool"):
                 if key in case and type(case[key]) is not bool:
                     raise ValueError(f"{key} 需要布尔值")
-            for key in ("min_chars", "min_data_count", "max_tool_calls"):
+            for key in ("min_chars", "min_data_count", "max_tool_calls", "max_total_tokens"):
                 if key in case and (type(case[key]) is not int or case[key] < 0):
                     raise ValueError(f"{key} 需要非负整数")
             if "max_elapsed_seconds" in case and (
@@ -245,5 +274,16 @@ def validate_cases(cases: list[dict]) -> None:
                 raise ValueError("干预指令和预期采纳关键词需同时声明")
             _validate_tools(case)
             _validate_reference(case)
+            if {"parallel_tools", "expected_dialogue", "expected_state"}.intersection(case):
+                if case.get("execution_mode") != "synthetic_trace_regrade":
+                    raise ValueError("并行时间窗、对话和模拟业务状态断言需要独立合成回放")
+                if "parallel_tools" in case:
+                    tools = _strings(case["parallel_tools"], "parallel_tools")
+                    if len(tools) != 2 or not tools.issubset(case.get("required_tools", [])):
+                        raise ValueError("并行断言须指定两个已登记的必调工具")
+                if "expected_dialogue" in case:
+                    validate_dialogue(case["expected_dialogue"])
+                if "expected_state" in case:
+                    validate_state(case["expected_state"])
         except (TypeError, ValueError) as exc:
             raise ValueError(f"{case_id} 的评测契约无效：{exc}") from exc

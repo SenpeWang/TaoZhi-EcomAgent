@@ -5,7 +5,7 @@
 | 体系 | 版本 | 主集 | 红队 | 合计 | 绑定 |
 | --- | --- | ---: | ---: | ---: | --- |
 | RAG | `rag_v1_20261203` | 180 | 20 | 200 | 当前 PDF 指纹 |
-| Agent | `agent_v1_20261203` | 80 | 20 | 100 | 当前 PDF 指纹 |
+| Agent | `agent_v1_20261203` | 52 调研 + 28 合成 | 20 | 100 | 当前 PDF 指纹 |
 
 ## 目录
 
@@ -23,7 +23,7 @@ evals/datasets/
 - `dataset.json.version` 与目录名一致；
 - `dataset.json.source_corpus_sha256` 等于 `evals.runtime_snapshot.corpus_sha256()`；
 - `files` sha256 与实际文件一致；
-- RAG 覆盖 6 大能力、32 子类；Agent 覆盖 6 大能力、31 子类；
+- 题型、回放场景与实际判定见各数据集 README；
 - 用例只引用当前 `data/documents` 的 `DOC_*` 文档；
 - 版本矩阵与两套体系 `AGENTS.md` 的“当前版本”同步；
 - 首次真实评测前不设置评测中心 active 基线。

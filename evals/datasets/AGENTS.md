@@ -5,7 +5,7 @@
 ## 1. 当前版本
 
 - RAG：`rag_v1_20261203`（180 主集 + 20 红队）
-- Agent `agent_v1_20261203` 有 80 道普通调研与 20 道独立安全用例。调研使用 `search_documents`。
+- Agent `agent_v1_20261203` 有 52 道文档调研、28 道合成行为回放与 20 道独立安全用例。
 
 测试集必须基于当前 `data/documents` 的 50 份 PDF 生成。哪个版本匹配当前 PDF 清单，哪个就是 v1。
 
@@ -37,6 +37,7 @@ agent_v1_20261203/
 ├── README.md
 ├── research_cases.json
 ├── research_live_cases.json
+├── research_replay.json
 └── research_counterexamples.json
 ```
 

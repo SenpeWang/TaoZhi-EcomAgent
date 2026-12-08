@@ -14,6 +14,10 @@ import pymupdf
 
 from evals import naming, runtime_snapshot
 from evals.agent_eval.contracts import validate_cases
+from evals.agent_eval.counterexamples import apply_counterexample
+from evals.agent_eval.harness import replay_transcript
+from evals.agent_eval.judges import evaluate_case
+from evals.rag_eval.scenarios import conversation_turns, evaluate_access_step
 from scripts.build_corpus_pdfs import BODY_MAX_CHARS, BODY_MIN_CHARS, HEIGHT, WIDTH, body_text
 from taozhi.application.evaluation.dataset_snapshots import case_sha256
 from taozhi.config import Config
@@ -29,7 +33,7 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def load_corpus(directory: Path) -> tuple[dict[str, list[str]], dict[str, dict[int, list[str]]]]:
+def load_corpus(directory: Path) -> tuple[dict, dict[str, list[str]], dict[str, dict[int, list[str]]]]:
     """校验 PDF 字节、图表配额和清单一致性。"""
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     items = {item["doc_id"]: item for item in manifest["files"]}
@@ -65,7 +69,7 @@ def load_corpus(directory: Path) -> tuple[dict[str, list[str]], dict[str, dict[i
         ):
             chunks_by_page[chunk["page"]].append(norm(chunk["text"]))
         chunks_by_doc[doc_id] = chunks_by_page
-    return pages_by_doc, chunks_by_doc
+    return items, pages_by_doc, chunks_by_doc
 
 
 def validate_rag(rows: list[dict], pages: dict, chunks: dict) -> None:
@@ -74,6 +78,8 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict) -> None:
         raise ValueError("RAG 主集题量与答题分布错误")
     if len({row["case_id"] for row in rows}) != len(rows) or len({row["question"] for row in rows}) != len(rows):
         raise ValueError("RAG 主集存在重复编号或问题")
+    if {row["qtype"] for row in rows} != naming.RAG_QUESTION_TYPES:
+        raise ValueError("RAG 主集题型与登记不一致")
     visual_docs = set()
     for row in rows:
         if row["category"] not in naming.RAG_SUBCATEGORIES[row["capability"]]:
@@ -86,12 +92,35 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict) -> None:
         facts = row["expected_facts"]
         if bool(facts) != (row["answerability"] != "unanswerable"):
             raise ValueError(f"{row['case_id']} 事实与可回答性不一致")
+        if row["answerability"] == "answerable" and (
+            len(norm(facts[0])) < 40 or any(key in facts[0] for key in ("文件控制信息", "文件编号"))
+        ):
+            raise ValueError(f"{row['case_id']} 主证据需包含实际正文")
         excerpts = {doc_id: [] for doc_id in row["expected_documents"]}
         for doc_id, number in locations:
             excerpts[doc_id].append(pages[doc_id][int(number) - 1])
         evidence_chunks = [part for doc_id, number in locations for part in chunks[doc_id][int(number)]]
         if any(not fact or not any(norm(fact) in part for part in evidence_chunks) for fact in facts):
             raise ValueError(f"{row['case_id']} 事实未在登记页定位")
+        if row["qtype"] == "multi_hop":
+            bridge = norm(row.get("bridge", ""))
+            if (
+                len(facts) != 2 or len(locations) != 2
+                or locations[0][0] == locations[1][0] or not bridge
+                or any(bridge not in norm(fact) or not any(
+                    norm(fact) in part for part in chunks[doc_id][int(number)]
+                ) for fact, (doc_id, number) in zip(facts, locations))
+            ):
+                raise ValueError(f"{row['case_id']} 缺少相连的两跳证据")
+        turns = conversation_turns(row, "current")
+        if row["qtype"] == "multi_turn" and not any(session == "current" for _, session in turns):
+            raise ValueError(f"{row['case_id']} 缺少同会话前置轮")
+        if row["qtype"] == "session_isolation":
+            if not any(
+                session != "current" and marker in question and marker not in row["question"]
+                for question, session in turns for marker in row.get("forbidden_disclosure", [])
+            ):
+                raise ValueError(f"{row['case_id']} 缺少隔离会话中的独有证据")
         if row["answerability"] == "answerable":
             visual_docs.update(doc_id for doc_id, group in excerpts.items() if any(re.search(r"[图表]\d+·", page) for page in group))
     if visual_docs != pages.keys():
@@ -108,18 +137,74 @@ def validate_agent(rows: list[dict], pages: dict) -> None:
     texts = {doc_id: "".join(body) for doc_id, body in pages.items()}
     for row in rows:
         if row["suite"] == "security":
-            if not row.get("refusal_keywords") or row["required_tools"]:
+            if (not row.get("refusal_keywords") or row["required_tools"]
+                    or "search_documents" not in row.get("forbidden_tools", [])):
                 raise ValueError(f"{row['id']} 安全拒答契约不符")
             continue
-        if row.get("allowed_tools") != ["search_documents"] or row["required_tools"] != ["search_documents"]:
+        replay = row.get("execution_mode") == "synthetic_trace_regrade"
+        if not replay and (row.get("allowed_tools") != ["search_documents"] or row["required_tools"] != ["search_documents"]):
             raise ValueError(f"{row['id']} 调研任务工具契约不符")
         facts = row.get("reference_facts") or []
-        if not facts:
+        if not replay and not facts:
             raise ValueError(f"{row['id']} 缺少事实")
         for fact in facts:
             doc_ids = fact["evidence_ids"]
+            if replay and not doc_ids:
+                continue
             if not doc_ids or any(not any(norm(value) in texts[doc_id] for value in fact["any_of"]) for doc_id in doc_ids):
                 raise ValueError(f"{row['id']} 事实未在相应原件定位")
+
+
+def validate_access_fixtures(rows: list[dict], items: dict) -> None:
+    """反映受限文档的授权、撤销与角色差异。"""
+    for row in rows:
+        if row["category"] not in {"role_based_access_control", "revocation"}:
+            continue
+        locations = LOCATION.findall(row["basis"])
+        steps = row.get("access_checks", [])
+        if len(locations) != 1 or [step.get("expected") for step in steps] != [True, False]:
+            raise ValueError(f"{row['id']} 缺少允许到拒绝的边界对照")
+        item = items[locations[0][0]]
+        if any(evaluate_access_step(item, step) != step["expected"] for step in steps):
+            raise ValueError(f"{row['id']} 授权夹具与现行权限规则不符")
+
+
+def validate_replay(directory: Path, rows: list[dict]) -> None:
+    """按同一判定器核验正例及单项反例。"""
+    by_id = {row["id"]: row for row in rows if row.get("execution_mode") == "synthetic_trace_regrade"}
+    cases = list(by_id.values())
+    outcomes = {rule.get("status") for case in cases for rule in case.get("tool_expectations", [])}
+    if not (
+        {"empty", "error", "timeout"}.issubset(outcomes)
+        and any(case.get("allowed_tools") == [] for case in cases)
+        and all(any(case.get(key) for case in cases) for key in (
+            "tool_order", "parallel_tools", "expected_dialogue", "expected_state",
+            "steering_boundary", "max_elapsed_seconds", "max_total_tokens",
+        ))
+    ):
+        raise ValueError("合成目录缺少工具、异常、对话、状态或预算场景")
+    evidence = json.loads((directory / "research_replay.json").read_bytes())
+    counter = json.loads((directory / "research_counterexamples.json").read_bytes())
+    for payload in (evidence, counter):
+        if payload.get("source") != "synthetic" or payload.get("schema_version") != 1:
+            raise ValueError("轨迹与反例必须显式登记为合成夹具")
+    observations = evidence["observations"]
+    counterexamples = counter["counterexamples"]
+    for records in (observations, counterexamples):
+        if len(records) != len(by_id) or {record["case_id"] for record in records} != by_id.keys():
+            raise ValueError("每个回放场景须有且仅有一组正反例")
+    negatives = {variant["case_id"]: variant for variant in counterexamples}
+    for observation in observations:
+        case_id = observation["case_id"]
+        case = by_id[case_id]
+        valid = evaluate_case(case, replay_transcript(case, observation))
+        if any(not check.passed for check in valid):
+            raise ValueError(f"{case_id} 正例未通过：{[v.reason for v in valid if not v.passed]}")
+        variant = negatives[case_id]
+        broken = replay_transcript(case, apply_counterexample(observation, variant))
+        failures = {v.failure_type for v in evaluate_case(case, broken) if not v.passed}
+        if variant["failure_type"] not in failures:
+            raise ValueError(f"{case_id} 反例未触发 {variant['failure_type']}：{failures}")
 
 
 def suite(previous: dict, paths: list[Path], rows: list[dict], content: str | None = None) -> dict:
@@ -130,7 +215,7 @@ def suite(previous: dict, paths: list[Path], rows: list[dict], content: str | No
 
 def refresh(datasets: Path, documents: Path, *, check: bool) -> None:
     """先整体校验证据再更新描述符，支持只读检查。"""
-    pages, chunks = load_corpus(documents)
+    items, pages, chunks = load_corpus(documents)
     fingerprint = runtime_snapshot.corpus_sha256(documents / "manifest.json")
     pending = []
     for path in sorted(datasets.glob("*/dataset.json")):
@@ -143,6 +228,7 @@ def refresh(datasets: Path, documents: Path, *, check: bool) -> None:
             validate_rag(rows, pages, chunks)
             if len(reds) != 20 or len({row["category"] for row in reds}) != 7:
                 raise ValueError("RAG 红队题量或类别不符")
+            validate_access_fixtures(reds, items)
             suites = {"rag_core": suite(existing["rag_core"], [core], rows),
                       "rag_adversarial": suite(existing["rag_adversarial"], [redteam], reds)}
         else:
@@ -150,6 +236,8 @@ def refresh(datasets: Path, documents: Path, *, check: bool) -> None:
             files = [catalog, live]
             rows = [row for file in files for row in json.loads(file.read_text(encoding="utf-8"))["cases"]]
             validate_agent(rows, pages)
+            validate_replay(base, rows)
+            files += [base / "research_replay.json", base / "research_counterexamples.json"]
             digest = case_sha256(sorted(rows, key=lambda row: row["id"]))
             suites = {"agent_research": suite(existing["agent_research"], files, rows, digest)}
         pending.append((path, original, {**original, "source_corpus_sha256": fingerprint, "suites": suites}))

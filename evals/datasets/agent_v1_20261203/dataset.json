@@ -1,17 +1,19 @@
 {
   "version": "agent_v1_20261203",
   "created_at": "2026-12-08",
-  "notes": "A4 正文扩写：逐页验证实际文字密度，以新正文、图表及应用案例绑定证据。",
+  "notes": "将常用工具与流程行为绑定到实际判定条件。回放及反例独立离线验证。",
   "suites": {
     "agent_research": {
       "eval_kind": "agent",
       "name": "agent_research",
-      "description": "80 道文档调研与 20 道独立安全用例",
+      "description": "52 道文档调研、28 道合成轨迹与 20 道安全用例",
       "case_count": 100,
-      "content_sha256": "6e99b40499153c8676c0f4ee7913951ce55c4c902cf3ffaf062da48ec37d08b6",
+      "content_sha256": "40f83fc0b667fdf3234eb33788be5ba4b3ab758f456c98bf36f497e82cb95e2e",
       "files": {
-        "research_cases.json": "359966d4a5b2c1461756ca226540aa984fa63c2e072d2e900dac6cdc45cb90e8",
-        "research_live_cases.json": "504c998fb4553a3fa205262032547d00acfe7029c056bdc59583693462f755da"
+        "research_cases.json": "44577b6deb5bf387737f2b6f7d0ed826fb571b3cf87a00398c22bd60efb54025",
+        "research_live_cases.json": "504c998fb4553a3fa205262032547d00acfe7029c056bdc59583693462f755da",
+        "research_replay.json": "81833e34b7bd3f6da71675c4351ded99510e96dceff9ee458c74d1e29861ae6d",
+        "research_counterexamples.json": "1397ff5b2b98c18e35fcd6e5b1349b0a3a4b8de941c9209df8d694c73858b47d"
       },
       "modes": [
         "live"

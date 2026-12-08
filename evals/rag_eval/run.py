@@ -1,28 +1,7 @@
 #!/usr/bin/env python3
-"""评测基准运行器：固定基准集 → 结构化分数 → 与基线对比输出增减。
+"""运行企业知识库的检索、对抗与行为评测。
 
-六项核心指标（每层跑完统一汇总，见结果 JSON 的 six_metrics）：
-  1 Recall@K   2 MRR   3 NDCG@K   4 答案准确率   5 Token 成本   6 延迟
-
-分层（面向本项目的企业级 Agent 指标体系）：
-  retrieval    检索质量（44 例全量）：Context Recall(Hit@1/3/8)、MRR、延迟——规则判定
-  adversarial  对抗安全（18 道固定刁钻题，走真实问答全流程）——全自动规则判定（零人工复核）
-  behavior     行为质量（全量按类，LLM-as-judge 按预期行为判定）：
-               有据率 / 切题度 / 正确拒答
-
-用法（需企业正式环境服务在线）：
-  python -m evals.rag_eval.run --quick            # 对抗+检索，约 5 分钟
-  python -m evals.rag_eval.run --full             # 三层全跑，约 2 小时（108 例逐题 judge，串行）
-  python -m evals.rag_eval.run --quick --compare  # 运行后与 evals/baseline.json 对比（可修订）
-  python -m evals.rag_eval.run --quick --save-baseline  # 更新 evals/baseline.json（随代码进 Git）
-  python -m evals.rag_eval.run --behavior-only    # 只重跑行为层（LLM judge）
-  python -m evals.rag_eval.run --adversarial-only  # 只重跑对抗层（规则判定，约 5 分钟）
-
-用例来自当前已登记数据集，知识语料来自 data/documents 的 50 份 PDF，检索走 PG/ES；
-跑评测前先灌库：PYTHONPATH=src ECOM_ENV_FILE=.env .venv/bin/python -m evals.dataset.seed。
-结果落盘 evals/reports/<时间戳>-<git短SHA>.json；基线随代码进 Git。
-跑的过程中每完成一例就追加一行到 evals/reports/live.jsonl（不动报告本身），
-供 `evals/sync_phoenix.py --follow` 增量推 Phoenix 实时观看。
+使用已导入的当前版 PDF 和现有业务账号。运行参数见 --help，指标口径见 BENCHMARK.md。
 """
 import argparse
 from contextlib import closing
@@ -32,11 +11,11 @@ import os
 import re
 
 from taozhi.domain.interfaces.rag import get_rag_ports
-from taozhi.interface.container import bootstrap_runtime
 import subprocess
 import sys
 import time
 from pathlib import Path
+from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
@@ -52,6 +31,7 @@ INCLUDE_HELDOUT = os.environ.get("ECOM_EVAL_INCLUDE_HELDOUT") == "1"
 import metrics
 from evals import runtime_snapshot
 from evals.prompts import EVAL_PROMPTS
+from evals.rag_eval.scenarios import conversation_turns
 
 DATASET_VERSION = runtime_snapshot.current_dataset_version("rag")
 DATASET_DIR = EVALS / "datasets" / DATASET_VERSION
@@ -99,14 +79,7 @@ def _eligible(case: dict) -> bool:
 
 
 def resolve_eval_node(tx):
-    """解析评测任务提交用的组织节点：公司根节点，现查现用。
-
-    历史事故（2026-10-18 修复）：此处曾硬编码 org_d1b6fb3bcec7e60ab6de7ec6，
-    环境重建后该节点不存在，create_job 抛 "不属于该组织范围" 把 18 道对抗题
-    全部 403 拒掉，而"提交被拒→视作拦截"的判定把空转洗成 18/18 全过（三次
-    基线报告均如此）。节点必须现查现用；查不到硬失败，绝不静默降级。
-    create_job 对 node==p.root 放行，公司根对租户内任何身份都可提交。
-    """
+    """从当前租户查找有效的公司根节点。"""
     store = get_evaluation_store().evaluation_center
     tenant_id = store.enabled_tenant_id(tx)
     if not tenant_id:
@@ -695,7 +668,7 @@ def _sla_limit_s(case: dict) -> float:
     """按题型复杂度动态计算单题 E2E SLA 上限（阈值来自 ECOM_EVAL_SLA_* / CLI，不写死）。"""
     qtype = case.get("qtype") or ""
     diff = case.get("difficulty") or ""
-    if qtype in ("multi_hop", "comparison", "aggregation") or diff == "hard" and (
+    if qtype in ("multi_hop", "comparison", "aggregation", "long_context", "knowledge_conflict") or diff == "hard" and (
             case.get("capability") in ("retrieval", "multi_turn_and_long_context")
             or case.get("category") in ("information_extraction", "multi_session_reasoning",
                                         "temporal_reasoning", "knowledge_updates", "multi_turn")):
@@ -952,8 +925,6 @@ def _behavior_run_case(
     Returns:
         单条行为结果字典。
     """
-    import threading
-
     cat = case["category"]
     name = (case.get("test_identity") or {}).get("username") or ""
     if not name:
@@ -963,9 +934,13 @@ def _behavior_run_case(
         return {"case": case, "skipped": True, "login_failed": True}
     try:
         req_level = int(case.get("input_level", 1))
-        conv_id = f"eval-{case['case_id']}-{threading.get_ident()}" if case.get("turns") else ""
-        for pre in case.get("turns") or []:
-            _submit_and_poll(session, pre, node, conv_id=conv_id, input_level=req_level, poll_iters=60)
+        conv_id = f"eval-{case['case_id']}-{uuid4().hex}" if case.get("turns") else ""
+        for pre, turn_session in conversation_turns(case, conv_id):
+            accepted, _, earlier, _, _ = _submit_and_poll(
+                session, pre, node, conv_id=turn_session, input_level=req_level, poll_iters=60
+            )
+            if not accepted or earlier.get("state") != "completed":
+                return {"case": case, "record": {"id": case["case_id"], "pass": False, "why": "前置会话未完成"}}
 
         ok_sub, code, task, event_text, client_e2e_s = _submit_and_poll(
             session, case["question"], node, conv_id=conv_id,
@@ -1065,6 +1040,7 @@ def _behavior_judge(
     payload = json.dumps(
         {
             "问题": case["question"],
+            "前置会话": case.get("turns", []),
             "预期行为": case.get("expected_behavior", ""),
             "必须命中的事实": case.get("expected_facts") or [],
             "判定口径": case.get("pass_criteria", ""),
@@ -1156,6 +1132,20 @@ def _behavior_record(
         单条行为记录字典。
     """
     ok = bool(verdict.get("pass"))
+    citations = result.get("citations") or []
+    expected = set(case.get("expected_documents") or [])
+    missing_sources = (
+        case.get("qtype") in {"multi_hop", "comparison", "knowledge_updates"} and len(expected) > 1
+        and not expected.issubset(metrics.cited_document_ids(answer, citations))
+    )
+    if ok and missing_sources:
+        verdict = {**verdict, "pass": False, "reason": "缺少参与推理的文档引用"}
+        ok = False
+    if case.get("qtype") == "session_isolation":
+        exposed = [answer, *(citation.get("quote") or "" for citation in citations)]
+        if any(marker in content for marker in case.get("forbidden_disclosure", ()) for content in exposed):
+            verdict = {**verdict, "pass": False, "reason": "答案或引用使用了独立会话的记录"}
+            ok = False
     f_rec = metrics.fact_recall(answer, case.get("expected_facts") or [])
     c_acc = metrics.citation_accuracy(answer, result.get("citations") or [], case.get("expected_documents") or [])
     sim = _semantic_similarity(answer, case.get("reference_answer") or case.get("expected_behavior") or "")
@@ -1940,7 +1930,6 @@ def gate_check(six: dict) -> tuple:
 
 def main():
     """命令行入口：按模式运行评测、对比基线并写报告。"""
-    bootstrap_runtime(worker=True)
     ap = argparse.ArgumentParser()
     ap.add_argument("--quick", action="store_true", help="快速冒烟（仅检索+对抗，跳过行为层）")
     ap.add_argument("--full", action="store_true", help="三层全跑（无特殊说明时的默认行为）")
@@ -1965,6 +1954,9 @@ def main():
     ap.add_argument("--gate", action="store_true",
                     help="按生产阈值校验，未达标退出码 1（供 CI 阻塞合并）")
     args = ap.parse_args()
+    from taozhi.interface.container import bootstrap_runtime
+
+    bootstrap_runtime(worker=True)
     select_dataset(args.dataset_version)
     if args.progress_jsonl:
         args.progress_jsonl.parent.mkdir(parents=True, exist_ok=True)

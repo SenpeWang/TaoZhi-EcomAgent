@@ -1,9 +1,6 @@
 """运行调研评测或重评合成执行记录，生成分层报告和回归门禁结果。"""
 from __future__ import annotations
 
-from taozhi.interface.container import bootstrap_runtime
-
-
 import argparse
 from datetime import datetime, timezone
 import hashlib
@@ -74,6 +71,8 @@ def run_agent_evaluations(cases: list[dict], *,
         raise ValueError("trials 必须为正整数")
     if replay_file is not None and trials != 1:
         raise ValueError("合成回放不支持 trials>1：回放记录本身已固定")
+    if replay_file is not None and publish_to is not None:
+        raise ValueError("合成回放仅供离线校验")
     indices = {case["id"]: case for case in dataset}
     if len({case["id"] for case in cases}) != len(cases) or any(indices.get(c["id"]) != c for c in cases):
         raise ValueError("运行用例包含重复或未登记的定义")
@@ -265,10 +264,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trials", type=int, default=1, help="每个用例重复 trial 数（仅 live；用于 pass@k/pass^k）")
     parser.add_argument("--include-heldout", action="store_true",
                         help="纳入 heldout 留出集（仅发布前复核；也可用 ECOM_EVAL_INCLUDE_HELDOUT=1）")
-    bootstrap_runtime(worker=True)
     args = parser.parse_args(argv)
     if args.dataset and args.replay is None:
         parser.error("合成数据集需要 --replay 执行记录")
+    if args.replay is None:
+        from taozhi.interface.container import bootstrap_runtime
+
+        bootstrap_runtime(worker=True)
     if args.cases_file:
         catalog = _load_cases_file(args.cases_file)
         if not args.dataset_version:

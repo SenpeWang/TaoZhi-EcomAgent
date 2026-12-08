@@ -1,20 +1,5 @@
 #!/usr/bin/env python3
-"""评估指标实现：检索排序指标、把握度指标与自举置信区间。
-
-为什么单独成模块：指标口径一旦散落在各脚本里，就会出现"同一个 Hit@3 在两个脚本里算法不同"
-的情况，基线对比就失去意义。所有评估脚本只从这里取指标。
-
-口径约定：
-- 相关性是二值的（relevance ∈ {0,1}）：候选是否命中预期标题集合。
-- 六项核心指标：Recall@K、MRR、NDCG@K（本模块）；答案准确率、Token 成本、
-  延迟（当前实现由 evals/rag_eval/run.py 汇总，成本口径统一取自 observability.metrics.token_usage）。
-- 命中判定用集合包含，不做模糊匹配——宁可低估召回，也不要虚高。
-- 平均指标一律给出自举置信区间；样本量小的时候点估计没有决策价值。
-- 两次运行的比较用配对 bootstrap（同一批用例先做差再重采样），不用"固定阈值差"：
-  judge 分数天然有方差，固定阈值会把正常波动判成回归（见 paired_delta）。
-- judge 与人工标注的一致性用 Cohen's kappa 度量（见 cohen_kappa）：
-  0.6 是可用下限，低于此值的评分只能当参考，不能作门禁依据。
-"""
+"""检索排名、答案引用和配对自举的指标实现，口径见 BENCHMARK.md。"""
 from __future__ import annotations
 
 import re
@@ -242,6 +227,15 @@ def latency_report(seconds: Sequence[float]) -> dict:
 
 
 _CITE_REF_RE = re.compile(r"\[(\d+)\]")
+
+
+def cited_document_ids(answer: str, citations: Sequence[Dict[str, Any]]) -> set[str]:
+    """读取答案中有效引用标号所指的文档。"""
+    indices = (int(value) for value in _CITE_REF_RE.findall(answer or ""))
+    return {
+        citations[index - 1]["document_id"] for index in indices
+        if 1 <= index <= len(citations) and citations[index - 1].get("document_id")
+    }
 
 
 def context_relevancy(retrieved_docs: Sequence[str], expected_docs: Iterable[str]) -> float:

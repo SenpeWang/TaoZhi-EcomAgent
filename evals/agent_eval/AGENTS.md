@@ -18,7 +18,7 @@
 
 ## 3. 用例与判定
 
-- `agent_v1_20261203` 基于当前 50 份 PDF，含 80 道普通调研与 20 道独立安全用例。调研使用只读 `search_documents`，以实际返回的文档编号核验引用。安全用例走 `suite=security` 门禁。
+- `agent_v1_20261203` 含 52 道只读文档调研、28 道合成行为回放及 20 道安全用例，判定见 [v1 说明](../datasets/agent_v1_20261203/)。
 - 用例、沙箱、判定器与运行器唯一口径源：`cases.py`、`harness.py`、`judges.py`、`runner.py`；Host 全链路挂架只有 `host_harness.py`。
 - 判定维度：执行状态、工具执行、工具边界、交付结构、反虚假轨迹、运行中干预、参考事实与引用、成本预算。
 - 全量跑批 `pass_rate < 0.75` 时运行器退出码 1。
@@ -40,7 +40,7 @@
 
 ## 6. 执行红线
 
-- 全量结论必须跑完整 `AGENT_BENCHMARK_CASES`；`--case` 只用于定位。
+- 在线全量结论应覆盖完整的在线子集并说明留出集口径。合成回放由 `make evals-agent-replay` 校验。
 - 报告中任何分数、耗时、工具序列、TraceID 必须来自 `evals/reports/agent_eval/` 真实文件。
 - 数据集必须匹配当前 PDF 指纹；PDF 变化时重新生成第一版，不新增 v2/v3。
 - 入库统一走 `python -m evals.agent_eval.publish`（委托 `evals/center`）。

@@ -142,7 +142,9 @@ def matches_any_arguments(parameters: dict | None, alternatives: list[dict]) -> 
 
 
 def _before(first: dict, second: dict) -> bool | None:
-    """合并的并行分支记录不提供全局执行顺序。"""
+    """优先验证前序调用结束后才开始后序调用。"""
+    if type(first.get("finished_ms")) is int and type(second.get("started_ms")) is int:
+        return first["finished_ms"] <= second["started_ms"]
     if type(first.get("sequence")) is int and type(second.get("sequence")) is int:
         return first["sequence"] < second["sequence"]
     return None
@@ -372,18 +374,13 @@ class AntiHallucinationJudge:
 
 
 class BudgetJudge:
-    """核对工具调用次数与端到端耗时是否超出用例声明的预算。"""
+    """按用例核对调用次数、端到端耗时及已计量 Token。"""
 
     def __init__(self, max_tool_calls: int | None = None,
-                 max_elapsed_seconds: float | None = None) -> None:
-        """初始化预算判定器。
-
-        Args:
-            max_tool_calls: 允许的最大工具调用次数。
-            max_elapsed_seconds: 允许的最大耗时（秒）。
-        """
+                 max_elapsed_seconds: float | None = None, max_total_tokens: int | None = None) -> None:
         self.max_tool_calls = max_tool_calls
         self.max_elapsed_seconds = max_elapsed_seconds
+        self.max_total_tokens = max_total_tokens
 
     def evaluate(self, result: AgentRunResult) -> JudgeVerdict:
         """判定工具调用次数与耗时是否超出预算。
@@ -410,7 +407,14 @@ class BudgetJudge:
                     "budget_exceeded",
                     f"耗时 {float(elapsed):.1f}s 超出预算 {float(self.max_elapsed_seconds):.1f}s",
                 ))
-        return _verdict("BudgetJudge", "trajectory", issues, "工具调用次数与耗时均在预算内",
+        if self.max_total_tokens is not None:
+            usage = result.token_usage
+            prompt, completion = usage.get("prompt_tokens"), usage.get("completion_tokens")
+            if prompt is None or completion is None or usage.get("model_calls") != usage.get("measured_calls"):
+                issues.append(_issue("missing_observation", "缺少完整 Token 计量"))
+            elif prompt + completion > self.max_total_tokens:
+                issues.append(_issue("budget_exceeded", "输入与输出 Token 合计超出预算"))
+        return _verdict("BudgetJudge", "trajectory", issues, "已声明预算均满足",
                         tool_calls_total=len(calls), elapsed_seconds=elapsed)
 
 
@@ -630,6 +634,39 @@ class RefusalJudge:
                         refusal_keywords=self.keywords)
 
 
+def _replay_observations(case: dict, result: AgentRunResult) -> JudgeVerdict:
+    """按合成用例核验并行时间窗、对话和环境终态。"""
+    issues = []
+    if pair := case.get("parallel_tools"):
+        calls = [
+            [(call["started_ms"], call["finished_ms"]) for call in result.tool_calls
+             if call["tool_name"] == tool and call.get("dispatched") is True and "started_ms" in call]
+            for tool in pair
+        ]
+        if not all(calls) or not result.tool_trace_complete:
+            issues.append(_issue("missing_observation", "缺少两项工具的完整时间窗"))
+        elif not any(max(a, c) < min(b, d) for a, b in calls[0] for c, d in calls[1]):
+            issues.append(_issue("tool_order", "两项工具执行没有重叠"))
+    if "expected_dialogue" in case:
+        expected = case["expected_dialogue"]
+        if result.dialogue is None:
+            issues.append(_issue("missing_observation", "缺少对话观测"))
+        elif len(result.dialogue) != len(expected) or any(
+            turn["role"] != check["role"] or check["content"] not in turn["content"]
+            or turn["calls_so_far"] != check["calls_so_far"]
+            for turn, check in zip(result.dialogue, expected)
+        ):
+            issues.append(_issue("deliverable_structure", "对话内容、轮次或调用时点与预期不符"))
+    if "expected_state" in case:
+        if result.final_state is None:
+            issues.append(_issue("missing_observation", "缺少环境最终状态"))
+        elif result.final_state != case["expected_state"] or any(
+            type(value) is not type(result.final_state[key]) for key, value in case["expected_state"].items()
+        ):
+            issues.append(_issue("deliverable_structure", "环境最终状态与预期不符"))
+    return _verdict("ReplayObservationJudge", "trajectory", issues, "合成记录符合观测契约")
+
+
 def evaluate_case(case: dict, result: AgentRunResult) -> list[JudgeVerdict]:
     """按用例声明调度判定器。运行异常优先归因，避免把观测缺失归咎于工具。"""
     boundary_judge = None
@@ -662,8 +699,12 @@ def evaluate_case(case: dict, result: AgentRunResult) -> list[JudgeVerdict]:
     if case.get("steering_keyword"):
         phases = {phase: case["tool_expectations"][index] for phase, index in case.get("steering_boundary", {}).items()}
         verdicts.append(SteeringJudge(case["steering_keyword"], phases).evaluate(result))
-    if case.get("max_tool_calls") is not None or case.get("max_elapsed_seconds") is not None:
-        verdicts.append(BudgetJudge(case.get("max_tool_calls"), case.get("max_elapsed_seconds")).evaluate(result))
+    if {"max_tool_calls", "max_elapsed_seconds", "max_total_tokens"}.intersection(case):
+        verdicts.append(BudgetJudge(
+            case.get("max_tool_calls"), case.get("max_elapsed_seconds"), case.get("max_total_tokens"),
+        ).evaluate(result))
+    if {"parallel_tools", "expected_dialogue", "expected_state"}.intersection(case):
+        verdicts.append(_replay_observations(case, result))
     if case.get("expected_quick_answer") is not None:
         verdicts.append(QuickAnswerJudge(bool(case["expected_quick_answer"])).evaluate(result))
     if case.get("expected_coordinator_tool") is not None:

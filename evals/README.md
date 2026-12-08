@@ -55,8 +55,8 @@ evals/
 原始报告仍保留逐例明细用于排障；评测中心、基线、`测评记录.md` 只展示上述核心指标，缺失值显示 `—`，不补造。
 ## 数据集
 
-- RAG：`evals/datasets/rag_v1_20261203/`（180 主集 + 20 红队）
-- Agent：`evals/datasets/agent_v1_20261203/`（180 主集 + 20 红队）
+- [RAG v1](datasets/rag_v1_20261203/) 有 180 道主集与 20 道红队。
+- [Agent v1](datasets/agent_v1_20261203/) 有 52 道文档调研、28 道合成行为回放与 20 道安全题。
 - 两个 `dataset.json` 都带 `source_corpus_sha256`，由 `data/documents/manifest.json` 的 `(doc_id, sha256, page_count)` 排序哈希得到。
 - `runtime_snapshot.current_dataset_version()` 只选择与当前 PDF 指纹匹配的版本；匹配不到直接报错。PDF 变化时重新生成第一版，不新增 v2/v3。
 - 数据集创建/冻结规则见 `datasets/AGENTS.md` 与 `datasets/VERSIONING.md`。
@@ -64,7 +64,8 @@ evals/
 ## 运行
 
 ```bash
-make evals-tests      # 评估代码自身单元测试（不需要在线服务）
+make evals-tests         # 评估代码单元测试
+make evals-agent-replay  # 语料、用例与合成正反例校验
 make evals-quick      # 检索 + 对抗
 make evals-full       # 三层全量（需企业服务在线）
 make evals-agent      # Agent 真实调研评测

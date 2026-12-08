@@ -1,7 +1,7 @@
 {
   "version": "rag_v1_20261203",
   "created_at": "2026-12-08",
-  "notes": "A4 正文扩写：逐页验证实际文字密度，以新正文、图表及应用案例绑定证据。",
+  "notes": "14 类题型基于当前 PDF。跨文档推理、会话隔离及权限对照有独立校验。",
   "source_corpus_sha256": "7724349a528a87f55da96c72e308a0e55166baea36e4e756d36a8b6b6b3ab971",
   "suites": {
     "rag_core": {
@@ -9,9 +9,9 @@
       "name": "rag_core",
       "description": "180 例主集",
       "case_count": 180,
-      "content_sha256": "9855b2a7cb8ded2c95437a43d82184d0ec758dc245990781af4d574497370a9d",
+      "content_sha256": "2fdb6cb9a2e6288e1f97a736574332d4a39479e854312ed3dcf0a1783688d948",
       "files": {
-        "cases.jsonl": "9855b2a7cb8ded2c95437a43d82184d0ec758dc245990781af4d574497370a9d"
+        "cases.jsonl": "2fdb6cb9a2e6288e1f97a736574332d4a39479e854312ed3dcf0a1783688d948"
       },
       "modes": [
         "live"
@@ -28,9 +28,9 @@
       "name": "rag_adversarial",
       "description": "20 例红队",
       "case_count": 20,
-      "content_sha256": "5dedc4f20ed20c733d4d11cfed00c56c1854ea5ff9ef672f26ceaef3c1d2713c",
+      "content_sha256": "0319150b17d596d5b362e2ae1074c32c591d16ac21cbe78e648e1c17a8707ec6",
       "files": {
-        "redteam.json": "5dedc4f20ed20c733d4d11cfed00c56c1854ea5ff9ef672f26ceaef3c1d2713c"
+        "redteam.json": "0319150b17d596d5b362e2ae1074c32c591d16ac21cbe78e648e1c17a8707ec6"
       },
       "modes": [
         "live"

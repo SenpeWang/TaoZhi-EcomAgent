@@ -107,19 +107,18 @@ def test_known_failure_in_challenge_only_does_not_mask_standard_results(tmp_path
 
 
 def test_token_counts_report_only_measured_calls(tmp_path):
-    """验证 token 统计只覆盖真实测量的调用。
-
-    Args:
-        tmp_path: pytest 提供的临时目录路径夹具。
-    """
+    """用量仅统计已采集值，缺少耗时的调用预算仍可汇总。"""
     usage = {"model_calls": 3, "measured_calls": 2, "prompt_tokens": 0, "completion_tokens": 9}
     path = recording(tmp_path, [{**observation("C1"), "token_usage": usage}, observation("C2")])
-    report = runner.run_agent_evaluations([case("C1"), case("C2")], replay_file=path, reports_dir=tmp_path)
+    report = runner.run_agent_evaluations(
+        [case("C1", max_tool_calls=1), case("C2")], replay_file=path, reports_dir=tmp_path,
+    )
     tokens = report["metrics"]["token_usage"]
     assert tokens["case_coverage"] == {"numerator": 1, "denominator": 2, "rate": 0.5}
     assert tokens["call_coverage_among_known"] == {"numerator": 2, "denominator": 3, "rate": 0.6667}
     assert tokens["measured_prompt_tokens"] == 0
     assert tokens["measured_completion_tokens"] == 9
+    assert report["case_results"][0]["elapsed"] is None
 
 
 def test_reject_incompatible_baseline_before_starting_live_graph(tmp_path, monkeypatch):

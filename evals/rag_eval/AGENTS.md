@@ -52,5 +52,5 @@
 
 ## 6. 数据集
 
-- `rag_v1_20261203` 有 180 道主集与 20 道红队。主集覆盖 50 册的正文图表，事实标注对应原件页码。
+- `rag_v1_20261203` 有 180 道主集与 20 道红队，题型与证据规则见 [v1 说明](../datasets/rag_v1_20261203/)。
 - PDF 变化时重新生成第一版，不新增 v2/v3；规则见 [`../datasets/AGENTS.md`](../datasets/AGENTS.md) 与 [`../datasets/VERSIONING.md`](../datasets/VERSIONING.md)。

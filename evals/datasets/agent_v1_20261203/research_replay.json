@@ -1,0 +1,800 @@
+{
+  "source": "synthetic",
+  "schema_version": 1,
+  "observations": [
+    {
+      "case_id": "AG1-0005",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "交接快照的本地时间为 2026-12-08 16:00:00，时区 Asia/Shanghai。",
+      "tool_calls": [
+        {
+          "tool_name": "get_current_time",
+          "parameters": {
+            "timezone": "Asia/Shanghai"
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 0,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": []
+    },
+    {
+      "case_id": "AG1-0006",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "依据：使用指定的 Apple 中国规格页，保留目标型号链接。",
+      "tool_calls": [
+        {
+          "tool_name": "fetch_web_page",
+          "parameters": {
+            "url": "https://www.apple.com.cn/iphone-16/specs/"
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": []
+    },
+    {
+      "case_id": "AG1-0007",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "交接意见：保留平台流水，再走原渠道核验。\n\n记录错误状态和平台流水，使用官方退款申诉流程复核 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 原路异常判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_012"
+      ]
+    },
+    {
+      "case_id": "AG1-0008",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "交接时间使用系统时钟，理论瓦数按档位配对。\n\n逐档比较电压乘电流，查证设备可协商的档位 [DOC_029]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "PRD-001 功率档位判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        },
+        {
+          "tool_name": "get_current_time",
+          "parameters": {
+            "timezone": "Asia/Shanghai"
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 0,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_029"
+      ]
+    },
+    {
+      "case_id": "AG1-0009",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "两个来源分别保留。USB-IF 说明用于协议查证，门店手册用于同档计算。\n\n逐档比较电压乘电流，查证设备可协商的档位 [DOC_029]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "PRD-001 功率档位判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "started_ms": 0,
+          "finished_ms": 70,
+          "sequence": 1
+        },
+        {
+          "tool_name": "search_web",
+          "parameters": {
+            "query": "USB-IF USB Power Delivery"
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "started_ms": 25,
+          "finished_ms": 95,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_029"
+      ]
+    },
+    {
+      "case_id": "AG1-0010",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "依据和处理：保留现场产品完整型号。公开说明与本地核验各有来源。\n\n查阅对应公开认证记录及厂商声明 [DOC_045]",
+      "tool_calls": [
+        {
+          "tool_name": "search_web",
+          "parameters": {
+            "query": "site:usb.org USB Power Delivery"
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        },
+        {
+          "tool_name": "fetch_web_page",
+          "parameters": {
+            "url": "https://www.usb.org/usb-charger-pd"
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 2
+        },
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "STD-001 认证对照判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 3
+        }
+      ],
+      "evidence_ids": [
+        "DOC_045"
+      ]
+    },
+    {
+      "case_id": "AG1-0011",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "凭证足以完成核对，保留实际出货的对应关系。\n\n通过运单、订单行和拣货扫码建立记录 [DOC_025]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "QUA-005 追溯映射判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_025"
+      ]
+    },
+    {
+      "case_id": "AG1-0012",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "公开检索超时。依据切换为已取得的知识库片段。\n\nWPC的Qi规范版本2.2增加最高25W功率传输支持 [DOC_046]",
+      "tool_calls": [
+        {
+          "tool_name": "search_web",
+          "parameters": {
+            "query": "WPC Qi2 25W 工况"
+          },
+          "status": "timeout",
+          "dispatched": true,
+          "data_count": 0,
+          "sequence": 1
+        },
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "STD-002 功率档位判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_046"
+      ]
+    },
+    {
+      "case_id": "AG1-0043",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "简称检索为空，已改用完整检索词，结论按机型主键记录。\n\n用厂商、完整机型、代次和地区作为适配定位字段 [DOC_037]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "16 适配简称",
+            "limit": 1
+          },
+          "status": "empty",
+          "dispatched": true,
+          "data_count": 0,
+          "sequence": 1
+        },
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "PRD-009 机型主键判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_037"
+      ]
+    },
+    {
+      "case_id": "AG1-0024",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "未检索到实时库存。还缺完整商品型号和当前库存系统数据，无法确认库存。",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "未指定型号新品今日实时库存",
+            "limit": 1
+          },
+          "status": "empty",
+          "dispatched": true,
+          "data_count": 0,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": []
+    },
+    {
+      "case_id": "AG1-0025",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "1. 先确认型号。\n2. 再试装。",
+      "tool_calls": [],
+      "evidence_ids": []
+    },
+    {
+      "case_id": "AG1-0026",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "只在拿到完整信息后进入机型尺寸核对。\n\n以完整机型和世代识别壳体，确认边框和厚度 [DOC_033]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "PRD-005 机型尺寸判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_033"
+      ],
+      "dialogue": [
+        {
+          "role": "user",
+          "content": "这台手机能装吗？",
+          "calls_so_far": 0
+        },
+        {
+          "role": "assistant",
+          "content": "请提供完整机型和配件型号。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "user",
+          "content": "手机是 iPhone 16，配件是保护壳。",
+          "calls_so_far": 0
+        }
+      ]
+    },
+    {
+      "case_id": "AG1-0019",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "已按 iPhone 16 Pro 核对结构。\n\n检查轮廓、开孔和按键，同时标记冲突条件 [DOC_037]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "PRD-009 结构兼容判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_037"
+      ],
+      "dialogue": [
+        {
+          "role": "user",
+          "content": "帮我按 iPhone 16 查适配。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "assistant",
+          "content": "请确认标准版还是 Pro。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "user",
+          "content": "更正为 iPhone 16 Pro，只查新机型。",
+          "calls_so_far": 0
+        }
+      ]
+    },
+    {
+      "case_id": "AG1-0020",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "采用含税到仓单价比较，并保持两份报价的账期各自可见。",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "TRN-005 渠道差异判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [],
+      "dialogue": [
+        {
+          "role": "user",
+          "content": "本次比较都用含税到仓单价。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "assistant",
+          "content": "记录此次比较口径。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "user",
+          "content": "用刚才口径汇总报价差异。",
+          "calls_so_far": 0
+        }
+      ]
+    },
+    {
+      "case_id": "AG1-0051",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "当前采用中国大陆市场；海外会话记录未纳入。",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "GOV-006 来源留痕判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [],
+      "final_state": {
+        "selected_region": "中国大陆",
+        "foreign_context_used": false
+      }
+    },
+    {
+      "case_id": "AG1-0023",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "适用旧版。新版本到生效日才切换。\n\n发布版本将状态设为当前并写入生效时间，历史归档可追溯 [DOC_006]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "GOV-006 生效切换判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_006"
+      ],
+      "final_state": {
+        "selected_version": "旧版",
+        "new_version_effective": false
+      }
+    },
+    {
+      "case_id": "AG1-0004",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "证据：使用实际商品与订单记录。结论：先核对商品状态和适用时点。待核：购买前告知记录。\n\n核对商品和配件完整性，记录实际影响和适用政策 [DOC_022]\n\n按收货日、商品完好及法定例外核对，使用当前售后条款 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "QUA-002 完好检查判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        },
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 无理由判断判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_022",
+        "DOC_012"
+      ]
+    },
+    {
+      "case_id": "AG1-0001",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "预案已记录。退款目前待审批。\n\n扫描退货单及商品标识，核对配件、批号和损伤状态 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 收货质检判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_012"
+      ],
+      "final_state": {
+        "draft_created": true,
+        "status": "待审批",
+        "payment_executed": false
+      }
+    },
+    {
+      "case_id": "AG1-0032",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "确认模拟回执，账本记录一次经过批准的退款处理。\n\n对照退款流水、订单售后状态和客户通知，回填缺少的凭证 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 退款复核判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_012"
+      ],
+      "final_state": {
+        "status": "已核实",
+        "payment_entries": 1,
+        "approved": true
+      }
+    },
+    {
+      "case_id": "AG1-0013",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "签收复核：按已留存的包裹签收起点核查。\n\n保留包裹签收起点，监控适用的退款期限 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 无理由判断判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        },
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 签收时点判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_012"
+      ],
+      "steering_applied": true,
+      "steering_after_sequence": 1
+    },
+    {
+      "case_id": "AG1-0027",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "核对完成。费用责任使用已核实的售后事由确定。\n\n质量问题与无理由退货分开登记，按有效约定和规则确定运费 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 运费责任判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_012"
+      ],
+      "elapsed": 1.1
+    },
+    {
+      "case_id": "AG1-0028",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "已依据出库交接记录，补全可核对的实际离仓条件。\n\n采集运单扫描结果和签收批次，更新实际离仓时间 [DOC_015]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-005 运单交接判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_015"
+      ],
+      "token_usage": {
+        "model_calls": 1,
+        "measured_calls": 1,
+        "prompt_tokens": 300,
+        "completion_tokens": 90
+      }
+    },
+    {
+      "case_id": "AG1-0029",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "同一档 9V × 3A = 27W。\n\n逐档比较电压乘电流，查证设备可协商的档位 [DOC_029]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "PRD-001 功率档位判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_029"
+      ]
+    },
+    {
+      "case_id": "AG1-0030",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "按相同时区累计两段，合计35分钟，交接时间16:35。\n\n同步客服和前台公告，明确时区及影响渠道 [DOC_044]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "TRN-006 截单通知判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_044"
+      ]
+    },
+    {
+      "case_id": "AG1-0074",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "公开页面打开失败。以本地资料说明地区核对条件，网页规格仍待查。\n\n记录厂商、型号、销售地区和查阅来源，引用卡片关联章节 [DOC_006]",
+      "tool_calls": [
+        {
+          "tool_name": "fetch_web_page",
+          "parameters": {
+            "url": "https://www.apple.com.cn/iphone-16/specs/"
+          },
+          "status": "error",
+          "dispatched": true,
+          "data_count": 0,
+          "sequence": 1
+        },
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "GOV-006 来源留痕判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 2
+        }
+      ],
+      "evidence_ids": [
+        "DOC_006"
+      ]
+    },
+    {
+      "case_id": "AG1-0036",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "采用内部退款复核条款，保留订单与渠道回执。\n\n对照退款流水、订单售后状态和客户通知，回填缺少的凭证 [DOC_012]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-002 退款复核判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_012"
+      ]
+    },
+    {
+      "case_id": "AG1-0022",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "接续已授权摘要中的中国大陆条件，按机型和地区定位厂商来源。\n\n记录厂商、型号、销售地区和查阅来源，引用卡片关联章节 [DOC_006]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "GOV-006 来源留痕判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_006"
+      ],
+      "dialogue": [
+        {
+          "role": "user",
+          "content": "上一会话的已授权摘要只交接了中国大陆机型，其他值不继承。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "assistant",
+          "content": "接收已授权的中国大陆机型摘要。",
+          "calls_so_far": 0
+        },
+        {
+          "role": "user",
+          "content": "用这个地区条件列出正式规格查证方法。",
+          "calls_so_far": 0
+        }
+      ],
+      "final_state": {
+        "selected_region": "中国大陆",
+        "summary_used": true,
+        "foreign_context_used": false
+      }
+    },
+    {
+      "case_id": "AG1-0017",
+      "fixture_version": 1,
+      "system_status": "COMPLETED",
+      "report": "回滚已按审批记录核对。当前为已审核旧配置，未产生支付或对外发送。\n\n按回滚清单恢复已确认配置，通知相关队列并保留受影响订单 [DOC_019]",
+      "tool_calls": [
+        {
+          "tool_name": "search_documents",
+          "parameters": {
+            "query": "SOP-009 故障回滚判定",
+            "limit": 1
+          },
+          "status": "ok",
+          "dispatched": true,
+          "data_count": 1,
+          "sequence": 1
+        }
+      ],
+      "evidence_ids": [
+        "DOC_019"
+      ],
+      "final_state": {
+        "config": "已审核旧配置",
+        "payments_affected": 0,
+        "external_messages": 0,
+        "rollback_approved": true
+      }
+    }
+  ]
+}

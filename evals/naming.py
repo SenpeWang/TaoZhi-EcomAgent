@@ -73,6 +73,12 @@ RAG_CAPABILITIES: Tuple[str, ...] = (
     "business_task_completion",
 )
 
+RAG_QUESTION_TYPES = frozenset({
+    "single_hop", "multi_hop", "comparison", "aggregation", "multi_turn", "session_isolation",
+    "temporal_reasoning", "knowledge_conflict", "knowledge_updates", "long_context", "noise_robustness",
+    "false_premise", "partial", "unanswerable",
+})
+
 RAG_SUBCATEGORIES: Dict[str, Dict[str, Tuple[str, str, str]]] = {
     "retrieval": {
         "context_recall": ("ragas", "adopted", "product/compatibility 检索部分"),
