@@ -304,7 +304,7 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     factory = SimpleNamespace(create=lambda **_: session)
     with (
         patch("taozhi.application.research.subagents.get_agent_session_factory", return_value=factory),
-        patch("taozhi.application.research.subagents._plan_subagent_step", side_effect=RuntimeError("boom")),
+        patch("taozhi.application.research.subagents._SubagentReAct.decide", side_effect=RuntimeError("boom")),
         pytest.raises(RuntimeError, match="boom"),
     ):
         subagents.subagent_worker_node(

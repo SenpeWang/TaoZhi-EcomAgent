@@ -1,17 +1,19 @@
-"""专职子智能体并行 ReAct 循环执行节点。"""
+"""专职子智能体 ReAct 节点：业务策略复用 Agent 框架的 turn 循环。"""
 from __future__ import annotations
-
-from taozhi.domain import telemetry
-
-from taozhi.application.research.mcp_client import MCPClient
-from taozhi.domain.interfaces.mcp import get_mcp_client
 
 import json
 import os
 import time
 from contextlib import ExitStack
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Tuple
 
+from taozhi.domain import telemetry
+
+from taozhi.application.agent.runtime import Agent, AgentTool, text_turn, tool_call_turn
+from taozhi.application.research.mcp_client import MCPClient
+from taozhi.domain.interfaces.mcp import get_mcp_client
+
+from taozhi.domain.ai.types import AssistantMessage, Context, Tool, ToolCall, UserMessage
 from taozhi.domain.interfaces.model_runtime import ModelClient, ModelTier, get_model_runtime
 from taozhi.application.agent.interfaces import get_agent_session_factory
 from taozhi.domain.text_guard import sanitize_tool_preview
@@ -62,228 +64,376 @@ def _step_arguments(tool_name: str, decision: _SubagentStepSchema, seed: str) ->
     return {"query": query}
 
 
-def _execute_guarded_mcp_tool(
-    *,
-    mcp_client: MCPClient,
-    task: SubagentTaskSpec,
-    scope: ResearchScope,
-    hooks: RuntimeHooks,
-    ctx: Any,
-    tool_name: str,
-    arguments: dict,
-    step_idx: int,
-    started_at: float,
-    timeout_seconds: float,
-    tools_records: List[Dict[str, Any]],
-    scratch_files: List[str],
-    platform_buckets: Dict[str, List[Dict[str, Any]]],
-) -> ToolOutcome:
-    """在领域白名单与超时保护下调用 MCP 工具、落盘 Scratch 并采集结构化轨迹。"""
-    remaining = (timeout_seconds - (time.time() - started_at)) if timeout_seconds > 0 else None
-    try:
-        with telemetry.node_span("research.authorize_tool", "CHAIN"):
-            enforce_tool_allowed(tool_name, scope, caller=ToolCaller.RESEARCH_WORKER)
-    except Denied as exc:
-        outcome = ToolOutcome(tool_name=tool_name, status="error", dispatched=False, error_reason=exc.message)
-        tools_records.append(
-            {
-                "tool_name": tool_name,
-                "parameters": arguments,
-                "dispatched": outcome.dispatched,
-                "status": "error",
-                "result_summary": exc.message,
-                "data_count": 0,
-                "elapsed": 0.0,
-            }
-        )
-        return outcome
+class _SubagentReAct:
+    """一次子智能体 ReAct 运行的策略与观测账本。
 
-    bump_progress(hooks, 5, 70, f"[tool_execution_start] [{agent_display_name(task.role)}] 调用工具 {tool_name}")
-    outcome = mcp_client.call_tool(
-        tool_name,
-        arguments,
-        remaining_seconds=remaining,
-        cancel_event=hooks.cancel_event,
-    )
-    if tool_name != CLOCK_TOOL and outcome.items:
-        scratch_p = ctx.write_scratch(
-            f"step_{step_idx}_{tool_name}.json",
-            json.dumps(outcome.items, ensure_ascii=False, indent=2),
-        )
-        scratch_files.append(str(scratch_p))
-        if tool_name in ("search_1688", "search_amazon"):
-            platform_buckets["sourcing"].extend(outcome.items)
-        else:
-            platform_buckets["web"].extend(outcome.items)
+    只负责业务语义：提示词渲染、结构化决策、工具白名单守卫、观测落盘与证据
+    聚合；turn 数量、预算、事件与工具派发统一交给 Agent 框架。
+    """
 
-    if outcome.status != "ok":
-        summary_txt = f"状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
-    elif tool_name == CLOCK_TOOL:
-        reading = outcome.items[0]
-        summary_txt = f"{reading['current_time']} ({reading['timezone']})"
-    else:
-        summary_txt = f"提取 {outcome.data_count} 条结果 (耗时 {outcome.elapsed}s)"
-    tools_records.append(
-        {
+    def __init__(
+        self,
+        *,
+        task: SubagentTaskSpec,
+        scope: ResearchScope,
+        hooks: RuntimeHooks,
+        ctx: Any,
+        mcp_client: MCPClient,
+        mcp_specs: List[Dict[str, Any]],
+        keyword: str,
+        query: str,
+        settings: Any,
+        memory_block: str,
+        max_steps: int,
+        timeout_seconds: float,
+        started_at: float,
+        cancel_event: Any,
+        steering_messages: Any,
+    ) -> None:
+        """保存本次运行的上下文与账本容器。"""
+        self.task = task
+        self.scope = scope
+        self.hooks = hooks
+        self.ctx = ctx
+        self.mcp_client = mcp_client
+        self.mcp_specs = mcp_specs
+        self.keyword = keyword
+        self.query = query
+        self.settings = settings
+        self.memory_block = memory_block
+        self.max_steps = max(1, max_steps)
+        self.timeout_seconds = timeout_seconds
+        self.started_at = started_at
+        self.cancel_event = cancel_event
+        self.steering_messages = steering_messages
+        self.seed = task.seed_queries[0] if task.seed_queries else keyword
+        self.llm: ModelClient | None = None
+        self.current_turn = 0
+        self.observations: List[Dict[str, Any]] = []
+        self.tools_records: List[Dict[str, Any]] = []
+        self.scratch_files: List[str] = []
+        self.platform_buckets: Dict[str, List[Dict[str, Any]]] = {"web": [], "sourcing": []}
+        self.gaps: List[str] = []
+        self.key_metrics: List[str] = []
+        self.final_summary = ""
+        self.route_events: List[Dict[str, Any]] = []
+        self.last_endpoint = ""
+
+    def tools(self) -> Tuple[AgentTool, ...]:
+        """把本次允许的 MCP 工具适配为 Agent 工具目录。"""
+        return tuple(
+            AgentTool(
+                spec=Tool(
+                    name=str(spec["name"]),
+                    description=str(spec.get("description") or ""),
+                    parameters=dict(spec.get("inputSchema") or {}),
+                ),
+                execute=self._executor(str(spec["name"])),
+            )
+            for spec in self.mcp_specs
+            if spec.get("name")
+        )
+
+    def _executor(self, tool_name: str):
+        """绑定工具名的执行闭包。"""
+
+        def execute(arguments: Mapping[str, Any]) -> str:
+            """执行一次已授权工具调用并返回摘要文本。"""
+            return self.run_tool(tool_name, dict(arguments))
+
+        return execute
+
+    def before_turn(self, turn: int) -> str | None:
+        """在每轮开始前检查取消、注入 Lead 干预并校验时间预算。"""
+        self.current_turn = turn
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            self.gaps.append("被 Lead 中断")
+            return "cancelled"
+        if is_cancelled(self.hooks):
+            self.gaps.append("任务中途取消")
+            return "cancelled"
+        if self.steering_messages:
+            for message in list(self.steering_messages):
+                self.observations.append({
+                    "step": turn, "tool": "lead_message", "parameters": {},
+                    "status": "ok", "data_count": 0, "error_reason": "",
+                    "preview": f"[Lead 指令] {message}",
+                })
+            self.steering_messages.clear()
+        if self.timeout_seconds > 0 and (time.time() - self.started_at) >= self.timeout_seconds:
+            self.gaps.append("达到全局时间预算上限")
+            return "timeout"
+        return None
+
+    def render_context(self, turn: int, messages: Tuple[Any, ...]) -> Context:
+        """渲染本轮决策提示词，压缩历史观测并构造模型上下文。"""
+        del messages
+        with telemetry.node_span("context.prepare_subagent", "CHAIN", {
+            "context.observation_count": len(self.observations),
+            "context.tool_count": len(self.mcp_specs),
+        }) as span:
+            queries_seen = [
+                str(observation.get("parameters", {}).get("query")
+                    or observation.get("parameters", {}).get("keyword") or "")
+                for observation in self.observations
+                if observation.get("parameters")
+            ]
+            profile = token_profile(self.settings)
+            compaction = compact_observations(
+                self.observations,
+                budget_tokens=int(self.settings.context_observation_budget_tokens),
+                keep_recent=int(self.settings.context_keep_recent_items),
+                preview_chars=int(self.settings.context_observation_preview_chars),
+                profile=profile,
+            )
+            if span is not None:
+                span.set_attribute("context.compacted_steps", len(compaction.dropped_ids))
+                span.set_attribute("context.tokens_after", compaction.tokens_after)
+            system, step_prompt = RESEARCH_PROMPTS.render(
+                "research.subagent.step",
+                {
+                    "role_name": agent_display_name(self.task.role),
+                    "goal": self.task.goal,
+                    "output_format": self.task.output_format,
+                    "source_guidance": self.task.source_guidance,
+                    "boundaries": self.task.boundaries,
+                    "expected_evidence": self.task.expected_evidence,
+                    "suggested_tools": list(self.task.suggested_tools),
+                    "keyword": self.keyword,
+                    "user_query": self.query,
+                    "mcp_specs": json.dumps(self.mcp_specs, ensure_ascii=False),
+                    "seed_queries": list(self.task.seed_queries),
+                    "queries_seen": queries_seen,
+                    "step_idx": turn,
+                    "max_steps": self.max_steps,
+                    "observations_json": json.dumps(compaction.kept, ensure_ascii=False),
+                    "observations_digest": compaction.summary,
+                    "memory_block": self.memory_block,
+                },
+            )
+            if span is not None:
+                span.set_attribute("context.output_chars", len(step_prompt))
+        return Context(
+            system_prompt=system or "",
+            messages=(UserMessage(content=step_prompt),),
+        )
+
+    def decide(self, turn: int, context: Context) -> AssistantMessage:
+        """决策本轮继续调用工具还是收敛交卷。"""
+        del turn
+        decision_error = None
+        step_dec: _SubagentStepSchema | None = None
+        prompt = context.messages[-1].content if context.messages else ""
+        with get_model_runtime().route_audit_scope(
+            preferred_endpoint_id=self.last_endpoint or None,
+            on_failover=make_failover_emitter(self.hooks),
+        ) as recorder:
+            try:
+                raw_step = self._require_llm().chat_json(
+                    prompt=prompt,
+                    schema=_SubagentStepSchema,
+                    tier=ModelTier.STRONG if self.task.model_tier == "strong" else ModelTier.FAST,
+                    system=context.system_prompt,
+                    retries=2,
+                )
+                if isinstance(raw_step, _SubagentStepSchema):
+                    step_dec = raw_step
+                elif isinstance(raw_step, dict) and raw_step.get("action"):
+                    step_dec = _SubagentStepSchema.model_validate(raw_step)
+            except Exception as exc:
+                decision_error = exc
+            self.route_events.extend(recorder.snapshot())
+            self.last_endpoint = recorder.last_active_endpoint or self.last_endpoint
+
+        if step_dec is None:
+            telemetry.record_diagnostic("workflow.subagent", "fallback", decision_error)
+            available = list(self.task.suggested_tools) or [spec["name"] for spec in self.mcp_specs]
+            if not self.tools_records and available:
+                step_dec = _SubagentStepSchema(
+                    action="call_tool",
+                    thought="调用可用工具开始探索",
+                    tool_name=available[0],
+                )
+            else:
+                step_dec = _SubagentStepSchema(
+                    action="finish",
+                    thought="已有工具实测观测，收敛当前结果",
+                    findings_summary="",
+                )
+        if step_dec.action == "finish":
+            self.final_summary = (step_dec.findings_summary or "").strip()
+            self.key_metrics = [str(metric) for metric in step_dec.key_metrics if metric]
+            self.gaps.extend(str(gap) for gap in step_dec.gaps_or_errors if gap)
+            return text_turn(self.final_summary)
+        tool_name = (
+            step_dec.tool_name or (self.task.suggested_tools[0] if self.task.suggested_tools else "")
+        ).strip()
+        return tool_call_turn(tool_name, _step_arguments(tool_name, step_dec, self.seed))
+
+    def _require_llm(self) -> ModelClient:
+        """返回本次运行打开的模型客户端。"""
+        if self.llm is None:
+            raise RuntimeError("子智能体模型客户端未初始化")
+        return self.llm
+
+    def unknown_tool(self, call: ToolCall) -> str:
+        """记录被领域白名单拒绝的工具调用并返回拒绝原因。"""
+        try:
+            enforce_tool_allowed(call.name, self.scope, caller=ToolCaller.RESEARCH_WORKER)
+        except Denied as exc:
+            self._record_denied(call.name, dict(call.arguments), exc)
+            return exc.message
+        exc = Denied(f"工具 {call.name} 未注册，已被拒绝执行", "UNKNOWN_TOOL", 403)
+        self._record_denied(call.name, dict(call.arguments), exc)
+        return exc.message
+
+    def _record_denied(self, tool_name: str, arguments: Dict[str, Any], exc: Denied) -> None:
+        """登记一次未派发的拒绝记录与观测。"""
+        self.tools_records.append({
+            "tool_name": tool_name,
+            "parameters": arguments,
+            "dispatched": False,
+            "status": "error",
+            "result_summary": exc.message,
+            "data_count": 0,
+            "elapsed": 0.0,
+        })
+        self.observations.append({
+            "step": self.current_turn, "tool": tool_name, "parameters": arguments,
+            "status": "error", "data_count": 0, "error_reason": exc.message, "preview": "",
+        })
+        self.gaps.append(f"{tool_name}(error): {exc.message}")
+
+    def run_tool(self, tool_name: str, arguments: Dict[str, Any]) -> str:
+        """在领域白名单与超时保护下调用 MCP 工具、落盘 Scratch 并采集轨迹。"""
+        try:
+            with telemetry.node_span("research.authorize_tool", "CHAIN"):
+                enforce_tool_allowed(tool_name, self.scope, caller=ToolCaller.RESEARCH_WORKER)
+        except Denied as exc:
+            self._record_denied(tool_name, arguments, exc)
+            return exc.message
+        bump_progress(
+            self.hooks, 5, 70,
+            f"[tool_execution_start] [{agent_display_name(self.task.role)}] 调用工具 {tool_name}",
+        )
+        outcome = self.mcp_client.call_tool(
+            tool_name,
+            arguments,
+            remaining_seconds=self._remaining_seconds(),
+            cancel_event=self.hooks.cancel_event,
+        )
+        if tool_name != CLOCK_TOOL and outcome.items:
+            scratch_path = self.ctx.write_scratch(
+                f"step_{self.current_turn}_{tool_name}.json",
+                json.dumps(outcome.items, ensure_ascii=False, indent=2),
+            )
+            self.scratch_files.append(str(scratch_path))
+            if tool_name in ("search_1688", "search_amazon"):
+                self.platform_buckets["sourcing"].extend(outcome.items)
+            else:
+                self.platform_buckets["web"].extend(outcome.items)
+        summary = self._summarize_outcome(tool_name, outcome)
+        self.tools_records.append({
             "tool_name": tool_name,
             "parameters": arguments,
             "dispatched": outcome.dispatched,
             "status": outcome.status,
-            "result_summary": summary_txt,
+            "result_summary": summary,
             "data_count": outcome.data_count,
             "elapsed": outcome.elapsed,
-        }
-    )
-    bump_progress(hooks, 8, 75, f"[tool_execution_end] [{agent_display_name(task.role)}] {tool_name} 采集完成 · {summary_txt}")
-    return outcome
-
-
-def _plan_subagent_step(
-    *,
-    llm: ModelClient,
-    task: SubagentTaskSpec,
-    keyword: str,
-    user_query: str,
-    mcp_specs: List[Dict[str, Any]],
-    step_idx: int,
-    max_steps: int,
-    react_observations: List[Dict[str, Any]],
-    tools_records: List[Dict[str, Any]],
-    last_endpoint: str,
-    settings: Any,
-    memory_block: str,
-    hooks: RuntimeHooks,
-    route_events_out: List[Dict[str, Any]],
-) -> Tuple[_SubagentStepSchema, str]:
-    """决策子智能体当前 ReAct 步是继续调用工具还是收敛输出结论。"""
-    with telemetry.node_span("context.prepare_subagent", "CHAIN", {
-        "context.observation_count": len(react_observations), "context.tool_count": len(mcp_specs),
-    }) as span:
-        queries_seen = [
-            str(observation.get("parameters", {}).get("query") or observation.get("parameters", {}).get("keyword") or "")
-            for observation in react_observations
-            if observation.get("parameters")
-        ]
-        profile = token_profile(settings)
-        compaction = compact_observations(
-            react_observations,
-            budget_tokens=int(settings.context_observation_budget_tokens),
-            keep_recent=int(settings.context_keep_recent_items),
-            preview_chars=int(settings.context_observation_preview_chars),
-            profile=profile,
+        })
+        self._observe(tool_name, arguments, outcome)
+        bump_progress(
+            self.hooks, 8, 75,
+            f"[tool_execution_end] [{agent_display_name(self.task.role)}] {tool_name} 采集完成 · {summary}",
         )
-        if span is not None:
-            span.set_attribute("context.compacted_steps", len(compaction.dropped_ids))
-            span.set_attribute("context.tokens_after", compaction.tokens_after)
-        system, step_prompt = RESEARCH_PROMPTS.render(
-            "research.subagent.step",
-            {
-                "role_name": agent_display_name(task.role),
-                "goal": task.goal,
-                "output_format": task.output_format,
-                "source_guidance": task.source_guidance,
-                "boundaries": task.boundaries,
-                "expected_evidence": task.expected_evidence,
-                "suggested_tools": list(task.suggested_tools),
-                "keyword": keyword,
-                "user_query": user_query,
-                "mcp_specs": json.dumps(mcp_specs, ensure_ascii=False),
-                "seed_queries": list(task.seed_queries),
-                "queries_seen": queries_seen,
-                "step_idx": step_idx,
-                "max_steps": max_steps,
-                "observations_json": json.dumps(compaction.kept, ensure_ascii=False),
-                "observations_digest": compaction.summary,
-                "memory_block": memory_block,
-            },
-        )
-        if span is not None:
-            span.set_attribute("context.output_chars", len(step_prompt))
-    decision_error = None
-    step_dec: Optional[_SubagentStepSchema] = None
-    with get_model_runtime().route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as step_rec:
-        try:
-            raw_step = llm.chat_json(
-                prompt=step_prompt,
-                schema=_SubagentStepSchema,
-                tier=ModelTier.STRONG if task.model_tier == "strong" else ModelTier.FAST,
-                system=system or "",
-                retries=2,
-            )
-            if isinstance(raw_step, _SubagentStepSchema):
-                step_dec = raw_step
-            elif isinstance(raw_step, dict) and raw_step.get("action"):
-                step_dec = _SubagentStepSchema.model_validate(raw_step)
-        except Exception as exc:
-            decision_error = exc
-        route_events_out.extend(step_rec.snapshot())
-        next_endpoint = step_rec.last_active_endpoint or last_endpoint
+        return summary
 
-    if step_dec is None:
-        telemetry.record_diagnostic("workflow.subagent", "fallback", decision_error)
-        available = list(task.suggested_tools) or [spec["name"] for spec in mcp_specs]
-        if not tools_records and available:
-            step_dec = _SubagentStepSchema(
-                action="call_tool",
-                thought="调用可用工具开始探索",
-                tool_name=available[0],
-            )
-        else:
-            step_dec = _SubagentStepSchema(action="finish", thought="已有工具实测观测，收敛当前结果", findings_summary="")
-    return step_dec, next_endpoint
+    def _remaining_seconds(self) -> float | None:
+        """返回工具调用剩余时间预算。"""
+        if self.timeout_seconds <= 0:
+            return None
+        return self.timeout_seconds - (time.time() - self.started_at)
 
+    @staticmethod
+    def _summarize_outcome(tool_name: str, outcome: ToolOutcome) -> str:
+        """生成工具回执的单行摘要。"""
+        if outcome.status != "ok":
+            return f"状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
+        if tool_name == CLOCK_TOOL:
+            reading = outcome.items[0]
+            return f"{reading['current_time']} ({reading['timezone']})"
+        return f"提取 {outcome.data_count} 条结果 (耗时 {outcome.elapsed}s)"
 
-def _synthesize_subagent_summary(
-    *,
-    llm: ModelClient,
-    task: SubagentTaskSpec,
-    react_observations: List[Dict[str, Any]],
-    tools_records: List[Dict[str, Any]],
-    gaps_or_errors: List[str],
-    last_endpoint: str,
-    hooks: RuntimeHooks,
-    route_events_out: List[Dict[str, Any]],
-) -> Tuple[str, str]:
-    """当 ReAct 轮次耗尽未主动 finish 时，按真实观测聚合结论摘要。"""
-    summary = ""
-    next_ep = last_endpoint
-    if react_observations:
-        with get_model_runtime().route_audit_scope(preferred_endpoint_id=last_endpoint or None, on_failover=make_failover_emitter(hooks)) as synth_rec:
-            if os.environ.get("ECOM_EVAL_DISABLE_SUMMARY") == "1":
+    def _observe(self, tool_name: str, arguments: Dict[str, Any], outcome: ToolOutcome) -> None:
+        """净化外部预览并写入本轮观测与缺口账本。"""
+        preview = outcome.text_preview
+        preview_cap = int(self.settings.context_observation_preview_chars)
+        if len(preview) > preview_cap:
+            with telemetry.node_span(
+                "context.trim_observation", "CHAIN", {"context.input_chars": len(preview)}
+            ) as span:
+                preview = preview[:preview_cap]
+                if span is not None:
+                    span.set_attribute("context.output_chars", len(preview))
+        cleaned_preview, injection_hits = sanitize_tool_preview(preview)
+        if injection_hits:
+            self.gaps.append(f"{tool_name} 返回内容触发外部注入警告({','.join(injection_hits)})")
+        self.observations.append({
+            "step": self.current_turn,
+            "tool": tool_name,
+            "parameters": arguments,
+            "status": outcome.status,
+            "data_count": outcome.data_count,
+            "error_reason": outcome.error_reason,
+            "preview": cleaned_preview,
+        })
+        if outcome.status in ("error", "timeout", "cancelled") and outcome.error_reason:
+            self.gaps.append(f"{tool_name}({outcome.status}): {outcome.error_reason}")
+
+    def synthesize(self) -> None:
+        """轮次耗尽未主动交卷时，按真实观测聚合结论摘要。"""
+        if self.observations:
+            with get_model_runtime().route_audit_scope(
+                preferred_endpoint_id=self.last_endpoint or None,
+                on_failover=make_failover_emitter(self.hooks),
+            ) as recorder:
                 summary = ""
-            else:
-                try:
-                    system, synth_prompt = RESEARCH_PROMPTS.render(
-                        "research.subagent.summary",
-                        {
-                            "role_name": agent_display_name(task.role),
-                            "goal": task.goal,
-                            "observations_json": json.dumps(react_observations, ensure_ascii=False),
-                        },
-                    )
-                    summary = llm.chat(
-                        synth_prompt or "",
-                        tier=ModelTier.FAST,
-                        system=system or "",
-                        max_tokens=4096,
-                    ).strip()
-                except Exception as exc:
-                    telemetry.record_diagnostic("workflow.summary", "fallback", exc)
-                    summary = ""
-            route_events_out.extend(synth_rec.snapshot())
-            if synth_rec.last_active_endpoint:
-                next_ep = synth_rec.last_active_endpoint
-    if not summary:
-        total_items = sum(t["data_count"] for t in tools_records if t["tool_name"] != CLOCK_TOOL)
-        summary = (
-            f"[{agent_display_name(task.role)}] 完成 {len(tools_records)} 次工具调用，累计获取 {total_items} 条原始数据"
-            + (f"；存在异常/缺口：{'；'.join(gaps_or_errors)}" if gaps_or_errors else "。")
-        )
-    return summary, next_ep
+                if os.environ.get("ECOM_EVAL_DISABLE_SUMMARY") != "1":
+                    try:
+                        system, synth_prompt = RESEARCH_PROMPTS.render(
+                            "research.subagent.summary",
+                            {
+                                "role_name": agent_display_name(self.task.role),
+                                "goal": self.task.goal,
+                                "observations_json": json.dumps(self.observations, ensure_ascii=False),
+                            },
+                        )
+                        summary = self._require_llm().chat(
+                            synth_prompt or "",
+                            tier=ModelTier.FAST,
+                            system=system or "",
+                            max_tokens=4096,
+                        ).strip()
+                    except Exception as exc:
+                        telemetry.record_diagnostic("workflow.summary", "fallback", exc)
+                        summary = ""
+                self.route_events.extend(recorder.snapshot())
+                if recorder.last_active_endpoint:
+                    self.last_endpoint = recorder.last_active_endpoint
+            self.final_summary = summary
+        if not self.final_summary:
+            total_items = sum(record["data_count"] for record in self.tools_records
+                              if record["tool_name"] != CLOCK_TOOL)
+            self.final_summary = (
+                f"[{agent_display_name(self.task.role)}] 完成 {len(self.tools_records)} 次工具调用，"
+                f"累计获取 {total_items} 条原始数据"
+                + (f"；存在异常/缺口：{'；'.join(self.gaps)}" if self.gaps else "。")
+            )
 
 
 def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
-    """受控 ReAct 子智能体节点：观测驱动换词、工具异常隔离、外部文本净化、Scratch 隔离。"""
+    """受控 ReAct 子智能体节点：复用 Agent turn 循环，业务只提供策略与工具。"""
     task = deserialize_task(state["current_task"])
     hooks = get_hooks(state.get("hook_run_id", ""))
     query = str(state.get("user_query") or "")
@@ -305,137 +455,73 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
     )
     mcp_client = get_mcp_client()
     mcp_specs = mcp_client.list_tool_specs(tools_for_caller(ToolCaller.RESEARCH_WORKER, scope))
-    session = get_agent_session_factory().create(
-        conversation_id=task.task_id,
-    )
+    session = get_agent_session_factory().create(conversation_id=task.task_id)
     ctx = session.open_agent_workspace(role=task.role)
 
-    react_observations: List[Dict[str, Any]] = []
-    tools_records: List[Dict[str, Any]] = []
-    scratch_files: List[str] = []
-    platform_buckets: Dict[str, List[Dict[str, Any]]] = {"web": [], "sourcing": []}
-    gaps_or_errors: List[str] = []
-    key_metrics: List[str] = []
-    final_summary = ""
-    sub_route_events: List[Dict[str, Any]] = []
-    sub_last_ep = ""
+    react = _SubagentReAct(
+        task=task,
+        scope=scope,
+        hooks=hooks,
+        ctx=ctx,
+        mcp_client=mcp_client,
+        mcp_specs=mcp_specs,
+        keyword=keyword,
+        query=query,
+        settings=settings,
+        memory_block=memory_block,
+        max_steps=max_steps,
+        timeout_seconds=timeout_seconds,
+        started_at=started_at,
+        cancel_event=state.get("cancel_event"),
+        steering_messages=state.get("steering_messages"),
+    )
     t0 = time.perf_counter()
-
-    cancel_event = state.get("cancel_event")
-    steering_messages = state.get("steering_messages")
     with ExitStack() as resources:
         resources.callback(ctx.cleanup)
-        llm = resources.enter_context(get_model_runtime().client(on_attempt=hooks.model_call_observer(task.role)))
+        react.llm = resources.enter_context(
+            get_model_runtime().client(on_attempt=hooks.model_call_observer(task.role))
+        )
         emit_progress(hooks, f"[agent_start] 启动「{agent_display_name(task.role)}」· 目标：{task.goal}")
-        for step_idx in range(1, max_steps + 1):
-            if cancel_event is not None and cancel_event.is_set():
-                gaps_or_errors.append("被 Lead 中断")
-                break
-            if is_cancelled(hooks):
-                gaps_or_errors.append("任务中途取消")
-                break
-            if steering_messages:
-                for message in list(steering_messages):
-                    react_observations.append({
-                        "step": step_idx, "tool": "lead_message", "parameters": {},
-                        "status": "ok", "data_count": 0, "error_reason": "",
-                        "preview": f"[Lead 指令] {message}",
-                    })
-                steering_messages.clear()
-            if timeout_seconds > 0 and (time.time() - started_at) >= timeout_seconds:
-                gaps_or_errors.append("达到全局时间预算上限")
-                break
+        agent = Agent(
+            tools=react.tools(),
+            responder=react.decide,
+            turn_context=react.render_context,
+            before_turn=react.before_turn,
+            on_unknown_tool=react.unknown_tool,
+            max_turns=max_steps,
+        )
+        agent.prompt(f"{task.goal}\n{query}".strip())
 
-            step_dec, sub_last_ep = _plan_subagent_step(
-                llm=llm,
-                task=task,
-                keyword=keyword,
-                user_query=query,
-                mcp_specs=mcp_specs,
-                step_idx=step_idx,
-                max_steps=max_steps,
-                react_observations=react_observations,
-                tools_records=tools_records,
-                last_endpoint=sub_last_ep,
-                settings=settings,
-                memory_block=memory_block,
-                hooks=hooks,
-                route_events_out=sub_route_events,
-            )
-            if step_dec.action == "finish":
-                final_summary = (step_dec.findings_summary or "").strip()
-                key_metrics = [str(m) for m in step_dec.key_metrics if m]
-                gaps_or_errors.extend(str(g) for g in step_dec.gaps_or_errors if g)
-                break
-
-            tool_name = (step_dec.tool_name or (task.suggested_tools[0] if task.suggested_tools else "")).strip()
-            arguments = _step_arguments(tool_name, step_dec, task.seed_queries[0] if task.seed_queries else keyword)
-            outcome = _execute_guarded_mcp_tool(
-                mcp_client=mcp_client,
-                task=task,
-                scope=scope,
-                hooks=hooks,
-                ctx=ctx,
-                tool_name=tool_name,
-                arguments=arguments,
-                step_idx=step_idx,
-                started_at=started_at,
-                timeout_seconds=timeout_seconds,
-                tools_records=tools_records,
-                scratch_files=scratch_files,
-                platform_buckets=platform_buckets,
-            )
-            preview = outcome.text_preview
-            preview_cap = int(settings.context_observation_preview_chars)
-            if len(preview) > preview_cap:
-                with telemetry.node_span("context.trim_observation", "CHAIN", {"context.input_chars": len(preview)}) as span:
-                    preview = preview[:preview_cap]
-                    if span is not None:
-                        span.set_attribute("context.output_chars", len(preview))
-            cleaned_preview, inj_hits = sanitize_tool_preview(preview)
-            if inj_hits:
-                gaps_or_errors.append(f"{tool_name} 返回内容触发外部注入警告({','.join(inj_hits)})")
-            react_observations.append(
-                {
-                    "step": step_idx,
-                    "tool": tool_name,
-                    "parameters": arguments,
-                    "status": outcome.status,
-                    "data_count": outcome.data_count,
-                    "error_reason": outcome.error_reason,
-                    "preview": cleaned_preview,
-                }
-            )
-            if outcome.status in ("error", "timeout", "cancelled") and outcome.error_reason:
-                gaps_or_errors.append(f"{tool_name}({outcome.status}): {outcome.error_reason}")
-
-        time_references = [t["result_summary"] for t in tools_records if t["tool_name"] == CLOCK_TOOL and t["status"] == "ok"]
-        source_records = [t for t in tools_records if t["tool_name"] != CLOCK_TOOL]
-        clock_only = bool(tools_records) and not source_records
+        time_references = [
+            record["result_summary"] for record in react.tools_records
+            if record["tool_name"] == CLOCK_TOOL and record["status"] == "ok"
+        ]
+        source_records = [record for record in react.tools_records if record["tool_name"] != CLOCK_TOOL]
+        clock_only = bool(react.tools_records) and not source_records
         if clock_only:
-            final_summary = "、".join(time_references) or "未读取到当前时间。"
-            key_metrics = []
-        elif not final_summary:
-            final_summary, sub_last_ep = _synthesize_subagent_summary(
-                llm=llm,
-                task=task,
-                react_observations=react_observations,
-                tools_records=tools_records,
-                gaps_or_errors=gaps_or_errors,
-                last_endpoint=sub_last_ep,
-                hooks=hooks,
-                route_events_out=sub_route_events,
-            )
+            react.final_summary = "、".join(time_references) or "未读取到当前时间。"
+            react.key_metrics = []
+        elif not react.final_summary:
+            react.synthesize()
 
         elapsed = round(time.perf_counter() - t0, 2)
-        channel = "sourcing" if any(t["tool_name"] in SOURCING_TOOLS for t in tools_records) or task.channel_hint == "sourcing" else "web"
+        channel = (
+            "sourcing"
+            if any(record["tool_name"] in SOURCING_TOOLS for record in react.tools_records)
+            or task.channel_hint == "sourcing"
+            else "web"
+        )
         if clock_only:
             channel = "clock"
-        relevant = source_records or tools_records
-        has_ok = any(t["status"] == "ok" and t["data_count"] > 0 for t in relevant)
-        has_err = any(t["status"] in ("error", "timeout", "cancelled") for t in relevant)
-        ev_status = "ok" if has_ok else ("error" if has_err else "empty")
-        emit_progress(hooks, f"[agent_end] 「{agent_display_name(task.role)}」完成阶段分析 · 状态：{ev_status}（耗时 {elapsed}s）")
+        relevant = source_records or react.tools_records
+        has_ok = any(record["status"] == "ok" and record["data_count"] > 0 for record in relevant)
+        has_err = any(record["status"] in ("error", "timeout", "cancelled") for record in relevant)
+        evidence_status = "ok" if has_ok else ("error" if has_err else "empty")
+        emit_progress(
+            hooks,
+            f"[agent_end] 「{agent_display_name(task.role)}」完成阶段分析 · "
+            f"状态：{evidence_status}（耗时 {elapsed}s）",
+        )
 
         transition: AuditableAgentTransition = {
             "agent_id": ctx.conversation_id,
@@ -443,16 +529,20 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             "task_id": task.task_id,
             "agent_type": "subagent",
             "state_from": AgentRunState.SPAWNED.value,
-            "state_to": (AgentRunState.COMPLETED.value if ev_status != "error" else AgentRunState.PARTIAL_OR_FAILED.value),
+            "state_to": (
+                AgentRunState.COMPLETED.value
+                if evidence_status != "error"
+                else AgentRunState.PARTIAL_OR_FAILED.value
+            ),
             "decision_reason": rationale,
-            "tools": tools_records,
+            "tools": react.tools_records,
             "elapsed": elapsed,
-            "scratch_files": scratch_files,
+            "scratch_files": react.scratch_files,
         }
         tool_counts: Dict[str, int] = {}
-        for tr in tools_records:
-            tname = tr["tool_name"]
-            tool_counts[tname] = tool_counts.get(tname, 0) + 1
+        for record in react.tools_records:
+            tool_name = record["tool_name"]
+            tool_counts[tool_name] = tool_counts.get(tool_name, 0) + 1
 
         evidence: EvidenceRecord = {
             "evidence_id": task.task_id,
@@ -460,11 +550,13 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             "role": task.role,
             "channel": channel,
             "goal": task.goal,
-            "status": ev_status,
-            "summary": sanitize_tool_preview(final_summary)[0],
-            "key_metrics": key_metrics,
-            "gaps_or_errors": gaps_or_errors,
-            "platform_items": {k: v[:20] for k, v in platform_buckets.items() if v},
+            "status": evidence_status,
+            "summary": sanitize_tool_preview(react.final_summary)[0],
+            "key_metrics": react.key_metrics,
+            "gaps_or_errors": react.gaps,
+            "platform_items": {
+                key: value[:20] for key, value in react.platform_buckets.items() if value
+            },
             "time_references": time_references,
             "tool_counts": tool_counts,
             "elapsed": elapsed,
@@ -473,16 +565,20 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             board_result = {
                 "task_id": task.task_id,
                 "role": task.role,
-                "status": ev_status,
+                "status": evidence_status,
                 "summary": evidence["summary"],
                 "evidence_ids": [evidence["evidence_id"]],
-                "tool_records": tools_records,
-                "gaps": gaps_or_errors,
+                "tool_records": react.tools_records,
+                "gaps": react.gaps,
                 "elapsed": elapsed,
                 "model_tier": task.model_tier,
             }
-            if ev_status == "error":
-                board.fail(task.task_id, "；".join(gaps_or_errors) or "worker failed", board_result)
+            if evidence_status == "error":
+                board.fail(task.task_id, "；".join(react.gaps) or "worker failed", board_result)
             else:
                 board.complete(task.task_id, board_result)
-        return attach_route_delta({"evidence_pool": [evidence], "audit_trail": [transition]}, sub_route_events, sub_last_ep)
+        return attach_route_delta(
+            {"evidence_pool": [evidence], "audit_trail": [transition]},
+            react.route_events,
+            react.last_endpoint,
+        )
