@@ -35,18 +35,15 @@ def test_agent_export_rejects_unsupported_reports_before_writing(tmp_path, versi
 
 
 def test_agent_export_resumes_missing_annotations_without_creating_runs(tmp_path):
-    """验证导出补写缺失标注时不重复创建运行。
-
-    Args:
-        tmp_path: pytest 提供的临时目录路径夹具。
-    """
+    """验证真实调研报告补写缺失标注时复用已有运行。"""
     class Dataset(list):
         """模拟 Phoenix 数据集对象的桩类。"""
 
         id = "dataset"
 
-    case_id = AGENT_BENCHMARK_CASES[0]["id"]
-    case = {"case_id": case_id, "name": "网页调研", "status": "unassessable", "score": None, "elapsed": None,
+    live_case = next(case for case in AGENT_BENCHMARK_CASES if "execution_mode" not in case)
+    case_id = live_case["id"]
+    case = {"case_id": case_id, "name": live_case["name"], "status": "unassessable", "score": None, "elapsed": None,
             "tool_calls_count": None,
             "verdicts": [{"judge": "Observation", "status": "unassessable", "reason": "无观测", "score": None}]}
     path = tmp_path / "report.json"

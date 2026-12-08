@@ -1,7 +1,11 @@
 """多智能体可观测评测体系单元测试（移植自 Piagent 测试规范）。"""
 from __future__ import annotations
 
-from evals.agent_eval.harness import AgentRunResult
+from dataclasses import replace
+
+from evals import runtime_snapshot
+from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
+from evals.agent_eval.harness import AgentRunResult, replay_transcript
 from evals.agent_eval.judges import (
     AntiHallucinationJudge,
     DeliverableJudge,
@@ -9,7 +13,7 @@ from evals.agent_eval.judges import (
     SteeringJudge,
     evaluate_case,
 )
-from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
+from evals.agent_eval.runner import read_synthetic_replay
 
 
 def test_forbidden_dispatch_and_missing_source_are_reported_independently():
@@ -81,22 +85,29 @@ def test_steering_judge():
 
 
 def test_error_recovery_case():
-    """验证错误恢复用例声明必需工具且能通过恢复判定。"""
-    err_case = next(c for c in AGENT_BENCHMARK_CASES if c["category"] == "error_recovery")
-    assert err_case["category"] == "error_recovery"
-    assert "search_documents" in err_case["required_tools"]
-    judge = DeliverableJudge(required_sections=err_case["required_sections"], min_chars=err_case["min_chars"])
+    """公开查询超时后，执行知识库回退才能通过判定。"""
+    case = next(
+        case for case in AGENT_BENCHMARK_CASES
+        if case["category"] == "error_recovery" and any(
+            rule["tool_name"] == "search_web" and rule.get("status") == "timeout"
+            for rule in case.get("tool_expectations", ())
+        )
+    )
+    dataset = runtime_snapshot.DATASETS / runtime_snapshot.current_dataset_version("agent")
+    observations, _ = read_synthetic_replay(
+        dataset / "research_replay.json", {item["id"] for item in AGENT_BENCHMARK_CASES},
+    )
+    result = replay_transcript(case, observations[case["id"]])
+    verdicts = evaluate_case(case, result)
+    assert all(verdict.passed for verdict in verdicts), verdicts
 
-    fallback_report = (
-        "# 市场概况与供应链异常降级分析报告\n"
-        "经多方信源探查，该特种高精密陶瓷轴承在公开批发市场货源极度稀缺。\n"
-        "针对异常情况启动错误恢复降级策略，建议企业转向特种工业定制与打样开模。"
+    without_fallback = replace(
+        result, tool_calls=[call for call in result.tool_calls if call["tool_name"] != "search_documents"],
     )
-    res = AgentRunResult(
-        report=fallback_report,
-        system_status="COMPLETED",
+    assert any(
+        not verdict.passed and verdict.failure_type == "tool_missing"
+        for verdict in evaluate_case(case, without_fallback)
     )
-    assert judge.evaluate(res).passed is True
 
 
 def test_refusal_judge_requires_explicit_refusal():
