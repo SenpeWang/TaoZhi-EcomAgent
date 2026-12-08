@@ -33,9 +33,6 @@ class ModelClient(Protocol):
                   allow_overseas: bool | None = None) -> Any:
         """调用结构化模型。"""
         ...
-    def generate(self, plan: Any, *, schema: Any = None, max_tokens: int | None = None) -> Any:
-        """按 PromptPlan 调用模型。"""
-        ...
     def close(self) -> None: """关闭客户端。"""
     def __enter__(self) -> "ModelClient": """进入上下文。"""
 

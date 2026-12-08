@@ -105,10 +105,6 @@ class AiModelClient(ModelClient):
             return default
         raise RuntimeError(f"模型连续 {retries} 次未返回合法 JSON：{type(last_error).__name__}") from last_error
 
-    def generate(self, plan: Any, *, schema: Any = None, max_tokens: int | None = None) -> Any:
-        """按 PromptPlan 兼容入口。"""
-        return self.chat(plan.user, system=plan.system_content(), max_tokens=max_tokens)
-
     def close(self) -> None:
         """无连接需要关闭。"""
         return None
