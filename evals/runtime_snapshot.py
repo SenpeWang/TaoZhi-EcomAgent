@@ -75,11 +75,14 @@ def dataset_versions(eval_kind: str | None = None) -> list[str]:
     return sorted(names, key=version_sort_key)
 
 
-def corpus_sha256() -> str:
+def corpus_sha256(manifest_path: Path | None = None) -> str:
     """返回当前 PDF 清单的稳定指纹，用于绑定数据集与当前语料。
 
     指纹只取 ``(doc_id, sha256, page_count)`` 并按 ``doc_id`` 排序，
     因此清单中的生成时间、展示字段变化不会误判语料变化。
+
+    Args:
+        manifest_path: 待核验的清单，省略时使用当前语料。
 
     Returns:
         当前 ``data/documents/manifest.json`` 的十六进制 sha256。
@@ -87,16 +90,17 @@ def corpus_sha256() -> str:
     Raises:
         RuntimeError: 清单缺失或结构非法。
     """
-    if not DOCUMENT_MANIFEST.is_file():
-        raise RuntimeError(f"文档清单不存在：{DOCUMENT_MANIFEST}")
-    payload = json.loads(DOCUMENT_MANIFEST.read_text(encoding="utf-8"))
+    path = manifest_path or DOCUMENT_MANIFEST
+    if not path.is_file():
+        raise RuntimeError(f"文档清单不存在：{path}")
+    payload = json.loads(path.read_text(encoding="utf-8"))
     files = payload.get("files")
     if not isinstance(files, list) or not files:
-        raise RuntimeError(f"文档清单结构非法：{DOCUMENT_MANIFEST}")
+        raise RuntimeError(f"文档清单结构非法：{path}")
     entries = []
     for item in files:
         if not isinstance(item, dict) or not item.get("doc_id") or not item.get("sha256"):
-            raise RuntimeError(f"文档清单条目缺少 doc_id/sha256：{DOCUMENT_MANIFEST}")
+            raise RuntimeError(f"文档清单条目缺少 doc_id/sha256：{path}")
         entries.append((str(item["doc_id"]), str(item["sha256"]), int(item.get("page_count") or 0)))
     raw = json.dumps(sorted(entries), ensure_ascii=False, separators=(",", ":"))
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()

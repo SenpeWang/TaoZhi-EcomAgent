@@ -12,12 +12,12 @@
 
 ## 文档清单
 
-`documents/manifest.json` 登记每份文档的 `DOC_*` 稳定编号、标题、类别、密级、页数、PDF 路径、正文文本路径与 sha256。知识库、RAG 评测与 Agent 评测均以该清单为准；旧版合并文档与旧评测数据已删除。
+`documents/manifest.json` 登记每份文档的 `DOC_*` 稳定编号、标题、类别、密级、页数、PDF 路径、字节数与 SHA-256。知识库、RAG 评测和 Agent 评测均以该清单为准。正文和图表证据取自原件的可检索文字层。
 
-导入：
+在获授权的演示环境按清单更新原件：
 
 ```bash
-PYTHONPATH=.:src .venv/bin/python scripts/import_corpus.py --purge
+make import-corpus
 ```
 
 企业附件、运行记录和派生索引由对应环境保管。[资料与问答手册](../documentation/knowledge-base/)

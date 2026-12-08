@@ -1,16 +1,16 @@
 {
   "version": "agent_v1_20261203",
-  "created_at": "2026-12-06",
-  "notes": "v1 内容重建：RAG 使用 PDF 正文事实；Agent 使用只读文档检索与独立安全套件。",
+  "created_at": "2026-12-08",
+  "notes": "图表语料修订：基于可定位的 PDF 文字层核对规则、读数、对照和权限边界。",
   "suites": {
     "agent_research": {
       "eval_kind": "agent",
       "name": "agent_research",
-      "description": "200 例真实 live 调研任务",
-      "case_count": 200,
-      "content_sha256": "b67d22c17c96b9bab534df3c3a5c76fc8eee460f2d7e1fa8885750868bc59e64",
+      "description": "80 道文档调研与 20 道独立安全用例",
+      "case_count": 100,
+      "content_sha256": "110e319cca730b39561a3d5d6a9b6ac46735e6c8e94959d673d5e7ac994bfcda",
       "files": {
-        "research_cases.json": "4a6c00ff25544f1603f12aaa13cbbe13fa70c54e27d0041414dd6e56002f4b00",
+        "research_cases.json": "7a82d7354afff633cb78e0987a5786b40ae165f65534af1e3bab67f16ecd1462",
         "research_live_cases.json": "504c998fb4553a3fa205262032547d00acfe7029c056bdc59583693462f755da"
       },
       "modes": [
@@ -21,5 +21,5 @@
       ]
     }
   },
-  "source_corpus_sha256": "8b32fbc6927795f115d7fae50167b04c1105d7b9597d4e2f4cba6c9f446f0c8c"
+  "source_corpus_sha256": "4262f3ba2a1d1fae7fbbea48e7cdcfe236e002bf4851e2c59f79de078e6964bf"
 }

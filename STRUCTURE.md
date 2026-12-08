@@ -59,11 +59,11 @@
 | `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线与历史回填（`cli.py` 提供 register/publish/baseline/backfill/check） |
 | `evals/datasets/` | 评测数据集按 `rag_<版本>` / `agent_<版本>` 目录管理，随代码进 Git 可 diff |
 | `evals/datasets/rag_v1_20261203/` | RAG 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
-| `evals/datasets/agent_v1_20261203/` | Agent 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
+| `evals/datasets/agent_v1_20261203/` | Agent 第一版数据集（80 调研 + 20 安全，基于 50 份企业 PDF） |
 | `evals/tests/` | 评估代码自身的单元测试，必须进 CI |
 | `tests/` | 单元与企业边界验收，测试事实自行构造 |
 | `data/` | 当前 50 份正式企业 PDF 文档、清单与评测/运行数据存放位置 |
-| `data/documents/` | 当前 50 份正式企业 PDF 文档、清单与正文 |
+| `data/documents/` | 50 份企业知识库演示 PDF、原件清单与排版手稿 |
 | `web/` | 前端依赖、锁与构建配置 |
 | `web/src/` | Vue 工作台入口与前端源码 |
 | `web/src/app/` | 工作台装配、会话、导航及全局样式 |

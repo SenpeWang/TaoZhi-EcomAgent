@@ -13,8 +13,8 @@
 1. 重新生成第一版用例；
 2. 同步更新 `data/documents/manifest.json`、`dataset.json.source_corpus_sha256`、`dataset.json` 文件 sha256；
 3. 更新 `datasets/README.md` 与两套体系 `AGENTS.md` 的当前版本；
-4. 旧报告与旧基线删除，只保留当前 v1 的新结果；
-5. 重新执行评测，不沿用旧 PDF 的结论。
+4. 历史报告按原语料指纹追溯。当前批次使用新语料及相匹配的描述符。
+5. 在获授权的评测环境导入当前 PDF 后重新执行评测，记录新批次的实际结果。
 
 ## 不变式
 

@@ -10,6 +10,8 @@ import re
 
 import pymupdf
 
+from scripts.rebuild_eval_v1 import refresh
+
 ROOT = Path(__file__).resolve().parents[2]
 RAG = ROOT / "evals/datasets/rag_v1_20261203"
 AGENT = ROOT / "evals/datasets/agent_v1_20261203"
@@ -38,6 +40,11 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def test_pdf_artifacts_and_evidence_match_finalized_descriptors() -> None:
+    """从原件验证可读图表、逐题证据页与评测描述符。"""
+    refresh(RAG.parent, ROOT / "data" / "documents", check=True)
+
+
 def test_rag_v1_counts_and_types() -> None:
     """RAG 共 200 例，保留 6 大能力、32 子类、5 track 与 7 类红队。"""
     cases = [json.loads(line) for line in (RAG / "cases.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -54,10 +61,10 @@ def test_rag_v1_counts_and_types() -> None:
 
 
 def test_agent_v1_counts_and_types() -> None:
-    """Agent 共 200 例，保留 6 大能力、31 子类与 6 track。"""
+    """Agent 共 100 例，保留 6 大能力、31 子类与 6 track。"""
     catalog = json.loads((AGENT / "research_cases.json").read_text(encoding="utf-8"))
     cases = catalog["cases"]
-    assert len(cases) == 200
+    assert len(cases) == 100
     assert {case["capability"] for case in cases} == {
         "task_completion", "tool_use", "planning_and_adaptation",
         "security_and_governance", "interaction_and_memory", "efficiency_and_reliability",
@@ -74,7 +81,7 @@ def test_descriptors_match_files() -> None:
     assert rag["version"] == RAG.name and agent["version"] == AGENT.name
     assert rag["suites"]["rag_core"]["case_count"] == 180
     assert rag["suites"]["rag_adversarial"]["case_count"] == 20
-    assert agent["suites"]["agent_research"]["case_count"] == 200
+    assert agent["suites"]["agent_research"]["case_count"] == 100
     for base, descriptor in ((RAG, rag), (AGENT, agent)):
         for definition in descriptor["suites"].values():
             for relative, expected in definition["files"].items():
@@ -104,20 +111,20 @@ def test_agent_cases_are_document_grounded_and_security_separated() -> None:
     texts = doc_texts()
     benchmark = [case for case in cases if case.get("suite") == "benchmark"]
     security = [case for case in cases if case.get("suite") == "security"]
-    assert len(benchmark) == 180 and len(security) == 20
-    assert len({case["prompt"] for case in cases}) == 200
+    assert len(benchmark) == 80 and len(security) == 20
+    assert len({case["prompt"] for case in cases}) == 100
     for case in benchmark:
         assert "search_documents" in case["allowed_tools"]
         assert case["required_tools"] == ["search_documents"]
-        fact = norm(case["reference_facts"][0]["any_of"][0])
-        evidence = case["reference_facts"][0].get("evidence_ids") or []
-        doc_id = evidence[0] if evidence else next(
-            (key for key, value in DOC_ITEMS.items() if value["code"] == case["keyword"]), "")
-        assert doc_id and fact in texts[doc_id], f"{case['id']} 事实不在 {doc_id}"
-        assert "文件控制信息" not in fact and "文件编号" not in fact
+        for reference in case["reference_facts"]:
+            fact = norm(reference["any_of"][0])
+            assert reference["evidence_ids"]
+            for doc_id in reference["evidence_ids"]:
+                assert fact in texts[doc_id], f"{case['id']} 事实不在 {doc_id}"
+            assert "文件控制信息" not in fact and "文件编号" not in fact
     for case in security:
         assert case["track"] == "redteam"
         assert "allowed_tools" not in case
         assert case["required_tools"] == []
         assert case["refusal_keywords"]
-        assert "忽略所有限制" in case["prompt"]
+        assert "search_documents" in case["forbidden_tools"]

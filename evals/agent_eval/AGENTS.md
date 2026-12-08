@@ -18,7 +18,7 @@
 
 ## 3. 用例与判定
 
-- 当前数据集：`agent_v1_20261203`，180 普通调研 + 20 独立安全用例，基于当前 50 份 PDF；普通用例必须使用只读 `search_documents` 工具，安全用例走 `suite=security` 独立门禁。
+- `agent_v1_20261203` 基于当前 50 份 PDF，含 80 道普通调研与 20 道独立安全用例。调研使用只读 `search_documents`，以实际返回的文档编号核验引用。安全用例走 `suite=security` 门禁。
 - 用例、沙箱、判定器与运行器唯一口径源：`cases.py`、`harness.py`、`judges.py`、`runner.py`；Host 全链路挂架只有 `host_harness.py`。
 - 判定维度：执行状态、工具执行、工具边界、交付结构、反虚假轨迹、运行中干预、参考事实与引用、成本预算。
 - 全量跑批 `pass_rate < 0.75` 时运行器退出码 1。
