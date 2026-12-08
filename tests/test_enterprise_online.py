@@ -99,7 +99,6 @@ def fake_model(monkeypatch,seen=None):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         seen: 收集提示词的列表。
     """
-    from taozhi.infrastructure.llm.client import LLMClient
     from taozhi.infrastructure.rag.adapters import LLMModelGateway
     import taozhi.config as cfg
     settings=cfg.get_settings().model_copy(update={"api_key":"offline-test-placeholder"})
@@ -112,16 +111,11 @@ def fake_model(monkeypatch,seen=None):
         data=json.loads(raw_json);ev=data["授权资料"]
         return json.dumps({"findings":[{"claim":ev[0]["quote"],"evidence_index":0,"quote":ev[0]["quote"]}],"missing":[]},ensure_ascii=False) if ev else '{"findings":[],"missing":[]}'
 
-    def chat(self,prompt,**kw):
-        """旧 LLMClient 的替身对话方法。"""
-        return respond(prompt)
-
     def gateway_chat(self,messages,**kw):
         """新 ModelGateway 的替身对话方法。"""
         prompt = messages[-1]["content"] if isinstance(messages, list) and messages else str(messages)
         return respond(prompt)
 
-    monkeypatch.setattr(LLMClient,"chat",chat)
     monkeypatch.setattr(LLMModelGateway,"chat",gateway_chat)
 
 def test_chinese_info_login_cookie(clients):
@@ -1274,10 +1268,8 @@ def test_active_revocation_stops_publication_and_events(monkeypatch,clients):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         clients: 按 admin/staff/leader/boss 四种正式账号登录并带 CSRF 头的测试客户端映射。
     """
-    from taozhi.infrastructure.llm.client import LLMClient
     from taozhi.infrastructure.rag.adapters import LLMModelGateway
     fake_model(monkeypatch)
-    original=LLMClient.chat
     original_gateway=LLMModelGateway.chat
     users,_=ids()
     def revoke_db():
@@ -1285,13 +1277,9 @@ def test_active_revocation_stops_publication_and_events(monkeypatch,clients):
         with database_connection() as c:
             for d in fetch_all(c,"SELECT id FROM documents WHERE tenant_id='tenant_test' AND state='published'"):
                 c.execute("INSERT INTO document_grants(tenant_id,document_id,user_id,effect,granted_by) VALUES('tenant_test',%s,%s,'deny',%s) ON CONFLICT(document_id,user_id) DO UPDATE SET effect='deny'",(d["id"],users["staff"],users["boss"]))
-    def revoke(self,prompt,**kw):
-        """旧客户端替身：返回结果后撤销授权。"""
-        result=original(self,prompt,**kw);revoke_db();return result
     def revoke_gateway(self,messages,**kw):
         """新网关替身：返回结果后撤销授权。"""
         result=original_gateway(self,messages,**kw);revoke_db();return result
-    monkeypatch.setattr(LLMClient,"chat",revoke)
     monkeypatch.setattr(LLMModelGateway,"chat",revoke_gateway)
     tid=task_id(clients["staff"]);process_next_job()
     r=clients["staff"].get("/api/tasks/"+tid).json()

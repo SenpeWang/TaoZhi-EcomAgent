@@ -66,4 +66,4 @@ StopReason = stop | length | tool_calls | error | aborted
 
 ## 7. 迁移
 
-由 `infrastructure/llm` 旧客户端迁移到 `infrastructure/ai`；旧包在迁移完成后删除，不保留兼容别名。
+旧 `infrastructure/llm` 已删除；模型调用统一走 `infrastructure/ai`，不保留兼容别名。

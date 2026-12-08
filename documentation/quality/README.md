@@ -40,7 +40,7 @@
 | 风险分级转人工 | 任务审核 `task_reviews`、资料权限申请 `approvals`、[权限与审计](../access-control/README.md) | 部分实现 | 风险等级口径与门控结论关联 |
 | 决策轨迹 | [运行观测](../../src/taozhi/infrastructure/observability/tracing.py)（OpenTelemetry、任务 Span、诊断事件） | 已实现 | 验收报告模板 |
 | 审计留痕 | `audit_events`、`eval_audit_logs`（登记数据集/算法版本/触发/入库/设基线） | 已实现 | P1 证据包导出 |
-| 模型通道与算法版本 | [路由中间件](../../src/taozhi/infrastructure/llm/router.py)、[运行时快照](../../evals/runtime_snapshot.py) | 已实现 | 通道顺序变更需重锁基线 |
+| 模型通道与算法版本 | [路由中间件](../../src/taozhi/infrastructure/ai/fallback.py)、[运行时快照](../../evals/runtime_snapshot.py) | 已实现 | 通道顺序变更需重锁基线 |
 | 缺陷管理 / 版本质量报告 | 台账（`evals/*/测评记录.md`）、用例来源标记 `source=badcase` | 部分实现 | 缺陷登记与质量报告为**需求（未实现）** |
 | 在线效果指标 | 无采纳/根因反馈入口 | **需求（未实现）** | 口径先定义，禁止估算 |
 | 记忆与经验治理 | [记忆存储](../../src/taozhi/infrastructure/memory/store.py)（事实/规则文件存储） | 部分实现 | 回流门控、回标、分级晋级为**需求（未实现）** |
@@ -169,7 +169,7 @@
 | 可比条件 | 数据集版本、`scope`、`mode`、判定器版本一致；历史 V0 legacy 数据集与 V1 不可比 |
 | 变更影响 | 通道顺序或主模型变更即产生新算法版本；V1 发布前必须用新算法版本重新建立基线，旧基线不得直接用于放行。清理旧批次用 `make evals-center-purge`（默认预演），重建基线见 [评测说明](../../evals/README.md#清理与重建基线) |
 
-该口径与 [路由中间件](../../src/taozhi/infrastructure/llm/router.py)、[运行时快照](../../evals/runtime_snapshot.py) 的实现一致，变更时须同步修订本节。
+该口径与 [路由中间件](../../src/taozhi/infrastructure/ai/fallback.py)、[运行时快照](../../evals/runtime_snapshot.py) 的实现一致，变更时须同步修订本节。
 
 ## 9. 在线效果指标口径（部分采纳，边界明确）
 

@@ -263,7 +263,7 @@ from taozhi.infrastructure.knowledge.ingest import validate_upload
 from taozhi.infrastructure.persistence.database import database_connection
 
 unexpected = {
-    'taozhi.infrastructure.llm.client', 'taozhi.infrastructure.knowledge.retriever',
+    'taozhi.infrastructure.knowledge.retriever',
     'taozhi.infrastructure.mcp.server', 'taozhi.infrastructure.task_queue', 'fitz',
 }
 loaded = unexpected.intersection(sys.modules)
