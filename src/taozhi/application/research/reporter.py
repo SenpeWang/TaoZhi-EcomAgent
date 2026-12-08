@@ -1,28 +1,28 @@
 """终审研报合成专家与长效知识库沉淀节点。"""
 from __future__ import annotations
 
-from taozhi.domain import telemetry
-
 import json
 import time
 from collections.abc import Iterator
 from typing import Any, Dict, List
 
+from taozhi.domain import telemetry
 
+from taozhi.application.agent.harness import ToolLedger
+from taozhi.application.agent.workspace import AgentWorkspace, ArtifactMetadata
 from taozhi.config import get_settings
-from taozhi.domain.interfaces.memory import get_conversation_memory
-from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
-from taozhi.domain.interfaces.model_runtime import ModelOutputDeliveryError
-from taozhi.application.agent.context import AgentContext, ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.model_runtime import ModelTier, ModelOutputDeliveryError, get_model_runtime
 from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason, report_document_excerpts
-from .hooks import attach_route_delta, emit_progress, get_hooks, make_failover_emitter
+from .evidence import active_evidence, build_transition
+from .hooks import emit_progress, get_hooks
 from .prompts import RESEARCH_PROMPTS
 from .task_board import current_task_board
-from .schemas import AuditableAgentTransition, AutonomousAgentState, EvidenceRecord, active_evidence
+from .schemas import AutonomousAgentState
 
 
-def _evidence_report(keyword: str, evidence: list[EvidenceRecord], error_type: str) -> Iterator[str]:
+def _evidence_report(keyword: str, evidence: list, error_type: str) -> Iterator[str]:
     """按现有证据逐节生成降级报告，供实时交付与归档共用。"""
     yield (
         f"# 【{keyword}】电商市场调研报告（降级结构化汇总）\n\n"
@@ -47,7 +47,10 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
     active_ev = active_evidence(state)
 
     emit_progress(hooks, "[agent_handoff] 整合已核验黑板证据，转入终审研报合成", 85)
-    ctx = AgentContext(conversation_id=f"rep_{state.get('job_id', 'task')}_{int(time.time())}", role=agent_display_name("research.synthesizer"))
+    workspace = AgentWorkspace(
+        conversation_id=f"rep_{state.get('job_id', 'task')}_{int(time.time())}",
+        role=agent_display_name("research.synthesizer"),
+    )
 
     with telemetry.node_span("context.prepare_report", "CHAIN", {"context.evidence_count": len(active_ev)}) as span:
         evidence_payload = [
@@ -86,12 +89,9 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             span.set_attribute("context.output_chars", len(prompt))
 
     emit_progress(hooks, "[agent_start] 调研报告分析师开始撰写报告", 90)
-    synth_route_events: List[Dict[str, Any]] = []
-    synth_last_ep = ""
-    with get_model_runtime().client(on_attempt=hooks.model_call_observer("research.synthesizer")) as llm, get_model_runtime().route_audit_scope(
-        preferred_endpoint_id=str(state.get("active_llm_endpoint") or "") or None,
-        on_failover=make_failover_emitter(hooks),
-    ) as synth_rec:
+    with get_model_runtime().client(
+        on_attempt=hooks.model_call_observer("research.synthesizer")
+    ) as llm:
         try:
             final_report = llm.chat(
                 prompt,
@@ -106,44 +106,39 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             raise
         except Exception as exc:
             telemetry.record_diagnostic("workflow.report", "fallback", exc)
-            parts = []
+            parts: List[str] = []
             for section in _evidence_report(keyword, active_ev, type(exc).__name__):
                 parts.append(section)
                 if hooks.result_delta_fn:
                     hooks.result_delta_fn(section)
             final_report = "".join(parts)
-        finally:
-            llm.close()
-        synth_route_events = synth_rec.snapshot()
-        synth_last_ep = synth_rec.last_active_endpoint
 
     art_meta = ArtifactMetadata(summary=f"【{keyword}】电商多智能体调研报告", user_facing=True)
-    art_file = ctx.write_artifact("market_research_report.md", final_report, metadata=art_meta)
+    art_file = workspace.write_artifact("market_research_report.md", final_report, metadata=art_meta)
     elapsed = round(time.perf_counter() - t0, 2)
     emit_progress(hooks, f"[agent_end] 调研报告分析师完成报告 · {len(final_report)} 字符（耗时 {elapsed}s）", 95)
 
-    transition: AuditableAgentTransition = {
-        "agent_id": ctx.conversation_id,
-        "role": "research.synthesizer",
-        "task_id": "",
-        "agent_type": "synthesizer",
-        "state_from": AgentRunState.SYNTHESIZING.value,
-        "state_to": AgentRunState.COMPLETED.value,
-        "decision_reason": state.get("decision_reason", ""),
-        "tools": [],
-        "elapsed": elapsed,
-        "scratch_files": [],
-    }
-    return attach_route_delta(
-        {
-            "report": final_report,
-            "artifacts": [str(art_file)],
-            "audit_trail": [transition],
-            "system_status": ResearchStatus.COMPLETED.value if state.get("stop_reason") == StopReason.CONTINUE.value else state.get("system_status", ResearchStatus.COMPLETED.value),
-        },
-        synth_route_events,
-        synth_last_ep,
+    transition = build_transition(
+        agent_id=workspace.conversation_id,
+        role="research.synthesizer",
+        task_id="",
+        agent_type="synthesizer",
+        state_from=AgentRunState.SYNTHESIZING.value,
+        state_to=AgentRunState.COMPLETED.value,
+        decision_reason=state.get("decision_reason", ""),
+        ledger=ToolLedger(),
+        elapsed=elapsed,
     )
+    return {
+        "report": final_report,
+        "artifacts": [str(art_file)],
+        "audit_trail": [transition],
+        "system_status": (
+            ResearchStatus.COMPLETED.value
+            if state.get("stop_reason") == StopReason.CONTINUE.value
+            else state.get("system_status", ResearchStatus.COMPLETED.value)
+        ),
+    }
 
 
 def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:

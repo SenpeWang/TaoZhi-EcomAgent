@@ -31,18 +31,6 @@ def _parse_json(raw: str, schema: Any) -> Any:
     return data
 
 
-class _RouteRecorder:
-    """兼容旧 route_audit_scope 的空审计记录器。"""
-
-    def __init__(self) -> None:
-        """初始化空记录。"""
-        self.last_active_endpoint = ""
-
-    def snapshot(self) -> list[dict[str, Any]]:
-        """返回空路由事件。"""
-        return []
-
-
 class AiModelClient(ModelClient):
     """基于 AI Models 的 ModelClient 适配器。"""
 
@@ -130,16 +118,6 @@ class AiModelRuntime(ModelRuntime):
         candidates = models.list_models()
         model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
         yield AiModelClient(models, model, on_attempt=on_attempt)
-
-    def route_audit_scope(self, *, preferred_endpoint_id: str | None = None,
-                          on_failover: Any = None) -> Any:
-        """返回兼容的空路由审计作用域。"""
-        @contextmanager
-        def scope() -> Iterator[_RouteRecorder]:
-            """提供空记录器。"""
-            yield _RouteRecorder()
-        return scope()
-
 
 def configure_default_model_runtime() -> None:
     """把 AI Models 运行期注入领域端口。"""

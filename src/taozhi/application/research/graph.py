@@ -93,12 +93,10 @@ def _resume_from_prior_checkpoint(
         except Exception as exc:
             telemetry.record_diagnostic("storage.checkpoint", "skipped", exc)
             vals = {}
-        if vals and (vals.get("evidence_pool") or vals.get("outline") or vals.get("llm_route_history")):
-            for list_k in ("evidence_pool", "invalidated_evidence_ids", "outline", "audit_trail", "artifacts", "llm_route_history"):
+        if vals and (vals.get("evidence_pool") or vals.get("outline") or vals.get("audit_trail")):
+            for list_k in ("evidence_pool", "invalidated_evidence_ids", "outline", "audit_trail", "artifacts"):
                 if vals.get(list_k):
                     init_state[list_k] = list(vals.get(list_k) or [])
-            if vals.get("active_llm_endpoint"):
-                init_state["active_llm_endpoint"] = str(vals.get("active_llm_endpoint") or "")
             if vals.get("working_memory"):
                 init_state["working_memory"] = dict(vals.get("working_memory") or {})
             for txt, eid in zip(vals.get("steering_inbox") or [], vals.get("steering_event_ids") or []):
@@ -106,11 +104,10 @@ def _resume_from_prior_checkpoint(
                     seen_init_ids.add(eid)
                     init_state["steering_inbox"].append(txt)
                     init_state["steering_event_ids"].append(eid)
-            init_state["processed_steering_count"] = int(vals.get("processed_steering_count") or 0)
             prior_turn = int(vals.get("turn_count") or 0)
             if prior_turn > 0:
                 init_state["turn_count"] = min(prior_turn, max(0, max_turns - 1))
-            emit_progress(hooks, f"[system] [检查点续跑] 已从上一版本检查点恢复 {len(init_state['evidence_pool'])} 份黑板证据与路由状态，继续推进", 5)
+            emit_progress(hooks, f"[system] [检查点续跑] 已从上一版本检查点恢复 {len(init_state['evidence_pool'])} 份黑板证据，继续推进", 5)
             break
 
 
@@ -218,8 +215,6 @@ def _build_research_result_payload(
         "artifacts": merged_state.get("artifacts", []),
         "subagents": subagents_trace,
         "audit_trail": merged_state.get("audit_trail", []),
-        "active_llm_endpoint": merged_state.get("active_llm_endpoint", ""),
-        "llm_route_history": merged_state.get("llm_route_history", []),
         "evidence_pool": active_ev,
         "working_memory": merged_state.get("working_memory", {}),
         "context_stats": merged_state.get("context_stats", {}),
@@ -321,7 +316,6 @@ def execute_autonomous_agents(
         "user_query": user_query or keyword,
         "steering_inbox": init_steering_texts,
         "steering_event_ids": init_steering_ids,
-        "processed_steering_count": 0,
         "turn_count": 0,
         "max_turns": max_turns,
         "max_parallel_subagents": max_parallel_subagents,
@@ -333,13 +327,9 @@ def execute_autonomous_agents(
         "cancelled": False,
         "stop_reason": StopReason.CONTINUE.value,
         "outline": [],
-        "pending_tasks": [],
-        "guard_rejections": [],
         "evidence_pool": [],
         "invalidated_evidence_ids": [],
         "audit_trail": [],
-        "active_llm_endpoint": "",
-        "llm_route_history": [],
         "artifacts": [],
         "report": "",
         "long_term_memory": _recall_long_term(
@@ -363,10 +353,8 @@ def execute_autonomous_agents(
 
     thread_id = f"research_{job_id}_{run_version}" if job_id else f"research_{int(time.time())}"
     config = {"configurable": {"thread_id": thread_id}}
-    emit_progress(hooks, f"[agent_start] {agent_display_name('research.orchestrator')}启动选品调研 · 调研主题：【{keyword}】", 5)
-
     list_fields = ("steering_inbox", "steering_event_ids", "evidence_pool", "invalidated_evidence_ids",
-                   "audit_trail", "llm_route_history", "artifacts", "compactions")
+                   "audit_trail", "artifacts", "compactions")
     merged_state: Dict[str, Any] = dict(init_state)
     for list_key in list_fields:
         merged_state[list_key] = list(init_state[list_key])

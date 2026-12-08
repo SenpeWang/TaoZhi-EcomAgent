@@ -5,17 +5,16 @@ from taozhi.domain import telemetry
 
 import json
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.question_context import extract_search_keyword
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import WEB_TOOLS, ResearchScope, SubagentTaskSpec
 from taozhi.domain.text_guard import sanitize
-from .hooks import RuntimeHooks, make_failover_emitter
+from .hooks import RuntimeHooks
 from .prompts import RESEARCH_PROMPTS
 from .schemas import AutonomousAgentState, LeadDecisionSchema, LeadSubtaskSchema
-
 
 
 def default_fallback_tasks(keyword: str, scope: ResearchScope, steering: List[str]) -> List[SubagentTaskSpec]:
@@ -158,16 +157,13 @@ def decide_lead_action(
     all_inbox: List[str],
     outline: List[str],
     active_ev: List[Dict[str, Any]],
-) -> Tuple[LeadDecisionSchema, List[Dict[str, Any]], str]:
+) -> LeadDecisionSchema:
     """调用调研协调员模型获取结构化规划，解析失败时降级至安全规则决策。"""
     planning_error = None
-    parsed: Optional[LeadDecisionSchema] = None
-    route_events: List[Dict[str, Any]] = []
-    last_ep = ""
-    with get_model_runtime().client(on_attempt=hooks.model_call_observer("research.orchestrator")) as llm, get_model_runtime().route_audit_scope(
-        preferred_endpoint_id=str(state.get("active_llm_endpoint") or "") or None,
-        on_failover=make_failover_emitter(hooks),
-    ) as route_rec:
+    parsed: LeadDecisionSchema | None = None
+    with get_model_runtime().client(
+        on_attempt=hooks.model_call_observer("research.orchestrator")
+    ) as llm:
         try:
             raw_decision = llm.chat_json(
                 prompt=prompt,
@@ -182,31 +178,37 @@ def decide_lead_action(
                 parsed = LeadDecisionSchema.model_validate(raw_decision)
         except Exception as exc:
             planning_error = exc
-        route_events = route_rec.snapshot()
-        last_ep = route_rec.last_active_endpoint
 
-    if parsed is None:
-        telemetry.record_diagnostic("workflow.plan", "fallback", planning_error)
-        if not active_ev:
-            parsed = LeadDecisionSchema(
-                action="spawn_subagent",
-                thought="调研协调员结构化输出降级，按当前合法工具边界并发启动基础调研子智能体",
-                outline=outline or ["市场需求与消费者痛点分析", "产品价格带与竞争格局", "供应链成本与选品建议"],
-                subtasks=[
-                    LeadSubtaskSchema(
-                        role=t.role,
-                        goal=t.goal,
-                        suggested_tools=list(t.suggested_tools),
-                        seed_queries=list(t.seed_queries),
-                        channel_hint="sourcing" if t.channel_hint == "sourcing" else "web",
-                    )
-                    for t in default_fallback_tasks(keyword, scope, all_inbox)
-                ],
+    if parsed is not None:
+        return parsed
+    telemetry.record_diagnostic("workflow.plan", "fallback", planning_error)
+    if active_ev:
+        return LeadDecisionSchema(
+            action="finalize_report",
+            thought="调研协调员结构化输出降级，基于黑板既有有效证据收敛生成研报",
+            outline=outline or ["市场需求与竞品格局", "多渠道数据汇总", "选品与操盘建议"],
+        )
+    return LeadDecisionSchema(
+        action="spawn_subagent",
+        thought="调研协调员结构化输出降级，按当前合法工具边界并发启动基础调研子智能体",
+        outline=outline or ["市场需求与消费者痛点", "产品价格带与竞争格局", "供应链成本与选品建议"],
+        subtasks=[
+            LeadSubtaskSchema(
+                role=task.role,
+                goal=task.goal,
+                suggested_tools=list(task.suggested_tools),
+                seed_queries=list(task.seed_queries),
+                channel_hint="sourcing" if task.channel_hint == "sourcing" else "web",
             )
-        else:
-            parsed = LeadDecisionSchema(
-                action="finalize_report",
-                thought="调研协调员结构化输出降级，基于黑板既有有效证据收敛生成研报",
-                outline=outline or ["市场需求与竞品格局", "多渠道数据汇总", "选品与操盘建议"],
-            )
-    return parsed, route_events, last_ep
+            for task in default_fallback_tasks(keyword, scope, all_inbox)
+        ],
+    )
+
+
+__all__ = [
+    "build_lead_prompt",
+    "decide_lead_action",
+    "default_fallback_tasks",
+    "deserialize_task",
+    "serialize_task",
+]

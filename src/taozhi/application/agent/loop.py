@@ -1,92 +1,31 @@
-"""Pi 风格有状态 Agent：事件流、工具执行与 turn 循环的唯一实现。"""
+"""Agent turn 循环的唯一实现：事件、工具派发与终止语义。"""
 from __future__ import annotations
 
-import uuid
-from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Mapping
+from typing import Callable
 
 from taozhi.domain.ai.types import (
     AssistantMessage,
     Context,
     Message,
     Model,
-    StreamEvent,
-    Tool,
     ToolCall,
     ToolResultMessage,
     UserMessage,
 )
 
-TurnResponder = Callable[[int, Context], AssistantMessage]
-TurnContextBuilder = Callable[[int, tuple[Message, ...]], Context]
-BeforeTurnHook = Callable[[int], str | None]
-UnknownToolHandler = Callable[[ToolCall], str]
+from .contracts import (
+    AgentEvent,
+    AgentResult,
+    AgentStop,
+    AgentTool,
+    BeforeTurnHook,
+    StreamFn,
+    TurnContextBuilder,
+    TurnResponder,
+    UnknownToolHandler,
+)
 
-
-def tool_call_turn(name: str, arguments: Mapping[str, Any], *, call_id: str = "") -> AssistantMessage:
-    """构造只含一次工具调用的助手回合。
-
-    Args:
-        name: 工具名。
-        arguments: 工具参数。
-        call_id: 指定的调用 ID，省略时随机生成。
-
-    Returns:
-        带单个 ToolCall 的 AssistantMessage。
-    """
-    return AssistantMessage(
-        content="",
-        tool_calls=(
-            ToolCall(
-                id=call_id or f"call_{uuid.uuid4().hex[:12]}",
-                name=name,
-                arguments=dict(arguments),
-            ),
-        ),
-        stop_reason="tool_calls",
-    )
-
-
-def text_turn(content: str) -> AssistantMessage:
-    """构造纯文本助手回合，表示本轮不再调用工具。
-
-    Args:
-        content: 助手正文。
-
-    Returns:
-        stop_reason 为 stop 的 AssistantMessage。
-    """
-    return AssistantMessage(content=content, stop_reason="stop")
-
-
-@dataclass(frozen=True)
-class AgentTool:
-    """模型可调用工具：声明 + 执行 + 是否为终止动作。"""
-
-    spec: Tool
-    execute: Callable[[Mapping[str, Any]], Any]
-    terminal: bool = False
-
-
-@dataclass(frozen=True)
-class AgentEvent:
-    """Agent 生命周期事件。"""
-
-    type: str
-    message: Any = None
-    tool_call: ToolCall | None = None
-    result: Any = None
-    error: str | None = None
-
-
-@dataclass(frozen=True)
-class AgentResult:
-    """一次 prompt/continue 的结果。"""
-
-    content: str
-    messages: tuple[Message, ...]
-    events: tuple[AgentEvent, ...]
-    stop_reason: str = "stop"
+Listener = Callable[[AgentEvent], None]
 
 
 class Agent:
@@ -95,7 +34,7 @@ class Agent:
     两种回合来源共用同一循环：
 
     - 原生流式工具调用：传入 ``model`` 与 ``stream_fn``；
-    - 业务结构化策略：传入 ``responder``，由策略把结构化决策映射成工具调用回合
+    - 业务结构化策略：传入 ``responder``，由策略把业务决策映射成工具调用回合
       或文本回合。
     """
 
@@ -105,7 +44,7 @@ class Agent:
         model: Model | None = None,
         system_prompt: str = "",
         tools: tuple[AgentTool, ...] = (),
-        stream_fn: Callable[[Model, Context], Iterator[StreamEvent]] | None = None,
+        stream_fn: StreamFn | None = None,
         responder: TurnResponder | None = None,
         turn_context: TurnContextBuilder | None = None,
         before_turn: BeforeTurnHook | None = None,
@@ -121,7 +60,7 @@ class Agent:
             stream_fn: 原生流式模式的模型事件流函数。
             responder: 策略式回合生产者，优先于 stream_fn。
             turn_context: 每轮上下文构建器，默认使用静态 system 与历史消息。
-            before_turn: 每轮开始前的检查钩子，返回非空原因即终止。
+            before_turn: 每轮开始前的检查钩子，返回终止原因即结束。
             on_unknown_tool: 未注册工具的兜底处理，返回工具结果文本。
             max_turns: turn 预算。
         """
@@ -140,9 +79,10 @@ class Agent:
         self.on_unknown_tool = on_unknown_tool
         self.max_turns = max_turns
         self.messages: list[Message] = []
-        self._listeners: list[Callable[[AgentEvent], None]] = []
+        self._listeners: list[Listener] = []
+        self._events: list[AgentEvent] = []
 
-    def subscribe(self, listener: Callable[[AgentEvent], None]) -> None:
+    def subscribe(self, listener: Listener) -> None:
         """注册事件监听器。"""
         self._listeners.append(listener)
 
@@ -198,7 +138,7 @@ class Agent:
             try:
                 content = self.on_unknown_tool(call)
             except Exception as exc:
-                return ToolResultMessage(call.id, call.name, "", is_error=True), f"{type(exc).__name__}: {exc}", False
+                return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
             return ToolResultMessage(call.id, call.name, str(content), is_error=True), f"unknown tool: {call.name}", False
         try:
             value = tool.execute(call.arguments) if tool is not None else ""
@@ -208,19 +148,21 @@ class Agent:
                 bool(tool is not None and tool.terminal),
             )
         except Exception as exc:
-            return ToolResultMessage(call.id, call.name, "", is_error=True), f"{type(exc).__name__}: {exc}", False
+            return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
 
     def _run(self) -> AgentResult:
         """执行直到无工具调用、终止工具、预算耗尽或中止。"""
-        self._events: list[AgentEvent] = []
+        self._events = []
         self._emit(AgentEvent("agent_start"))
         content = ""
-        stop_reason = "max_turns"
+        stop = AgentStop.MAX_TURNS
+        turns = 0
         for turn in range(1, self.max_turns + 1):
+            turns = turn
             self._emit(AgentEvent("turn_start"))
             reason = self.before_turn(turn) if self.before_turn is not None else None
             if reason is not None:
-                stop_reason = reason
+                stop = reason
                 break
             context = self.turn_context(turn, tuple(self.messages))
             assistant = self.responder(turn, context)
@@ -229,13 +171,13 @@ class Agent:
             if assistant.error:
                 self._emit(AgentEvent("message_end", message=assistant, error=assistant.error))
                 self._emit(AgentEvent("turn_end", message=assistant))
-                stop_reason = "error"
+                stop = AgentStop.ERROR
                 break
             self._emit(AgentEvent("message_end", message=assistant))
             content = assistant.content
             if not assistant.tool_calls:
                 self._emit(AgentEvent("turn_end", message=assistant))
-                stop_reason = "stop"
+                stop = AgentStop.STOP
                 break
             terminal = False
             for call in assistant.tool_calls:
@@ -246,7 +188,15 @@ class Agent:
                 terminal = terminal or is_terminal
             self._emit(AgentEvent("turn_end", message=assistant))
             if terminal:
-                stop_reason = "terminal"
+                stop = AgentStop.TERMINAL
                 break
         self._emit(AgentEvent("agent_end"))
-        return AgentResult(content, tuple(self.messages), tuple(self._events), stop_reason)
+        return AgentResult(content, tuple(self.messages), tuple(self._events), stop, turns)
+
+
+def tool_error_result(call: ToolCall, exc: Exception) -> ToolResultMessage:
+    """把工具异常转换为错误工具结果。"""
+    return ToolResultMessage(call.id, call.name, "", is_error=True)
+
+
+__all__ = ["Agent", "tool_error_result"]

@@ -13,7 +13,7 @@ import difflib
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import List, Sequence, Tuple
+from typing import Any, Dict, List, Sequence, Tuple, TypedDict
 
 from .agent_catalog import agent_display_name
 from .errors import Denied
@@ -369,3 +369,48 @@ def classify_steering_impact(instruction: str) -> SteeringImpact:
         invalidate_web=hits_web,
         invalidate_wholesale=hits_sourcing,
     )
+
+
+class ToolAuditRecord(TypedDict):
+    """单次工具调用的客观审计记录。"""
+
+    tool_name: str
+    parameters: Dict[str, Any]
+    dispatched: bool
+    status: str
+    result_summary: str
+    data_count: int
+    elapsed: float
+
+
+class AgentTransition(TypedDict):
+    """一次 Agent 运行的生命周期与状态跃迁审计记录。"""
+
+    agent_id: str
+    role: str
+    task_id: str
+    agent_type: str
+    state_from: str
+    state_to: str
+    decision_reason: str
+    tools: List[ToolAuditRecord]
+    elapsed: float
+    scratch_files: List[str]
+
+
+class EvidenceRecord(TypedDict):
+    """子智能体回写黑板的证据包。"""
+
+    evidence_id: str
+    agent_id: str
+    role: str
+    channel: str
+    goal: str
+    summary: str
+    key_metrics: List[str]
+    gaps_or_errors: List[str]
+    platform_items: Dict[str, List[Dict[str, Any]]]
+    time_references: List[str]
+    tool_counts: Dict[str, int]
+    status: str
+    elapsed: float

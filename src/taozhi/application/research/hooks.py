@@ -12,7 +12,6 @@ from typing import Any, Callable, Dict, List, Optional
 from .schemas import AutonomousAgentState
 
 
-
 @dataclass
 class RuntimeHooks:
     """进程内线程安全运行时回调句柄，不进 LangGraph Checkpoint。"""
@@ -165,36 +164,15 @@ def collect_new_steering(state: AutonomousAgentState, hooks: RuntimeHooks) -> tu
     return delta_texts, delta_ids, existing + delta_texts
 
 
-def attach_steering_delta(res: Dict[str, Any], delta_texts: List[str], delta_ids: List[str]) -> Dict[str, Any]:
-    """仅当本轮产生新增干预时写入累加通道，避免空增污染状态。"""
-    if delta_texts:
-        res["steering_inbox"] = delta_texts
-    if delta_ids:
-        res["steering_event_ids"] = delta_ids
-    return res
-
-
-def make_failover_emitter(hooks: RuntimeHooks) -> Callable[[Dict[str, Any]], None]:
-    """构建脱敏故障转移事件实时推送回调（接入 SSE 事件流）。"""
-
-    def _on_failover(ev: Dict[str, Any]) -> None:
-        """把脱敏的模型故障转移事件推送到进度事件流。
-
-        Args:
-            ev: 故障转移事件，含 outcome、label、region、model、reason。
-        """
-        if ev.get("outcome") == "ok":
-            emit_progress(hooks, f"[system] [模型容灾] 通道自适应切换至 {ev.get('label')} ({ev.get('region')} · {ev.get('model')})")
-        else:
-            emit_progress(hooks, f"[system] [模型容灾] {ev.get('label')} 异常({ev.get('reason')})，正在切换下一可用商汤通道")
-
-    return _on_failover
-
-
-def attach_route_delta(res: Dict[str, Any], events: List[Dict[str, Any]], last_ep: str) -> Dict[str, Any]:
-    """将脱敏路由决策轨迹与最新健康端点写入 LangGraph Checkpoint 状态增量。"""
-    if events:
-        res["llm_route_history"] = events
-    if last_ep:
-        res["active_llm_endpoint"] = last_ep
-    return res
+__all__ = [
+    "RuntimeHooks",
+    "bump_progress",
+    "collect_new_steering",
+    "emit_progress",
+    "emit_working_memory",
+    "get_hooks",
+    "is_cancelled",
+    "normalize_steering_item",
+    "register_hooks",
+    "unregister_hooks",
+]

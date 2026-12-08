@@ -48,10 +48,6 @@ class ModelRuntime(Protocol):
         """打开模型客户端。"""
         ...
 
-    def route_audit_scope(self, *, preferred_endpoint_id: str | None = None,
-                          on_failover: Any = None) -> AbstractContextManager[Any]:
-        """打开路由审计上下文。"""
-        ...
 
 
 _runtime: ModelRuntime | None = None

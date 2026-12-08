@@ -47,8 +47,8 @@ class ArtifactMetadata:
         }
 
 
-class AgentContext:
-    """智能体隔离执行上下文。
+class AgentWorkspace:
+    """智能体隔离执行工作区。
 
     Attributes:
         conversation_id (str): 子会话全局唯一 ID。
@@ -71,7 +71,7 @@ class AgentContext:
         workspace_mode: WorkspaceMode = WorkspaceMode.BRANCH,
         root_dir: Optional[Path] = None,
     ) -> None:
-        """初始化智能体执行上下文。
+        """初始化智能体执行工作区。
 
         Args:
             conversation_id: 自定义会话 ID，默认随机生成。

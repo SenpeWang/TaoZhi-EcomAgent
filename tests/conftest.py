@@ -44,12 +44,7 @@ def fake_model_runtime(mock_llm: Any) -> Any:
     from contextlib import nullcontext
     from types import SimpleNamespace
 
-    return SimpleNamespace(
-        client=lambda **_: nullcontext(mock_llm),
-        route_audit_scope=lambda **_: nullcontext(
-            SimpleNamespace(snapshot=lambda: [], last_active_endpoint="")
-        ),
-    )
+    return SimpleNamespace(client=lambda **_: nullcontext(mock_llm))
 
 
 @pytest.fixture
@@ -73,7 +68,7 @@ def research_llm():
             无返回值，仅在 with 块内生效。
         """
         runtime = fake_model_runtime(mock_llm)
-        modules = ["orchestration", "subagents", "quick_answer"]
+        modules = ["orchestration", "lead_context", "subagents", "quick_answer"]
         if reporter:
             modules.append("reporter")
         with ExitStack() as stack:

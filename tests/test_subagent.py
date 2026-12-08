@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from taozhi.application.agent.context import AgentContext
+from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.agent.protocol import WorkspaceMode
 from taozhi.infrastructure.tools.search_web import search_web
 from taozhi.application.research.graph import execute_autonomous_agents
 
 
-def test_subagent_context_isolation(tmp_path):
+def test_subagent_workspace_isolation(tmp_path):
     """测试智能体隔离目录、scratch 暂存与 artifacts 交付。"""
-    ctx = AgentContext(
+    ctx = AgentWorkspace(
         conversation_id="test_sub_001",
         role="测试专员",
         workspace_mode=WorkspaceMode.BRANCH,

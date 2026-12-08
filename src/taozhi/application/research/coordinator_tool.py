@@ -1,15 +1,13 @@
 """协调员直接工具节点：执行一次轻量核验，证据回写黑板后回到协调员。"""
 from __future__ import annotations
 
-from taozhi.domain import telemetry
-
-from taozhi.domain.interfaces.mcp import get_mcp_client
-
 import time
 from typing import Any, Dict, List
 
-from taozhi.domain.text_guard import sanitize_tool_preview
-from taozhi.domain.tool_result import ToolOutcome
+from taozhi.domain import telemetry
+
+from taozhi.application.agent.harness import ToolExecution, ToolLedger
+from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
     AgentRunState,
@@ -19,9 +17,11 @@ from taozhi.domain.research import (
     classify_research_scope,
     enforce_tool_allowed,
 )
+from taozhi.domain.tool_result import ToolOutcome
+from .evidence import build_evidence, build_transition, publish_board
 from .hooks import emit_progress, get_hooks, is_cancelled
 from .task_board import current_task_board
-from .schemas import AutonomousAgentState, AuditableAgentTransition, EvidenceRecord
+from .schemas import AutonomousAgentState
 
 
 def _arguments(state: AutonomousAgentState) -> Dict[str, Any]:
@@ -34,6 +34,18 @@ def _arguments(state: AutonomousAgentState) -> Dict[str, Any]:
     if tool_name == "fetch_web_page":
         return {"url": query_or_url}
     return {"query": query_or_url}
+
+
+def _record_failure(ledger: ToolLedger, tool_name: str, arguments: Dict[str, Any], message: str) -> None:
+    """把一次未派发的失败登记为工具账本记录与缺口。"""
+    ledger.record(ToolExecution(
+        name=tool_name or "unknown",
+        parameters=arguments,
+        status="error",
+        summary=message,
+        dispatched=False,
+    ))
+    ledger.note_gap(message)
 
 
 def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
@@ -63,8 +75,8 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         )
     adapter = get_mcp_client()
     arguments = _arguments(state)
+    ledger = ToolLedger()
     outcome: ToolOutcome | None = None
-    gaps: List[str] = []
     try:
         enforce_tool_allowed(tool_name, scope, caller=ToolCaller.ORCHESTRATOR)
         if tool_name != "get_current_time" and not str(state.get("query_or_url") or "").strip():
@@ -76,32 +88,36 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             remaining_seconds=max(1.0, float(state.get("timeout_seconds") or 450.0)),
             cancel_event=hooks.cancel_event,
         )
+        summary = (
+            f"{tool_name} 返回 {outcome.data_count} 条结果"
+            if outcome.status == "ok"
+            else f"{tool_name} 状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
+        )
+        execution = ledger.record_outcome(outcome, arguments, summary=summary)
         if outcome.status in ("error", "timeout", "cancelled"):
-            gaps.append(f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}")
+            ledger.note_gap(f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}")
         elif outcome.status == "empty":
-            gaps.append(f"{tool_name}: 未返回匹配结果。")
+            ledger.note_gap(f"{tool_name}: 未返回匹配结果。")
+        emit_progress(
+            hooks,
+            f"[tool_execution_end] [调研协调员] {tool_name or '工具'} 核验完成 · {execution.summary}",
+        )
     except Denied as exc:
-        gaps.append(exc.message)
-        telemetry.record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
+        _record_failure(ledger, tool_name, arguments, exc.message)
+        telemetry.record_diagnostic(
+            "permission.denied" if exc.status == 403 else "tool.error", "failed", exc
+        )
     except Exception as exc:
-        gaps.append(f"{tool_name or '协调工具'} 调用失败：{type(exc).__name__}")
+        _record_failure(ledger, tool_name, arguments, f"{tool_name or '协调工具'} 调用失败：{type(exc).__name__}")
         telemetry.record_diagnostic("tool.error", "failed", exc)
 
     elapsed = round(time.perf_counter() - started, 2)
     channel = "clock" if tool_name == "get_current_time" else "web"
     platform_items: Dict[str, List[Dict[str, Any]]] = {}
     time_references: List[str] = []
-    data_count = 0
     status = "error"
-    summary = "；".join(gaps) or "协调员工具未返回结果"
     if outcome is not None:
-        data_count = outcome.data_count
         status = outcome.status
-        summary = (
-            f"{tool_name} 返回 {outcome.data_count} 条结果"
-            if outcome.status == "ok"
-            else f"{tool_name} 状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
-        )
         if tool_name == "get_current_time" and outcome.items:
             reading = str(outcome.items[0].get("current_time") or "")
             if reading:
@@ -109,63 +125,41 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         elif outcome.items:
             platform_items = {"web": [item for item in outcome.items if isinstance(item, dict)][:10]}
 
-    evidence: EvidenceRecord = {
-        "evidence_id": f"coord_{state.get('job_id') or 'task'}_{current_calls + 1}",
-        "agent_id": "research.orchestrator",
-        "role": "research.orchestrator",
-        "channel": channel,
-        "goal": f"协调员轻量核验：{tool_name}",
-        "status": status if outcome is not None else "error",
-        "summary": sanitize_tool_preview(summary)[0],
-        "key_metrics": [],
-        "gaps_or_errors": gaps,
-        "platform_items": platform_items,
-        "time_references": time_references,
-        "tool_counts": {tool_name: 1} if tool_name else {},
-        "elapsed": elapsed,
-    }
-    transition: AuditableAgentTransition = {
-        "agent_id": "research.orchestrator",
-        "role": "research.orchestrator",
-        "task_id": f"coordinator_{current_calls + 1}",
-        "agent_type": "coordinator",
-        "state_from": AgentRunState.COORDINATING.value,
-        "state_to": (
+    evidence = build_evidence(
+        evidence_id=f"coord_{state.get('job_id') or 'task'}_{current_calls + 1}",
+        agent_id="research.orchestrator",
+        role="research.orchestrator",
+        channel=channel,
+        goal=f"协调员轻量核验：{tool_name}",
+        status=status,
+        summary=ledger.executions[-1].summary if ledger.executions else "协调员工具未返回结果",
+        ledger=ledger,
+        elapsed=elapsed,
+        platform_items=platform_items,
+        time_references=time_references,
+    )
+    transition = build_transition(
+        agent_id="research.orchestrator",
+        role="research.orchestrator",
+        task_id=task_key,
+        agent_type="coordinator",
+        state_from=AgentRunState.COORDINATING.value,
+        state_to=(
             AgentRunState.COMPLETED.value
             if status != "error"
             else AgentRunState.PARTIAL_OR_FAILED.value
         ),
-        "decision_reason": str(state.get("decision_reason") or "协调员轻量核验"),
-        "tools": [
-            {
-                "tool_name": tool_name or "unknown",
-                "parameters": arguments,
-                "dispatched": bool(outcome.dispatched) if outcome is not None else False,
-                "status": status,
-                "result_summary": summary,
-                "data_count": data_count,
-                "elapsed": elapsed,
-            }
-        ],
-        "elapsed": elapsed,
-        "scratch_files": [],
-    }
-    emit_progress(hooks, f"[tool_execution_end] [调研协调员] {tool_name or '工具'} 核验完成 · {summary}")
-    if board is not None:
-        board_result = {
-            "task_id": task_key,
-            "role": "research.orchestrator",
-            "status": evidence["status"],
-            "summary": evidence["summary"],
-            "evidence_ids": [evidence["evidence_id"]],
-            "tool_records": transition["tools"],
-            "gaps": gaps,
-            "elapsed": elapsed,
-        }
-        if evidence["status"] == "error":
-            board.fail(task_key, "；".join(gaps) or "coordinator tool failed", board_result)
-        else:
-            board.complete(task_key, board_result)
+        decision_reason=str(state.get("decision_reason") or "协调员轻量核验"),
+        ledger=ledger,
+        elapsed=elapsed,
+    )
+    publish_board(
+        task_key=task_key,
+        role="research.orchestrator",
+        evidence=evidence,
+        ledger=ledger,
+        elapsed=elapsed,
+    )
     return {
         "evidence_pool": [evidence],
         "audit_trail": [transition],

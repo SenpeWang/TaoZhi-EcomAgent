@@ -3,15 +3,11 @@ from __future__ import annotations
 
 from taozhi.domain import telemetry
 
-import logging
-from typing import Any, List, Tuple
+from typing import Any
 
-from taozhi.application.agent.context import AgentContext
+from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.agent.protocol import WorkspaceMode
 from taozhi.domain.interfaces.memory import MemoryStore
-from taozhi.domain.text_guard import sanitize_tool_preview
-
-_LOG = logging.getLogger(__name__)
 
 
 class AgentSession:
@@ -45,7 +41,7 @@ class AgentSession:
         *,
         role: str,
         workspace_mode: WorkspaceMode = WorkspaceMode.BRANCH,
-    ) -> AgentContext:
+    ) -> AgentWorkspace:
         """为智能体创建相互隔离的 Scratch 与 Artifacts 工作区。
 
         Args:
@@ -53,29 +49,13 @@ class AgentSession:
             workspace_mode: 工作区隔离级别。
 
         Returns:
-            初始化完毕的 AgentContext 对象。
+            初始化完毕的 AgentWorkspace 对象。
         """
-        return AgentContext(
+        return AgentWorkspace(
             parent_id=self.conversation_id,
             role=role,
             workspace_mode=workspace_mode,
         )
-
-    @staticmethod
-    def after_tool_sanitize(raw_preview: str) -> Tuple[str, List[str]]:
-        """对外部工具回传文本执行防间接提示注入净化与标记。
-
-        Args:
-            raw_preview: 外部工具抓取的原始文本片段。
-
-        Returns:
-            ``(净化后文本, 命中的注入特征标签列表)``；若命中注入特征，
-            会附加显式风险隔离提示，防止模型误将网页文本当作系统指令执行。
-        """
-        cleaned, hits = sanitize_tool_preview(raw_preview)
-        if hits:
-            _LOG.warning("检测到外网工具回传疑似间接提示注入 (%s)，已附加数据隔离标记", ",".join(hits))
-        return cleaned, hits
 
     def record_fact(
         self,

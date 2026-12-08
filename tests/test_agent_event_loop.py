@@ -1,12 +1,14 @@
 """Pi 风格 Agent 事件循环契约测试。"""
 from __future__ import annotations
 
-from taozhi.application.agent.runtime import (
-    Agent,
+from taozhi.application.agent.contracts import (
+    AgentStop,
     AgentTool,
     text_turn,
     tool_call_turn,
 )
+from taozhi.application.agent.harness import AgentHarness, ToolExecution
+from taozhi.application.agent.loop import Agent
 from taozhi.domain.ai.types import Model, StreamEvent, Tool, ToolCall
 
 
@@ -36,6 +38,8 @@ def test_agent_emits_pi_like_lifecycle_events() -> None:
         "agent_start", "turn_start", "message_start", "message_end", "turn_end", "agent_end",
     ]
     assert result.content == "完成"
+    assert result.stop is AgentStop.STOP
+    assert result.turns == 1
 
 
 def test_agent_executes_tool_and_continues_loop() -> None:
@@ -55,6 +59,7 @@ def test_agent_executes_tool_and_continues_loop() -> None:
     result = agent.prompt("hello")
     assert calls == [{"q": "x"}]
     assert result.content == "工具完成"
+    assert result.turns == 2
     types = [event.type for event in result.events]
     assert types.count("tool_execution_start") == 1
     assert types.count("tool_execution_end") == 1
@@ -96,10 +101,9 @@ def test_structured_responder_drives_tool_turns_without_stream() -> None:
     result = agent.prompt("任务")
     assert calls == [{"q": "保温杯"}]
     assert result.content == "本轮结论"
-    assert result.stop_reason == "stop"
+    assert result.stop is AgentStop.STOP
     assert turns["n"] == 2
-    types = [event.type for event in result.events]
-    assert types.count("turn_start") == 2
+    assert [event.type for event in result.events].count("turn_start") == 2
 
 
 def test_terminal_tool_ends_loop_without_extra_turn() -> None:
@@ -119,13 +123,13 @@ def test_terminal_tool_ends_loop_without_extra_turn() -> None:
     )
     agent = Agent(tools=(tool,), responder=responder, max_turns=5)
     result = agent.prompt("任务")
-    assert result.stop_reason == "terminal"
+    assert result.stop is AgentStop.TERMINAL
     assert executed == [{}]
     assert responder_calls["n"] == 1
 
 
 def test_before_turn_hook_can_stop_with_reason() -> None:
-    """轮前钩子返回原因即终止，并记录为 stop_reason。"""
+    """轮前钩子返回终止原因即结束，并记录到结果。"""
     responder_calls = {"n": 0}
 
     def responder(turn, context):
@@ -135,7 +139,7 @@ def test_before_turn_hook_can_stop_with_reason() -> None:
 
     def before_turn(turn):
         """第二轮前触发硬停止。"""
-        return "budget_exhausted" if turn == 2 else None
+        return AgentStop.HALTED if turn == 2 else None
 
     agent = Agent(
         tools=(_search_tool([]),),
@@ -144,7 +148,7 @@ def test_before_turn_hook_can_stop_with_reason() -> None:
         max_turns=5,
     )
     result = agent.prompt("任务")
-    assert result.stop_reason == "budget_exhausted"
+    assert result.stop is AgentStop.HALTED
     assert responder_calls["n"] == 1
 
 
@@ -170,3 +174,15 @@ def test_unknown_tool_uses_fallback_handler_and_continues() -> None:
     tool_results = [message for message in result.messages if getattr(message, "tool_call_id", "")]
     assert tool_results and tool_results[0].is_error
     assert tool_results[0].content == "未授权工具"
+
+
+def test_tool_ledger_records_executions_and_gaps() -> None:
+    """Harness 工具账本按统一口径统计工具调用与缺口。"""
+    ledger = AgentHarness().ledger
+    ledger.record(ToolExecution(name="search_web", parameters={"query": "x"}, status="ok", data_count=2))
+    ledger.record(ToolExecution(name="get_current_time", parameters={}, status="ok"))
+    ledger.record(ToolExecution(name="search_1688", parameters={}, status="error", dispatched=False))
+    ledger.note_gap("search_1688(error): 边界外工具")
+    assert ledger.counts() == {"search_web": 1, "get_current_time": 1, "search_1688": 1}
+    assert ledger.executions[2].failed
+    assert ledger.gaps == ["search_1688(error): 边界外工具"]

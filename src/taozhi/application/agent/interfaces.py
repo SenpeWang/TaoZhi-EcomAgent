@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol, runtime_checkable
 
-from .context import AgentContext
+from .workspace import AgentWorkspace
 from .protocol import WorkspaceMode
 
 
@@ -11,11 +11,9 @@ from .protocol import WorkspaceMode
 class AgentSessionPort(Protocol):
     """智能体会话的最小应用契约。"""
 
-    def open_agent_workspace(self, *, role: str, workspace_mode: WorkspaceMode = WorkspaceMode.BRANCH) -> AgentContext:
+    def open_agent_workspace(self, *, role: str, workspace_mode: WorkspaceMode = WorkspaceMode.BRANCH) -> AgentWorkspace:
         """创建角色工作区。"""
         ...
-
-    def after_tool_sanitize(self, raw_preview: str) -> tuple[str, list[str]]: """净化外部工具文本。"""
 
     def record_fact(self, *, subject: str, predicate: str, obj: Any,
                     source: str, confidence: float = 0.8) -> None:
@@ -26,7 +24,8 @@ class AgentSessionPort(Protocol):
 class AgentSessionFactory(Protocol):
     """按任务上下文创建会话。"""
 
-    def create(self, *, conversation_id: str, tenant_id: str = "default") -> AgentSessionPort: """创建会话。"""
+    def create(self, *, conversation_id: str, tenant_id: str = "default") -> AgentSessionPort:
+        """创建会话。"""
 
 
 _factory: AgentSessionFactory | None = None
