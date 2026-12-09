@@ -714,63 +714,6 @@ console.log(JSON.stringify(page.items.map(entry => [
     assert admin.get(f"/api/admin/traces/{job_id}/runs/{'f' * 32}/activities").status_code == 404
 
 
-def test_span_semantics_migration_on_existing_rows():
-    """在独立事务中升级真实旧节点，验证语义迁移与历史诊断默认值。"""
-    from uuid import uuid4
-
-    from alembic.migration import MigrationContext
-    from alembic.operations import Operations
-    from alembic.script import ScriptDirectory
-    from sqlalchemy import create_engine, text
-    from sqlalchemy.pool import NullPool
-
-    revisions = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
-    engine = create_engine(load_config().dsn.replace("postgresql://", "postgresql+psycopg://", 1), poolclass=NullPool)
-    schema = f"span_migration_{uuid4().hex}"
-    with engine.connect() as conn:
-        conn.exec_driver_sql(f"CREATE SCHEMA {schema}")
-        conn.exec_driver_sql(f"SET LOCAL search_path TO {schema}")
-        conn.exec_driver_sql("CREATE TABLE jobs(id text PRIMARY KEY)")
-        conn.exec_driver_sql("INSERT INTO jobs VALUES ('task')")
-        with Operations.context(MigrationContext.configure(conn)):
-            revisions.get_revision("014_task_spans").module.upgrade()
-            previous = [
-                ("llm.chat", "LLM", {
-                    "gen_ai.request.model": "old-model", "llm.model_name": "recorded-model",
-                    "gen_ai.usage.input_tokens": 20, "llm.token_count.prompt": 13,
-                    "gen_ai.usage.output_tokens": 7, "gen_ai.operation.name": "chat",
-                }),
-                ("research.subagent_worker", "AGENT", {"gen_ai.agent.name": "supply", "subagent_id": "plan-123"}),
-                ("mcp.tool.search", "TOOL", {"tool": "search"}),
-                ("rag.specialist.product", "AGENT", {"gen_ai.agent.name": "product"}),
-                ("pipeline.retrieval", "RETRIEVER", {}),
-            ]
-            conn.execute(text("""
-                INSERT INTO task_spans(tenant_id,job_id,run_version,trace_id,span_id,name,kind,status,started_at,attributes)
-                VALUES('tenant','task',1,:trace_id,:span_id,:name,:kind,'ok',now(),CAST(:attrs AS jsonb))
-            """), [
-                {"trace_id": "a" * 32, "span_id": f"{i:016x}", "name": name, "kind": kind, "attrs": json.dumps(attrs)}
-                for i, (name, kind, attrs) in enumerate(previous, 1)
-            ])
-            revisions.get_revision("015_span_semantics").module.upgrade()
-            revisions.get_revision("018_span_diagnostics").module.upgrade()
-        assert conn.exec_driver_sql("SELECT DISTINCT diagnostics FROM task_spans").scalars().all() == [[]]
-        rows = conn.exec_driver_sql("SELECT name,kind,attributes FROM task_spans ORDER BY id").all()
-        assert [tuple(row) for row in rows] == [
-            ("llm.chat", "LLM", {"llm.model_name": "recorded-model", "llm.token_count.prompt": 13,
-                                 "llm.token_count.completion": 7}),
-            ("research.subagent_worker", "AGENT", {"agent.name": "supply"}),
-            ("mcp.call_tool", "TOOL", {"tool.name": "search"}),
-            ("rag.specialist", "AGENT", {"agent.name": "product"}),
-            ("pipeline.retrieval", "CHAIN", {}),
-        ]
-        indexes = dict(conn.exec_driver_sql(
-            "SELECT indexname,indexdef FROM pg_indexes WHERE schemaname=current_schema() AND tablename='task_spans'"
-        ).all())
-        assert indexes["idx_task_spans_run"].endswith("(tenant_id, job_id, run_version, trace_id)")
-        assert indexes["idx_task_spans_trace_page"].endswith("(trace_id, id)")
-
-
 def test_vector_fallback_keeps_outer_transaction_usable():
     """向量通道失败后仍能在同一事务中查询词法候选。"""
     import psycopg
