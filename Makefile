@@ -80,6 +80,7 @@ import-corpus:
 
 check:
 	$(PYTHON) -m compileall -q src scripts migrations tests
+	python3 scripts/check_comments.py
 
 build-web:
 	cd web && npm run build
