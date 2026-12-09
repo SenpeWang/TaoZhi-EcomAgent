@@ -338,7 +338,7 @@ def test_ingest_split_preserves_markdown_table_blocks():
         "| LX-30 | 120W | 2C |\n\n"
         + ("补充说明段。" * 40)
     )
-    chunks = split([(1, doc)], "doc_tbl", 1, max_chars=260, overlap=60)
+    chunks = split([(1, doc)], "doc_tbl", 1, max_tokens=260, overlap_tokens=60)
     assert len(chunks) >= 2
     assert "| LX-20 | 65W | 2C1A |\n| LX-30 | 120W | 2C |" in chunks[0]["text"]
 

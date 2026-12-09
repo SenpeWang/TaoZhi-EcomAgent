@@ -20,8 +20,6 @@ from evals.agent_eval.judges import evaluate_case
 from evals.rag_eval.scenarios import conversation_turns, evaluate_access_step
 from scripts.build_corpus_pdfs import BODY_MAX_CHARS, BODY_MIN_CHARS, HEIGHT, WIDTH, body_text
 from taozhi.application.evaluation.dataset_snapshots import case_sha256
-from taozhi.config import Config
-from taozhi.domain.ranking import split_document_chunks
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCATION = re.compile(r"(DOC_\d+) 第(\d+)页")
@@ -63,11 +61,7 @@ def load_corpus(directory: Path) -> tuple[dict, dict[str, list[str]], dict[str, 
         if visuals != {"图": count // 2, "表": count - count // 2}:
             raise ValueError(f"{doc_id} 图表数量与配额不符：{dict(visuals)}")
         pages_by_doc[doc_id] = [norm(page) for page in pages]
-        chunks_by_page = {number: [] for number in range(1, len(pages) + 1)}
-        for chunk in split_document_chunks(
-            list(enumerate(pages, 1)), doc_id, 1, Config.chunk_size, Config.chunk_overlap
-        ):
-            chunks_by_page[chunk["page"]].append(norm(chunk["text"]))
+        chunks_by_page = {number: [norm(page)] for number, page in enumerate(pages, 1)}
         chunks_by_doc[doc_id] = chunks_by_page
     return items, pages_by_doc, chunks_by_doc
 

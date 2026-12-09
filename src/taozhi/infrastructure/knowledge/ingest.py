@@ -146,25 +146,26 @@ def parse(data: bytes, mime: str) -> Tuple[str, List[Tuple[int, str]]]:
 
 
 def _chunk_limits() -> Tuple[int, int]:
-    """从运行时配置读取切片尺寸与重叠；单测无库环境回落 Config 类定义默认值。"""
+    """从运行时配置读取切片 token 预算与重叠；无库环境回落 Config 默认值。"""
     from taozhi.config import Config, load_config
 
     try:
         cfg = load_config()
-        return max(128, int(cfg.chunk_size)), max(0, int(cfg.chunk_overlap))
+        return max(64, int(cfg.chunk_max_tokens)), max(0, int(cfg.chunk_overlap_tokens))
     except Exception:
-        return int(Config.chunk_size), int(Config.chunk_overlap)
+        return int(Config.chunk_max_tokens), int(Config.chunk_overlap_tokens)
 
 
 def split(
     pages: List[Tuple[int, str]],
     doc_id: str,
     version: int,
-    max_chars: Optional[int] = None,
-    overlap: Optional[int] = None,
+    max_tokens: Optional[int] = None,
+    overlap_tokens: Optional[int] = None,
 ) -> List[dict]:
     """读取切片配置并将结构化切片工作委托给领域内核 split_document_chunks。"""
-    default_size, default_overlap = _chunk_limits()
-    limit = max(128, max_chars if max_chars is not None else default_size)
-    overlap_budget = max(0, min(limit // 2, overlap if overlap is not None else default_overlap))
-    return split_document_chunks(pages, doc_id, version, max_chars=limit, overlap=overlap_budget)
+    default_tokens, default_overlap = _chunk_limits()
+    limit = max(64, max_tokens if max_tokens is not None else default_tokens)
+    overlap_budget = max(0, min(limit // 2, overlap_tokens if overlap_tokens is not None else default_overlap))
+    return split_document_chunks(
+        pages, doc_id, version, max_tokens=limit, overlap_tokens=overlap_budget)

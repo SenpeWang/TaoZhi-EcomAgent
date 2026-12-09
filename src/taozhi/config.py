@@ -223,8 +223,8 @@ class Config:
     rerank_min_score: float = 0.05
     eval_timeout_seconds: int = 3600
     rerank_relative: float = 0.15
-    chunk_size: int = 850
-    chunk_overlap: int = 200
+    chunk_max_tokens: int = 384
+    chunk_overlap_tokens: int = 64
     adaptive_hyde: bool = True
     hyde_rerank_threshold: float = 0.65
     hyde_max_tokens: int = 220
@@ -344,8 +344,8 @@ def load_config() -> Config:
         rerank_min_score=float(values.get("ECOM_RERANK_MIN_SCORE", "0.05")),
         eval_timeout_seconds=int(values.get("ECOM_EVAL_TIMEOUT_SECONDS", "3600")),
         rerank_relative=float(values.get("ECOM_RERANK_RELATIVE", "0.15")),
-        chunk_size=int(values.get("ECOM_CHUNK_SIZE", "850")),
-        chunk_overlap=int(values.get("ECOM_CHUNK_OVERLAP", "200")),
+        chunk_max_tokens=int(values.get("ECOM_CHUNK_MAX_TOKENS", "384")),
+        chunk_overlap_tokens=int(values.get("ECOM_CHUNK_OVERLAP_TOKENS", "64")),
         adaptive_hyde=values.get("ECOM_ADAPTIVE_HYDE", "true") == "true",
         hyde_rerank_threshold=float(values.get("ECOM_HYDE_RERANK_THRESHOLD", "0.65")),
         hyde_max_tokens=int(values.get("ECOM_HYDE_MAX_TOKENS", "220")),

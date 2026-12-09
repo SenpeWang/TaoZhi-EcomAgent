@@ -7,6 +7,7 @@ from collections import deque
 from collections.abc import Iterator
 from typing import Any, Dict, List, Optional, Tuple
 
+from .context_budget import TokenProfile, estimate_tokens
 from .entity_extraction import extract_entities
 
 RRF_K = 60
@@ -25,42 +26,73 @@ def tokenize_zh(text: str) -> List[str]:
     return [x.casefold() for x in jieba.lcut(text) if x.strip() and (len(x) > 1 or x.isalnum())]
 
 
-def _split_long_block(block: str, max_chars: int) -> List[str]:
-    """对超出上限的单块按换行或中文句末标点细分，尽量不截断完整行或句子。"""
-    if len(block) <= max_chars:
+DEFAULT_TOKEN_PROFILE = TokenProfile(cjk_weight=1.0, other_chars_per_token=3.5)
+
+_SEPARATOR_TOKENS = 1
+
+
+def _take_prefix(text: str, max_tokens: int, profile: TokenProfile) -> Tuple[str, str]:
+    """按 Token 预算二分切出最长前缀，返回 (前缀, 剩余)。
+
+    Args:
+        text: 待切分文本。
+        max_tokens: 前缀允许的最大 Token 数。
+        profile: Token 估算参数。
+
+    Returns:
+        长度不超过预算的前缀与未消费的剩余文本。
+    """
+    low, high = 1, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if estimate_tokens(text[:middle], profile=profile) <= max_tokens:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low], text[low:]
+
+
+def _split_long_block(block: str, max_tokens: int, profile: TokenProfile) -> List[str]:
+    """对超出预算的单块按换行或中文句末标点细分，尽量不截断完整行或句子。"""
+    if estimate_tokens(block, profile=profile) <= max_tokens:
         return [block]
     units: List[str] = []
     for line in block.splitlines():
         line = line.strip()
         if not line:
             continue
-        if len(line) <= max_chars:
+        if estimate_tokens(line, profile=profile) <= max_tokens:
             units.append(line)
-        else:
-            for s in re.split(r"(?<=[。！？；\.\!\?;])\s*", line):
-                s = s.strip()
-                if not s:
-                    continue
-                if len(s) <= max_chars:
-                    units.append(s)
-                else:
-                    for pos in range(0, len(s), max_chars):
-                        units.append(s[pos : pos + max_chars])
+            continue
+        for sentence in re.split(r"(?<=[。！？；\.\!\?;])\s*", line):
+            sentence = sentence.strip()
+            if not sentence:
+                continue
+            if estimate_tokens(sentence, profile=profile) <= max_tokens:
+                units.append(sentence)
+                continue
+            remaining = sentence
+            while remaining:
+                prefix, remaining = _take_prefix(remaining, max_tokens, profile)
+                units.append(prefix)
     packed: List[str] = []
-    cur = ""
-    for u in units:
-        sep = "\n" if cur else ""
-        if cur and len(cur) + len(sep) + len(u) > max_chars:
-            packed.append(cur)
-            cur = u
+    current = ""
+    current_tokens = 0
+    for unit in units:
+        unit_tokens = estimate_tokens(unit, profile=profile)
+        separator = (1 if current else 0) * _SEPARATOR_TOKENS
+        if current and current_tokens + separator + unit_tokens > max_tokens:
+            packed.append(current)
+            current, current_tokens = unit, unit_tokens
         else:
-            cur = cur + sep + u
-    if cur:
-        packed.append(cur)
+            current = f"{current}\n{unit}" if current else unit
+            current_tokens += separator + unit_tokens
+    if current:
+        packed.append(current)
     return packed
 
 
-def _structural_blocks(text: str, max_chars: int) -> List[str]:
+def _structural_blocks(text: str, max_tokens: int, profile: TokenProfile) -> List[str]:
     """保持代码块、表格块与段落边界完整地拆出基础语义单元。"""
     blocks: List[str] = []
     for part in _FENCE_RE.split(text):
@@ -68,47 +100,53 @@ def _structural_blocks(text: str, max_chars: int) -> List[str]:
         if not part:
             continue
         if part.startswith("```") and part.endswith("```"):
-            blocks.extend(_split_long_block(part, max_chars))
+            blocks.extend(_split_long_block(part, max_tokens, profile))
             continue
-        for para in re.split(r"\n{2,}", part):
-            para = para.strip()
-            if para:
-                blocks.extend(_split_long_block(para, max_chars))
+        for paragraph in re.split(r"\n{2,}", part):
+            paragraph = paragraph.strip()
+            if paragraph:
+                blocks.extend(_split_long_block(paragraph, max_tokens, profile))
     return blocks
 
 
-def _page_chunks(text: str, limit: int, overlap: int) -> Iterator[str]:
+def _page_chunks(
+    text: str, max_tokens: int, overlap_tokens: int, profile: TokenProfile
+) -> Iterator[str]:
     """在页内聚合完整段落，并为下一块保留预算范围内的结尾段落。"""
-    blocks: deque[str] = deque()
+    blocks: deque[Tuple[str, int]] = deque()
     size = 0
-    for block in _structural_blocks(text, limit):
-        if blocks and size + 2 + len(block) > limit:
-            yield "\n\n".join(blocks)
-            carry_limit = min(overlap, limit - len(block) - 2)
+    for block in _structural_blocks(text, max_tokens, profile):
+        block_tokens = estimate_tokens(block, profile=profile)
+        separator = _SEPARATOR_TOKENS if blocks else 0
+        if blocks and size + separator + block_tokens > max_tokens:
+            yield "\n\n".join(item[0] for item in blocks)
+            carry_limit = min(overlap_tokens, max(0, max_tokens - block_tokens - _SEPARATOR_TOKENS))
             while blocks and size > carry_limit:
-                size -= len(blocks.popleft())
+                size -= blocks.popleft()[1]
                 if blocks:
-                    size -= 2
-        size += len(block) + (2 if blocks else 0)
-        blocks.append(block)
+                    size -= _SEPARATOR_TOKENS
+        size += block_tokens + (_SEPARATOR_TOKENS if blocks else 0)
+        blocks.append((block, block_tokens))
     if blocks:
-        yield "\n\n".join(blocks)
+        yield "\n\n".join(item[0] for item in blocks)
 
 
 def split_document_chunks(
     pages: List[Tuple[int, str]],
     doc_id: str,
     version: int,
-    max_chars: int,
-    overlap: int,
+    max_tokens: int,
+    overlap_tokens: int,
+    profile: Optional[TokenProfile] = None,
 ) -> List[dict]:
-    """按段落/表格/代码块边界聚合切片，并保留相邻块整句重叠。"""
-    limit = max(128, int(max_chars))
-    overlap_budget = max(0, min(limit // 2, int(overlap)))
+    """按 token 预算、段落/表格/代码块边界聚合切片，并保留相邻块整段重叠。"""
+    active_profile = profile or DEFAULT_TOKEN_PROFILE
+    limit = max(64, int(max_tokens))
+    overlap_budget = max(0, min(limit // 2, int(overlap_tokens)))
 
     result: List[dict] = []
     for page, raw_text in pages:
-        for text in _page_chunks((raw_text or "").strip(), limit, overlap_budget):
+        for text in _page_chunks((raw_text or "").strip(), limit, overlap_budget, active_profile):
             ordinal = len(result)
             cid = "chunk_" + hashlib.sha256(f"{doc_id}:{version}:{ordinal}".encode()).hexdigest()[:24]
             result.append(dict(id=cid, ordinal=ordinal, page=page, text=text))

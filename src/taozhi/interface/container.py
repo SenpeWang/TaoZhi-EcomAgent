@@ -254,6 +254,6 @@ def build_document_import_service():
         index=ElasticLexicalIndex(),
         blobs=StorageBlobStore(),
         ids=JobIdGenerator(),
-        chunk_size=int(cfg.chunk_size),
-        chunk_overlap=int(cfg.chunk_overlap),
+        chunk_max_tokens=int(cfg.chunk_max_tokens),
+        chunk_overlap_tokens=int(cfg.chunk_overlap_tokens),
     )

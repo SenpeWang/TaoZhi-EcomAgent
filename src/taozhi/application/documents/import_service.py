@@ -31,15 +31,16 @@ class DocumentImportService:
 
     def __init__(self, repository: DocumentRepository, parser: DocumentParser,
                  embeddings: EmbeddingEncoder, index: LexicalIndex,
-                 blobs: BlobStore, ids: IdGenerator, chunk_size: int, chunk_overlap: int) -> None:
+                 blobs: BlobStore, ids: IdGenerator, chunk_max_tokens: int,
+                 chunk_overlap_tokens: int) -> None:
         self._repo = repository
         self._parser = parser
         self._embeddings = embeddings
         self._index = index
         self._blobs = blobs
         self._ids = ids
-        self._chunk_size = chunk_size
-        self._chunk_overlap = chunk_overlap
+        self._chunk_max_tokens = chunk_max_tokens
+        self._chunk_overlap_tokens = chunk_overlap_tokens
 
     def import_documents(self, tenant_code: str, documents: list[tuple[DocumentSpec, bytes]],
                          purge: bool = False) -> ImportResult:
@@ -57,8 +58,8 @@ class DocumentImportService:
             blob_name = self._ids.new("blob") + suffix
             self._blobs.put(tenant_id, blob_name, data)
             raw_chunks = split_document_chunks(
-                parsed.pages, spec.doc_id, 1, max_chars=self._chunk_size,
-                overlap=self._chunk_overlap,
+                parsed.pages, spec.doc_id, 1, max_tokens=self._chunk_max_tokens,
+                overlap_tokens=self._chunk_overlap_tokens,
             )
             chunks = [ChunkSpec(chunk["id"], chunk["ordinal"], chunk["page"], chunk["text"])
                       for chunk in raw_chunks]

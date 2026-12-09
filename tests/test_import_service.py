@@ -85,7 +85,7 @@ def _service(repo=None, index=None, blobs=None):
     return DocumentImportService(
         repository=repo or _Repo(), parser=_Parser(), embeddings=_Embeddings(),
         index=index or _Index(), blobs=blobs or _Blobs(), ids=_Ids(),
-        chunk_size=200, chunk_overlap=0,
+        chunk_max_tokens=200, chunk_overlap_tokens=0,
     )
 
 
