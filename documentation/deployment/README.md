@@ -121,3 +121,15 @@ make evals-center-check                    # 数据集 sha、基线唯一性与�
 | 备份与恢复演练 | 数据库和本地私有附件可使用仓库备份脚本，MinIO 对象另行备份。 |
 
 [备份与恢复脚本](../../scripts/backup_database.py) · [数据库模型](../database/)
+
+## 环境文件与优先级
+
+| 文件 | 是否入库 | 用途 |
+| --- | --- | --- |
+| `.env.example` | 是 | 公开模板，`cp .env.example .env` 后填写真实值 |
+| `.env` | 否（.gitignore） | 本地私有的模型、数据库、中间件与凭证 |
+| `config/test.env` | 是 | 免密测试环境，本地与远端 CI 共用 |
+
+加载顺序固定为：进程环境变量 > `ECOM_ENV_FILE` 指定文件 > 按 `ECOM_MODE` 选择的文件
+（`test` 取 `config/test.env`，其余取 `.env`）> 代码默认值。三种来源均由 python-dotenv
+统一载入，进程环境始终优先；测试库口令只经 `PGPASSWORD` 注入，不写入任何环境文件。
