@@ -47,6 +47,7 @@ Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，模�
 - 收件箱：Lead 读取用户追问/干预；子智能体完成/异常以消息进入 Lead 收件箱。`routed ≠ consumed ≠ completed` 语义沿用 Host 规格。
 - 证据/操作账本：子智能体每次工具调用写 `research_operations`/`research_evidence`，Lead 的 `finalize_report` 只能引用账本证据。
 - 暂停/取消：用户停止 → Mission stopped / Run cancelled；Lead 中断在跑子智能体；已完成的 Team 任务保留。
+- 子智能体生命周期：派发即启动守护线程 `research-team-<task_id>`；`LeadBoard.close()` 先置取消信号，再按 `RESEARCH_SUBAGENT_JOIN_SECONDS`（默认 5s）有界等待；未退出数量如实上报，守护线程不阻塞进程退出；模型调用受 AI 层单次预算约束。
 
 ## 5. 执行入口与评测
 

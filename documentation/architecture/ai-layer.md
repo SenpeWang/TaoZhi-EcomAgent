@@ -42,6 +42,8 @@ StopReason = stop | length | tool_calls | error | aborted
 4. 认证只从环境/凭据存储解析，禁止把 key 写入日志、Prompt 或报告。
 5. `usage.cache_read_tokens` 只能来自 Provider 原始字段；缺失为 `None`，不得伪造 0。
 6. Provider 不感知业务；新增 Provider 只加适配器，不改 Agent/RAG。
+7. 单次 `stream` / `complete` 受墙钟预算约束（`LLM_CALL_BUDGET_SECONDS`，默认 150s）：预算耗尽以 `error` + `done` 结束，并关闭底层事件流。
+8. Provider 网络超时取「通道超时」与「调用预算」的较小值；供应商 SDK 重试关闭（`max_retries=0`），通道切换只由 `FallbackProvider` 负责。
 
 ## 4. 缓存与顺序
 
@@ -55,6 +57,8 @@ StopReason = stop | length | tool_calls | error | aborted
 - Provider 选择、熔断、超时、重试集中在 `infrastructure/ai/fallback`；
 - Agent/RAG 只接收统一事件与错误；
 - 不允许在各业务模块重复实现通道选择。
+- `FallbackProvider` 以 `LLM_CALL_BUDGET_SECONDS` 作为单次调用墙钟预算，并叠加 `infrastructure/ai/deadline` 的运行剩余预算；
+- 预算耗尽时不再切换新通道，直接输出 `error` + `done`。
 
 ## 6. 测试 seam
 
