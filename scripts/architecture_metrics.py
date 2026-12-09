@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """架构度量：分层依赖、服务定位器、接口/适配器规模。"""
 from __future__ import annotations
 

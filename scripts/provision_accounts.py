@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """在企业正式库创建/补齐标准角色真实账号（员工 / 组长 / 管理员；老板由 manage_database.py bootstrap-owner 初始化）。
 
 与已删除的 seed_demo 区别：

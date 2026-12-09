@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """验证 Phoenix 导出的逐例指标和幂等写入。"""
 from __future__ import annotations
 

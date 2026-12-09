@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """检查 Git 实际提交内容，拒绝私有数据、秘密及未登记目录；只输出路径和类别。"""
 from __future__ import annotations
 

@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """检索排名、答案引用和配对自举的指标实现，口径见 BENCHMARK.md。"""
 from __future__ import annotations
 

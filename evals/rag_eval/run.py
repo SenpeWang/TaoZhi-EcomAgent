@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """运行企业知识库的检索、对抗与行为评测。
 
 使用已导入的当前版 PDF 和现有业务账号。运行参数见 --help，指标口径见 BENCHMARK.md。

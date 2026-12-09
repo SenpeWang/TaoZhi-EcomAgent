@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """应用容器启动前的依赖就绪闸门：依赖真正可用后再 exec 目标进程。
 
 Compose 的 depends_on 只在 docker compose up 时生效。宿主机重启后容器由

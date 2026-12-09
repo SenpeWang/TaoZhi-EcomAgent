@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """管理基线快照：把当前 evals/baseline.json 归档/更新到 evals/baseline/，记录代码演进。
 
 基线快照是"代码一步步演进"的实测记录，**允许修订**：同一次跑批的快照可按需更新内容，

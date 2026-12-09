@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """文档清单导入 CLI：只解析参数并调用 application 导入服务。"""
 from __future__ import annotations
 

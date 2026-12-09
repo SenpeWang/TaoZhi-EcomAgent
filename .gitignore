@@ -41,12 +41,9 @@ Thumbs.db
 .maintenance-*
 /data/private/accessory_pdfs/
 
-# 运行态产物与测试上传夹具，不进版本库
 /data/runtime/
 /data/private/test/
 
-# 私有文档目录整体忽略
 /docs/private/
 
-# 评测：运行产物不入库（基线快照 evals/baseline/ 与 evals/baseline.json 随代码进 Git，可修订）
 evals/reports/

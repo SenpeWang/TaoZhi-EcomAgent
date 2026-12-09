@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """开发门禁：暂存快照、前端风格、提交消息及推送范围；只检查，不修改待提交内容。"""
 from __future__ import annotations
 

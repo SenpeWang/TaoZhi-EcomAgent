@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """评估指标单元测试：口径一旦写错，所有基线和阈值决策都会跟着错，所以必须有测试盯住。
 
 运行：.venv/bin/python -m pytest evals/tests -q

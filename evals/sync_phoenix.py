@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """将 RAG 评估集、逐例进度或指定的 Agent 调研报告同步到 Phoenix。"""
 
 from __future__ import annotations
