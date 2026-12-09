@@ -29,9 +29,9 @@
 
 - **门禁分七类，本地只跑快的四类**：
   1. 仓库边界：`make check-repository`（敏感信息、未登记目录、大文件与二进制）
-  2. 语法与规范：`make check`（Python 编译）、`make lint-web check-format`（前端 ESLint/Prettier）
+  2. 语法与规范：`make check`（Python 编译 + 注释策略检查）、`make lint-web check-format`（前端 ESLint/Prettier）
   3. 生产构建：`make build-web`（TypeScript 类型检查与产物构建）
-  4. 配置契约：`make test` 中的纯配置断言（`tests/test_test_environment.py`，秒级）
+  4. 配置契约：`make test` 中的纯配置断言（`tests/test_test_environment.py`、`tests/test_env_contracts.py`，秒级）
   5. 全量回归：`make test`（离线权限、流程、开发门禁与评估单元测试）
   6. 迁移与轨迹回归：`make migrate-test`、`make evals-agent-replay`
   7. 提交范围：`make check-commits`
@@ -44,6 +44,7 @@
 - **禁止硬编码与死路径**：严禁在代码中硬编码任何主机绝对路径（如主机绝对路径）、固定条数限制或伪造参数；所有路径必须基于模块位置、标记文件（如 `STRUCTURE.md`）或环境变量动态自适应解析。
 - **严禁虚假内容与无中生有**：面向用户或前端广播的任何阶段思考、状态摘要、指标数据、采集数量（如货源条数、出厂价、验真结论等），必须 100% 真实反射底层智能体与工具调用的实际运行结果；绝对禁止通过写死文案向用户播报编造的虚假数字、提前断言或伪造成功。数据为 0 或抓取失败必须如实反映并客观说明备选降级方案。
 - **项目中不能硬编码,硬编码信息需要我确认**
+- **配置默认值集中**：环境变量读取与默认值只写在 `src/taozhi/config.py` 的 `Settings`/`Config`；业务代码不得散落 `os.getenv` 默认值。
 
 ## 7. 测试与评测一律使用现有正式账号（不区分测试/正式）
 - **没有独立测试账号**：本地演示、集成测试、评测与文档示例一律使用现有正式业务账号 `owner`（老板）、`admin`（系统管理员）、`leader`（组长）、`staff`（员工）；不得引入“测试账号/演示账号/测评账号”等第二套账号，不设置“测试账号”与“正式账号”的区分。
@@ -52,6 +53,8 @@
 ## 8. 代码注释规范（仅保留 Docstring，清理冗余注释）
 - **只写 Docstring**：Python 模块/类/函数与前端 TS/JS 导出的接口/函数统一只写规范 Docstring（Google Style / JSDoc），说明职责、参数与返回值。
 - **删除冗余注释**：禁止编写复述代码字面含义的行内注释、已废弃的旧逻辑注释及被注释掉的死代码；审查或修改文件时，发现此类冗余注释应一并删除。
+- **CI 强制拦截**：`make check` 执行 `scripts/check_comments.py`；除 docstring/JSDoc 与
+  可执行脚本首行 shebang 外，`#`、`//`、`/* */`、`<!-- -->` 以及配置文件的整行注释一律失败。
 
 ## 9. 容器网络与本地代理约定（WSL Demo 部署）
 - **强制使用宿主机网络**：本项目当前为 WSL2 单机 Demo/评测部署，`docker-compose.yml` 中的 `api`、`worker`、`migrate` 容器必须保持 `network_mode: host`，直接共享 WSL 宿主机网络与本地代理出口访问海外模型（禁止改回隔离 Bridge 网段导致海外通道超时）。
@@ -73,6 +76,12 @@
 - **推送后必须跟进结论**：推送后用 `gh run list --limit 1` 取 run id，`gh run watch <id> --exit-status` 等到变绿才算完成；失败必须贴出失败步骤与真实报错原文再修，不得重跑碰运气。
 - **本地不复刻远端环境**：需要干净依赖、独立测试库或真实容器的验证一律交给 GitHub CI；本地只跑第 1-4 类快检，避免重复搭建环境拖慢节奏。
 - **禁止妥协式变绿**：不得通过删测试、加 skip、改 `continue-on-error`、关闭工作流或放宽校验让红灯变绿。
+- **环境文件唯一加载链**：`.env.example` 是唯一公开模板（必须覆盖 `Settings` 全部字段），
+  私有 `.env` 不入库，`config/test.env` 是提交入库的免密测试环境；优先级固定为
+  进程环境 > `ECOM_ENV_FILE` > 按 `ECOM_MODE` 选择的文件 > 默认值，
+  测试模式不得读取开发者 `.env`。
+- **环境契约由测试兜底**：新增或重命名环境变量必须同步 `.env.example`，
+  否则 `tests/test_env_contracts.py` 直接失败；禁止把测试变量抄进 workflow。
 
 ## 12. 评测数据集文档路由（任何模型必须先读）
 
@@ -98,3 +107,17 @@
 - 仓库内只保留公开的指标口径、当前状态摘要和可复现命令；逐例结果、失败日志、Trace、Token、长表格只写私有记录。
 - 每次运行 RAG/Agent 评测，必须同时更新私有记录和对应层的 `AGENTS.md` 摘要；私有记录可引用本机 `evals/reports/` 报告路径。
 - 各层 `AGENTS.md` 必须写清“公开摘要 / 私有详细记录”的分工，禁止把详细实验记录写进受版本控制的文档。
+
+## 14. Agent 运行时经验规则
+
+- **唯一循环**：业务 Agent（Lead、子智能体、速答）只通过 `AgentHarness` 运行原生 tool_calls；
+  禁止业务代码手写 turn 循环，禁止用「prompt 内嵌 JSON Schema + `chat_json` 解析」驱动 Agent 循环。
+- **工具即契约**：每个业务动作对应一个 `AgentTool`，参数用独立 JSON Schema（`spec.parameters`）
+  声明；参数不合法、预算不足等以工具错误回传模型自纠，不直接抛给 UI。
+- **结构化收尾**：需要结构化结果时用终止工具（如 `submit_findings`）提交，不再为收尾额外
+  调用一次模型；无工具调用即终态，正文即结论。
+- **账本与证据单一来源**：工具轨迹统一记入 `ToolLedger`，证据、审计与进度分别由
+  `application/research/evidence.py` 与 `application/research/progress.py` 构建，禁止在节点内重复拼装。
+- **已删除层不得回流**：`infrastructure/llm`、`route_audit_scope`/`llm_route_history`/
+  `active_llm_endpoint`、`PromptPlan`/`McpToolRegistry`、`compact_observations` 均已移除，
+  禁止以兼容层、别名或双写字段恢复。
