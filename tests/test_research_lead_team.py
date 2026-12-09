@@ -1,11 +1,13 @@
 """Lead 原生 Team 工具调用循环契约测试（假模型/假 Team 任务板）。"""
 from __future__ import annotations
 
+import threading
+import time
 from unittest.mock import MagicMock
 
 from research_support import answer, scripted, tool_call
 
-from taozhi.application.research import lead_agent
+from taozhi.application.research import lead_agent, lead_board
 from taozhi.application.research.hooks import RuntimeHooks, register_hooks, unregister_hooks
 from taozhi.application.research.schemas import LeadSubtaskSchema, LeadTaskStepSchema
 from taozhi.application.research.task_board import use_task_board
@@ -168,3 +170,85 @@ def test_lead_call_tool_budget_rejects_and_keeps_loop_alive(research_llm):
     ]
     assert call_tool_errors
     assert result["report"] == "# 保温杯市场调研报告"
+
+
+def _alive_team_threads() -> list[threading.Thread]:
+    """返回仍存活的 research-team 线程。
+
+    Returns:
+        存活线程列表。
+    """
+    return [thread for thread in threading.enumerate()
+            if thread.name.startswith("research-team") and thread.is_alive()]
+
+
+def _join_team_threads(timeout: float = 3.0) -> None:
+    """等待 research-team 线程退出。
+
+    Args:
+        timeout: 最长等待秒数。
+    """
+    deadline = time.monotonic() + timeout
+    for thread in _alive_team_threads():
+        thread.join(max(0.0, deadline - time.monotonic()))
+
+
+def test_lead_node_leaves_no_subagent_threads(research_llm):
+    """Lead 节点返回时子智能体线程必须全部退出，不残留 research-team 线程。"""
+    board = _Board()
+    mock_llm = MagicMock()
+    mock_llm.chat.return_value = "# 保温杯市场调研报告"
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call("spawn_subagent", reason="派发子智能体", subtasks=[_subtask()]),
+            tool_call("finalize_report", reason="收敛交付", outline=["市场概览"]),
+        ],
+        subagent=_child_script(),
+    )
+    with research_llm(mock_llm), use_task_board(board):
+        result = lead_agent.lead_agent_node(_state())
+    _join_team_threads()
+    assert result["report"] == "# 保温杯市场调研报告"
+    assert board.completed
+    assert not _alive_team_threads()
+
+
+def test_lead_node_cancels_running_subagent_on_close(research_llm, monkeypatch):
+    """Lead 节点结束时会取消仍在跑的子智能体，并在有界等待内让其退出。"""
+    cancelled: list[str] = []
+
+    def slow_subagent(state, task, cancel_event, messages, parent_context=None):
+        """模拟卡在模型调用里的子智能体，只在收到取消信号后退出。"""
+        cancel_event.wait(30)
+        cancelled.append(task.task_id)
+        return {}
+
+    monkeypatch.setattr(lead_board, "_run_subagent", slow_subagent)
+    board = _Board()
+    mock_llm = MagicMock()
+    mock_llm.chat.return_value = "# 保温杯市场调研报告"
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call("spawn_subagent", reason="派发子智能体", subtasks=[_subtask()]),
+            tool_call("finalize_report", reason="收敛交付", outline=["市场概览"]),
+        ],
+        subagent=[],
+    )
+    events: list[str] = []
+    hooks = RuntimeHooks(emit_fn=lambda stage, progress: events.append(stage))
+    register_hooks("run_close", hooks)
+    state = {**_state(), "timeout_seconds": 1.0, "hook_run_id": "run_close"}
+    try:
+        started = time.monotonic()
+        with research_llm(mock_llm), use_task_board(board):
+            lead_agent.lead_agent_node(state)
+        elapsed = time.monotonic() - started
+    finally:
+        unregister_hooks("run_close")
+        _join_team_threads()
+    assert elapsed < 10.0
+    assert cancelled
+    assert any("取消" in stage for stage in events)
+    assert not _alive_team_threads()

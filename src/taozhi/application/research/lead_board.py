@@ -4,12 +4,13 @@ from __future__ import annotations
 import contextvars
 import threading
 import time
-from concurrent.futures import Future, ThreadPoolExecutor, wait as wait_futures
+from concurrent.futures import Future, wait as wait_futures
 from dataclasses import dataclass
 from typing import Any, Dict, List
 
 from opentelemetry import context as otel_context
 
+from taozhi.config import get_settings
 from taozhi.domain import telemetry
 from taozhi.domain.research import (
     EvidenceRecord,
@@ -20,7 +21,7 @@ from taozhi.domain.research import (
 )
 
 from .evidence import active_evidence
-from .hooks import RuntimeHooks
+from .hooks import RuntimeHooks, emit_progress
 from .orchestration import serialize_task
 from .subagents import subagent_worker_node
 from .task_board import current_task_board
@@ -92,12 +93,14 @@ def _run_subagent(
 class LeadBoard:
     """Lead 黑板：证据池、Team 任务、在跑子智能体、预算计数与终态。"""
 
-    def __init__(self, *, state: Dict[str, Any], budget: ResearchBudget, hooks: RuntimeHooks) -> None:
-        """从图状态恢复黑板字段与并发执行器。
+    def __init__(self, *, state: Dict[str, Any], budget: ResearchBudget, hooks: RuntimeHooks,
+                 join_seconds: float | None = None) -> None:
+        """从图状态恢复黑板字段与子智能体线程状态。
 
         Args:
             state: LangGraph 图状态。
             budget: 本次调研预算。
+            join_seconds: 关闭时等待子智能体退出的秒数；省略时读取 Settings。
             hooks: 运行时回调。
         """
         self.state = state
@@ -127,10 +130,19 @@ class LeadBoard:
         self.guard_rejections: List[str] = []
         self.coordinator_calls = int(state.get("coordinator_tool_calls", 0))
         self.task_board = current_task_board()
-        self.executor = ThreadPoolExecutor(
-            max_workers=budget.max_parallel_subagents,
-            thread_name_prefix="research-team",
+        self._join_seconds = float(
+            get_settings().research_subagent_join_seconds if join_seconds is None else join_seconds
         )
+        self._threads: Dict[str, threading.Thread] = {}
+
+    @property
+    def join_seconds(self) -> float:
+        """返回关闭时等待子智能体退出的秒数。
+
+        Returns:
+            等待秒数。
+        """
+        return self._join_seconds
 
     def active_evidence(self) -> List[EvidenceRecord]:
         """返回黑板当前有效的证据包。"""
@@ -158,6 +170,7 @@ class LeadBoard:
                 delta = {}
             self.merge(delta)
             self.running.pop(task_id, None)
+            self._threads.pop(task_id, None)
 
     def wait(self, timeout: float) -> None:
         """等待全部在跑子智能体结束（最多 timeout 秒）并收取结果。"""
@@ -167,14 +180,38 @@ class LeadBoard:
         self.collect()
 
     def dispatch(self, tasks: List[SubagentTaskSpec]) -> None:
-        """并发派发子智能体，每项继承父级追踪上下文。"""
+        """并发派发子智能体，每项运行在可取消的守护线程并继承父级追踪上下文。"""
         team_context = otel_context.get_current()
         for task in tasks:
             cancel_event = threading.Event()
             messages = list(self.queued_messages.pop(task.task_id, []))
+            future: Future = Future()
             child_context = contextvars.copy_context()
-            future = self.executor.submit(
-                child_context.run,
+            thread = threading.Thread(
+                target=self._run_in_thread,
+                args=(task, cancel_event, messages, team_context, future, child_context),
+                name=f"research-team-{task.task_id}",
+                daemon=True,
+            )
+            self._threads[task.task_id] = thread
+            thread.start()
+            self.running[task.task_id] = RunningSubagent(future, cancel_event, messages)
+
+    def _run_in_thread(self, task: SubagentTaskSpec, cancel_event: threading.Event,
+                       messages: List[str], team_context: Any, future: Future,
+                       child_context: contextvars.Context) -> None:
+        """在守护线程内执行子智能体并把结果交给 Future。
+
+        Args:
+            task: 子任务规约。
+            cancel_event: 取消信号。
+            messages: 待转达消息。
+            team_context: 父级追踪上下文。
+            future: 结果承载对象。
+            child_context: 派发时从父级复制的 contextvars 上下文。
+        """
+        try:
+            delta = child_context.run(
                 _run_subagent,
                 {**self.state, **self.work},
                 task,
@@ -182,7 +219,10 @@ class LeadBoard:
                 messages,
                 team_context,
             )
-            self.running[task.task_id] = RunningSubagent(future, cancel_event, messages)
+        except Exception as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(delta)
 
     def remaining_seconds(self) -> float:
         """返回本轮剩余时间预算（秒）。"""
@@ -190,9 +230,23 @@ class LeadBoard:
         return max(1.0, self.budget.timeout_seconds - (time.time() - started_at))
 
     def close(self) -> None:
-        """收敛剩余子智能体并关闭并发执行器。"""
-        self.wait(0)
-        self.executor.shutdown(wait=False, cancel_futures=True)
+        """取消在跑子智能体、有界等待，并如实上报未退出的子智能体。"""
+        cancelled = sorted(self.running)
+        for running in self.running.values():
+            running.cancel_event.set()
+        self.wait(self._join_seconds)
+        abandoned = sorted(self.running)
+        for task_id in abandoned:
+            self._threads.pop(task_id, None)
+        self.running.clear()
+        if cancelled:
+            emit_progress(self.hooks, f"[system] 已取消 {len(cancelled)} 个在跑子智能体")
+        if abandoned:
+            emit_progress(
+                self.hooks,
+                f"[system] {len(abandoned)} 个子智能体在 {self._join_seconds:.1f}s 内未退出："
+                f"{'、'.join(abandoned)}",
+            )
 
 
 __all__ = ["LeadBoard", "RunningSubagent"]

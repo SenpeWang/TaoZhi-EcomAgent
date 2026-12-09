@@ -113,6 +113,7 @@ class Settings(BaseSettings):
     research_task_max_steps: int = Field(default=12, ge=2, le=50)
     research_task_step_title_chars: int = Field(default=120, ge=10, le=500)
     research_task_step_notes_chars: int = Field(default=500, ge=0, le=2000)
+    research_subagent_join_seconds: float = Field(default=5.0, gt=0.0, le=60.0)
 
     memory_recall_enabled: bool = True
     memory_long_term_limit: int = Field(default=8, ge=1, le=50)
