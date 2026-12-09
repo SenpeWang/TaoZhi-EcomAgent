@@ -25,7 +25,8 @@
 | --- | --- | --- | --- |
 | `ModelGateway` | `domain/interfaces/model.py` | `chat(messages, tier, ...)`、`chat_json(messages, schema, ...)` | `ModelUnavailable` |
 | `ModelClient` | `domain/interfaces/model_runtime.py` | `chat`/`chat_json`/`close`/上下文管理 | `ModelOutputDeliveryError` |
-| `ModelRuntime` | `domain/interfaces/model_runtime.py` | `client(...)` | 未配置时抛 `RuntimeError` |
+| `AgentModelSession` | `domain/ai/provider.py` | `model`、`stream(context)`（原生工具调用事件流） | 事件流内编码错误 |
+| `ModelRuntime` | `domain/interfaces/model_runtime.py` | `client(...)`、`agent_client(...)` | 未配置时抛 `RuntimeError` |
 | `MemoryStore` | `domain/interfaces/memory.py` | `remember_fact(...)`/`recall_facts(...)`、`remember_rule(...)`/`recall_rules(...)` | 由适配器转换 |
 | `ConversationMemory` | `domain/interfaces/memory.py` | `get_followup_context(...)`、`store(tenant_id=...)`、`load_digest(...)`/`save_digest(...)` | 未配置时抛 `RuntimeError` |
 

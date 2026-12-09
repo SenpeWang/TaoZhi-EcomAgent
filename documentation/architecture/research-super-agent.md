@@ -38,7 +38,7 @@
 | `wait_subagents` | names/timeout_ms | settled | 等待完成通知或超时；不返回长正文 |
 | `finalize_report` | outline/report_markdown | delivery | 仅 Lead 可调用；报告必须可追溯到证据/账本 |
 
-Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，每轮由 `responder` 输出「动作 + 参数」，由 `AgentTool` 执行并把结果记入工具账本与观测；直到 `finalize_report` 或预算耗尽/取消。策略按职责拆分：`lead_context`（上下文准备）、`lead_actions`（Team 动作）、`lead_board`（黑板与并发执行）、`lead_agent`（轮前预算与终态收敛）。预算沿用现有`ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
+Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，模型通过原生 function calling 选择 Team 工具（每个工具独立 JSON Schema），由 `AgentTool` 执行并把结果记入工具账本；直到 `finalize_report` 或预算耗尽/取消。策略按职责拆分：`lead_context`（上下文准备）、`lead_actions`（Team 动作）、`lead_board`（黑板与并发执行）、`lead_agent`（轮前预算与终态收敛）。预算沿用现有`ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
 
 ## 4. 状态与持久化
 
@@ -53,7 +53,7 @@ Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，每�
 当前实现状态：Lead Agent Loop、Team 任务板、子智能体派生/等待/消息/中断、
 finalize_report 与速答已接线；旧 `planner.py` 与 LangGraph `Send` 扇出已删除，`graph.py` 仅保留
 Lead 节点与归档节点。分节 6 的删除清单已执行完毕：旧 planner/Send、旧 orchestrator 决策 schema、
-旧历史只读接口、评论/依赖表与相关测试均已删除；Lead 决策命名为 LeadDecisionSchema，动作收敛为 DSH Team 工具。
+旧历史只读接口、评论/依赖表与相关测试均已删除；Lead 动作收敛为 DSH Team 原生工具，决策字段（reason/outline/invalidate_evidence_ids/working_steps）并入各工具 JSON Schema。
 
 
 - 保留 `application/research/graph.execute_autonomous_agents(**kwargs)` 作为唯一执行入口与返回契约（report/evidence_pool/subagents/elapsed/trace_id/system_status/stop_reason 等）；内部改为 Lead Loop + Subagent Runtime，不再使用 LangGraph Send 扇出节点。
@@ -77,7 +77,7 @@ Lead 节点与归档节点。分节 6 的删除清单已执行完毕：旧 plann
 ## 8. 工作记忆与任务进度展示
 
 - **结构由人定义**：`LeadTaskStepSchema`（id/title/status/notes）与
-  `LeadDecisionSchema.working_steps`；Prompt v3 规定「2 步及以上必须填写、每轮回写、
+  `LeadToolArguments.working_steps`；Prompt v4 规定「2 步及以上必须填写、每轮回写、
   completed 不回退、同时最多一个 in_progress、只记录真实执行」。
 - **服务端归一**：`normalize_working_steps` 去重、按配置截断
   （`research_task_max_steps`、`research_task_step_title_chars`、

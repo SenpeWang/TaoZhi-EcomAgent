@@ -76,3 +76,9 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 > evidence（证据/审计/任务板统一构建）、progress（进度文案）并把 Lead 拆为 lead_board/lead_context/
 > lead_actions/lead_agent；删除空路由审计兼容层 route_audit_scope、黑板死字段与重复的会话净化包装；
 > 接口严格口径降至 645，分层/评测直连数据库守卫保持 0，全仓 Python 行数 59,694。
+
+> 2026-12-09 原生工具调用：调研 Lead/子智能体/速答全部改用 OpenAI-compatible `tools`
+> function calling（`AgentModelSession` + 逐工具 JSON Schema），删除 LeadDecisionSchema、
+> SubagentStep/QuickAnswer 决策 schema 与 `_step_arguments` 参数翻译层；子智能体新增
+> `submit_findings` 终止工具，删除 `compact_observations` 与决策提示词中的 schema 段落；
+> 接口严格口径 652，分层/评测直连数据库守卫保持 0，全仓 Python 行数 59,347。
