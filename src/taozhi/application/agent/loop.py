@@ -1,7 +1,5 @@
-"""Agent turn 循环的唯一实现：事件、工具派发与终止语义。"""
+"""Agent turn 循环的唯一实现：事件、原生工具派发与终止语义。"""
 from __future__ import annotations
-
-from typing import Callable
 
 from taozhi.domain.ai.types import (
     AssistantMessage,
@@ -21,31 +19,20 @@ from .contracts import (
     BeforeTurnHook,
     StreamFn,
     TurnContextBuilder,
-    TurnResponder,
     UnknownToolHandler,
 )
 
-Listener = Callable[[AgentEvent], None]
-
 
 class Agent:
-    """有状态 Agent：负责消息、事件、工具执行与 turn 循环。
-
-    两种回合来源共用同一循环：
-
-    - 原生流式工具调用：传入 ``model`` 与 ``stream_fn``；
-    - 业务结构化策略：传入 ``responder``，由策略把业务决策映射成工具调用回合
-      或文本回合。
-    """
+    """有状态 Agent：负责消息、事件、原生工具执行与 turn 循环。"""
 
     def __init__(
         self,
         *,
-        model: Model | None = None,
+        model: Model,
+        stream_fn: StreamFn,
         system_prompt: str = "",
         tools: tuple[AgentTool, ...] = (),
-        stream_fn: StreamFn | None = None,
-        responder: TurnResponder | None = None,
         turn_context: TurnContextBuilder | None = None,
         before_turn: BeforeTurnHook | None = None,
         on_unknown_tool: UnknownToolHandler | None = None,
@@ -54,11 +41,10 @@ class Agent:
         """初始化 Agent。
 
         Args:
-            model: 原生流式模式的默认模型。
-            system_prompt: 原生流式模式默认 system 提示词。
+            model: 本次运行使用的模型。
+            stream_fn: 原生工具调用事件流函数。
+            system_prompt: 默认 system 提示词。
             tools: 注册工具。
-            stream_fn: 原生流式模式的模型事件流函数。
-            responder: 策略式回合生产者，优先于 stream_fn。
             turn_context: 每轮上下文构建器，默认使用静态 system 与历史消息。
             before_turn: 每轮开始前的检查钩子，返回终止原因即结束。
             on_unknown_tool: 未注册工具的兜底处理，返回工具结果文本。
@@ -66,36 +52,30 @@ class Agent:
         """
         if max_turns < 1:
             raise ValueError("max_turns 必须大于 0")
-        if responder is None and (model is None or stream_fn is None):
-            raise ValueError("Agent 需要 responder 或 (model, stream_fn)")
         self.model = model
+        self.stream_fn = stream_fn
         self.system_prompt = system_prompt
         self.tools = tools
         self._tool_map = {tool.spec.name: tool for tool in tools}
-        self.stream_fn = stream_fn
-        self.responder = responder or self._stream_responder
         self.turn_context = turn_context or self._default_context
         self.before_turn = before_turn
         self.on_unknown_tool = on_unknown_tool
         self.max_turns = max_turns
         self.messages: list[Message] = []
-        self._listeners: list[Listener] = []
         self._events: list[AgentEvent] = []
-
-    def subscribe(self, listener: Listener) -> None:
-        """注册事件监听器。"""
-        self._listeners.append(listener)
 
     def prompt(self, text: str) -> AgentResult:
         """追加用户消息并运行 turn 循环。"""
         self.messages.append(UserMessage(content=text))
         return self._run()
 
+    def inject(self, text: str) -> None:
+        """运行中注入一条用户消息（Lead 干预等），下一轮上下文可见。"""
+        self.messages.append(UserMessage(content=text))
+
     def _emit(self, event: AgentEvent) -> None:
-        """追加事件并通知订阅者。"""
+        """追加生命周期事件。"""
         self._events.append(event)
-        for listener in self._listeners:
-            listener(event)
 
     def _default_context(self, turn: int, messages: tuple[Message, ...]) -> Context:
         """用静态 system 与累计消息构造默认上下文。"""
@@ -106,11 +86,8 @@ class Agent:
             tools=tuple(tool.spec for tool in self.tools),
         )
 
-    def _stream_responder(self, turn: int, context: Context) -> AssistantMessage:
-        """消费模型事件流并聚合为助手回合。"""
-        del turn
-        if self.model is None or self.stream_fn is None:
-            return AssistantMessage(stop_reason="error", error="Agent 缺少 model/stream_fn")
+    def _collect(self, context: Context) -> AssistantMessage:
+        """消费原生流事件并聚合为助手回合。"""
         parts: list[str] = []
         tool_calls: list[ToolCall] = []
         error: str | None = None
@@ -134,18 +111,21 @@ class Agent:
     def _execute_tool(self, call: ToolCall) -> tuple[ToolResultMessage, str | None, bool]:
         """执行工具调用并返回结果消息、错误说明与是否终止。"""
         tool = self._tool_map.get(call.name)
-        if tool is None and self.on_unknown_tool is not None:
+        if tool is None and self.on_unknown_tool is None:
+            message = f"未注册工具：{call.name}"
+            return ToolResultMessage(call.id, call.name, message, is_error=True), message, False
+        if tool is None:
             try:
                 content = self.on_unknown_tool(call)
             except Exception as exc:
                 return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
             return ToolResultMessage(call.id, call.name, str(content), is_error=True), f"unknown tool: {call.name}", False
         try:
-            value = tool.execute(call.arguments) if tool is not None else ""
+            value = tool.execute(call.arguments)
             return (
                 ToolResultMessage(call.id, call.name, str(value)),
-                None if tool is not None else f"unknown tool: {call.name}",
-                bool(tool is not None and tool.terminal),
+                None,
+                tool.terminal,
             )
         except Exception as exc:
             return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
@@ -160,12 +140,12 @@ class Agent:
         for turn in range(1, self.max_turns + 1):
             turns = turn
             self._emit(AgentEvent("turn_start"))
-            reason = self.before_turn(turn) if self.before_turn is not None else None
+            reason = self.before_turn(turn, self) if self.before_turn is not None else None
             if reason is not None:
                 stop = reason
                 break
             context = self.turn_context(turn, tuple(self.messages))
-            assistant = self.responder(turn, context)
+            assistant = self._collect(context)
             self.messages.append(assistant)
             self._emit(AgentEvent("message_start", message=assistant))
             if assistant.error:
@@ -195,8 +175,10 @@ class Agent:
 
 
 def tool_error_result(call: ToolCall, exc: Exception) -> ToolResultMessage:
-    """把工具异常转换为错误工具结果。"""
-    return ToolResultMessage(call.id, call.name, "", is_error=True)
+    """把工具异常转换为携带原因的错误工具结果。"""
+    return ToolResultMessage(
+        call.id, call.name, f"工具执行失败：{type(exc).__name__}: {exc}", is_error=True
+    )
 
 
 __all__ = ["Agent", "tool_error_result"]

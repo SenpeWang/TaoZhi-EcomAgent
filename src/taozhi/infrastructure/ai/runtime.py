@@ -6,7 +6,8 @@ import json
 import time
 from typing import Any, Iterator
 
-from taozhi.domain.ai.types import Context, Model, UserMessage
+from taozhi.domain.ai.provider import AgentModelSession
+from taozhi.domain.ai.types import Context, Model, StreamEvent, UserMessage
 from taozhi.domain.observability import record_llm_call
 from taozhi.domain.interfaces.model_runtime import ModelClient, ModelRuntime
 from taozhi.infrastructure.ai.catalog import build_default_models
@@ -106,6 +107,45 @@ class AiModelClient(ModelClient):
         return False
 
 
+class AiAgentModelSession(AgentModelSession):
+    """基于 AI Models 的原生工具调用会话。"""
+
+    def __init__(self, models: Any, model: Model) -> None:
+        """保存 Models 与默认模型。"""
+        self._models = models
+        self._model = model
+
+    @property
+    def model(self) -> Model:
+        """返回本次运行使用的默认模型。"""
+        return self._model
+
+    def stream(self, context: Context) -> Iterator[StreamEvent]:
+        """返回归一化事件流，并记录 LLM span 与 token 用量。"""
+        started = time.monotonic()
+        usage: Any = None
+        with node_span("llm.chat", "LLM",
+                       {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
+            try:
+                for event in self._models.stream(self._model, context):
+                    if event.type == "done" and event.usage is not None:
+                        usage = event.usage
+                    yield event
+            finally:
+                if usage is not None:
+                    if span is not None:
+                        span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT,
+                                           usage.input_tokens)
+                        span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION,
+                                           usage.output_tokens)
+                        span.set_attribute(
+                            SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
+                            usage.total_tokens or usage.input_tokens + usage.output_tokens,
+                        )
+                    record_llm_call("fast", time.monotonic() - started,
+                                    usage.input_tokens, usage.output_tokens)
+
+
 class AiModelRuntime(ModelRuntime):
     """基于 AI Models 的模型运行期。"""
 
@@ -118,6 +158,17 @@ class AiModelRuntime(ModelRuntime):
         candidates = models.list_models()
         model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
         yield AiModelClient(models, model, on_attempt=on_attempt)
+
+    @contextmanager
+    def agent_client(self, *, settings: Any = None,
+                     allow_overseas: bool = True) -> Iterator[AgentModelSession]:
+        """打开原生工具调用模型会话。"""
+        current = settings or taozhi_config.get_settings()
+        models = build_default_models(current, allow_overseas=allow_overseas)
+        candidates = models.list_models()
+        model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
+        yield AiAgentModelSession(models, model)
+
 
 def configure_default_model_runtime() -> None:
     """把 AI Models 运行期注入领域端口。"""

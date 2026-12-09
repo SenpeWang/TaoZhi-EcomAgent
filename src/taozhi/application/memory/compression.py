@@ -125,62 +125,6 @@ def compact_evidence(
     return _finish(result, budget_tokens=budget_tokens, profile=profile, summarizer=summarizer)
 
 
-def compact_observations(
-    observations: Sequence[Mapping[str, Any]],
-    *,
-    budget_tokens: int,
-    keep_recent: int,
-    preview_chars: int,
-    profile: TokenProfile,
-    summarizer: Summarizer | None = None,
-) -> CompactionResult:
-    """把较早工具观测压成单行摘要，最近若干步保留原文。
-
-    Args:
-        observations: 子智能体 ReAct 观测记录。
-        budget_tokens: 压缩后允许的 Token 上限。
-        keep_recent: 保留原文的最近步数。
-        preview_chars: 每条摘要保留的观测字符数。
-        profile: Token 估算参数。
-        summarizer: 可选的模型摘要回调。
-
-    Returns:
-        压缩结果；`kept` 为最近若干步原始观测。
-    """
-    items = [dict(item) for item in observations]
-    keep = max(0, int(keep_recent))
-    kept = items[-keep:] if keep else []
-    older = items[: len(items) - len(kept)]
-    before = sum(_text_tokens(str(item), profile) for item in items)
-    lines: list[str] = []
-    dropped: list[str] = []
-    for item in older:
-        step = str(item.get("step") or "")
-        tool = str(item.get("tool") or "")
-        status = str(item.get("status") or "")
-        data_count = item.get("data_count")
-        query = ""
-        parameters = item.get("parameters") or {}
-        if isinstance(parameters, Mapping):
-            query = str(parameters.get("query") or parameters.get("keyword") or parameters.get("url") or "")
-        preview = str(item.get("preview") or "").replace("\n", " ")[: max(1, int(preview_chars))]
-        line = f"- 第{step}步 {tool} 状态={status} 条数={data_count} 查询={query}；观测：{preview}"
-        lines.append(line)
-        if step:
-            dropped.append(f"step_{step}")
-    result = CompactionResult(
-        summary="\n".join(lines),
-        kept=kept,
-        kept_ids=[f"step_{item.get('step')}" for item in kept],
-        dropped_ids=dropped,
-        refs=list(dropped),
-        tokens_before=before,
-        tokens_after=_text_tokens("\n".join(lines), profile)
-        + sum(_text_tokens(str(item), profile) for item in kept),
-    )
-    return _finish(result, budget_tokens=budget_tokens, profile=profile, summarizer=summarizer)
-
-
 def needs_summary(result: CompactionResult, *, budget_tokens: int) -> bool:
     """判断确定性压缩后是否仍超出预算。"""
     return result.tokens_after > budget_tokens

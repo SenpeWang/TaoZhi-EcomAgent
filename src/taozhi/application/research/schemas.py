@@ -4,7 +4,7 @@ from __future__ import annotations
 import operator
 from typing import Annotated, Any, Dict, List, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from typing_extensions import TypedDict
 
 from taozhi.domain.research import EvidenceRecord
@@ -36,51 +36,84 @@ class LeadTaskStepSchema(BaseModel):
     notes: str = Field(default="", description="失败尝试、关键结论或避坑记录")
 
 
-class LeadDecisionSchema(BaseModel):
-    """协调员单轮调度决策的结构化输出。"""
-    action: Literal["team_task_create", "spawn_subagent", "wait_subagents",
-                   "send_subagent_message", "interrupt_agent", "finalize_report",
-                   "quick_answer", "call_tool"] = Field(
-        description="DSH Team 工具：创建 Team 任务、派发/等待/联系/中断子智能体、收敛交付")
-    thought: str = Field(description="根据已有证据、信息缺口与更新要求做出的调度理由")
-    outline: List[str] = Field(default_factory=list, description="3-4个核心研报章节维度")
+class SubagentFindingsSchema(BaseModel):
+    """子智能体基于工具实测的交卷结论。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    findings_summary: str = Field(description="基于工具实测结果的客观结论摘要")
+    key_metrics: List[str] = Field(
+        default_factory=list,
+        description="从工具结果直接提取的关键数据事实（含价格/起订量/销量/痛点，严禁编造）",
+    )
+    gaps_or_errors: List[str] = Field(
+        default_factory=list,
+        description="客观存在的空结果、抓包失败或尚待补充的缺口",
+    )
+
+
+class LeadToolArguments(BaseModel):
+    """Lead 每轮 Team 工具调用的公共决策字段。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(description="本轮决策依据（写入审计轨迹）")
+    outline: List[str] = Field(default_factory=list, description="3-4 个核心研报章节维度")
     invalidate_evidence_ids: List[str] = Field(default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）")
     working_steps: List[LeadTaskStepSchema] = Field(
         default_factory=list,
         description="调研需要 2 步及以上时的工作步骤清单；每轮回写最新状态，单步速答可留空",
     )
-    subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="当 action=team_task_create/spawn_subagent 时的 Team 子任务列表")
-    tool_name: str = Field(default="", description="当 action=call_tool 时调用的工具名")
-    query_or_url: str = Field(default="", description="当 action=call_tool 时的检索词或目标 URL")
-    timezone: str | None = Field(default=None, description="读取时间时的 IANA 时区")
-    subagent_name: str = Field(default="", description="send/interrupt 的目标子智能体名称或任务号")
-    task_id: str = Field(default="", description="Team 任务编号")
+
+
+class TeamTaskCreateArguments(LeadToolArguments):
+    """team_task_create：把调研拆成互不重叠的 Team 任务写入任务板。"""
+
+    subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="待派发的子任务列表")
+
+
+class SpawnSubagentArguments(LeadToolArguments):
+    """spawn_subagent：为 Team 任务派发子智能体。"""
+
+    subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="本轮派发的子任务列表")
+    task_id: str = Field(default="", description="复用已有 Team 任务编号")
+
+
+class WaitSubagentsArguments(LeadToolArguments):
+    """wait_subagents：等待在跑子智能体完成或超时。"""
+
+    timeout_ms: int = Field(default=0, ge=0, description="等待上限（毫秒）；0 表示剩余预算")
+
+
+class SendSubagentMessageArguments(LeadToolArguments):
+    """send_subagent_message：向在跑/待派发子智能体补充要求。"""
+
+    task_id: str = Field(default="", description="目标 Team 任务编号")
+    subagent_name: str = Field(default="", description="目标子智能体名称或任务号")
     message: str = Field(default="", description="发给子智能体的原文消息")
-    timeout_ms: int = Field(default=0, ge=0, description="wait_subagents 的等待上限（毫秒），0 表示剩余预算")
 
 
-class _QuickAnswerSchema(BaseModel):
-    """速答 Worker 的一次工具决策或直接回答。"""
+class InterruptAgentArguments(LeadToolArguments):
+    """interrupt_agent：中断一个跑偏的子智能体。"""
 
-    action: Literal["answer", "call_tool"] = Field(description="answer 直接回答；call_tool 调用一次授权工具后再回答")
-    thought: str = Field(description="本轮判断依据")
-    tool_name: str = Field(default="", description="call_tool 时的工具名，仅限 search_web、fetch_web_page、get_current_time")
-    query_or_url: str = Field(default="", description="call_tool 时的检索词或目标 URL")
+    task_id: str = Field(default="", description="目标 Team 任务编号")
+    subagent_name: str = Field(default="", description="目标子智能体名称或任务号")
+
+
+class CallToolArguments(LeadToolArguments):
+    """call_tool：协调员直接调用一次轻量核验工具。"""
+
+    tool_name: str = Field(default="", description="要调用的授权 MCP 工具名")
+    query_or_url: str = Field(default="", description="检索词或目标 URL")
     timezone: str | None = Field(default=None, description="读取时间时的 IANA 时区")
-    answer: str = Field(default="", description="action=answer 时的简洁回答；资料不足时如实说明")
-    gaps: List[str] = Field(default_factory=list, description="无法确认或需要转研究 Worker 的缺口")
 
 
-class _SubagentStepSchema(BaseModel):
-    """研究子智能体单步工具调用或交卷决策的结构化输出。"""
-    action: Literal["call_tool", "finish"] = Field(description="call_tool 调用授权工具探索；finish 证据足够交卷")
-    thought: str = Field(description="当前观察后的简短推理，说明为什么换词检索、深抓链接或可以结束")
-    tool_name: str = Field(default="", description="当 action=call_tool 时的工具名")
-    query_or_url: str = Field(default="", description="当 action=call_tool 时的搜索词或 fetch_web_page 目标 URL")
-    timezone: str | None = Field(default=None, description="读取当前时间时使用的 IANA 时区，省略则用 Asia/Shanghai")
-    findings_summary: str = Field(default="", description="当 action=finish 时基于工具实测结果的客观结论摘要")
-    key_metrics: List[str] = Field(default_factory=list, description="从工具结果直接提取的关键数据事实（含价格/起订量/销量/痛点，严禁编造）")
-    gaps_or_errors: List[str] = Field(default_factory=list, description="客观存在的空结果、抓包失败或尚待补充的缺口")
+class FinalizeReportArguments(LeadToolArguments):
+    """finalize_report：基于黑板有效证据收敛生成终审研报。"""
+
+
+class QuickAnswerArguments(LeadToolArguments):
+    """quick_answer：简单问题直接速答，不生成完整研报。"""
 
 
 class AutonomousAgentState(TypedDict):
@@ -126,9 +159,16 @@ class AutonomousAgentState(TypedDict):
 
 __all__ = [
     "AutonomousAgentState",
-    "LeadDecisionSchema",
+    "CallToolArguments",
+    "FinalizeReportArguments",
+    "InterruptAgentArguments",
     "LeadSubtaskSchema",
     "LeadTaskStepSchema",
-    "_QuickAnswerSchema",
-    "_SubagentStepSchema",
+    "LeadToolArguments",
+    "QuickAnswerArguments",
+    "SendSubagentMessageArguments",
+    "SpawnSubagentArguments",
+    "SubagentFindingsSchema",
+    "TeamTaskCreateArguments",
+    "WaitSubagentsArguments",
 ]

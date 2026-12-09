@@ -1,43 +1,36 @@
-"""调研 Lead Agent：DSH Agent Teams 风格的模型驱动工具循环。
+"""调研 Lead Agent：原生 Team 工具调用循环。
 
 Lead 负责理解 Mission、创建 Team 任务、派发/等待子智能体、吸收证据并收敛交付。
 turn 循环、预算、事件与工具派发统一由 ``AgentHarness`` 负责；本模块只做策略：
-本轮上下文准备、结构化决策、决策落库与终态收敛。
+本轮上下文准备、原生工具调用与终态收敛。
 """
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict
 
-from taozhi.domain import telemetry
-
-from taozhi.application.agent.contracts import AgentStop, AssistantMessage, tool_call_turn
+from taozhi.application.agent.contracts import AgentStop
 from taozhi.application.agent.harness import AgentHarness
-from taozhi.application.memory.working import normalize_working_steps
 from taozhi.config import get_settings
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.ai.types import Context, Message, ToolResultMessage, UserMessage
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
+from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
     AgentRunState,
     ResearchBudget,
     ResearchStatus,
     StopReason,
-    classify_steering_impact,
     evaluate_hard_stop,
 )
 
-from .hooks import emit_progress, emit_working_memory, get_hooks, is_cancelled
+from .hooks import emit_progress, get_hooks, is_cancelled
 from .lead_actions import TeamActions, run_synthesizer
 from .lead_board import LeadBoard
-from .lead_context import LeadTurn, prepare_lead_turn
-from .orchestration import decide_lead_action
-from .schemas import AutonomousAgentState, LeadDecisionSchema
+from .lead_context import prepare_lead_turn
+from .schemas import AutonomousAgentState
 
-_NEXT_ACTION_LABELS = {
-    "spawn_subagent": "dispatch_subagents",
-    "finalize_report": "synthesizer",
-}
-_DEFAULT_OUTLINE = ["市场概况与消费者痛点", "竞品价格带与卖点格局", "选品优化与落地建议"]
+_LAST_ACTION_LIMIT = 600
 
 
 def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> Dict[str, Any]:
@@ -77,10 +70,10 @@ def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> Dict
 
 
 class _LeadLoop:
-    """一次 Lead 运行的策略：轮前预算、决策落库与终态收敛。"""
+    """一次 Lead 运行的策略：轮前预算、上下文准备与终态收敛。"""
 
     def __init__(self, state: AutonomousAgentState) -> None:
-        """从图状态恢复预算、黑板与动作集合。"""
+        """从图状态恢复预算、黑板与 Team 工具集合。"""
         self.state = state
         self.hooks = get_hooks(state.get("hook_run_id", ""))
         self.keyword = str(state.get("keyword") or "")
@@ -102,13 +95,17 @@ class _LeadLoop:
             budget=self.budget,
             started_at=self.started_at,
             keyword=self.keyword,
+            settings=self.settings,
         )
+        self.tools = self.actions.tools()
+        self.tool_specs = tuple(tool.spec for tool in self.tools)
         self.harness = AgentHarness()
         self.turn = 0
         self.halt: Any = None
 
-    def before_turn(self, turn: int) -> AgentStop | None:
+    def before_turn(self, turn: int, agent: Any) -> AgentStop | None:
         """每轮开始前评估交付完成状态、取消与硬停止预算。"""
+        del agent
         self.turn = turn
         if self.actions.finished:
             return AgentStop.FINISHED
@@ -134,85 +131,33 @@ class _LeadLoop:
         })
         return AgentStop.HALTED
 
-    def decide(self, turn: int, context: Any) -> AssistantMessage:
-        """准备本轮上下文、获取结构化决策并落库，产出一个 Team 动作回合。"""
-        del context
-        with telemetry.node_span("research.orchestrator", "AGENT",
-                                 {"agent.name": "research.orchestrator"}) as lead_span:
-            turn_ctx = prepare_lead_turn(
-                board=self.board,
-                hooks=self.hooks,
-                settings=self.settings,
-                budget=self.budget,
-                turn=turn,
-                started_at=self.started_at,
-            )
-            parsed = decide_lead_action(
-                state={**self.state, **self.board.work},
-                hooks=self.hooks,
-                system=turn_ctx.system,
-                prompt=turn_ctx.prompt,
-                keyword=self.keyword,
-                scope=turn_ctx.scope,
-                all_inbox=self.board.work["steering_inbox"],
-                outline=self.board.work["outline"],
-                active_ev=self.board.active_evidence(),
-            )
-            if lead_span is not None:
-                lead_span.set_attribute(
-                    "research.next_action",
-                    _NEXT_ACTION_LABELS.get(parsed.action, parsed.action),
-                )
-                if parsed.action in ("spawn_subagent", "team_task_create"):
-                    lead_span.set_attribute("research.dispatched_count", len(parsed.subtasks))
-        self._apply_decision(parsed, turn_ctx)
-        action = self.actions.start_turn(turn, turn_ctx.scope, parsed)
-        return tool_call_turn(action, {})
+    def turn_context(self, turn: int, messages: tuple[Message, ...]) -> Context:
+        """压缩证据、渲染协调提示词并携带上一动作结果构造本轮上下文。"""
+        self.turn = turn
+        view = prepare_lead_turn(
+            board=self.board,
+            hooks=self.hooks,
+            settings=self.settings,
+            budget=self.budget,
+            turn=turn,
+            started_at=self.started_at,
+        )
+        last_action = self._last_action(messages)
+        prompt = view.prompt + (f"\n\n上一动作结果：{last_action}" if last_action else "")
+        self.actions.bind_turn(turn, view)
+        return Context(
+            system_prompt=view.system,
+            messages=(UserMessage(content=prompt),),
+            tools=self.tool_specs,
+        )
 
-    def _apply_decision(self, parsed: LeadDecisionSchema, turn_ctx: LeadTurn) -> None:
-        """把结构化决策中的大纲、理由、工作步骤与证据失效落回黑板。"""
-        work = self.board.work
-        if parsed.outline:
-            work["outline"] = [str(item) for item in parsed.outline[:4]]
-        elif not work["outline"]:
-            work["outline"] = list(_DEFAULT_OUTLINE)
-        work["decision_reason"] = parsed.thought or ""
-        if parsed.working_steps:
-            normalized, dropped = normalize_working_steps(
-                [step.model_dump() for step in parsed.working_steps],
-                turn_ctx.working.steps,
-                max_steps=int(self.settings.research_task_max_steps),
-                title_chars=int(self.settings.research_task_step_title_chars),
-                notes_chars=int(self.settings.research_task_step_notes_chars),
-            )
-            if normalized != turn_ctx.working.steps:
-                turn_ctx.working.steps = normalized
-                work["working_memory"] = turn_ctx.working.to_dict()
-                emit_working_memory(self.hooks, {
-                    "goal": turn_ctx.working.goal,
-                    "steps": normalized,
-                    "turn": self.turn,
-                    "dropped": dropped,
-                })
-        self._invalidate_steered_evidence(parsed, turn_ctx.delta_texts)
-
-    def _invalidate_steered_evidence(
-        self, parsed: LeadDecisionSchema, delta_texts: List[str]
-    ) -> None:
-        """按新增干预指令的影响面作废需要重查的既有证据。"""
-        work = self.board.work
-        invalid_delta = [str(eid) for eid in parsed.invalidate_evidence_ids if eid]
-        if delta_texts and not invalid_delta and self.board.active_evidence():
-            for instruction in delta_texts:
-                impact = classify_steering_impact(instruction)
-                for evidence in self.board.active_evidence():
-                    channel = evidence.get("channel")
-                    if ((impact.invalidate_web and channel == "web")
-                            or (impact.invalidate_wholesale and channel == "sourcing")):
-                        if evidence["evidence_id"] not in invalid_delta:
-                            invalid_delta.append(evidence["evidence_id"])
-        if invalid_delta:
-            work["invalidated_evidence_ids"].extend(invalid_delta)
+    @staticmethod
+    def _last_action(messages: tuple[Message, ...]) -> str:
+        """返回最近一次工具调用的结果文本。"""
+        for message in reversed(messages):
+            if isinstance(message, ToolResultMessage):
+                return message.content[:_LAST_ACTION_LIMIT]
+        return ""
 
     def finish(self) -> Dict[str, Any]:
         """按停止原因收敛黑板：硬停止、已交付或轮次耗尽的终态。"""
@@ -238,8 +183,9 @@ class _LeadLoop:
 
 
 def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
-    """Lead Agent Loop：模型决策 → Team 任务/子智能体工具 → 证据吸收 → 收敛交付。"""
-    refusal = refusal_for_disclosure_request(str(state.get("user_query") or state.get("keyword") or ""))
+    """Lead Agent Loop：原生 Team 工具调用 → 证据吸收 → 收敛交付。"""
+    refusal = refusal_for_disclosure_request(
+        str(state.get("user_query") or state.get("keyword") or ""))
     if refusal:
         return _disclosure_refusal_delta(state, refusal)
     loop = _LeadLoop(state)
@@ -250,13 +196,16 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
             f"调研主题：【{loop.keyword}】",
             5,
         )
-        loop.harness.run(
-            tools=loop.actions.tools(),
-            responder=loop.decide,
-            prompt=f"{loop.keyword}\n{loop.query}".strip(),
-            max_turns=loop.budget.max_turns,
-            before_turn=loop.before_turn,
-        )
+        with get_model_runtime().agent_client() as session:
+            loop.harness.run(
+                session=session,
+                tools=loop.tools,
+                prompt=f"{loop.keyword}\n{loop.query}".strip(),
+                system_prompt="",
+                max_turns=loop.budget.max_turns,
+                turn_context=loop.turn_context,
+                before_turn=loop.before_turn,
+            )
         return loop.finish()
     finally:
         loop.close()

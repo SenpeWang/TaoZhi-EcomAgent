@@ -1,17 +1,14 @@
-"""DSH Agent Teams 风格 Lead 工具循环契约测试（假模型/假 Team 任务板）。"""
+"""Lead 原生 Team 工具调用循环契约测试（假模型/假 Team 任务板）。"""
 from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from research_support import answer, scripted, tool_call
+
 from taozhi.application.research import lead_agent
-from taozhi.application.research.task_board import use_task_board
 from taozhi.application.research.hooks import RuntimeHooks, register_hooks, unregister_hooks
-from taozhi.application.research.schemas import (
-    LeadDecisionSchema,
-    LeadSubtaskSchema,
-    LeadTaskStepSchema,
-    _SubagentStepSchema,
-)
+from taozhi.application.research.schemas import LeadSubtaskSchema, LeadTaskStepSchema
+from taozhi.application.research.task_board import use_task_board
 
 
 class _Board:
@@ -54,12 +51,15 @@ class _Board:
 def _subtask(goal: str = "采集保温杯评价") -> LeadSubtaskSchema:
     """构造一个 Team 子任务提案。"""
     return LeadSubtaskSchema(role="research.market_intelligence", goal=goal,
-                                  suggested_tools=["search_web"], seed_queries=["保温杯"])
+                             suggested_tools=["search_web"], seed_queries=["保温杯"])
 
 
-def _decision(action: str, **kwargs) -> LeadDecisionSchema:
-    """构造 Lead 决策对象。"""
-    return LeadDecisionSchema(action=action, thought=f"执行 {action}", **kwargs)
+def _child_script():
+    """构造子智能体的原生工具调用脚本。"""
+    return [
+        tool_call("search_web", query="保温杯"),
+        tool_call("submit_findings", findings_summary="主流价格 69 元", key_metrics=["69元"]),
+    ]
 
 
 def _state() -> dict:
@@ -74,40 +74,29 @@ def _state() -> dict:
         "started_at": 0.0, "timeout_seconds": 60.0, "cancelled": False,
         "stop_reason": "continue", "outline": [],
         "evidence_pool": [], "invalidated_evidence_ids": [],
-        "audit_trail": [],
-        "artifacts": [], "report": "", "system_status": "RUNNING",
+        "audit_trail": [], "artifacts": [], "report": "", "system_status": "RUNNING",
         "long_term_memory": [], "working_memory": {}, "compactions": [], "context_stats": {},
     }
 
 
 def test_lead_team_tool_loop(research_llm):
-    """Lead 通过 Team 工具创建任务、派发/等待/联系子智能体并收敛交付。"""
+    """Lead 通过原生 Team 工具创建任务、派发/等待/联系子智能体并收敛交付。"""
     board = _Board()
-    decisions = [
-        _decision("team_task_create", outline=["市场概览"], subtasks=[_subtask()]),
-        _decision("spawn_subagent", subtasks=[_subtask("采集价格")]),
-        _decision("send_subagent_message",
-                  subagent_name="research.market_intelligence", message="补充竞品价格"),
-        _decision("wait_subagents", timeout_ms=100),
-        _decision("finalize_report", outline=["市场概览", "价格带"]),
-    ]
-    steps = [
-        _SubagentStepSchema(action="call_tool", thought="先检索", tool_name="search_web",
-                            query_or_url="保温杯"),
-        _SubagentStepSchema(action="finish", thought="证据足够", findings_summary="主流价格 69 元"),
-    ]
     mock_llm = MagicMock()
-
-    def fake_chat_json(*, prompt, schema=None, **kwargs):
-        """按 schema 分发 Lead 决策与子智能体步骤。"""
-        if schema is LeadDecisionSchema:
-            return decisions.pop(0)
-        if schema is _SubagentStepSchema:
-            return steps.pop(0)
-        raise AssertionError(f"unexpected schema {schema}")
-
-    mock_llm.chat_json.side_effect = fake_chat_json
     mock_llm.chat.return_value = "# 保温杯市场调研报告"
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call("team_task_create", reason="拆解任务", outline=["市场概览"],
+                      subtasks=[_subtask()]),
+            tool_call("spawn_subagent", reason="派发子智能体", subtasks=[_subtask("采集价格")]),
+            tool_call("send_subagent_message", reason="补充要求",
+                      subagent_name="research.market_intelligence", message="补充竞品价格"),
+            tool_call("wait_subagents", reason="等待完成", timeout_ms=100),
+            tool_call("finalize_report", reason="收敛交付", outline=["市场概览", "价格带"]),
+        ],
+        subagent=_child_script(),
+    )
     with research_llm(mock_llm), use_task_board(board):
         result = lead_agent.lead_agent_node(_state())
     assert result["report"] == "# 保温杯市场调研报告"
@@ -116,7 +105,8 @@ def test_lead_team_tool_loop(research_llm):
     assert any(item["role"] == "research.market_intelligence"
                for item in result["audit_trail"])
     assert result["evidence_pool"][0]["summary"] == "主流价格 69 元"
-    assert not decisions and not steps
+    assert result["evidence_pool"][0]["key_metrics"] == ["69元"]
+
 
 def test_lead_updates_working_memory_steps_and_emits_once(research_llm):
     """Lead 把工作步骤写入工作记忆，并在步骤变化时只推送一次快照。"""
@@ -125,29 +115,20 @@ def test_lead_updates_working_memory_steps_and_emits_once(research_llm):
         LeadTaskStepSchema(id=1, title="采集定价", status="in_progress"),
         LeadTaskStepSchema(id=2, title="核查货源", status="pending"),
     ]
-    decisions = [
-        _decision("team_task_create", outline=["市场概览"], subtasks=[_subtask()],
-                  working_steps=steps),
-        _decision("wait_subagents", timeout_ms=10, working_steps=steps),
-        _decision("finalize_report", outline=["市场概览"], working_steps=steps),
-    ]
-    child_steps = [
-        _SubagentStepSchema(action="call_tool", thought="先检索", tool_name="search_web",
-                            query_or_url="保温杯"),
-        _SubagentStepSchema(action="finish", thought="证据足够", findings_summary="主流价格 69 元"),
-    ]
     mock_llm = MagicMock()
-
-    def fake_chat_json(*, prompt, schema=None, **kwargs):
-        """按 schema 分发 Lead 决策与子智能体步骤。"""
-        if schema is LeadDecisionSchema:
-            return decisions.pop(0)
-        if schema is _SubagentStepSchema:
-            return child_steps.pop(0)
-        raise AssertionError(f"unexpected schema {schema}")
-
-    mock_llm.chat_json.side_effect = fake_chat_json
     mock_llm.chat.return_value = "# 保温杯市场调研报告"
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call("team_task_create", reason="拆解任务", outline=["市场概览"],
+                      subtasks=[_subtask()], working_steps=steps),
+            tool_call("spawn_subagent", reason="派发子智能体", subtasks=[_subtask("采集价格")],
+                      working_steps=steps),
+            tool_call("finalize_report", reason="收敛交付", outline=["市场概览"],
+                      working_steps=steps),
+        ],
+        subagent=_child_script(),
+    )
     emitted: list = []
     hooks = RuntimeHooks(working_memory_fn=emitted.append)
     register_hooks("run_working_memory", hooks)
@@ -163,3 +144,27 @@ def test_lead_updates_working_memory_steps_and_emits_once(research_llm):
     assert len(emitted) == 1
     assert emitted[0]["goal"] == "调研保温杯"
     assert emitted[0]["steps"] == stored
+
+
+def test_lead_call_tool_budget_rejects_and_keeps_loop_alive(research_llm):
+    """协调员直接工具调用超预算时返回工具错误，再由下一轮收敛交付。"""
+    board = _Board()
+    mock_llm = MagicMock()
+    mock_llm.chat.return_value = "# 保温杯市场调研报告"
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call("spawn_subagent", reason="先派子智能体", subtasks=[_subtask()]),
+            tool_call("call_tool", reason="尝试直接核验", tool_name="get_current_time"),
+            tool_call("finalize_report", reason="收敛交付", outline=["市场概览"]),
+        ],
+        subagent=_child_script(),
+    )
+    with research_llm(mock_llm), use_task_board(board):
+        result = lead_agent.lead_agent_node(_state())
+    call_tool_errors = [
+        message for message in result["audit_trail"]
+        if message["agent_type"] == "subagent"
+    ]
+    assert call_tool_errors
+    assert result["report"] == "# 保温杯市场调研报告"

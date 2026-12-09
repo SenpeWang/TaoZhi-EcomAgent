@@ -1,9 +1,11 @@
-"""模型运行期接口：应用层通过它调用模型、路由审计与流式异常。"""
+"""模型运行期接口：应用层通过它调用模型与原生工具调用会话。"""
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
+
+from taozhi.domain.ai.provider import AgentModelSession
 
 
 class ModelTier(str, Enum):
@@ -41,11 +43,16 @@ class ModelClient(Protocol):
 
 @runtime_checkable
 class ModelRuntime(Protocol):
-    """模型运行期工厂与路由审计契约。"""
+    """模型运行期工厂契约：一次性补全客户端与原生工具调用会话。"""
 
     def client(self, *, on_attempt: Any = None, settings: Any = None,
                allow_overseas: bool = True) -> AbstractContextManager[ModelClient]:
         """打开模型客户端。"""
+        ...
+
+    def agent_client(self, *, settings: Any = None,
+                     allow_overseas: bool = True) -> AbstractContextManager[AgentModelSession]:
+        """打开原生工具调用模型会话。"""
         ...
 
 

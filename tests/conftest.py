@@ -36,7 +36,7 @@ def fake_model_runtime(mock_llm: Any) -> Any:
     """构造研究链路模型运行期桩。
 
     Args:
-        mock_llm: 替身模型客户端。
+        mock_llm: 替身模型客户端（含 chat/chat_json/stream/model）。
 
     Returns:
         与 ModelRuntime 契约同形状的运行期桩。
@@ -44,7 +44,8 @@ def fake_model_runtime(mock_llm: Any) -> Any:
     from contextlib import nullcontext
     from types import SimpleNamespace
 
-    return SimpleNamespace(client=lambda **_: nullcontext(mock_llm))
+    return SimpleNamespace(client=lambda **_: nullcontext(mock_llm),
+                          agent_client=lambda **_: nullcontext(mock_llm))
 
 
 @pytest.fixture
@@ -52,8 +53,9 @@ def research_llm():
     """替换研究链路的模型运行期端口为替身，供各研究测试复用。
 
     Returns:
-        上下文管理器工厂：接收替身模型客户端，替换编排、子智能体与速答模块
-        的 get_model_runtime；reporter=False 时保留真实报告客户端的流式装配。
+        上下文管理器工厂：接收替身模型客户端，替换 Lead 上下文、子智能体、
+        速答与报告合成的 get_model_runtime；reporter=False 时保留真实报告客户端的
+        流式装配。
     """
 
     @contextmanager
@@ -68,7 +70,7 @@ def research_llm():
             无返回值，仅在 with 块内生效。
         """
         runtime = fake_model_runtime(mock_llm)
-        modules = ["orchestration", "lead_context", "subagents", "quick_answer"]
+        modules = ["lead_agent", "lead_context", "subagents", "quick_answer"]
         if reporter:
             modules.append("reporter")
         with ExitStack() as stack:

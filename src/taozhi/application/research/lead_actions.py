@@ -1,12 +1,14 @@
-"""Lead 的 Team 动作集合：每个动作注册为一个可执行的 AgentTool。"""
+"""Lead 的 Team 动作集合：每个动作是一个带 JSON Schema 的原生工具。"""
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List, Mapping
+from typing import Any, Callable, Dict, List, Mapping
 
+from pydantic import BaseModel, ValidationError
 from taozhi.domain import telemetry
 
 from taozhi.application.agent.contracts import AgentTool
+from taozhi.application.memory.working import normalize_working_steps
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool
 from taozhi.domain.research import (
@@ -14,41 +16,55 @@ from taozhi.domain.research import (
     ResearchScope,
     SubagentTaskSpec,
     authorize_subagent_tasks,
+    classify_steering_impact,
 )
 
 from .coordinator_tool import coordinator_tool_node
-from .hooks import RuntimeHooks, bump_progress, emit_progress
+from .hooks import RuntimeHooks, bump_progress, emit_progress, emit_working_memory
 from .lead_board import LeadBoard
+from .lead_context import LeadTurn
 from .orchestration import default_fallback_tasks
 from .quick_answer import quick_answer_worker_node
 from .reporter import synthesizer_node
-from .schemas import LeadDecisionSchema
+from .schemas import (
+    CallToolArguments,
+    FinalizeReportArguments,
+    InterruptAgentArguments,
+    LeadToolArguments,
+    QuickAnswerArguments,
+    SendSubagentMessageArguments,
+    SpawnSubagentArguments,
+    TeamTaskCreateArguments,
+    WaitSubagentsArguments,
+)
 
-_ACTION_DESCRIPTIONS: Dict[str, str] = {
-    "team_task_create": "在 Team 任务板登记待派发的调研子任务",
-    "spawn_subagent": "并发派发调研子智能体并在本轮收集结果",
-    "wait_subagents": "等待在跑子智能体完成并收集证据",
-    "send_subagent_message": "向在跑子智能体转发补充指令",
-    "interrupt_agent": "请求中断指定子智能体",
-    "call_tool": "协调员直接调用一次授权 MCP 工具",
-    "quick_answer": "简单问题直接速答，不生成完整研报",
-    "finalize_report": "基于黑板有效证据收敛生成研报",
-    "replan": "本轮无可执行动作，交回下一轮重新决策",
+_ACTION_TOOLS: Dict[str, tuple[str, type[BaseModel]]] = {
+    "team_task_create": ("在 Team 任务板登记待派发的调研子任务", TeamTaskCreateArguments),
+    "spawn_subagent": ("并发派发调研子智能体并在本轮收集结果", SpawnSubagentArguments),
+    "wait_subagents": ("等待在跑子智能体完成或超时后继续决策", WaitSubagentsArguments),
+    "send_subagent_message": ("向在跑/待派发的子智能体补充要求", SendSubagentMessageArguments),
+    "interrupt_agent": ("中断一个跑偏的子智能体", InterruptAgentArguments),
+    "call_tool": ("协调员直接调用一次授权 MCP 工具", CallToolArguments),
+    "quick_answer": ("简单问题直接速答，不生成完整研报", QuickAnswerArguments),
+    "finalize_report": ("基于黑板有效证据收敛生成终审研报", FinalizeReportArguments),
 }
 
 _TERMINAL_ACTIONS = ("quick_answer", "finalize_report")
 
+_NEXT_ACTION_LABELS = {
+    "spawn_subagent": "dispatch_subagents",
+    "team_task_create": "dispatch_subagents",
+    "finalize_report": "synthesizer",
+    "quick_answer": "quick_answer",
+    "call_tool": "call_tool",
+    "wait_subagents": "wait_subagents",
+    "send_subagent_message": "send_subagent_message",
+    "interrupt_agent": "interrupt_agent",
+}
+
 
 def run_synthesizer(state: Dict[str, Any], work: Dict[str, Any]) -> Dict[str, Any]:
-    """在研报分析师 AGENT span 内合成报告并返回黑板增量。
-
-    Args:
-        state: 图状态。
-        work: Lead 黑板。
-
-    Returns:
-        报告、工件与审计跃迁增量。
-    """
+    """在研报分析师 AGENT span 内合成报告并返回黑板增量。"""
     with telemetry.node_span("research.synthesizer", "AGENT",
                              {"agent.name": "research.synthesizer"}) as span:
         delta = synthesizer_node({**state, **work,
@@ -60,15 +76,7 @@ def run_synthesizer(state: Dict[str, Any], work: Dict[str, Any]) -> Dict[str, An
 
 
 def run_quick_answer(state: Dict[str, Any], work: Dict[str, Any]) -> Dict[str, Any]:
-    """在速答 Worker AGENT span 内完成一次问答并返回黑板增量。
-
-    Args:
-        state: 图状态。
-        work: Lead 黑板。
-
-    Returns:
-        速答报告、证据与审计增量。
-    """
+    """在速答 Worker AGENT span 内完成一次问答并返回黑板增量。"""
     with telemetry.node_span("research.quick_answer_worker", "AGENT",
                              {"agent.name": "research.quick_answer"}):
         return quick_answer_worker_node({**state, **work,
@@ -76,18 +84,11 @@ def run_quick_answer(state: Dict[str, Any], work: Dict[str, Any]) -> Dict[str, A
 
 
 def specs_from_decision(
-    decision: LeadDecisionSchema, keyword: str, turn: int
+    arguments: SpawnSubagentArguments | TeamTaskCreateArguments,
+    keyword: str,
+    turn: int,
 ) -> List[SubagentTaskSpec]:
-    """把 Lead 决策中的子任务提案转换为领域子任务规约。
-
-    Args:
-        decision: 本轮 Lead 决策。
-        keyword: 调研关键词。
-        turn: 当前轮次。
-
-    Returns:
-        领域子任务规约列表。
-    """
+    """把 Team 工具参数中的子任务提案转换为领域子任务规约。"""
     return [SubagentTaskSpec(
         task_id=f"t{turn}_sub{index + 1}_{int(time.time() * 1000) % 100000}",
         role=sub.role,
@@ -100,11 +101,11 @@ def specs_from_decision(
         boundaries=sub.boundaries,
         expected_evidence=sub.expected_evidence,
         model_tier=sub.model_tier,
-    ) for index, sub in enumerate(decision.subtasks)]
+    ) for index, sub in enumerate(arguments.subtasks)]
 
 
 class TeamActions:
-    """Lead 的 Team 动作集合：每个动作是一个可执行的 AgentTool。"""
+    """Lead 的 Team 动作集合：每个动作是一个带独立 JSON Schema 的原生工具。"""
 
     def __init__(
         self,
@@ -115,6 +116,7 @@ class TeamActions:
         budget: ResearchBudget,
         started_at: float,
         keyword: str,
+        settings: Any,
     ) -> None:
         """保存动作执行所需的黑板、预算与运行时回调。"""
         self.board = board
@@ -123,80 +125,117 @@ class TeamActions:
         self.budget = budget
         self.started_at = started_at
         self.keyword = keyword
+        self.settings = settings
         self.turn = 0
         self.scope: ResearchScope | None = None
-        self.parsed: LeadDecisionSchema | None = None
+        self.turn_view: LeadTurn | None = None
         self.finished = False
 
     def tools(self) -> tuple[AgentTool, ...]:
-        """把 Team 动作注册为 Agent 工具目录。"""
-        handlers = {
-            "team_task_create": self._create_team_tasks,
-            "spawn_subagent": self._spawn_subagents,
-            "wait_subagents": self._wait_subagents,
-            "send_subagent_message": self._send_message,
-            "interrupt_agent": self._interrupt_agent,
-            "call_tool": self._call_coordinator_tool,
-            "quick_answer": self._quick_answer,
-            "finalize_report": self._finalize,
-            "replan": self._replan,
-        }
+        """把 Team 动作注册为带 JSON Schema 的 Agent 工具目录。"""
         return tuple(
             AgentTool(
-                spec=Tool(name=name, description=description, parameters={"type": "object"}),
-                execute=handlers[name],
+                spec=Tool(
+                    name=name,
+                    description=description,
+                    parameters=model.model_json_schema(),
+                ),
+                execute=self._wrap(name, model),
                 terminal=name in _TERMINAL_ACTIONS,
             )
-            for name, description in _ACTION_DESCRIPTIONS.items()
+            for name, (description, model) in _ACTION_TOOLS.items()
         )
 
-    def start_turn(self, turn: int, scope: ResearchScope, parsed: LeadDecisionSchema) -> str:
-        """绑定本轮轮次、边界与决策，并返回规范化后的动作名。
+    def _wrap(self, action: str, model: type[BaseModel]) -> Callable[[Mapping[str, Any]], str]:
+        """生成参数校验 + 决策落库 + 审计 span 的执行闭包。"""
 
-        Args:
-            turn: 当前轮次。
-            scope: 本轮调研边界。
-            parsed: 模型结构化决策。
+        def execute(arguments: Mapping[str, Any]) -> str:
+            """校验参数、记录决策字段并执行对应 Team 动作。"""
+            try:
+                parsed = model.model_validate(dict(arguments))
+            except ValidationError as exc:
+                raise ValueError(f"{action} 参数不合法：{exc.errors()[0].get('msg', '')}") from exc
+            self._apply_common(parsed)
+            handlers: Dict[str, Callable[[Any], str]] = {
+                "team_task_create": self._create_team_tasks,
+                "spawn_subagent": self._spawn_subagents,
+                "wait_subagents": self._wait_subagents,
+                "send_subagent_message": self._send_message,
+                "interrupt_agent": self._interrupt_agent,
+                "call_tool": self._call_coordinator_tool,
+                "quick_answer": self._quick_answer,
+                "finalize_report": self._finalize,
+            }
+            with telemetry.node_span("research.orchestrator", "AGENT",
+                                     {"agent.name": "research.orchestrator"}) as span:
+                if span is not None:
+                    span.set_attribute(
+                        "research.next_action", _NEXT_ACTION_LABELS.get(action, action))
+                    dispatched = len(getattr(parsed, "subtasks", []) or [])
+                    if dispatched:
+                        span.set_attribute("research.dispatched_count", dispatched)
+                return handlers[action](parsed)
 
-        Returns:
-            实际可执行的动作名。
-        """
+        return execute
+
+    def bind_turn(self, turn: int, view: LeadTurn) -> None:
+        """绑定本轮轮次与上下文快照，供公共决策字段落库。"""
         self.turn = turn
-        self.scope = scope
-        self.parsed = parsed
-        return self._normalize(parsed)
-
-    def _normalize(self, parsed: LeadDecisionSchema) -> str:
-        """按剩余预算把不可执行动作改写为收敛或下一轮重决策。"""
-        action = parsed.action
-        has_evidence = bool(self.board.active_evidence())
-        if action == "call_tool":
-            exhausted = self.board.coordinator_calls >= self.budget.max_coordinator_tool_calls
-            if exhausted or not parsed.tool_name.strip():
-                return "finalize_report" if has_evidence else "replan"
-        if action == "quick_answer":
-            direct = (
-                self.turn == 1
-                and not has_evidence
-                and not self.board.work["steering_inbox"]
-            )
-            if not direct:
-                return "finalize_report" if has_evidence else "replan"
-        if action == "finalize_report" and not has_evidence:
-            return "replan"
-        return action
-
-    def _require_parsed(self) -> LeadDecisionSchema:
-        """返回本轮 Lead 决策对象。"""
-        if self.parsed is None:
-            raise RuntimeError("Lead 决策尚未生成")
-        return self.parsed
+        self.scope = view.scope
+        self.turn_view = view
 
     def _require_scope(self) -> ResearchScope:
         """返回本轮调研边界。"""
         if self.scope is None:
             raise RuntimeError("Lead 本轮边界尚未初始化")
         return self.scope
+
+    def _require_turn(self) -> LeadTurn:
+        """返回本轮决策上下文快照。"""
+        if self.turn_view is None:
+            raise RuntimeError("Lead 本轮上下文尚未准备")
+        return self.turn_view
+
+    def _apply_common(self, arguments: LeadToolArguments) -> None:
+        """把工具参数中的大纲、理由、工作步骤与证据失效落回黑板。"""
+        work = self.board.work
+        work["decision_reason"] = arguments.reason
+        if arguments.outline:
+            work["outline"] = [str(item) for item in arguments.outline[:4]]
+        elif not work["outline"]:
+            work["outline"] = [
+                "市场概况与消费者痛点", "竞品价格带与卖点格局", "选品优化与落地建议",
+            ]
+        if arguments.working_steps:
+            turn_view = self._require_turn()
+            normalized, dropped = normalize_working_steps(
+                [step.model_dump() for step in arguments.working_steps],
+                turn_view.working.steps,
+                max_steps=int(self.settings.research_task_max_steps),
+                title_chars=int(self.settings.research_task_step_title_chars),
+                notes_chars=int(self.settings.research_task_step_notes_chars),
+            )
+            if normalized != turn_view.working.steps:
+                turn_view.working.steps = normalized
+                work["working_memory"] = turn_view.working.to_dict()
+                emit_working_memory(self.hooks, {
+                    "goal": turn_view.working.goal,
+                    "steps": normalized,
+                    "turn": self.turn,
+                    "dropped": dropped,
+                })
+        invalid_delta = [str(eid) for eid in arguments.invalidate_evidence_ids if eid]
+        if not invalid_delta and self._require_turn().delta_texts and self.board.active_evidence():
+            for instruction in self._require_turn().delta_texts:
+                impact = classify_steering_impact(instruction)
+                for evidence in self.board.active_evidence():
+                    channel = evidence.get("channel")
+                    if ((impact.invalidate_web and channel == "web")
+                            or (impact.invalidate_wholesale and channel == "sourcing")):
+                        if evidence["evidence_id"] not in invalid_delta:
+                            invalid_delta.append(evidence["evidence_id"])
+        if invalid_delta:
+            work["invalidated_evidence_ids"].extend(invalid_delta)
 
     def _authorize(self, specs: List[SubagentTaskSpec]) -> List[SubagentTaskSpec]:
         """按领域预算授权子任务，越界时回落白名单起步任务。"""
@@ -226,26 +265,22 @@ class TeamActions:
         for task in tasks:
             self.board.team_tasks[task.task_id] = task
 
-    def _create_team_tasks(self, arguments: Mapping[str, Any]) -> str:
+    def _create_team_tasks(self, arguments: TeamTaskCreateArguments) -> str:
         """在 Team 任务板登记待派发子任务，本轮不派发。"""
-        del arguments
-        specs = specs_from_decision(self._require_parsed(), self.keyword, self.turn)
-        if not specs:
-            return "本轮无新增子任务提案"
-        authorized = self._authorize(specs)
+        if not arguments.subtasks:
+            raise ValueError("team_task_create 需要至少一个 subtasks 提案")
+        authorized = self._authorize(specs_from_decision(arguments, self.keyword, self.turn))
         if not authorized:
             return "提案未通过领域授权"
         self._register(authorized)
         emit_progress(self.hooks, f"[agent_start] Team 任务板新增 {len(authorized)} 项待派发任务")
         return f"已登记 {len(authorized)} 项 Team 任务"
 
-    def _spawn_subagents(self, arguments: Mapping[str, Any]) -> str:
+    def _spawn_subagents(self, arguments: SpawnSubagentArguments) -> str:
         """授权并并发派发子智能体，本轮阻塞收集结果。"""
-        del arguments
-        parsed = self._require_parsed()
-        specs = specs_from_decision(parsed, self.keyword, self.turn)
-        if not specs and parsed.task_id in self.board.team_tasks:
-            specs = [self.board.team_tasks[parsed.task_id]]
+        specs = specs_from_decision(arguments, self.keyword, self.turn)
+        if not specs and arguments.task_id in self.board.team_tasks:
+            specs = [self.board.team_tasks[arguments.task_id]]
         if not specs:
             specs = default_fallback_tasks(
                 self.keyword, self._require_scope(), self.board.work["steering_inbox"])
@@ -265,93 +300,94 @@ class TeamActions:
         self.board.wait(self.board.remaining_seconds())
         return f"已派发 {len(authorized)} 项专职分析并收集本轮结果"
 
-    def _wait_subagents(self, arguments: Mapping[str, Any]) -> str:
+    def _wait_subagents(self, arguments: WaitSubagentsArguments) -> str:
         """等待在跑子智能体完成并收集证据。"""
-        del arguments
-        parsed = self._require_parsed()
         timeout = (
-            parsed.timeout_ms / 1000.0 if parsed.timeout_ms else self.board.remaining_seconds()
+            arguments.timeout_ms / 1000.0 if arguments.timeout_ms
+            else self.board.remaining_seconds()
         )
         self.board.wait(timeout)
         return "已收集完成子智能体的证据"
 
-    def _send_message(self, arguments: Mapping[str, Any]) -> str:
+    def _send_message(self, arguments: SendSubagentMessageArguments) -> str:
         """向在跑或待派发子智能体转发 Lead 补充指令。"""
-        del arguments
-        parsed = self._require_parsed()
-        target = parsed.task_id or parsed.subagent_name
+        target = arguments.task_id or arguments.subagent_name
         entry = self.board.running.get(target)
         if entry is None:
             entry = next(
                 (item for task_id, item in self.board.running.items()
                  if task_id == target or (
                      self.board.team_tasks.get(task_id)
-                     and self.board.team_tasks[task_id].role == parsed.subagent_name)),
+                     and self.board.team_tasks[task_id].role == arguments.subagent_name)),
                 None,
             )
-        if entry is not None and parsed.message:
-            entry.messages.append(parsed.message)
+        if entry is not None and arguments.message:
+            entry.messages.append(arguments.message)
             emit_progress(
                 self.hooks,
-                f"[steering] 已向子智能体 {target or parsed.subagent_name} 转达 Lead 消息",
+                f"[steering] 已向子智能体 {target or arguments.subagent_name} 转达 Lead 消息",
             )
             return "消息已转达在跑子智能体"
-        if parsed.message:
-            self.board.queued_messages.setdefault(target, []).append(parsed.message)
+        if arguments.message:
+            self.board.queued_messages.setdefault(target, []).append(arguments.message)
             return "消息已排入待派发队列"
         return "无消息可转达"
 
-    def _interrupt_agent(self, arguments: Mapping[str, Any]) -> str:
+    def _interrupt_agent(self, arguments: InterruptAgentArguments) -> str:
         """请求中断指定在跑子智能体。"""
-        del arguments
-        parsed = self._require_parsed()
-        target = parsed.task_id or parsed.subagent_name
+        target = arguments.task_id or arguments.subagent_name
         entry = self.board.running.get(target)
         if entry is None:
             return "目标子智能体不在运行中"
         entry.cancel_event.set()
         emit_progress(
-            self.hooks, f"[system] 已请求中断子智能体 {target or parsed.subagent_name}"
+            self.hooks, f"[system] 已请求中断子智能体 {target or arguments.subagent_name}"
         )
         return "已请求中断"
 
-    def _call_coordinator_tool(self, arguments: Mapping[str, Any]) -> str:
+    def _call_coordinator_tool(self, arguments: CallToolArguments) -> str:
         """协调员直接调用一次授权 MCP 工具并吸收结果。"""
-        del arguments
-        parsed = self._require_parsed()
+        if self.board.coordinator_calls >= self.budget.max_coordinator_tool_calls:
+            raise ValueError("协调员直接工具调用预算已用尽，请改派子智能体或收敛交付。")
+        if not arguments.tool_name.strip():
+            raise ValueError("call_tool 缺少 tool_name，请指定一个授权 MCP 工具。")
         self.board.coordinator_calls += 1
         emit_progress(
-            self.hooks, f"[tool_execution_start] [调研协调员] 直接调用工具 {parsed.tool_name}"
+            self.hooks, f"[tool_execution_start] [调研协调员] 直接调用工具 {arguments.tool_name}"
         )
         delta = coordinator_tool_node({
             **self.state,
             **self.board.work,
-            "tool_name": parsed.tool_name.strip(),
-            "query_or_url": parsed.query_or_url.strip(),
-            "timezone": parsed.timezone,
+            "tool_name": arguments.tool_name.strip(),
+            "query_or_url": arguments.query_or_url.strip(),
+            "timezone": arguments.timezone,
         })
         self.board.merge(delta)
-        return f"已调用 {parsed.tool_name.strip()} 并吸收结果"
+        return f"已调用 {arguments.tool_name.strip()} 并吸收结果"
 
-    def _quick_answer(self, arguments: Mapping[str, Any]) -> str:
+    def _quick_answer(self, arguments: QuickAnswerArguments) -> str:
         """简单问题直接速答并结束本次调研。"""
         del arguments
+        direct = (
+            self.turn == 1
+            and not self.board.active_evidence()
+            and not self.board.work["steering_inbox"]
+        )
+        if not direct:
+            raise ValueError("当前不满足速答条件（仅首轮、无证据、无干预时可用），请改派子智能体或收敛交付。")
         self.board.merge(run_quick_answer(self.state, self.board.work))
         self.finished = True
         return "速答已完成"
 
-    def _finalize(self, arguments: Mapping[str, Any]) -> str:
+    def _finalize(self, arguments: FinalizeReportArguments) -> str:
         """等待在跑子智能体后收敛生成研报并结束本次调研。"""
         del arguments
+        if not self.board.active_evidence():
+            raise ValueError("当前黑板尚无有效证据，不能收敛研报；请先派发子智能体收集证据。")
         self.board.wait(self.board.remaining_seconds())
         self.board.merge(run_synthesizer(self.state, self.board.work))
         self.finished = True
         return "已收敛生成研报"
-
-    def _replan(self, arguments: Mapping[str, Any]) -> str:
-        """本轮无可执行动作，交回下一轮重新决策。"""
-        del arguments
-        return "本轮无可执行动作，进入下一轮决策"
 
 
 __all__ = ["TeamActions", "run_quick_answer", "run_synthesizer", "specs_from_decision"]

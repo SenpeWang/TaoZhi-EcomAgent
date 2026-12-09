@@ -1,4 +1,4 @@
-"""AI 层公共契约：Provider 与事件流。"""
+"""AI 层公共契约：Provider、事件流与原生工具调用会话。"""
 from __future__ import annotations
 
 from typing import Iterator, Protocol, runtime_checkable
@@ -18,4 +18,18 @@ class Provider(Protocol):
 
     def stream(self, model: Model, context: Context) -> Iterator[StreamEvent]:
         """返回归一化流事件；请求错误必须编码进事件流。"""
+        ...
+
+
+@runtime_checkable
+class AgentModelSession(Protocol):
+    """原生工具调用运行所需的模型会话：默认模型 + 归一化事件流。"""
+
+    @property
+    def model(self) -> Model:
+        """返回本次运行使用的默认模型。"""
+        ...
+
+    def stream(self, context: Context) -> Iterator[StreamEvent]:
+        """返回归一化事件流（含 tool_call 与 usage）。"""
         ...

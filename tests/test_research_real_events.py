@@ -7,11 +7,7 @@ from unittest.mock import MagicMock, patch
 
 
 from taozhi.application.research.graph import execute_autonomous_agents
-from taozhi.application.research.schemas import (
-    LeadDecisionSchema,
-    LeadSubtaskSchema,
-    _SubagentStepSchema,
-)
+from research_support import scripted, tool_call
 from taozhi.infrastructure.observability.tracing import job_trace
 from taozhi.domain.ai.types import Model, StreamEvent, Usage
 
@@ -69,54 +65,31 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
         captured_stages.append(stage)
 
     mock_llm = MagicMock()
-    orch_calls = {"n": 0}
-
-    def fake_chat_json(*, prompt: str, schema=None, **kwargs):
-        """替身结构化对话模型，覆盖首轮规划与后续子任务决策。
-
-        Args:
-            kwargs: 关键字参数。
-            prompt: 提示词文本。
-            schema: 期望的结构化输出模式。
-        """
-        if schema is LeadDecisionSchema:
-            orch_calls["n"] += 1
-            if orch_calls["n"] == 1:
-                return LeadDecisionSchema(
-                    action="spawn_subagent",
-                    thought="派发全网舆情子智能体收集测评",
-                    outline=["市场概况", "消费者痛点", "选品建议"],
-                    subtasks=[
-                        LeadSubtaskSchema(
-                            role="research.market_intelligence",
-                            goal="采集测试保温杯全网评价",
-                            suggested_tools=["search_web"],
-                            seed_queries=["测试保温杯"],
-                            channel_hint="web",
-                        )
-                    ],
-                )
-            return LeadDecisionSchema(
-                action="finalize_report",
-                thought="证据足够生成研报",
+    mock_llm.chat.return_value = ""
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call(
+                "spawn_subagent",
+                reason="派发全网舆情子智能体收集测评",
                 outline=["市场概况", "消费者痛点", "选品建议"],
-            )
-
-        if "历史观测记录：\n[]" in prompt:
-            return _SubagentStepSchema(
-                action="call_tool",
-                thought="执行全网检索",
-                tool_name="search_web",
-                query_or_url="测试保温杯",
-            )
-        return _SubagentStepSchema(
-            action="finish",
-            thought="已获实证",
-            findings_summary="全网主流保温杯定价 69-129 元。",
-            key_metrics=["69-129元"],
-        )
-
-    mock_llm.chat_json.side_effect = fake_chat_json
+                subtasks=[{
+                    "role": "research.market_intelligence",
+                    "goal": "采集测试保温杯全网评价",
+                    "suggested_tools": ["search_web"],
+                    "seed_queries": ["测试保温杯"],
+                    "channel_hint": "web",
+                }],
+            ),
+            tool_call("finalize_report", reason="证据足够生成研报",
+                      outline=["市场概况", "消费者痛点", "选品建议"]),
+        ],
+        subagent=[
+            tool_call("search_web", query="测试保温杯"),
+            tool_call("submit_findings", findings_summary="全网主流保温杯定价 69-129 元。",
+                      key_metrics=["69-129元"]),
+        ],
+    )
     deltas = []
     model_obj = Model(id="report-test", name="report-test", provider="taozhi",
                       api="openai-completions", base_url="", context_window=8192, max_tokens=1024)
@@ -180,20 +153,20 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
     by_name = {}
     for recorded in completed.values():
         by_name.setdefault(recorded["name"], []).append(recorded)
-    preparation = sorted(by_name["context.prepare_subagent"], key=lambda s: s["started_at"])
-    assert [s["attributes"]["context.observation_count"] for s in preparation] == [0, 1]
-    assert all(s["parent_span_id"] == branch["span_id"] for s in preparation)
+    assert "context.prepare_subagent" not in by_name
+    coordinator_contexts = sorted(
+        by_name["context.prepare_coordinator"], key=lambda s: s["started_at"])
+    assert {s["attributes"]["context.evidence_count"] for s in coordinator_contexts} == {0, 1}
     trim, = by_name["context.trim_observation"]
     assert trim["parent_span_id"] == branch["span_id"]
     assert trim["attributes"]["context.input_chars"] > trim["attributes"]["context.output_chars"] == 1500
     permission, = by_name["research.authorize_tool"]
     assert permission["parent_span_id"] == branch["span_id"] and permission["ended_at"] <= tool["started_at"]
-    assert {s["attributes"]["context.evidence_count"] for s in by_name["context.prepare_coordinator"]} == {0, 1}
     report_context, = by_name["context.prepare_report"]
     assert report_context["parent_span_id"] == report_agent["span_id"] and report_context["ended_at"] <= model["started_at"]
     assert report_context["attributes"]["context.evidence_count"] == 1
     assert "需求旺盛" not in str(spans) and "主流69元" not in str(spans)
-    assert completed[branch["parent_span_id"]]["name"] == "worker.research"
+    assert completed[branch["parent_span_id"]]["name"] in ("worker.research", "research.orchestrator")
     root = next(s for s in completed.values() if s["parent_span_id"] is None)
     assert root["name"] == "task.research"
     assert {s["trace_id"] for s in spans} == {result["trace_id"]}

@@ -1,20 +1,15 @@
 """调研 Lead 编排辅助：任务规约、提示渲染与结构化决策。"""
 from __future__ import annotations
 
-from taozhi.domain import telemetry
-
 import json
 import uuid
 from typing import Any, Dict, List, Tuple
 
-from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.question_context import extract_search_keyword
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.research import WEB_TOOLS, ResearchScope, SubagentTaskSpec
 from taozhi.domain.text_guard import sanitize
-from .hooks import RuntimeHooks
 from .prompts import RESEARCH_PROMPTS
-from .schemas import AutonomousAgentState, LeadDecisionSchema, LeadSubtaskSchema
 
 
 def default_fallback_tasks(keyword: str, scope: ResearchScope, steering: List[str]) -> List[SubagentTaskSpec]:
@@ -146,68 +141,8 @@ def build_lead_prompt(
     return system or "", user or ""
 
 
-def decide_lead_action(
-    *,
-    state: AutonomousAgentState,
-    hooks: RuntimeHooks,
-    system: str,
-    prompt: str,
-    keyword: str,
-    scope: ResearchScope,
-    all_inbox: List[str],
-    outline: List[str],
-    active_ev: List[Dict[str, Any]],
-) -> LeadDecisionSchema:
-    """调用调研协调员模型获取结构化规划，解析失败时降级至安全规则决策。"""
-    planning_error = None
-    parsed: LeadDecisionSchema | None = None
-    with get_model_runtime().client(
-        on_attempt=hooks.model_call_observer("research.orchestrator")
-    ) as llm:
-        try:
-            raw_decision = llm.chat_json(
-                prompt=prompt,
-                schema=LeadDecisionSchema,
-                tier=ModelTier.FAST,
-                system=system,
-                retries=2,
-            )
-            if isinstance(raw_decision, LeadDecisionSchema):
-                parsed = raw_decision
-            elif isinstance(raw_decision, dict) and raw_decision.get("action"):
-                parsed = LeadDecisionSchema.model_validate(raw_decision)
-        except Exception as exc:
-            planning_error = exc
-
-    if parsed is not None:
-        return parsed
-    telemetry.record_diagnostic("workflow.plan", "fallback", planning_error)
-    if active_ev:
-        return LeadDecisionSchema(
-            action="finalize_report",
-            thought="调研协调员结构化输出降级，基于黑板既有有效证据收敛生成研报",
-            outline=outline or ["市场需求与竞品格局", "多渠道数据汇总", "选品与操盘建议"],
-        )
-    return LeadDecisionSchema(
-        action="spawn_subagent",
-        thought="调研协调员结构化输出降级，按当前合法工具边界并发启动基础调研子智能体",
-        outline=outline or ["市场需求与消费者痛点", "产品价格带与竞争格局", "供应链成本与选品建议"],
-        subtasks=[
-            LeadSubtaskSchema(
-                role=task.role,
-                goal=task.goal,
-                suggested_tools=list(task.suggested_tools),
-                seed_queries=list(task.seed_queries),
-                channel_hint="sourcing" if task.channel_hint == "sourcing" else "web",
-            )
-            for task in default_fallback_tasks(keyword, scope, all_inbox)
-        ],
-    )
-
-
 __all__ = [
     "build_lead_prompt",
-    "decide_lead_action",
     "default_fallback_tasks",
     "deserialize_task",
     "serialize_task",

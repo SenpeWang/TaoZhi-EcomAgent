@@ -3,8 +3,7 @@ from __future__ import annotations
 
 import inspect
 
-from taozhi.application.research.subagents import _step_arguments
-from taozhi.application.research.schemas import _SubagentStepSchema
+from taozhi.application.research.schemas import SubagentFindingsSchema
 from taozhi.infrastructure.tools import (
     current_time,
     search_1688,
@@ -149,19 +148,13 @@ def test_adapter_and_server_apply_schema_defaults_before_handler():
     assert captured["timeout"] == 5.0
 
 
-def test_subagent_step_arguments_defer_to_schema_defaults():
-    """子智能体只传检索词/URL，条数与超时由工具 schema 决定。"""
-    web = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_web", query_or_url="手机壳")
-    amazon = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_amazon", query_or_url="case")
-    sourcing = _SubagentStepSchema(action="call_tool", thought="查", tool_name="search_1688", query_or_url="保温杯")
-    page = _SubagentStepSchema(action="call_tool", thought="抓", tool_name="fetch_web_page", query_or_url="https://example.com")
-    clock = _SubagentStepSchema(action="call_tool", thought="时间", tool_name="get_current_time", timezone="UTC")
-
-    assert _step_arguments("search_web", web, "seed") == {"query": "手机壳"}
-    assert _step_arguments("search_amazon", amazon, "seed") == {"query": "case"}
-    assert _step_arguments("search_1688", sourcing, "seed") == {"keyword": "保温杯"}
-    assert _step_arguments("fetch_web_page", page, "seed") == {"url": "https://example.com"}
-    assert _step_arguments("get_current_time", clock, "seed") == {"timezone": "UTC"}
+def test_subagent_findings_tool_declares_closed_schema():
+    """子智能体交卷工具必须是闭合 JSON Schema，字段与业务契约一致。"""
+    schema = SubagentFindingsSchema.model_json_schema()
+    assert schema["type"] == "object"
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["findings_summary"]
+    assert {"findings_summary", "key_metrics", "gaps_or_errors"} == set(schema["properties"])
 
 
 def test_every_tool_declares_closed_output_schema():

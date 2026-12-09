@@ -1,8 +1,10 @@
-"""测试多智能体上下文隔离、网络搜索工具与端到端 MCP 多智能体调研系统。"""
+"""测试多智能体上下文隔离、网络搜索工具与端到端原生工具调用调研系统。"""
 
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
+
+from research_support import scripted, tool_call
 
 from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.agent.protocol import WorkspaceMode
@@ -61,68 +63,41 @@ def test_search_web_tool():
 
 
 def test_full_multi_agent_research_flow(research_llm):
-    """测试端到端的真·多智能体调研系统（领域守卫 + MCP tools/call + Orchestrator-Workers 闭环）。
+    """测试端到端的原生工具调用多智能体调研系统（领域守卫 + 证据账本 + 研报收敛）。
 
     关键词「磁吸手机壳」不含工厂/出厂/1688/跨境等供应链信号，领域硬守卫
     仅放行全网 MCP 工具并裁掉越权货源子任务，最终收敛生成研报。
     """
-    from taozhi.application.research.schemas import (
-        LeadDecisionSchema,
-        LeadSubtaskSchema,
-        _SubagentStepSchema,
-    )
-
     mock_llm = MagicMock()
-    orch_calls = {"n": 0}
-
-    def fake_chat_json(*, prompt: str, schema=None, **kwargs):
-        """替身结构化对话模型，覆盖编排与子任务决策。
-
-        Args:
-            kwargs: 关键字参数。
-            prompt: 提示词文本。
-            schema: 期望的结构化输出模式。
-        """
-        if schema is LeadDecisionSchema:
-            orch_calls["n"] += 1
-            if orch_calls["n"] == 1:
-                return LeadDecisionSchema(
-                    action="spawn_subagent",
-                    thought="检索全网磁吸手机壳主流款式与用户评价",
-                    outline=["市场概览", "竞品痛点", "选品建议"],
-                    subtasks=[
-                        LeadSubtaskSchema(
-                            role="research.market_intelligence",
-                            goal="采集磁吸手机壳全网口碑与价位",
-                            suggested_tools=["search_web", "search_1688"],
-                            seed_queries=["磁吸手机壳"],
-                            channel_hint="web",
-                        )
-                    ],
-                )
-            return LeadDecisionSchema(
-                action="finalize_report",
-                thought="已获得充分全网实证",
-                outline=["市场概览", "竞品痛点", "选品建议"],
-            )
-
-        if "历史观测记录：\n[]" in prompt:
-            return _SubagentStepSchema(
-                action="call_tool",
-                thought="通过 MCP search_web 检索全网口碑",
-                tool_name="search_web",
-                query_or_url="磁吸手机壳",
-            )
-        return _SubagentStepSchema(
-            action="finish",
-            thought="收集完毕",
-            findings_summary="全网搜索发现：主流款式为超薄磁吸，热销价 39.9 元。",
-            key_metrics=["热销价39.9元"],
-        )
-
-    mock_llm.chat_json.side_effect = fake_chat_json
     mock_llm.chat.return_value = (
         "# 磁吸支架手机壳电商市场调研报告\n\n## 1. 市场概览\n全网需求旺盛。\n\n## 2. 选品建议\n紧扣核心卖点。"
+    )
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call(
+                "spawn_subagent",
+                reason="检索全网磁吸手机壳主流款式与用户评价",
+                outline=["市场概览", "竞品痛点", "选品建议"],
+                subtasks=[{
+                    "role": "research.market_intelligence",
+                    "goal": "采集磁吸手机壳全网口碑与价位",
+                    "suggested_tools": ["search_web", "search_1688"],
+                    "seed_queries": ["磁吸手机壳"],
+                    "channel_hint": "web",
+                }],
+            ),
+            tool_call("finalize_report", reason="已获得充分全网实证",
+                      outline=["市场概览", "竞品痛点", "选品建议"]),
+        ],
+        subagent=[
+            tool_call("search_web", query="磁吸手机壳"),
+            tool_call(
+                "submit_findings",
+                findings_summary="全网搜索发现：主流款式为超薄磁吸，热销价 39.9 元。",
+                key_metrics=["热销价39.9元"],
+            ),
+        ],
     )
 
     progress_stages = []

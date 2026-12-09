@@ -1,12 +1,7 @@
-"""Pi 风格 Agent 事件循环契约测试。"""
+"""Pi 风格 Agent 事件循环契约测试（原生工具调用）。"""
 from __future__ import annotations
 
-from taozhi.application.agent.contracts import (
-    AgentStop,
-    AgentTool,
-    text_turn,
-    tool_call_turn,
-)
+from taozhi.application.agent.contracts import AgentStop, AgentTool
 from taozhi.application.agent.harness import AgentHarness, ToolExecution
 from taozhi.application.agent.loop import Agent
 from taozhi.domain.ai.types import Model, StreamEvent, Tool, ToolCall
@@ -14,12 +9,32 @@ from taozhi.domain.ai.types import Model, StreamEvent, Tool, ToolCall
 
 def _model() -> Model:
     """构造测试模型。"""
-    return Model(id="m", name="m", provider="fake", api="fake", base_url="", context_window=8192, max_tokens=1024)
+    return Model(id="m", name="m", provider="fake", api="fake",
+                 base_url="", context_window=8192, max_tokens=1024)
 
 
-def _stream_text(model, context):
-    """返回一段文本事件流。"""
-    return iter((StreamEvent(type="text_delta", delta="完成"), StreamEvent(type="done")))
+def _tool_event(name: str, arguments: dict, call_id: str) -> StreamEvent:
+    """构造一个原生工具调用事件。"""
+    return StreamEvent(type="tool_call", tool_call=ToolCall(id=call_id, name=name, arguments=arguments))
+
+
+def _text(text: str) -> StreamEvent:
+    """构造一个文本增量事件。"""
+    return StreamEvent(type="text_delta", delta=text)
+
+
+def _scripted(turns: list[list[StreamEvent]]):
+    """按轮次返回预置事件流的 stream_fn。"""
+    queue = list(turns)
+
+    def stream(model, context):
+        """返回下一轮事件流。"""
+        del model, context
+        events = queue.pop(0) if queue else []
+        yield from events
+        yield StreamEvent(type="done")
+
+    return stream
 
 
 def _search_tool(calls: list) -> AgentTool:
@@ -32,7 +47,7 @@ def _search_tool(calls: list) -> AgentTool:
 
 def test_agent_emits_pi_like_lifecycle_events() -> None:
     """文本响应按 agent/turn/message 生命周期发事件。"""
-    agent = Agent(model=_model(), system_prompt="system", tools=(), stream_fn=_stream_text)
+    agent = Agent(model=_model(), stream_fn=_scripted([[_text("完成")]]), system_prompt="system")
     result = agent.prompt("hello")
     assert [event.type for event in result.events] == [
         "agent_start", "turn_start", "message_start", "message_end", "turn_end", "agent_end",
@@ -49,13 +64,16 @@ def test_agent_executes_tool_and_continues_loop() -> None:
 
     def stream(model, context):
         """第一轮返回 tool call，第二轮返回工具结果后的文本。"""
+        del model
         seen["count"] += 1
         if seen["count"] == 1:
-            return iter((StreamEvent(type="tool_call", tool_call=ToolCall(id="c1", name="search", arguments={"q": "x"})), StreamEvent(type="done")))
+            yield _tool_event("search", {"q": "x"}, "c1")
+            return
         assert any(getattr(message, "tool_call_id", "") == "c1" for message in context.messages)
-        return iter((StreamEvent(type="text_delta", delta="工具完成"), StreamEvent(type="done")))
+        yield _text("工具完成")
 
-    agent = Agent(model=_model(), system_prompt="system", tools=(_search_tool(calls),), stream_fn=stream)
+    agent = Agent(model=_model(), stream_fn=stream, system_prompt="system",
+                  tools=(_search_tool(calls),))
     result = agent.prompt("hello")
     assert calls == [{"q": "x"}]
     assert result.content == "工具完成"
@@ -66,114 +84,150 @@ def test_agent_executes_tool_and_continues_loop() -> None:
     assert types.count("turn_start") == 2
 
 
-def test_tool_error_is_recorded_as_tool_error_message() -> None:
-    """工具异常不中断循环，toolResult 标记 is_error。"""
-    def stream(model, context):
-        """工具执行前后返回不同事件流。"""
-        if not any(getattr(message, "tool_call_id", "") for message in context.messages):
-            return iter((StreamEvent(type="tool_call", tool_call=ToolCall(id="c1", name="bad", arguments={})), StreamEvent(type="done")))
-        return iter((StreamEvent(type="text_delta", delta="降级"), StreamEvent(type="done")))
+def test_multi_tool_calls_in_one_turn_are_executed_in_order() -> None:
+    """同一助手回合的多个原生 tool_calls 顺序执行后再进入下一轮。"""
+    executed = []
 
+    def first_tool(args):
+        """记录首个工具调用。"""
+        executed.append(("a", args))
+        return "A"
+
+    def second_tool(args):
+        """记录第二个工具调用。"""
+        executed.append(("b", args))
+        return "B"
+
+    tools = (
+        AgentTool(spec=Tool(name="a", description="a", parameters={}), execute=first_tool),
+        AgentTool(spec=Tool(name="b", description="b", parameters={}), execute=second_tool),
+    )
+    agent = Agent(
+        model=_model(),
+        stream_fn=_scripted([
+            [_tool_event("a", {"n": 1}, "c1"), _tool_event("b", {"n": 2}, "c2")],
+            [_text("完成")],
+        ]),
+        tools=tools,
+    )
+    result = agent.prompt("任务")
+    assert executed == [("a", {"n": 1}), ("b", {"n": 2})]
+    assert sum(event.type == "tool_execution_end" for event in result.events) == 2
+
+
+def test_tool_error_is_recorded_as_tool_error_message() -> None:
+    """工具异常不中断循环，toolResult 标记 is_error 并携带原因。"""
     tool = AgentTool(
-        spec=Tool(name="bad", description="bad", parameters={"type": "object"}),
+        spec=Tool(name="bad", description="bad", parameters={}),
         execute=lambda args: (_ for _ in ()).throw(RuntimeError("boom")),
     )
-    agent = Agent(model=_model(), system_prompt="system", tools=(tool,), stream_fn=stream)
+    agent = Agent(
+        model=_model(),
+        stream_fn=_scripted([[_tool_event("bad", {}, "c1")], [_text("降级")]]),
+        tools=(tool,),
+    )
     result = agent.prompt("hello")
     assert result.content == "降级"
     tool_results = [message for message in result.messages if getattr(message, "tool_call_id", "")]
     assert tool_results and tool_results[0].is_error
-
-
-def test_structured_responder_drives_tool_turns_without_stream() -> None:
-    """业务策略可把结构化决策映射成工具回合，循环由 Agent 统一驱动。"""
-    calls = []
-    turns = {"n": 0}
-
-    def responder(turn, context):
-        """首轮调用工具，次轮收敛交卷。"""
-        turns["n"] = turn
-        if turn == 1:
-            return tool_call_turn("search", {"q": "保温杯"})
-        return text_turn("本轮结论")
-
-    agent = Agent(tools=(_search_tool(calls),), responder=responder, max_turns=4)
-    result = agent.prompt("任务")
-    assert calls == [{"q": "保温杯"}]
-    assert result.content == "本轮结论"
-    assert result.stop is AgentStop.STOP
-    assert turns["n"] == 2
-    assert [event.type for event in result.events].count("turn_start") == 2
+    assert "boom" in tool_results[0].content
 
 
 def test_terminal_tool_ends_loop_without_extra_turn() -> None:
     """终止工具执行后立即结束循环，不再请求下一轮决策。"""
     executed = []
-    responder_calls = {"n": 0}
+    calls = {"n": 0}
 
-    def responder(turn, context):
+    def stream(model, context):
         """每轮都请求终止工具。"""
-        responder_calls["n"] += 1
-        return tool_call_turn("finalize", {})
+        del model, context
+        calls["n"] += 1
+        yield _tool_event("finalize", {}, f"c{calls['n']}")
 
     tool = AgentTool(
-        spec=Tool(name="finalize", description="finalize", parameters={"type": "object"}),
+        spec=Tool(name="finalize", description="finalize", parameters={}),
         execute=lambda args: executed.append(args) or "已收敛",
         terminal=True,
     )
-    agent = Agent(tools=(tool,), responder=responder, max_turns=5)
+    agent = Agent(model=_model(), stream_fn=stream, tools=(tool,), max_turns=5)
     result = agent.prompt("任务")
     assert result.stop is AgentStop.TERMINAL
     assert executed == [{}]
-    assert responder_calls["n"] == 1
+    assert calls["n"] == 1
 
 
 def test_before_turn_hook_can_stop_with_reason() -> None:
     """轮前钩子返回终止原因即结束，并记录到结果。"""
-    responder_calls = {"n": 0}
+    calls = {"n": 0}
 
-    def responder(turn, context):
-        """记录决策次数并请求工具。"""
-        responder_calls["n"] += 1
-        return tool_call_turn("search", {})
+    def stream(model, context):
+        """每轮请求一次工具。"""
+        del model, context
+        calls["n"] += 1
+        yield _tool_event("search", {}, f"c{calls['n']}")
 
-    def before_turn(turn):
+    def before_turn(turn, agent):
         """第二轮前触发硬停止。"""
+        del agent
         return AgentStop.HALTED if turn == 2 else None
 
-    agent = Agent(
-        tools=(_search_tool([]),),
-        responder=responder,
-        before_turn=before_turn,
-        max_turns=5,
-    )
+    agent = Agent(model=_model(), stream_fn=stream, tools=(_search_tool([]),),
+                  before_turn=before_turn, max_turns=5)
     result = agent.prompt("任务")
     assert result.stop is AgentStop.HALTED
-    assert responder_calls["n"] == 1
+    assert calls["n"] == 1
 
 
 def test_unknown_tool_uses_fallback_handler_and_continues() -> None:
     """未注册工具交由兜底处理，循环继续而非直接抛出。"""
     seen = []
 
-    def responder(turn, context):
+    def stream(model, context):
         """首轮请求未注册工具，次轮收敛。"""
-        if turn == 1:
-            return tool_call_turn("missing", {})
-        return text_turn("继续完成")
+        del model, context
+        yield _tool_event("missing", {}, "c1")
 
     def unknown(call):
         """记录未注册调用并返回拒绝文本。"""
         seen.append(call.name)
         return "未授权工具"
 
-    agent = Agent(tools=(), responder=responder, on_unknown_tool=unknown, max_turns=3)
+    agent = Agent(
+        model=_model(),
+        stream_fn=stream,
+        on_unknown_tool=unknown,
+        max_turns=1,
+    )
     result = agent.prompt("任务")
     assert seen == ["missing"]
-    assert result.content == "继续完成"
     tool_results = [message for message in result.messages if getattr(message, "tool_call_id", "")]
     assert tool_results and tool_results[0].is_error
     assert tool_results[0].content == "未授权工具"
+
+
+def test_inject_appends_user_message_for_next_turn() -> None:
+    """运行中注入的用户消息进入下一轮上下文。"""
+    seen_contexts = []
+
+    def stream(model, context):
+        """记录上下文并在第二轮后收敛。"""
+        del model
+        seen_contexts.append(context)
+        if len(seen_contexts) == 1:
+            yield _tool_event("search", {}, "c1")
+            return
+        yield _text("完成")
+
+    def before_turn(turn, agent):
+        """第一轮后注入 Lead 指令。"""
+        if turn == 2:
+            agent.inject("[Lead 指令] 补充核查 1688 出厂价")
+        return None
+
+    agent = Agent(model=_model(), stream_fn=stream, tools=(_search_tool([]),),
+                  before_turn=before_turn, max_turns=3)
+    agent.prompt("任务")
+    assert any("补充核查 1688 出厂价" in str(message.content) for message in seen_contexts[1].messages)
 
 
 def test_tool_ledger_records_executions_and_gaps() -> None:

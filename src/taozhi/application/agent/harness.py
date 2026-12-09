@@ -1,9 +1,10 @@
-"""业务 Agent 运行层：工具账本与统一的 Agent 执行入口。"""
+"""业务 Agent 运行层：工具账本与统一的原生工具调用执行入口。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any, Mapping
 
+from taozhi.domain.ai.provider import AgentModelSession
 from taozhi.domain.tool_result import ToolOutcome
 
 from .contracts import (
@@ -11,7 +12,6 @@ from .contracts import (
     AgentTool,
     BeforeTurnHook,
     TurnContextBuilder,
-    TurnResponder,
     UnknownToolHandler,
 )
 from .loop import Agent
@@ -119,7 +119,7 @@ class ToolLedger:
 
 
 class AgentHarness:
-    """一次业务 Agent 运行的唯一入口：工具账本 + Agent 循环。"""
+    """一次业务 Agent 运行的唯一入口：工具账本 + 原生工具调用循环。"""
 
     def __init__(self, *, ledger: ToolLedger | None = None) -> None:
         """初始化 Harness。
@@ -132,10 +132,11 @@ class AgentHarness:
     def run(
         self,
         *,
+        session: AgentModelSession,
         tools: tuple[AgentTool, ...],
-        responder: TurnResponder,
         prompt: str,
         max_turns: int,
+        system_prompt: str = "",
         turn_context: TurnContextBuilder | None = None,
         before_turn: BeforeTurnHook | None = None,
         on_unknown_tool: UnknownToolHandler | None = None,
@@ -143,10 +144,11 @@ class AgentHarness:
         """按统一配置运行一次业务 Agent。
 
         Args:
+            session: 原生工具调用模型会话。
             tools: 注册工具。
-            responder: 策略式回合生产者。
             prompt: 初始用户消息。
             max_turns: turn 预算。
+            system_prompt: 系统提示词。
             turn_context: 逐轮上下文构建器。
             before_turn: 轮前检查钩子。
             on_unknown_tool: 未注册工具兜底。
@@ -155,8 +157,10 @@ class AgentHarness:
             Agent 运行结果。
         """
         agent = Agent(
+            model=session.model,
+            stream_fn=lambda model, context: session.stream(context),
+            system_prompt=system_prompt,
             tools=tools,
-            responder=responder,
             turn_context=turn_context,
             before_turn=before_turn,
             on_unknown_tool=on_unknown_tool,

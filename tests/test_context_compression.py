@@ -1,11 +1,7 @@
 """上下文压缩：确定性摘要、预算与回退契约。"""
 from __future__ import annotations
 
-from taozhi.application.memory.compression import (
-    compact_evidence,
-    compact_observations,
-    needs_summary,
-)
+from taozhi.application.memory.compression import compact_evidence, needs_summary
 from taozhi.domain.context_budget import TokenProfile
 
 PROFILE = TokenProfile(cjk_weight=1.0, other_chars_per_token=4.0)
@@ -56,20 +52,6 @@ def test_compact_evidence_falls_back_when_summarizer_fails():
                               excerpt_chars=50, profile=PROFILE, summarizer=boom)
     assert result.used_model is False
     assert "e1" in result.summary
-
-
-def test_compact_observations_keeps_recent_steps_and_names_tools():
-    """较早观测压成单行摘要，最近一步保留原文。"""
-    observations = [
-        {"step": index, "tool": "search_web", "status": "ok", "data_count": index,
-         "parameters": {"query": f"查询{index}"}, "preview": f"预览{index}"}
-        for index in range(1, 4)
-    ]
-    result = compact_observations(observations, budget_tokens=2000, keep_recent=1,
-                                  preview_chars=20, profile=PROFILE)
-    assert [item["step"] for item in result.kept] == [3]
-    assert result.dropped_ids == ["step_1", "step_2"]
-    assert "search_web" in result.summary and "查询1" in result.summary
 
 
 def test_needs_summary_compares_against_budget():

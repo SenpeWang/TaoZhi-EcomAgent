@@ -22,12 +22,9 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     evaluate_hard_stop,
 )
+from research_support import prompt_text, scripted, tool_call
+
 from taozhi.application.research.hooks import RuntimeHooks, collect_new_steering
-from taozhi.application.research.schemas import (
-    LeadDecisionSchema,
-    LeadSubtaskSchema,
-    _SubagentStepSchema,
-)
 from taozhi.application.research.graph import (
     build_autonomous_agent_graph,
     execute_autonomous_agents,
@@ -211,110 +208,90 @@ def test_steering_impact_classification():
 
 
 def test_parallel_orchestrator_and_react_query_refinement(research_llm):
-    """测试真多智能体并行调度 + 子智能体 ReAct 空结果自主换词重查 + 单调进度推进。"""
+    """测试真多智能体并行调度 + 子智能体空结果自主换词重查 + 单调进度推进。"""
     events = []
 
     def emit(stage: str, pct: int):
-        """记录研究阶段进度事件。
-
-        Args:
-            stage: 阶段标识。
-            pct: 进度百分比。
-        """
+        """记录研究阶段进度事件。"""
         events.append((stage, pct))
 
     web_queries_seen = []
 
     def fake_search_web(query: str, limit: int = 15, timeout: float = 12.0):
-        """替身网页检索：记录查询，首轮返回空、次轮返回结果。
-
-        Args:
-            query: 查询文本。
-            limit: 数量上限。
-            timeout: 请求超时秒数。
-        """
+        """替身网页检索：首轮返回空、次轮返回结果。"""
         web_queries_seen.append(query)
         if len(web_queries_seen) == 1:
             return []
         return [{"title": "便携充气泵实测", "snippet": "散热噪音是主要差评点，主流零售 129 元"}]
 
     lock = threading.Lock()
-    state_counters = {"orch": 0, "web_steps": 0, "sourcing_steps": 0}
+    counters = {"web": 0, "sourcing": 0}
 
-    def fake_chat_json(*, prompt: str, schema=None, **kwargs):
-        """替身结构化对话模型，按提示词与模式返回编排或子任务决策。
-
-        Args:
-            kwargs: 关键字参数。
-            prompt: 提示词文本。
-            schema: 期望的结构化输出模式。
-        """
-        if schema is LeadDecisionSchema:
+    def subagent_script(context, index):
+        """按角色编排两路子智能体的原生工具调用。"""
+        del index
+        if "市场情报" in prompt_text(context):
             with lock:
-                state_counters["orch"] += 1
-                n = state_counters["orch"]
-            if n == 1:
-                return LeadDecisionSchema(
-                    action="spawn_subagent",
-                    thought="同时启动全网差评深挖与1688出厂价核查两路并行调查",
-                    outline=["市场需求与痛点", "供应链成本结构", "选品策略"],
-                    subtasks=[
-                        LeadSubtaskSchema(
-                            role="research.market_intelligence",
-                            goal="查明便携充气泵消费者痛点与零售定价",
-                            suggested_tools=["search_web", "fetch_web_page"],
-                            seed_queries=["便携充气泵 极致窄词 差评"],
-                            channel_hint="web",
-                        ),
-                        LeadSubtaskSchema(
-                            role="research.sourcing",
-                            goal="核查1688便携充气泵出厂底价与MOQ",
-                            suggested_tools=["search_1688"],
-                            seed_queries=["便携充气泵"],
-                            channel_hint="sourcing",
-                        ),
-                    ],
-                )
-            return LeadDecisionSchema(
-                action="finalize_report",
-                thought="双路证据包均已齐备且数据有效，移交合成研报",
-                outline=["市场需求与痛点", "供应链成本结构", "选品策略"],
-            )
-
-        if "市场情报分析师" in prompt:
-            with lock:
-                state_counters["web_steps"] += 1
-                step = state_counters["web_steps"]
+                counters["web"] += 1
+                step = counters["web"]
             if step == 1:
-                return _SubagentStepSchema(action="call_tool", thought="首轮宽窄词测试检索", tool_name="search_web", query_or_url="便携充气泵 极致窄词")
+                return tool_call("search_web", query="便携充气泵 极致窄词")
             if step == 2:
-                return _SubagentStepSchema(action="call_tool", thought="上轮返回empty，自主放宽关键词重查", tool_name="search_web", query_or_url="便携充气泵 差评")
-            return _SubagentStepSchema(
-                action="finish",
-                thought="已拿到痛点与零售价实证",
+                return tool_call("search_web", query="便携充气泵 差评")
+            return tool_call(
+                "submit_findings",
                 findings_summary="消费者高频痛点为散热噪音，主流零售价约 129 元。",
                 key_metrics=["零售价约129元"],
             )
-
         with lock:
-            state_counters["sourcing_steps"] += 1
-            s_step = state_counters["sourcing_steps"]
-        if s_step == 1:
-            return _SubagentStepSchema(action="call_tool", thought="检索1688出厂价", tool_name="search_1688", query_or_url="便携充气泵")
-        return _SubagentStepSchema(
-            action="finish",
-            thought="已获1688源头底价",
+            counters["sourcing"] += 1
+            step = counters["sourcing"]
+        if step == 1:
+            return tool_call("search_1688", keyword="便携充气泵")
+        return tool_call(
+            "submit_findings",
             findings_summary="1688源头工厂出厂价 38 元，起订量 50 个。",
             key_metrics=["1688出厂价38元", "MOQ 50个"],
         )
 
     mock_llm = MagicMock()
-    mock_llm.chat_json.side_effect = fake_chat_json
-    mock_llm.chat.return_value = "# 便携充气泵市场调研报告\n\n## 1. 市场需求与痛点\n散热噪音突出，零售 129 元；1688 出厂 38 元。"
+    mock_llm.chat.return_value = (
+        "# 便携充气泵市场调研报告\n\n## 1. 市场需求与痛点\n散热噪音突出，零售 129 元；1688 出厂 38 元。"
+    )
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call(
+                "spawn_subagent",
+                reason="同时启动全网差评深挖与1688出厂价核查两路并行调查",
+                outline=["市场需求与痛点", "供应链成本结构", "选品策略"],
+                subtasks=[
+                    {
+                        "role": "research.market_intelligence",
+                        "goal": "查明便携充气泵消费者痛点与零售定价",
+                        "suggested_tools": ["search_web", "fetch_web_page"],
+                        "seed_queries": ["便携充气泵 极致窄词 差评"],
+                        "channel_hint": "web",
+                    },
+                    {
+                        "role": "research.sourcing",
+                        "goal": "核查1688便携充气泵出厂底价与MOQ",
+                        "suggested_tools": ["search_1688"],
+                        "seed_queries": ["便携充气泵"],
+                        "channel_hint": "sourcing",
+                    },
+                ],
+            ),
+            tool_call("finalize_report", reason="双路证据包均已齐备且数据有效，移交合成研报",
+                      outline=["市场需求与痛点", "供应链成本结构", "选品策略"]),
+        ],
+        subagent=subagent_script,
+    )
 
     with research_llm(mock_llm):
         with patch("taozhi.infrastructure.tools.search_web.search_web", side_effect=fake_search_web):
-            with patch("taozhi.infrastructure.tools.search_1688.search_1688", return_value=[{"title": "东莞充气泵源头厂", "price": 38}]):
+            with patch("taozhi.infrastructure.tools.search_1688.search_1688",
+                       return_value=[{"title": "东莞充气泵源头厂", "price": 38}]):
                 res = execute_autonomous_agents(
                     keyword="便携充气泵",
                     user_query="调研便携充气泵全网差评与1688出厂价",
@@ -335,23 +312,26 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
     """时间出现在工具轨迹与报告中，空的商品检索仍保留空结果。"""
     goal = "核对当前时间并检索商品" if with_search else "查询 UTC 当前时间"
     allowed_tools = ["get_current_time", "search_web"] if with_search else ["get_current_time"]
-    steps = [
-        LeadDecisionSchema(
-            action="spawn_subagent", thought=goal,
-            subtasks=[LeadSubtaskSchema(role="research.generalist", goal=goal, suggested_tools=allowed_tools)],
-        ),
-        _SubagentStepSchema(action="call_tool", thought="读系统时钟", tool_name="get_current_time", timezone=timezone),
+    subagent_script = [
+        tool_call("get_current_time", **({"timezone": timezone} if timezone else {})),
     ]
     if with_search:
-        steps.append(_SubagentStepSchema(action="call_tool", thought="检索商品", tool_name="search_web", query_or_url="耳机"))
-    steps.extend([
-        _SubagentStepSchema(action="finish", thought="已完成", findings_summary="工具执行完毕"),
-        LeadDecisionSchema(action="finalize_report", thought="回答用户"),
-    ])
+        subagent_script.append(tool_call("search_web", query="耳机"))
+    subagent_script.append(tool_call("submit_findings", findings_summary="工具执行完毕"))
     llm = MagicMock()
-    llm.chat_json.side_effect = steps
     llm.chat.side_effect = RuntimeError("触发基于观测的报告")
-    with research_llm(llm), patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[]) as search:
+    scripted(
+        llm,
+        lead=[
+            tool_call("spawn_subagent", reason=goal, subtasks=[{
+                "role": "research.generalist", "goal": goal, "suggested_tools": allowed_tools,
+            }]),
+            tool_call("finalize_report", reason="回答用户"),
+        ],
+        subagent=subagent_script,
+    )
+    with research_llm(llm), patch("taozhi.infrastructure.tools.search_web.search_web",
+                                  return_value=[]) as search:
         result = execute_autonomous_agents(keyword="耳机", user_query=goal)
 
     evidence, = result["evidence_pool"]
@@ -381,18 +361,24 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
 def test_live_cancel_and_mid_flight_steering(research_llm):
     """测试运行中取消熔断，以及中途动态 Steering 回调驱动主脑增量补采。"""
     mock_llm_cancel = MagicMock()
-    mock_llm_cancel.chat_json.side_effect = [
-        LeadDecisionSchema(
-            action="spawn_subagent",
-            thought="首轮调研",
-            subtasks=[LeadSubtaskSchema(role="research.market_intelligence", goal="查趋势", suggested_tools=["search_web"], seed_queries=["无线耳机"])],
-        ),
-        _SubagentStepSchema(action="call_tool", thought="搜全网", tool_name="search_web", query_or_url="无线耳机"),
-        _SubagentStepSchema(action="finish", thought="完成", findings_summary="全网销量高。"),
-    ]
+    mock_llm_cancel.chat.return_value = ""
+    scripted(
+        mock_llm_cancel,
+        lead=[tool_call("spawn_subagent", reason="首轮调研", subtasks=[{
+            "role": "research.market_intelligence",
+            "goal": "查趋势",
+            "suggested_tools": ["search_web"],
+            "seed_queries": ["无线耳机"],
+        }])],
+        subagent=[
+            tool_call("search_web", query="无线耳机"),
+            tool_call("submit_findings", findings_summary="全网销量高。"),
+        ],
+    )
     cancel_checks = iter([False, True])
     with research_llm(mock_llm_cancel):
-        with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "耳机", "snippet": "热销"}]):
+        with patch("taozhi.infrastructure.tools.search_web.search_web",
+                   return_value=[{"title": "耳机", "snippet": "热销"}]):
             res_cancel = execute_autonomous_agents(
                 keyword="无线耳机",
                 check_cancel_fn=lambda: next(cancel_checks, True),
@@ -410,36 +396,38 @@ def test_live_cancel_and_mid_flight_steering(research_llm):
 
     events = []
     mock_llm_steer = MagicMock()
-
-    def steer_chat_json(*, prompt: str, schema=None, **kwargs):
-        """替身结构化对话模型，模拟收到补充核查指令后的决策。
-
-        Args:
-            kwargs: 关键字参数。
-            prompt: 提示词文本。
-            schema: 期望的结构化输出模式。
-        """
-        if schema is LeadDecisionSchema:
-            if "补充核查 1688" not in prompt:
-                return LeadDecisionSchema(
-                    action="spawn_subagent",
-                    thought="先查全网口碑",
-                    subtasks=[LeadSubtaskSchema(role="research.market_intelligence", goal="查口碑", suggested_tools=["search_web"], seed_queries=["无线鼠标"])],
-                )
-            if "1688 采购分析师" not in prompt:
-                return LeadDecisionSchema(
-                    action="spawn_subagent",
-                    thought="收到用户中途干预，增派1688采购专员核查出厂底价",
-                    subtasks=[LeadSubtaskSchema(role="research.sourcing", goal="查1688底价", suggested_tools=["search_1688"], seed_queries=["无线鼠标"])],
-                )
-            return LeadDecisionSchema(action="finalize_report", thought="证据与干预均已落地，合成研报")
-
-        if "1688" in prompt:
-            return _SubagentStepSchema(action="finish", thought="完成1688", findings_summary="1688出厂价18元。")
-        return _SubagentStepSchema(action="finish", thought="完成全网", findings_summary="全网口碑良好。")
-
-    mock_llm_steer.chat_json.side_effect = steer_chat_json
     mock_llm_steer.chat.return_value = "# 无线鼠标研报\n已按动态干预补充核查 1688 出厂底价 18 元。"
+
+    def lead_script(context, index):
+        """按提示词中的干预与角色线索选择 Lead 原生工具调用。"""
+        del index
+        text = prompt_text(context)
+        if "补充核查 1688" not in text:
+            return tool_call("spawn_subagent", reason="先查全网口碑", subtasks=[{
+                "role": "research.market_intelligence",
+                "goal": "查口碑",
+                "suggested_tools": ["search_web"],
+                "seed_queries": ["无线鼠标"],
+            }])
+        if "1688 采购分析师" not in text:
+            return tool_call("spawn_subagent", reason="收到用户中途干预，增派1688采购专员核查出厂底价",
+                             subtasks=[{
+                                 "role": "research.sourcing",
+                                 "goal": "查1688底价",
+                                 "suggested_tools": ["search_1688"],
+                                 "seed_queries": ["无线鼠标"],
+                             }])
+        return tool_call("finalize_report", reason="证据与干预均已落地，合成研报")
+
+    def subagent_script(context, index):
+        """1688 采购专员直接交卷；全网专员直接交卷。"""
+        del index
+        text = prompt_text(context)
+        if "1688" in text and "采购" in text:
+            return tool_call("submit_findings", findings_summary="1688出厂价18元。")
+        return tool_call("submit_findings", findings_summary="全网口碑良好。")
+
+    scripted(mock_llm_steer, lead=lead_script, subagent=subagent_script)
 
     with research_llm(mock_llm_steer):
         res_steer = execute_autonomous_agents(
@@ -585,34 +573,34 @@ def test_research_host_worker_reads_budgets_from_settings():
     assert captured["initial_steering"] == []
 
 
-def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history(research_llm):
-    """测试任务失败后跨 run_version 重试能从 LangGraph 检查点恢复证据与路由轨迹，实现断点续跑。"""
+def test_checkpoint_cross_version_resume_hydrates_evidence(research_llm):
+    """测试任务失败后跨 run_version 重试能从 LangGraph 检查点恢复证据，实现断点续跑。"""
     from langgraph.checkpoint.memory import MemorySaver
 
     saver = MemorySaver()
     mock_llm_v1 = MagicMock()
-    mock_llm_v1.chat_json.side_effect = [
-        LeadDecisionSchema(
-            action="spawn_subagent",
-            thought="首轮派遣全网研究专员",
-            outline=["市场格局"],
-            subtasks=[
-                LeadSubtaskSchema(
-                    role="research.market_intelligence",
-                    goal="检索消费者核心评价",
-                    suggested_tools=["search_web"],
-                    seed_queries=["无线充电器"],
-                )
-            ],
-        ),
-        _SubagentStepSchema(action="call_tool", thought="搜索全网", tool_name="search_web", query_or_url="无线充电器"),
-        _SubagentStepSchema(action="finish", thought="完成采集", findings_summary="磁吸快充散热需求高。"),
-        LeadDecisionSchema(action="finalize_report", thought="证据充分，直接生成报告", outline=["市场格局", "竞品建议"]),
-    ]
     mock_llm_v1.chat.return_value = "# V1 调研报告"
+    scripted(
+        mock_llm_v1,
+        lead=[
+            tool_call("spawn_subagent", reason="首轮派遣全网研究专员", outline=["市场格局"], subtasks=[{
+                "role": "research.market_intelligence",
+                "goal": "检索消费者核心评价",
+                "suggested_tools": ["search_web"],
+                "seed_queries": ["无线充电器"],
+            }]),
+            tool_call("finalize_report", reason="证据充分，直接生成报告",
+                      outline=["市场格局", "竞品建议"]),
+        ],
+        subagent=[
+            tool_call("search_web", query="无线充电器"),
+            tool_call("submit_findings", findings_summary="磁吸快充散热需求高。"),
+        ],
+    )
 
     with research_llm(mock_llm_v1):
-        with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "测评", "snippet": "散热好"}]):
+        with patch("taozhi.infrastructure.tools.search_web.search_web",
+                   return_value=[{"title": "测评", "snippet": "散热好"}]):
             res_v1 = execute_autonomous_agents(
                 keyword="无线充电器",
                 job_id="job_ckpt_resume_1",
@@ -624,12 +612,12 @@ def test_checkpoint_cross_version_resume_hydrates_evidence_and_route_history(res
 
     resume_events = []
     mock_llm_v2 = MagicMock()
-    mock_llm_v2.chat_json.return_value = LeadDecisionSchema(
-        action="finalize_report",
-        thought="从检查点继承既有证据，直接合成本轮终审研报",
-        outline=["市场格局", "断点续跑汇总"],
-    )
     mock_llm_v2.chat.return_value = "# V2 断点续跑报告\n已复用 V1 采集的磁吸快充实证。"
+    scripted(
+        mock_llm_v2,
+        lead=[tool_call("finalize_report", reason="从检查点继承既有证据，直接合成本轮终审研报",
+                        outline=["市场格局", "断点续跑汇总"])],
+    )
 
     with research_llm(mock_llm_v2):
         res_v2 = execute_autonomous_agents(

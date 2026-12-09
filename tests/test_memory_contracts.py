@@ -43,10 +43,10 @@ def test_prompt_catalog_declares_memory_layers():
     for token in ("{{memory_block}}", "{{working_block}}", "{{context_note}}", "working_steps"):
         assert token in (lead.user_template or ""), token
     subagent = RESEARCH_PROMPTS.get("research.subagent.step")
-    for token in ("{{memory_block}}", "{{observations_digest}}"):
+    for token in ("{{memory_block}}", "{{goal}}"):
         assert token in (subagent.user_template or ""), token
-    assert lead.version == "v3"
-    assert RESEARCH_PROMPTS.get("research.context.compact").version == "v3"
+    assert lead.version == "v4"
+    assert RESEARCH_PROMPTS.get("research.context.compact").version == "v4"
 
 
 def test_agent_state_has_no_recall_compat_flag():
@@ -112,7 +112,7 @@ def test_recall_long_term_degrades_when_store_raises(monkeypatch):
 
 def test_compaction_result_keeps_explicit_ids_per_layer():
     """压缩结果按层显式记录保留编号，禁止用字段名猜测类型。"""
-    from taozhi.application.memory.compression import compact_evidence, compact_observations
+    from taozhi.application.memory.compression import compact_evidence
     from taozhi.domain.context_budget import TokenProfile
 
     profile = TokenProfile(cjk_weight=1.0, other_chars_per_token=4.0)
@@ -121,13 +121,6 @@ def test_compaction_result_keeps_explicit_ids_per_layer():
     result = compact_evidence(evidence, budget_tokens=2000, keep_recent=1,
                               excerpt_chars=20, profile=profile)
     assert result.to_dict()["kept_ids"] == ["e3"]
-
-    observations = [{"step": index, "tool": "search_web", "status": "ok",
-                     "data_count": index, "parameters": {"query": "词"}, "preview": "预览"}
-                    for index in (1, 2, 3)]
-    observed = compact_observations(observations, budget_tokens=2000, keep_recent=1,
-                                    preview_chars=20, profile=profile)
-    assert observed.to_dict()["kept_ids"] == ["step_3"]
 
 
 def test_working_memory_accepts_only_task_id_field():
