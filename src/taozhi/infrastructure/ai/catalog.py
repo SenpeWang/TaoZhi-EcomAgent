@@ -10,7 +10,8 @@ from taozhi.infrastructure.ai.openai_compatible import OpenAICompatibleProvider,
 
 
 def _add(entries: list[tuple[object, Model]], *, endpoint_id: str, label: str,
-         base_url: str, api_key: str, model_id: str, max_tokens: int) -> None:
+         base_url: str, api_key: str, model_id: str, max_tokens: int,
+         budget_seconds: float) -> None:
     """把有密钥的通道加入回退链。"""
     if not base_url or not api_key:
         return
@@ -23,6 +24,7 @@ def _add(entries: list[tuple[object, Model]], *, endpoint_id: str, label: str,
         base_url=base_url.rstrip("/"),
         api_key=api_key,
         models=(model,),
+        budget_seconds=budget_seconds,
     )
     entries.append((OpenAICompatibleProvider(config), model))
 
@@ -30,40 +32,42 @@ def _add(entries: list[tuple[object, Model]], *, endpoint_id: str, label: str,
 def build_default_fallback(settings: Any, *, allow_overseas: bool = True) -> FallbackProvider:
     """按旧路由优先级构建 Provider 回退链。"""
     max_tokens = int(getattr(settings, "llm_max_tokens", 8192) or 8192)
+    budget_seconds = float(getattr(settings, "llm_call_budget_seconds", 180.0) or 180.0)
     target = str(getattr(settings, "model", "") or "sensenova-6.8-flash")
     entries: list[tuple[object, Model]] = []
     _add(entries, endpoint_id="bailian", label="阿里云百炼",
          base_url=str(getattr(settings, "bailian_base_url", "")),
          api_key=str(getattr(settings, "bailian_api_key", "")),
          model_id=str(getattr(settings, "bailian_model", "") or "deepseek-v4.1-flash"),
-         max_tokens=max_tokens)
+         max_tokens=max_tokens, budget_seconds=budget_seconds)
     if allow_overseas:
         _add(entries, endpoint_id="sensenova_overseas", label="商汤海外版",
              base_url=str(getattr(settings, "sensenova_overseas_base_url", "")),
              api_key=str(getattr(settings, "sensenova_overseas_api_key", "")),
              model_id=str(getattr(settings, "sensenova_overseas_model", "") or target),
-             max_tokens=max_tokens)
+             max_tokens=max_tokens, budget_seconds=budget_seconds)
     _add(entries, endpoint_id="dots", label="Dots",
          base_url=str(getattr(settings, "dots_base_url", "")),
          api_key=str(getattr(settings, "dots_api_key", "")),
          model_id=str(getattr(settings, "dots_model", "") or "dots3-note-prev"),
-         max_tokens=max_tokens)
+         max_tokens=max_tokens, budget_seconds=budget_seconds)
     _add(entries, endpoint_id="sensenova_cn_primary", label="商汤国内版",
          base_url=str(getattr(settings, "base_url", "")),
          api_key=str(getattr(settings, "api_key", "")),
          model_id=target,
-         max_tokens=max_tokens)
+         max_tokens=max_tokens, budget_seconds=budget_seconds)
     _add(entries, endpoint_id="sensenova_cn_secondary", label="商汤国内备选",
          base_url=str(getattr(settings, "base_url", "")),
          api_key=str(getattr(settings, "sensenova_cn_secondary_api_key", "")),
          model_id=target,
-         max_tokens=max_tokens)
+         max_tokens=max_tokens, budget_seconds=budget_seconds)
     default = Model(
         id=target, name=target, provider="taozhi",
         api="openai-completions", base_url="", context_window=131072,
         max_tokens=max_tokens,
     )
-    return FallbackProvider(id="taozhi", model=default, entries=tuple(entries))
+    return FallbackProvider(id="taozhi", model=default, entries=tuple(entries),
+                            budget_seconds=budget_seconds)
 
 
 def build_default_models(settings: Any, *, allow_overseas: bool = True) -> Models:

@@ -29,6 +29,7 @@ class ProviderConfig:
     api_key: str
     models: tuple[Model, ...]
     timeout: float = 120.0
+    budget_seconds: float = 180.0
 
 
 class OpenAICompatibleProvider:
@@ -42,11 +43,21 @@ class OpenAICompatibleProvider:
         self._client_factory = client_factory or self._default_client
 
     def _default_client(self) -> Any:
-        """按配置创建 OpenAI 客户端。"""
+        """按配置创建 OpenAI 客户端；网络超时不超过单次调用预算且不做 SDK 重试。"""
         from openai import OpenAI
 
         return OpenAI(api_key=self._config.api_key, base_url=self._config.base_url,
-                      timeout=self._config.timeout, max_retries=2)
+                      timeout=self._request_timeout(), max_retries=0)
+
+    def _request_timeout(self) -> float:
+        """返回单次请求的网络超时：通道超时与调用预算取较小值。
+
+        Returns:
+            超时秒数。
+        """
+        timeout = float(self._config.timeout)
+        budget = float(self._config.budget_seconds)
+        return min(timeout, budget) if budget > 0 else timeout
 
     def models(self) -> tuple[Model, ...]:
         """返回该通道模型目录。"""
@@ -122,7 +133,7 @@ class OpenAICompatibleProvider:
                 self._config.base_url.rstrip("/") + "/chat/completions",
                 headers={"Authorization": f"Bearer {self._config.api_key}"},
                 json=request,
-                timeout=self._config.timeout,
+                timeout=self._request_timeout(),
             )
             response.raise_for_status()
             payload = response.json()
