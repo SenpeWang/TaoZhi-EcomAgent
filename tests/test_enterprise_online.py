@@ -1711,36 +1711,6 @@ def test_empty_knowledge_public_result_obeys_task_review(monkeypatch, clients):
     assert "售后" in lacking["guidance"]
 
 
-def test_migration_binds_old_bi_results_to_original_metrics(monkeypatch):
-    """旧结果恢复指标依赖，无法识别、跨租户和被重用的标识均保持不可读。"""
-    from importlib import import_module
-
-    from psycopg.errors import CheckViolation
-
-    migration = import_module("migrations.versions.019_bi_result_sources")
-    with database_connection() as c:
-        c.execute("""CREATE TEMP TABLE jobs(id text, tenant_id text, kind text, result jsonb, sources jsonb,
-                                          started_at timestamptz, created_at timestamptz) ON COMMIT DROP""")
-        c.execute("""CREATE TEMP TABLE metrics(id text, tenant_id text, metric_key text,
-                                               created_at timestamptz) ON COMMIT DROP""")
-        c.execute("""INSERT INTO metrics VALUES ('current','tenant','sales',now() - interval '1 day'),
-                     ('other','other_tenant','foreign',now() - interval '1 day'),
-                     ('replacement','tenant','reused',now() + interval '1 day')""")
-        for key in ("sales", "removed", "foreign", "reused"):
-            c.execute("INSERT INTO jobs VALUES (%s,'tenant','ask',%s,'[]',NULL,now())",
-                      (key, as_jsonb({"data": {"metric_key": key}})))
-        c.execute("INSERT INTO jobs VALUES ('rag','tenant','ask','{}','[]',NULL,now())")
-        monkeypatch.setattr(migration, "op", c)
-        migration.upgrade()
-        sources = {r["id"]: r["sources"] for r in fetch_all(c, "SELECT id,sources FROM jobs")}
-        assert sources["sales"] == [{"kind": "metric", "tenant_id": "tenant", "metric_id": "current"}]
-        for key in ("removed", "foreign", "reused"):
-            assert sources[key] == [{"kind": "metric", "tenant_id": "tenant", "metric_id": None}]
-        assert sources["rag"] == []
-        with pytest.raises(CheckViolation), c.transaction():
-            c.execute("UPDATE jobs SET sources='[]' WHERE id='sales'")
-
-
 def test_metric_results_follow_current_grants(monkeypatch, clients):
     """问数完成后，任务详情、历史列表和复审均复核指标的授权与发布状态。"""
     from taozhi.application.rag import execution

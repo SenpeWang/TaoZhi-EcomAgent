@@ -1,6 +1,6 @@
 # 数据库模型
 
-部署版本的表结构以 Alembic 迁移为准。初始定义记载通用实体和约束，后续迁移增加向量索引、任务事件、轨迹与评测表。[基础表](../../src/taozhi/interface/schema.sql) · [版本迁移](../../migrations/versions/)
+部署版本的表结构以 Alembic 迁移为准。历史迁移已压平为单一基线，[基线迁移](../../migrations/versions/001_baseline.py) 执行 [基线 SQL](../../migrations/sql/001_baseline.sql)，建表结果与生产库一致；后续结构变更一律在此基线上追加迁移。
 
 ## 数据归属
 
@@ -37,7 +37,7 @@ erDiagram
 ```
 
 - `documents.current_version` 指向当前版本。`acl_version` 用于判断历史引用及缓存的权限有效性。原件由附件存储适配器按租户保存。
-- `chunks.embedding` 使用 pgvector，页面引用按切片的文档版本和页码展示。文本检索和向量检索使用同一份可读文档范围。[向量迁移](../../migrations/versions/006_pgvector.py) · [文档仓储](../../src/taozhi/infrastructure/persistence/document_repo.py)
+- `chunks.embedding` 使用 pgvector，页面引用按切片的文档版本和页码展示。文本检索和向量检索使用同一份可读文档范围。[向量索引](../../migrations/sql/001_baseline.sql) · [文档仓储](../../src/taozhi/infrastructure/persistence/document_repo.py)
 - 测试库 `ecom_test` 与生产库同构，连接串固定在 `config/test.env`，用 `make migrate-test` 迁移；集成测试会清空该库的租户与业务数据。
-- `jobs.run_version` 区分同一任务的尝试。SSE 通过递增事件编号恢复。`task_spans` 保存节点的父子关系与经过筛选的诊断，评测可以引用对应 Trace ID。[事件迁移](../../migrations/versions/017_task_output_events.py) · [轨迹迁移](../../migrations/versions/014_task_spans.py) · [评测中心迁移](../../migrations/versions/020_evaluation_center.py)
-- 评测中心 V3 结构：`eval_datasets` 含 `suite`、`content_sha256`、`metadata`、`archived`；`eval_runs` 含 `scope`（full/quick/retrieval/adversarial/behavior）、`dataset_version`、`dataset_snapshot_id`、`run_seq`、`parent_run_id`、`trigger_note`；`eval_dataset_snapshots`/`eval_dataset_snapshot_cases` 按「评测类型 + 数据集版本」固化不可变内容快照，同一分组 `run_seq` 唯一；`eval_profiles` 以 `version_no`、`digest`、`git_sha`、`dataset_version` 标识不可变算法版本，并对 `digest` 与 `version_no` 建唯一索引；`eval_run_reports` 存原始报告对象键、sha256、字节数；`eval_baselines` 存 active + 历史，同一数据集版本 + 口径 + 执行方式只允许一条 active；`jobs.kind` 含 `evaluation`，由 Worker 执行评测；`eval_audit_logs.action` 含 `purge_data`，记录数据清理。[评测中心 V3 迁移](../../migrations/versions/023_eval_center_v3.py) · [评测版本库迁移](../../migrations/versions/022_eval_profiles_and_rag.py) · [清理审计迁移](../../migrations/versions/024_eval_audit_purge.py) · [数据集快照迁移](../../migrations/versions/026_eval_dataset_snapshots.py)
+- `jobs.run_version` 区分同一任务的尝试。SSE 通过递增事件编号恢复。`task_spans` 保存节点的父子关系与经过筛选的诊断，评测可以引用对应 Trace ID。[基线迁移](../../migrations/versions/001_baseline.py)
+- 评测中心 V3 结构：`eval_datasets` 含 `suite`、`content_sha256`、`metadata`、`archived`；`eval_runs` 含 `scope`（full/quick/retrieval/adversarial/behavior）、`dataset_version`、`dataset_snapshot_id`、`run_seq`、`parent_run_id`、`trigger_note`；`eval_dataset_snapshots`/`eval_dataset_snapshot_cases` 按「评测类型 + 数据集版本」固化不可变内容快照，同一分组 `run_seq` 唯一；`eval_profiles` 以 `version_no`、`digest`、`git_sha`、`dataset_version` 标识不可变算法版本，并对 `digest` 与 `version_no` 建唯一索引；`eval_run_reports` 存原始报告对象键、sha256、字节数；`eval_baselines` 存 active + 历史，同一数据集版本 + 口径 + 执行方式只允许一条 active；`jobs.kind` 含 `evaluation`，由 Worker 执行评测；`eval_audit_logs.action` 含 `purge_data`，记录数据清理。[基线迁移](../../migrations/versions/001_baseline.py)
