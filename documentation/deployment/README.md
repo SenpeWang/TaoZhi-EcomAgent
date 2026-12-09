@@ -133,3 +133,15 @@ make evals-center-check                    # 数据集 sha、基线唯一性与�
 加载顺序固定为：进程环境变量 > `ECOM_ENV_FILE` 指定文件 > 按 `ECOM_MODE` 选择的文件
 （`test` 取 `config/test.env`，其余取 `.env`）> 代码默认值。三种来源均由 python-dotenv
 统一载入，进程环境始终优先；测试库口令只经 `PGPASSWORD` 注入，不写入任何环境文件。
+
+## 知识库切片与重建
+
+- 切片预算由 `ECOM_CHUNK_MAX_TOKENS`（默认 384）与 `ECOM_CHUNK_OVERLAP_TOKENS`（默认 64，
+  约 16.7%）控制；预算按中文 1 字≈1 token 保守估算，并给文档标题前缀留出余量，
+  确保嵌入输入不超过本地嵌入模型的 512 token 上限。
+- 调整切片配置、更换嵌入模型或重建语料后，必须按顺序重建索引：重新导入语料
+  （`.venv/bin/python scripts/import_corpus.py --purge`，上传文档需重新提交解析任务）→
+  重建 BM25 索引（`.venv/bin/python scripts/rebuild_es_index.py --drop`）→
+  回填向量（`.venv/bin/python scripts/backfill_embeddings.py`）。
+- 评测集校验只依赖 PDF 页面原文，不依赖生产切片粒度；切片调整后需重跑 RAG/Agent 评测
+  并更新私有评测记录。
