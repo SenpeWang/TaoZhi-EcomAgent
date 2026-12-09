@@ -38,6 +38,8 @@
 - `tests/test_architecture_boundaries.py`：domain/application 边界 ratchet，违规数必须为 0；
 - `tests/test_architecture_metrics.py`：分层债务指标 ratchet，只允许下降；
 - `tests/test_ports_contracts.py`：端口契约测试；组合根契约在 `tests/test_composition_contracts.py`；
+- `scripts/check_comments.py` + `tests/test_comment_policy.py`：注释策略门禁，仓库只允许
+  docstring/JSDoc 与可执行脚本首行 shebang，`make check` 直接执行；
 - 每个适配器有边界集成测试；每个应用服务有 fake ports 单测；
 - 旧实现删除后不得保留 skip/xfail/allowlist。
 

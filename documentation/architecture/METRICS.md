@@ -82,3 +82,8 @@ PYTHONPATH=.:src .venv/bin/python scripts/architecture_metrics.py
 > SubagentStep/QuickAnswer 决策 schema 与 `_step_arguments` 参数翻译层；子智能体新增
 > `submit_findings` 终止工具，删除 `compact_observations` 与决策提示词中的 schema 段落；
 > 接口严格口径 652，分层/评测直连数据库守卫保持 0，全仓 Python 行数 59,347。
+
+> 2026-12-09 注释策略收口：新增 `scripts/check_comments.py` 与 `tests/test_comment_policy.py`，
+> `make check` 增加注释门禁；删除 `.env.example`、`.gitignore`、`config/test.env` 的说明注释与
+> 14 个不可执行脚本的 shebang，前端仅保留 JSDoc。接口严格口径 652、分层/评测直连数据库守卫
+> 保持 0，全仓 Python 行数 59,589。
