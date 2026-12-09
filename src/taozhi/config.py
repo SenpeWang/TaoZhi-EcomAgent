@@ -1,9 +1,12 @@
 """淘智 (TaoZhi) 全局运行配置与环境加载中心。
 
 统一维护模型网关配置 (`Settings`) 与企业运行时配置 (`Config`)：
-1. `.env` —— LLM 服务层、生产库连接与本地凭证；
-2. `config/test.env` —— 本地与远端 CI 共用的测试环境，随 `ECOM_MODE=test` 自动生效；
-3. `ECOM_ENV_FILE` —— 显式指定环境文件时的最高优先级覆盖。
+1. `.env.example` —— 公开模板，复制为私有 `.env` 后填写真实值；
+2. `.env` —— 本地私有的模型、数据库、中间件与凭证；
+3. `config/test.env` —— 提交入库的免密测试环境，本地与远端 CI 共用。
+
+环境文件唯一由 python-dotenv 载入，优先级固定为：
+进程环境 > `ECOM_ENV_FILE` 指定文件 > 按 `ECOM_MODE` 选择的文件 > 代码默认值。
 严格遵循 Google Python Style 规范。
 """
 
@@ -14,22 +17,53 @@ from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from dotenv import dotenv_values
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 
-_ENV_FILES = [str(PROJECT_ROOT / ".env")] if (PROJECT_ROOT / ".env").exists() else []
-_ecom_env_file = os.getenv("ECOM_ENV_FILE")
-if _ecom_env_file and _ecom_env_file not in _ENV_FILES:
-    _ENV_FILES.append(_ecom_env_file)
+
+def resolve_env_file(mode: str) -> Path:
+    """按显式覆盖、测试模式、本地默认的顺序解析环境文件。
+
+    Args:
+        mode: 运行模式，取值为 production 或 test。
+
+    Returns:
+        当前模式使用的环境文件路径。
+    """
+    explicit = os.environ.get("ECOM_ENV_FILE")
+    if explicit:
+        return Path(explicit)
+    if mode == "test":
+        return PROJECT_ROOT / "config" / "test.env"
+    return PROJECT_ROOT / ".env"
+
+
+def load_env(mode: str | None = None) -> dict[str, str]:
+    """合并环境文件与进程环境，进程环境优先。
+
+    Args:
+        mode: 运行模式；省略时读取 ECOM_MODE，缺省为 production。
+
+    Returns:
+        非空环境变量映射。
+    """
+    source = resolve_env_file(mode or os.environ.get("ECOM_MODE", "production"))
+    file_values = dotenv_values(source) if source.is_file() else {}
+    merged = {**file_values, **os.environ}
+    return {key: str(value) for key, value in merged.items() if value is not None}
+
+
+_ENV_FILE = resolve_env_file(os.environ.get("ECOM_MODE", "production"))
 
 
 class Settings(BaseSettings):
     """系统级配置。所有字段均可在 .env / 环境变量中覆盖。"""
 
     model_config = SettingsConfigDict(
-        env_file=tuple(_ENV_FILES),
+        env_file=str(_ENV_FILE) if _ENV_FILE.is_file() else (),
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
@@ -138,7 +172,6 @@ settings: Settings = get_settings()
 
 
 from dataclasses import dataclass
-from dotenv import dotenv_values
 
 ROOT = PROJECT_ROOT
 DEFAULT_TENANT_CODE = "mofa"
@@ -218,23 +251,6 @@ def resolve_runtime_dir(env_values: dict[str, str | None] | None = None) -> Path
     if raw:
         return Path(raw)
     return Path.home() / ".local" / "share" / "ecom-agent"
-
-
-def resolve_env_file(mode: str) -> Path:
-    """按显式覆盖、测试模式、本地默认的顺序解析环境文件。
-
-    Args:
-        mode: 运行模式，取值为 production 或 test。
-
-    Returns:
-        当前模式使用的环境文件路径。
-    """
-    explicit = os.environ.get("ECOM_ENV_FILE")
-    if explicit:
-        return Path(explicit)
-    if mode == "test":
-        return ROOT / "config" / "test.env"
-    return ROOT / ".env"
 
 
 def resolve_db_password(mode: str) -> str:

@@ -15,8 +15,6 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from taozhi.interface.container import bootstrap_runtime
-
 os.environ.setdefault("ECOM_MODE", "test")
 
 os.environ.setdefault("APP_ENV","dev")
@@ -30,6 +28,8 @@ os.environ.setdefault("REPORTS_DIR", str(Path(_TMP) / "reports"))
 os.environ.setdefault("TRACE_DIR", str(Path(_TMP) / "traces"))
 os.environ.setdefault("AUDIT_DIR", str(Path(_TMP) / "audit"))
 os.environ.setdefault("ECOM_MEMORY_DIR", str(Path(_TMP) / "memory"))
+
+from taozhi.interface.container import bootstrap_runtime
 
 
 def fake_model_runtime(mock_llm: Any) -> Any:
