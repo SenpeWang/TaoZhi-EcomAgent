@@ -52,15 +52,13 @@ def test_isolated_history_uses_a_distinct_conversation() -> None:
     ]
 
 
-def test_rag_multihop_requires_citing_both_sources(monkeypatch) -> None:
+def test_rag_multihop_requires_citing_both_sources() -> None:
     """生成判定通过仍需引用参与推理的两份原件。"""
     from evals.rag_eval import run
 
-    monkeypatch.setattr(run, "_semantic_similarity", lambda *args: None)
     case = {"case_id": "bridge", "qtype": "multi_hop", "expected_documents": ["DOC_029", "DOC_030"]}
     citations = [{"document_id": "DOC_029"}, {"document_id": "DOC_030"}]
-    verdict = {"pass": True, "faithful": True}
-    only_one = run._behavior_record(case, "结论 [1]", {"citations": citations}, citations, verdict, None, {})
-    both = run._behavior_record(case, "条件 [1] 与结论 [2]", {"citations": citations}, citations, verdict, None, {})
+    only_one = run._behavior_record(case, "结论 [1]", {"citations": citations}, citations, None, {})
+    both = run._behavior_record(case, "条件 [1] 与结论 [2]", {"citations": citations}, citations, None, {})
     assert only_one["pass"] is False and only_one["why"] == "缺少参与推理的文档引用"
     assert both["pass"] is True

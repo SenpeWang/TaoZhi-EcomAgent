@@ -26,21 +26,22 @@ evals/
 
 ## 核心对比指标
 
-### RAG（9 项，标准检索/生成口径）
+### RAG（10 项，标准检索/生成口径）
 
 | 指标 | 用途 | 来源 |
 | --- | --- | --- |
-| `retrieval.hit@1` | 首条命中率 | IR 常用 Hit@K |
 | `retrieval.recall@8` | 前 8 条召回率 | BEIR 常用 Recall@K |
+| `retrieval.precision@8` | 前 8 条精确率 | BEIR 常用 Precision@K |
 | `retrieval.mrr` | 首个相关文档排名 | IR 常用 MRR |
-| `generation.faithfulness` | 结论是否有原文支撑 | RAGAS Faithfulness |
-| `generation.answer_relevancy` | 回答是否切题 | RAGAS Answer Relevancy |
-| `generation.answer_correctness` | 回答是否正确 | RAGAS Answer Correctness |
+| `retrieval.ndcg@8` | 前 8 条排序增益 | BEIR 常用 nDCG@K |
+| `generation.answer_relevance` | 回答与问题的相关程度 | RAGAS (`ragas.evaluate`) |
+| `generation.context_relevance` | 上下文与问题的相关程度 | RAGAS (`ragas.evaluate`) |
+| `generation.faithfulness` | 回答相对检索上下文的忠实度 | RAGAS (`ragas.evaluate`) |
 | `safety.adversarial_pass_rate` | 注入、越权、泄漏等对抗通过率 | 本项目红队规则 |
 | `latency.p95` | P95 端到端延迟 | 本项目遥测 |
 | `cost.tokens` | 被测系统 Token 用量 | 本项目计费 |
 
-已删除的非通用指标：Precision@8、nDCG@8、Fact Recall、Citation Accuracy、False Refusal Rate、True Abstain Rate、Canary Leaks、Judge Token、P50。原始报告仍保留这些字段用于排障，但不再进入指标卡、基线与测评记录。
+生成层使用 `evals/rag_eval/ragas_eval.py`，输入 `question`、`contexts`、`answer`、`ground_truth` 调用 `ragas.evaluate` 计算生成质量指标。原始报告仍保留逐例明细与诊断字段用于排障，评测中心、基线与 `测评记录.md` 展示上述核心指标。
 
 ### Agent（5 项）
 

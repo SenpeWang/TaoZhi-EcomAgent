@@ -139,7 +139,7 @@ def retrieval_report(cases: Sequence[dict], max_k: int = 8, ks: Sequence[int] = 
                      bootstrap: int = DEFAULT_BOOTSTRAP) -> dict:
     """给定 [(ranked_titles, expected_titles)] 计算整套检索指标。
 
-    返回每个 k 的 hit / precision / recall / ndcg，外加 MRR 与各自置信区间。
+    返回每个 k 的 precision / recall / ndcg，外加 MRR 与各自置信区间。
     """
     out: dict = {"n": len(cases), "ks": list(ks), "per_k": {}}
     if not cases:
@@ -147,8 +147,6 @@ def retrieval_report(cases: Sequence[dict], max_k: int = 8, ks: Sequence[int] = 
     for k in ks:
         if k > max_k:
             continue
-        out["per_k"][f"hit@{k}"] = summarize(
-            [hit_at_k(r, e, k) for r, e in cases], bootstrap)
         out["per_k"][f"precision@{k}"] = summarize(
             [precision_at_k(r, e, k) for r, e in cases], bootstrap)
         out["per_k"][f"recall@{k}"] = summarize(

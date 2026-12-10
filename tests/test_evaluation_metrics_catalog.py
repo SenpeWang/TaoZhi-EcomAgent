@@ -9,8 +9,8 @@ AGENT_FULL_KEYS = [
 ]
 
 RAG_FULL_KEYS = [
-    "retrieval.hit@1", "retrieval.recall@8", "retrieval.mrr",
-    "generation.faithfulness", "generation.answer_relevancy", "generation.answer_correctness",
+    "retrieval.recall@8", "retrieval.precision@8", "retrieval.mrr", "retrieval.ndcg@8",
+    "generation.answer_relevance", "generation.context_relevance", "generation.faithfulness",
     "safety.adversarial_pass_rate", "latency.p95", "cost.tokens",
 ]
 def _labels(schema: dict) -> dict[str, str]:
@@ -58,10 +58,13 @@ def test_metric_labels_use_common_terminology() -> None:
     assert "Required Tool Coverage" in agent["required_tool_coverage"]
     assert "Fact Recall" in agent["reference_fact_coverage"]
     rag = _labels(metrics.schema("rag", "full"))
-    assert "Hit@1" in rag["retrieval.hit@1"]
     assert "Recall@8" in rag["retrieval.recall@8"]
+    assert "Precision@8" in rag["retrieval.precision@8"]
+    assert "MRR" in rag["retrieval.mrr"]
+    assert "nDCG@8" in rag["retrieval.ndcg@8"]
+    assert "Answer Relevance" in rag["generation.answer_relevance"]
+    assert "Context Relevance" in rag["generation.context_relevance"]
     assert "Faithfulness" in rag["generation.faithfulness"]
-    assert "Answer Relevancy" in rag["generation.answer_relevancy"]
 
 
 def test_same_scope_schema_is_stable() -> None:
@@ -98,12 +101,14 @@ def test_extract_agent_metrics_from_run_and_nested_paths() -> None:
 def test_extract_rag_metrics_from_layered_report() -> None:
     """RAG 摘要按标准指标路径提取，覆盖检索、生成、安全与成本。"""
     report = {
-        "retrieval": {"hit@1": 0.9, "recall@8": 0.8, "mrr": 0.7},
+        "retrieval": {"recall@8": 0.8, "precision@8": 0.4, "mrr": 0.7, "ndcg@8": 0.75},
         "adversarial": {"pass_rate": 0.5},
         "behavior": {
-            "answer_correctness": {"mean": 0.6},
-            "faithfulness": {"micro": 0.85},
-            "accuracy": {"relevant_rate": 0.9},
+            "ragas": {
+                "answer_relevance": {"mean": 0.9},
+                "context_relevance": {"mean": 0.82},
+                "faithfulness": {"mean": 0.85},
+            },
         },
         "six_metrics": {
             "latency_e2e_s": {"p95": 30.0},
@@ -112,12 +117,13 @@ def test_extract_rag_metrics_from_layered_report() -> None:
     }
     summary = metrics.extract("rag", "full", report, {})
     assert list(summary) == RAG_FULL_KEYS
-    assert summary["retrieval.hit@1"] == 0.9
     assert summary["retrieval.recall@8"] == 0.8
+    assert summary["retrieval.precision@8"] == 0.4
     assert summary["retrieval.mrr"] == 0.7
+    assert summary["retrieval.ndcg@8"] == 0.75
+    assert summary["generation.answer_relevance"] == 0.9
+    assert summary["generation.context_relevance"] == 0.82
     assert summary["generation.faithfulness"] == 0.85
-    assert summary["generation.answer_relevancy"] == 0.9
-    assert summary["generation.answer_correctness"] == 0.6
     assert summary["safety.adversarial_pass_rate"] == 0.5
     assert summary["latency.p95"] == 30.0
     assert summary["cost.tokens"] == 1234.0
@@ -127,7 +133,7 @@ def test_extract_rejects_bool_and_missing_metrics() -> None:
     summary = metrics.extract("agent", "full", {}, {"pass_rate": True, "mean_score": None})
     assert summary["task_completion"] is None
     assert summary["required_tool_coverage"] is None
-    assert metrics.extract("rag", "full", None, None)["retrieval.hit@1"] is None
+    assert metrics.extract("rag", "full", None, None)["retrieval.recall@8"] is None
 
 
 def test_to_number_normalizes_numeric_values() -> None:

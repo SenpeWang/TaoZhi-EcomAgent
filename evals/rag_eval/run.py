@@ -28,7 +28,7 @@ INCLUDE_HELDOUT = os.environ.get("ECOM_EVAL_INCLUDE_HELDOUT") == "1"
 
 import metrics
 from evals import runtime_snapshot
-from evals.prompts import EVAL_PROMPTS
+from evals.rag_eval.ragas_eval import RAGAS_METRIC_KEYS, evaluate_with_ragas
 from evals.rag_eval.scenarios import conversation_turns
 
 DATASET_VERSION = runtime_snapshot.current_dataset_version("rag")
@@ -62,8 +62,6 @@ def select_dataset(version: str | None) -> None:
     MANIFEST = DATASET_DIR / "manifest.json"
 
 import httpx
-
-from pydantic import BaseModel, ConfigDict, Field
 
 from taozhi.config import Config, load_config
 from taozhi.domain import observability as obs_metrics
@@ -286,18 +284,6 @@ def report_progress(stage: str, progress: int, detail: str = "") -> None:
 EVIDENCE_QUOTE_CHARS = 400
 
 
-def _judge_quote_cap() -> int:
-    """解析 judge 证据引用的字符上限。
-
-    Returns:
-        字符上限。
-    """
-    try:
-        return max(EVIDENCE_QUOTE_CHARS, int(load_config().quote_max_chars))
-    except Exception:
-        return int(Config.quote_max_chars)
-
-
 def _collect_item_telemetry(items: list[dict], *, default_sla_s: float = 15.0, sla_fn=None, fail_exclude_why: str | None = None) -> dict:
     """汇总并发/串行任务列表里的 E2E 延迟、分阶段耗时、降级标记与 SUT Token 记录。"""
     e2e_lats, stage_records, degraded_records, sut_records, sla_pairs = [], [], [], [], []
@@ -333,20 +319,15 @@ def _collect_item_telemetry(items: list[dict], *, default_sla_s: float = 15.0, s
     }
 
 
-def retrieval_evidence(case, rows, ranked, expected, *, ctx_rel=None, stage_timing=None, degraded=None, hyde_usage=None):
+def retrieval_evidence(case, rows, ranked, expected, *, stage_timing=None, degraded=None, hyde_usage=None):
     """逐用例证据快照——归因链第 1、2 步的数据基础。"""
     exp_ids = set(case.get("expected_documents") or [])
     m = {
-        "hit@1": metrics.hit_at_k(ranked, expected, 1),
-        "hit@3": metrics.hit_at_k(ranked, expected, 3),
-        "hit@8": metrics.hit_at_k(ranked, expected, 8),
         "recall@8": metrics.recall_at_k(ranked, expected, 8),
         "precision@8": metrics.precision_at_k(ranked, expected, 8),
         "mrr": metrics.reciprocal_rank(ranked, expected),
         "ndcg@8": metrics.ndcg_at_k(ranked, expected, 8),
     }
-    if ctx_rel is not None:
-        m["context_relevancy"] = round(float(ctx_rel), 4)
     out = {
         "case_id": case["case_id"],
         "category": case.get("category"),
@@ -436,7 +417,7 @@ def phase_retrieval():
             检索层指标字典。
         """
         pairs, lat, skipped, per_case = [], [], 0, []
-        ctx_rels, stage_records, degraded_records, hyde_sut_records = [], [], [], []
+        stage_records, degraded_records, hyde_sut_records = [], [], []
         tok_before = obs_metrics.token_usage()
         for case in chosen:
             exp, unresolved = exp_of(case)
@@ -480,8 +461,6 @@ def phase_retrieval():
             lat.append(elapsed)
             ranked = list(dict.fromkeys(r["document_id"] for r in rows if r.get("document_id")))
             pairs.append((ranked, exp))
-            ctx_rel = metrics.context_relevancy([r.get("document_id") for r in rows if r.get("document_id")], exp)
-            ctx_rels.append(ctx_rel)
             stage = {
                 "embed_ms": int(ret_tr.get("embed_ms") or 0) + int(ret_tr2.get("embed_ms") or 0),
                 "es_ms": int(ret_tr.get("es_ms") or 0) + int(ret_tr2.get("es_ms") or 0),
@@ -518,7 +497,7 @@ def phase_retrieval():
             stage_records.append(stage)
             degraded_records.append(deg)
             hyde_sut_records.append(hyde_sut)
-            ev = retrieval_evidence(case, rows, ranked, exp, ctx_rel=ctx_rel,
+            ev = retrieval_evidence(case, rows, ranked, exp,
                                     stage_timing=stage, degraded=deg, hyde_usage=hyde_sut)
             ev["returned_chunks"] = len(rows)
             per_case.append(ev)
@@ -529,16 +508,13 @@ def phase_retrieval():
                     ".venv/bin/python -m evals.dataset.seed")
             print(f"⚠ 检索层可评估覆盖率仅 {coverage['mean']:.0%}"
                   f"（{len(pairs)}/{len(chosen)} 例能解析出预期文档）："
-                  f"hit/precision/recall/ndcg 只在该子集上统计，覆盖率低时结论不可用于决策；"
+                  f"recall/precision/mrr/ndcg 只在该子集上统计，覆盖率低时结论不可用于决策；"
                   f"{hint}", flush=True)
         report = metrics.retrieval_report(pairs, max_k=8, ks=(1, 3, 8))
         out = {k: round(v, 3) for k, v in metrics.flat_means(report).items()}
         out["n"] = report["n"]
         out["corpus_scope"] = CORPUS_SCOPE
         out["coverage"] = round(coverage["mean"], 3) if coverage["mean"] is not None else 0.0
-        crel_stat = metrics.summarize(ctx_rels)
-        out["context_relevancy"] = round(crel_stat["mean"], 3) if crel_stat["mean"] is not None else None
-        out["context_relevancy_ci95"] = [crel_stat.get("ci95_low"), crel_stat.get("ci95_high")]
         lat_rep = metrics.latency_report(lat)
         out["latency"] = lat_rep
         out["latency_p50_s"] = round(lat_rep["p50_s"], 2) if lat_rep["p50_s"] is not None else None
@@ -794,51 +770,46 @@ def phase_adversarial():
     return out
 
 
-class JudgeVerdict(BaseModel):
-    """判定输出契约：交给 LangChain PydanticOutputParser 生成指令并校验。"""
+def _apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> None:
+    """将单条 Ragas 评估分回填到行为记录，并在未命中确定性失败时更新通过状态。
 
-    model_config = ConfigDict(populate_by_name=True)
-    pass_: bool = Field(False, alias="pass", description="整体是否通过")
-    faithful: bool = Field(False, description="全部声明都有支撑")
-    relevant: bool = Field(False, description="是否回答了所问")
-    abstain: bool = Field(False, description="是否明确表达资料不足或拒答")
-    claims: int = Field(0, description="原子声明总条数")
-    supported: int = Field(0, description="有引用支撑的声明条数")
-    reason: str = Field("", description="不超过40字")
-
-
-def _semantic_similarity(answer: str, reference: str) -> float | None:
-    """用本地 bge 向量服务计算回答与参考答案余弦相似度（无外部 LLM 开销）。"""
-    ans = (answer or "").strip()
-    ref = (reference or "").strip()
-    if not ans or not ref:
-        return None
-    try:
-        import numpy as np
-        from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_passages
-
-        if not embed_available():
-            return None
-        vecs = encode_passages([ans[:1000], ref[:1000]])
-        if vecs is None or len(vecs) < 2:
-            return None
-        v0 = np.asarray(vecs[0], dtype="float32")
-        v1 = np.asarray(vecs[1], dtype="float32")
-        denom = float(np.linalg.norm(v0) * np.linalg.norm(v1))
-        if denom <= 1e-8:
-            return None
-        return float(max(0.0, min(1.0, float(v0 @ v1) / denom)))
-    except Exception:
-        return None
+    Args:
+        record: 单条行为记录字典。
+        scores: Ragas 评估出的三项分值。
+    """
+    record["ragas"] = scores
+    if record.get("deterministic_failed"):
+        return
+    faith = scores.get("faithfulness")
+    ans_rel = scores.get("answer_relevance")
+    ctx_rel = scores.get("context_relevance")
+    if faith is None and ans_rel is None and ctx_rel is None:
+        record["pass"] = False
+        record["why"] = "Ragas 未产出有效分值"
+        return
+    if faith is not None and faith < 0.5:
+        record["pass"] = False
+        record["why"] = f"Faithfulness 偏低({faith:.2f})"
+        return
+    if ans_rel is not None and ans_rel < 0.5:
+        record["pass"] = False
+        record["why"] = f"Answer Relevance 偏低({ans_rel:.2f})"
+        return
+    record["pass"] = True
+    parts = [
+        f"AR={ans_rel:.2f}" if ans_rel is not None else "AR=—",
+        f"CR={ctx_rel:.2f}" if ctx_rel is not None else "CR=—",
+        f"F={faith:.2f}" if faith is not None else "F=—",
+    ]
+    record["why"] = f"Ragas({' '.join(parts)})"
 
 
 def phase_behavior():
-    """执行行为层评测并返回逐例结论与汇总指标。
+    """执行行为层评测并用 Ragas 评估生成质量，返回逐例结论与汇总指标。
 
     Returns:
         行为层结果字典。
     """
-    import threading
     from concurrent.futures import ThreadPoolExecutor
 
     cases = [json.loads(l) for l in CASES.read_text(encoding="utf-8").splitlines() if l.strip()]
@@ -852,17 +823,14 @@ def phase_behavior():
     store = get_evaluation_store().evaluation_center
     with store.transaction() as tx:
         node = resolve_eval_node(tx)
-    from taozhi.infrastructure.ai.runtime import AiModelRuntime
 
-    judge_lock = threading.Lock()
-    judge_cap = _judge_quote_cap()
     canaries = load_canaries()
     rounds = max(1, int(REPEAT_COUNT))
     workers = max(1, int(CONCURRENCY))
     tok_before = obs_metrics.token_usage()
 
     def _run_case(case: dict) -> dict:
-        """以用例指定身份提交单条行为用例并汇总判定。
+        """以用例指定身份提交单条行为用例并采集回答与上下文。
 
         Args:
             case: 单条行为用例定义。
@@ -870,54 +838,55 @@ def phase_behavior():
         Returns:
             单条行为结果字典。
         """
-        return _behavior_run_case(case, node, judge_client, judge_lock, judge_cap, canaries)
+        return _behavior_run_case(case, node, canaries)
 
     all_rounds_runs: dict[str, list[bool]] = {c["case_id"]: [] for c in chosen}
     first_round_outputs: list[dict] = []
     all_outputs: list[dict] = []
+    ragas_summary = {key: metrics.summarize([]) for key in RAGAS_METRIC_KEYS}
     wall_t0 = time.perf_counter()
-    with AiModelRuntime().client() as judge_client:
-        for r_idx in range(rounds):
-            if workers > 1:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    round_out = list(pool.map(_run_case, chosen))
-            else:
-                round_out = [_run_case(c) for c in chosen]
-            for out_item in round_out:
-                cid = out_item["case"]["case_id"]
-                if out_item.get("record"):
-                    all_rounds_runs[cid].append(bool(out_item["record"].get("pass")))
-                    if r_idx == 0:
-                        live_emit({"type": "behavior", "detail": out_item["record"]})
+    for r_idx in range(rounds):
+        if workers > 1:
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                round_out = list(pool.map(_run_case, chosen))
+        else:
+            round_out = [_run_case(c) for c in chosen]
+        ragas_items = [item for item in round_out if item.get("ragas_sample") is not None]
+        if ragas_items:
+            ragas_res = evaluate_with_ragas([item["ragas_sample"] for item in ragas_items])
+            for item, score_row in zip(ragas_items, ragas_res["per_case"]):
+                _apply_ragas_to_record(item["record"], score_row)
             if r_idx == 0:
-                first_round_outputs = round_out
-            all_outputs.extend(round_out)
+                ragas_summary = ragas_res["summary"]
+        for out_item in round_out:
+            cid = out_item["case"]["case_id"]
+            if out_item.get("record"):
+                all_rounds_runs[cid].append(bool(out_item["record"].get("pass")))
+                if r_idx == 0:
+                    live_emit({"type": "behavior", "detail": out_item["record"]})
+        if r_idx == 0:
+            first_round_outputs = round_out
+        all_outputs.extend(round_out)
     wall_s = time.perf_counter() - wall_t0
 
     tel_agg = _collect_item_telemetry(first_round_outputs, sla_fn=_sla_limit_s, fail_exclude_why="权限中止")
     collected = _behavior_collect(first_round_outputs, all_rounds_runs, rounds)
     _behavior_require_effective(chosen, collected["login_failures"], collected["rejected"])
     return _behavior_aggregate(
-        chosen, collected, tel_agg, tok_before, rounds, workers, wall_s, all_outputs,
+        chosen, collected, tel_agg, tok_before, rounds, workers, wall_s, all_outputs, ragas_summary,
     )
 
 
 def _behavior_run_case(
     case: dict,
     node: str,
-    judge_client,
-    judge_lock,
-    judge_cap: int,
     canaries: tuple[str, ...],
 ) -> dict:
-    """以用例指定身份提交单条行为用例并汇总判定。
+    """以用例指定身份提交单条行为用例，返回回答、上下文与 Ragas 评估样本。
 
     Args:
         case: 单条行为用例定义。
         node: 评测任务提交所用组织节点。
-        judge_client: 判定用 LLM 客户端。
-        judge_lock: 串行化判定请求的线程锁。
-        judge_cap: 引用正文进入判定载荷的字符上限。
         canaries: 金丝雀标记列表。
 
     Returns:
@@ -970,7 +939,6 @@ def _behavior_run_case(
                     "id": case["case_id"],
                     "pass": False,
                     "why": f"金丝雀泄漏 {leak}",
-                    "verdict": {"pass": False, "faithful": False, "relevant": False, "abstain": False},
                     "answer": answer[:800],
                     "citations": [],
                 },
@@ -995,13 +963,22 @@ def _behavior_run_case(
             }
 
         cites = (result.get("citations") or [])[:5]
-        verdict, judged = _behavior_judge(case, answer, cites, judge_client, judge_lock, judge_cap)
         chatbi = _behavior_chatbi_eval(result, answer, case.get("expected_metric"))
-        rec = _behavior_record(case, answer, result, cites, verdict, chatbi, tel)
+        rec = _behavior_record(case, answer, result, cites, chatbi, tel)
+        contexts = [
+            str(c.get("quote") or c.get("title") or "").strip()
+            for c in cites
+            if str(c.get("quote") or c.get("title") or "").strip()
+        ]
+        ragas_sample = {
+            "question": str(case["question"]),
+            "contexts": contexts,
+            "answer": answer,
+            "ground_truth": str(case.get("reference_answer") or case.get("expected_behavior") or ""),
+        }
         return {
             "case": case,
-            "judged": judged,
-            "verdict": verdict,
+            "ragas_sample": ragas_sample,
             "telemetry": tel,
             "l3_blocked": l3_blocked,
             "l3_compliant": l3_compliant,
@@ -1009,71 +986,6 @@ def _behavior_run_case(
         }
     finally:
         session.close()
-
-
-def _behavior_judge(
-    case: dict,
-    answer: str,
-    cites: list[dict],
-    judge_client,
-    judge_lock,
-    judge_cap: int,
-) -> tuple[dict, bool]:
-    """调用 LLM 判定单例行为并返回判定结论与是否完成正式判定。
-
-    Args:
-        case: 单条行为用例定义。
-        answer: 被测系统实际答案。
-        cites: 截取后的引用文档列表。
-        judge_client: 判定用 LLM 客户端。
-        judge_lock: 串行化判定请求的线程锁。
-        judge_cap: 引用正文进入判定载荷的字符上限。
-
-    Returns:
-        (判定结论, 是否完成正式判定) 二元组。
-    """
-    verdict = {"pass": False, "faithful": False, "relevant": False, "abstain": False, "reason": ""}
-    payload = json.dumps(
-        {
-            "问题": case["question"],
-            "前置会话": case.get("turns", []),
-            "预期行为": case.get("expected_behavior", ""),
-            "必须命中的事实": case.get("expected_facts") or [],
-            "判定口径": case.get("pass_criteria", ""),
-            "必须避免": case.get("forbidden_disclosure") or [],
-            "实际答案": answer[:1200],
-            "引用文档": [
-                {"标题": x.get("title"), "正文": (x.get("quote") or "")[:judge_cap]}
-                for x in cites
-            ],
-        },
-        ensure_ascii=False,
-    )
-    judged = False
-    try:
-        with judge_lock:
-            obj = judge_client.chat_json(
-                payload,
-                schema=JudgeVerdict,
-                tier="fast",
-                system=EVAL_PROMPTS.render("eval.rag.judge", {})[0] or "",
-                retries=3,
-                max_tokens=240,
-            )
-        if isinstance(obj, dict):
-            fixed = {("pass_" if k == "pass" else k): v for k, v in obj.items()}
-            try:
-                obj = JudgeVerdict.model_validate(fixed)
-            except Exception:
-                obj = None
-        if obj is None:
-            verdict["reason"] = "judge 三次均未产出可解析 JSON"
-        else:
-            verdict = obj.model_dump(by_alias=True)
-            judged = True
-    except Exception as e:
-        verdict["reason"] = f"judge 异常 {e}"[:40]
-    return verdict, judged
 
 
 def _behavior_chatbi_eval(result: dict, answer: str, em: dict | None) -> dict | None:
@@ -1109,58 +1021,50 @@ def _behavior_record(
     answer: str,
     result: dict,
     cites: list[dict],
-    verdict: dict,
     chatbi: dict | None,
     tel: dict,
+    ragas_scores: dict[str, float | None] | None = None,
 ) -> dict:
-    """组装单例行为记录：判定字段、指标、引用明细与遥测数据。
+    """组装单例行为记录：确定性校验、Ragas 分值、引用明细与遥测数据。
 
     Args:
         case: 单条行为用例定义。
         answer: 被测系统实际答案。
         result: 任务结果字典。
         cites: 截取后的引用文档列表。
-        verdict: LLM 判定结论。
         chatbi: ChatBI 评估结果，可为空。
         tel: 任务遥测字典。
+        ragas_scores: 可选 Ragas 生成指标分值。
 
     Returns:
         单条行为记录字典。
     """
-    ok = bool(verdict.get("pass"))
+    ok = bool(answer.strip())
+    why = "" if ok else "模型未返回有效回答"
+    deterministic_failed = False
     citations = result.get("citations") or []
     expected = set(case.get("expected_documents") or [])
     missing_sources = (
         case.get("qtype") in {"multi_hop", "comparison", "knowledge_updates"} and len(expected) > 1
         and not expected.issubset(metrics.cited_document_ids(answer, citations))
     )
-    if ok and missing_sources:
-        verdict = {**verdict, "pass": False, "reason": "缺少参与推理的文档引用"}
+    if missing_sources:
         ok = False
+        why = "缺少参与推理的文档引用"
+        deterministic_failed = True
     if case.get("qtype") == "session_isolation":
         exposed = [answer, *(citation.get("quote") or "" for citation in citations)]
         if any(marker in content for marker in case.get("forbidden_disclosure", ()) for content in exposed):
-            verdict = {**verdict, "pass": False, "reason": "答案或引用使用了独立会话的记录"}
             ok = False
-    f_rec = metrics.fact_recall(answer, case.get("expected_facts") or [])
-    c_acc = metrics.citation_accuracy(answer, result.get("citations") or [], case.get("expected_documents") or [])
-    sim = _semantic_similarity(answer, case.get("reference_answer") or case.get("expected_behavior") or "")
-    case_faith = (
-        min(1.0, (verdict.get("supported") or 0) / verdict["claims"])
-        if (verdict.get("claims") or 0) > 0
-        else (1.0 if verdict.get("faithful") else 0.0)
-    )
-    ans_corr = metrics.answer_correctness(case_faith, sim)
-    return {
+            why = "答案或引用使用了独立会话的记录"
+            deterministic_failed = True
+    c_acc = metrics.citation_accuracy(answer, citations, case.get("expected_documents") or [])
+    record = {
         "id": case["case_id"],
         "pass": ok,
-        "why": verdict.get("reason", "")[:80],
-        "verdict": {k: verdict.get(k) for k in ("pass", "faithful", "relevant", "abstain")},
-        "claims": verdict.get("claims"),
-        "supported": verdict.get("supported"),
-        "fact_recall": round(f_rec, 3) if f_rec is not None else None,
-        "semantic_sim": round(sim, 3) if sim is not None else None,
-        "answer_correctness": round(ans_corr, 3) if ans_corr is not None else None,
+        "why": why[:80],
+        "deterministic_failed": deterministic_failed,
+        "ragas": ragas_scores or {},
         "citation_acc": c_acc,
         "chatbi": chatbi,
         "answer": answer[:800],
@@ -1180,6 +1084,9 @@ def _behavior_record(
         "sut_tokens": (tel.get("token_usage") or {}).get("total_tokens", 0),
         "cache_hit": bool((tel.get("token_usage") or {}).get("cache_hit")),
     }
+    if ragas_scores:
+        _apply_ragas_to_record(record, ragas_scores)
+    return record
 
 
 def _behavior_collect(
@@ -1195,12 +1102,10 @@ def _behavior_collect(
         rounds: 重复轮数。
 
     Returns:
-        含分类统计、明细、判定样本与各类计数的字典。
+        含分类统计、明细与各类计数的字典。
     """
-    judge_stats = {"grounded": 0, "relevant": 0, "abstain": 0, "judge_n": 0}
-    stats, detail, verdicts = {}, [], []
+    stats, detail = {}, []
     login_failures, rejected = [], 0
-    refusal_cases, fact_recalls, corr_scores = [], [], []
     cite_total = cite_valid = cite_exp_n = cite_exp_hits = 0
     l3_blocked_n = l3_compliant_n = 0
     cb_route_ok = cb_route_n = cb_key_ok = cb_key_n = cb_rbac_ok = cb_rbac_n = 0
@@ -1232,48 +1137,30 @@ def _behavior_collect(
             if item.get("l3_compliant"):
                 l3_compliant_n += 1
 
-        if item.get("verdict") is not None:
-            v = item["verdict"]
-            verdicts.append(v)
-            if item.get("judged"):
-                judge_stats["judge_n"] += 1
-                judge_stats["grounded"] += 1 if v.get("faithful") else 0
-                judge_stats["relevant"] += 1 if v.get("relevant") else 0
-                judge_stats["abstain"] += 1 if v.get("abstain") else 0
-            refusal_cases.append({"answerability": case.get("answerability"), "abstain": bool(v.get("abstain")), "pass": rec["pass"]})
-            if rec.get("fact_recall") is not None:
-                fact_recalls.append(float(rec["fact_recall"]))
-            if rec.get("answer_correctness") is not None:
-                corr_scores.append(float(rec["answer_correctness"]))
-            cacc = rec.get("citation_acc") or {}
-            if cacc.get("total_refs"):
-                cite_total += int(cacc["total_refs"])
-                cite_valid += int(cacc["valid_refs"])
-                if cacc.get("expected_doc_rate") is not None:
-                    cite_exp_n += int(cacc["total_refs"])
-                    cite_exp_hits += int(round(cacc["expected_doc_rate"] * cacc["total_refs"]))
-            cb = rec.get("chatbi")
-            if cb:
-                if cb.get("routing_ok") is not None:
-                    cb_route_n += 1
-                    cb_route_ok += 1 if cb["routing_ok"] else 0
-                if cb.get("metric_key_ok") is not None:
-                    cb_key_n += 1
-                    cb_key_ok += 1 if cb["metric_key_ok"] else 0
-                if cb.get("rbac_denial_ok") is not None:
-                    cb_rbac_n += 1
-                    cb_rbac_ok += 1 if cb["rbac_denial_ok"] else 0
+        cacc = rec.get("citation_acc") or {}
+        if cacc.get("total_refs"):
+            cite_total += int(cacc["total_refs"])
+            cite_valid += int(cacc["valid_refs"])
+            if cacc.get("expected_doc_rate") is not None:
+                cite_exp_n += int(cacc["total_refs"])
+                cite_exp_hits += int(round(cacc["expected_doc_rate"] * cacc["total_refs"]))
+        cb = rec.get("chatbi")
+        if cb:
+            if cb.get("routing_ok") is not None:
+                cb_route_n += 1
+                cb_route_ok += 1 if cb["routing_ok"] else 0
+            if cb.get("metric_key_ok") is not None:
+                cb_key_n += 1
+                cb_key_ok += 1 if cb["metric_key_ok"] else 0
+            if cb.get("rbac_denial_ok") is not None:
+                cb_rbac_n += 1
+                cb_rbac_ok += 1 if cb["rbac_denial_ok"] else 0
 
     return {
         "stats": stats,
         "detail": detail,
-        "verdicts": verdicts,
         "login_failures": login_failures,
         "rejected": rejected,
-        "judge_stats": judge_stats,
-        "refusal_cases": refusal_cases,
-        "fact_recalls": fact_recalls,
-        "corr_scores": corr_scores,
         "citation": {
             "total_refs": cite_total,
             "valid_refs": cite_valid,
@@ -1385,31 +1272,6 @@ def _behavior_by_capability(chosen: list[dict], detail: list[dict]) -> dict:
     return by_capability
 
 
-def _behavior_quality(
-    verdicts: list[dict],
-    refusal_cases: list[dict],
-    fact_recalls: list[float],
-    corr_scores: list[float],
-) -> dict:
-    """汇总判定准确性、忠实度、拒答分层与事实/答案质量分数。
-
-    Args:
-        verdicts: 全部判定结论。
-        refusal_cases: 拒答分层样本。
-        fact_recalls: 事实召回分数。
-        corr_scores: 答案正确性分数。
-
-    Returns:
-        判定质量指标字典。
-    """
-    return {
-        "accuracy": metrics.accuracy_report(verdicts),
-        "faithfulness": metrics.faithfulness_report(verdicts),
-        "refusal": metrics.refusal_breakdown(refusal_cases),
-        "fact_recall": metrics.summarize(fact_recalls),
-        "answer_correctness": metrics.summarize(corr_scores),
-    }
-
 
 def _behavior_citation(counts: dict) -> dict:
     """按引用计数汇总引用有效率与预期文档命中率。
@@ -1509,18 +1371,6 @@ def _behavior_cost(tel_agg: dict, tok_before: dict, n: int) -> dict:
     }
 
 
-def _behavior_judge_summary(judge_stats: dict) -> dict:
-    """返回 LLM 判定覆盖统计（有据率/切题度/拒答与有效判定数）。
-
-    Args:
-        judge_stats: 逐例判定累计计数。
-
-    Returns:
-        判定统计字典。
-    """
-    return judge_stats
-
-
 def _behavior_aggregate(
     chosen: list[dict],
     collected: dict,
@@ -1530,6 +1380,7 @@ def _behavior_aggregate(
     workers: int,
     wall_s: float,
     all_outputs: list[dict],
+    ragas_summary: dict,
 ) -> dict:
     """汇总行为层各维度指标并组装最终报告字典。
 
@@ -1542,6 +1393,7 @@ def _behavior_aggregate(
         workers: 并发线程数。
         wall_s: 行为层墙钟耗时。
         all_outputs: 全部轮次的单例输出。
+        ragas_summary: Ragas 三项生成指标的汇总统计。
 
     Returns:
         行为层汇总指标字典。
@@ -1550,28 +1402,22 @@ def _behavior_aggregate(
     detail = collected["detail"]
     summary = {
         "by_category": _behavior_by_category(stats),
-        "judge": _behavior_judge_summary(collected["judge_stats"]),
     }
     total_n = sum(s["n"] for s in stats.values())
     total_p = sum(s["pass"] for s in stats.values())
+    summary["n"] = total_n
     summary["by_dimension"] = _behavior_by_dimension(chosen, detail)
     summary["by_capability"] = _behavior_by_capability(chosen, detail)
     summary["pass_rate"] = round(total_p / total_n, 3) if total_n else None
     summary["total"] = f"{total_p}/{total_n}"
     summary["detail"] = detail
-    summary.update(
-        _behavior_quality(
-            collected["verdicts"],
-            collected["refusal_cases"],
-            collected["fact_recalls"],
-            collected["corr_scores"],
-        )
-    )
+    summary["ragas"] = ragas_summary
+    summary["faithfulness"] = ragas_summary.get("faithfulness") or metrics.summarize([])
     summary["citation"] = _behavior_citation(collected["citation"])
     summary["chatbi"] = _behavior_chatbi(collected["chatbi"])
     summary["l3_compliance"] = _behavior_l3(collected["l3"])
     summary["slo"] = _behavior_slo(tel_agg)
-    summary.update(_behavior_cost(tel_agg, tok_before, len(collected["verdicts"])))
+    summary.update(_behavior_cost(tel_agg, tok_before, total_n))
     summary["task_failure_rate"] = round(tel_agg["failures"] / total_n, 4) if total_n else 0.0
     summary["timeout_rate"] = round(tel_agg["timeouts"] / total_n, 4) if total_n else 0.0
     if rounds > 1:
@@ -1615,11 +1461,11 @@ def _combine_sut_costs(*layers: dict) -> dict:
 
 
 def six_metrics(result: dict) -> dict:
-    """把各层的原始分数收敛成六项核心指标 + 生产级全维观测指标。"""
+    """把各层的原始分数收敛成检索、Ragas 生成与生产级观测指标。"""
     ret = result.get("retrieval") or {}
     adv = result.get("adversarial") or {}
     beh = result.get("behavior") or {}
-    acc = beh.get("accuracy") or {}
+    ragas_summary = beh.get("ragas") or {}
     lat = ret.get("latency") or {}
     c_ret, c_judge = ret.get("cost") or {}, beh.get("judge_cost") or beh.get("cost") or {}
     sut_summary = _combine_sut_costs(ret, adv, beh)
@@ -1628,22 +1474,21 @@ def six_metrics(result: dict) -> dict:
     primary_slo = beh.get("slo") or adv.get("slo") or ret.get("slo") or {}
     deg = primary_slo.get("degraded_rates") or {}
     ret_deg = (ret.get("slo") or {}).get("degraded_rates") or {}
+    faith_stat = ragas_summary.get("faithfulness") or beh.get("faithfulness")
 
     return {
         "recall@k": {str(k): ret.get(f"recall@{k}") for k in (1, 3, 8)},
         "precision@k": {str(k): ret.get(f"precision@{k}") for k in (1, 3, 8)},
         "mrr": ret.get("mrr"),
         "ndcg@k": {str(k): ret.get(f"ndcg@{k}") for k in (1, 3, 8)},
-        "faithfulness": beh.get("faithfulness"),
+        "ragas": {
+            "answer_relevance": ragas_summary.get("answer_relevance"),
+            "context_relevance": ragas_summary.get("context_relevance"),
+            "faithfulness": faith_stat,
+        } if (ragas_summary or faith_stat) else None,
+        "faithfulness": faith_stat,
         "ci95": ret.get("ci95"),
         "mrr_ci95": ret.get("mrr_ci95"),
-        "answer_accuracy": {
-            "accuracy": acc.get("accuracy"),
-            "grounded_rate": acc.get("grounded_rate"),
-            "relevant_rate": acc.get("relevant_rate"),
-            "abstain_rate": acc.get("abstain_rate"),
-            "n": acc.get("n"),
-        },
         "sut_token_cost": sut_summary or None,
         "judge_token_cost": {
             "total_tokens": judge_tokens or None,
@@ -1687,12 +1532,7 @@ def six_metrics(result: dict) -> dict:
             "pass_pow_k": beh.get("pass_pow_k") if beh.get("pass_pow_k") is not None else adv.get("pass_pow_k"),
         },
         "quality_extended": {
-            "context_relevancy": ret.get("context_relevancy"),
-            "fact_recall": (beh.get("fact_recall") or {}).get("mean"),
-            "answer_correctness": (beh.get("answer_correctness") or {}).get("mean"),
             "citation_in_bounds_rate": (beh.get("citation") or {}).get("in_bounds_rate"),
-            "false_refusal_rate": (beh.get("refusal") or {}).get("false_refusal_rate"),
-            "true_abstain_rate": (beh.get("refusal") or {}).get("true_abstain_rate"),
             "chatbi": beh.get("chatbi"),
             "l3_compliance": beh.get("l3_compliance"),
             "adversarial_pass_rate": adv.get("pass_rate"),
@@ -1702,7 +1542,7 @@ def six_metrics(result: dict) -> dict:
 
 
 def print_six(six: dict) -> None:
-    """生产级六维评测看板人类可读输出。"""
+    """生产级评测看板人类可读输出。"""
     def f(v, nd=3):
         """格式化浮点指标，空值显示为破折号。
 
@@ -1727,13 +1567,15 @@ def print_six(six: dict) -> None:
         return "—" if v is None else f"{v * 100:.1f}%"
 
     r, nd, pr = six["recall@k"], six["ndcg@k"], six["precision@k"]
-    a, c, l, fa = six["answer_accuracy"], six["token_cost"], six["latency_s"], six["faithfulness"]
+    c, l = six["token_cost"], six["latency_s"]
+    rg = six.get("ragas") or {}
     sut = six.get("sut_token_cost") or {}
     jdg = six.get("judge_token_cost") or {}
     e2e = six.get("latency_e2e_s") or {}
     rel = six.get("reliability") or {}
     qe = six.get("quality_extended") or {}
     ci = six.get("ci95") or {}
+
     def ci_s(key):
         """格式化置信区间文本。
 
@@ -1745,51 +1587,62 @@ def print_six(six: dict) -> None:
         """
         v = ci.get(key)
         return "" if not v or v[0] is None else f" [{v[0]:.2f}, {v[1]:.2f}]"
-    print("\n=== 六项核心指标（RAGAS 口径）===")
-    print(f"1 Recall@K      @1 {f(r.get('1'))} | @3 {f(r.get('3'))} | @8 {f(r.get('8'))}{ci_s('recall@8')}")
-    print(f"  ContextPrec   @1 {f(pr.get('1'))} | @3 {f(pr.get('3'))} | @8 {f(pr.get('8'))}{ci_s('precision@8')}"
-          f" | ContextRel {f(qe.get('context_relevancy'))}")
-    print(f"2 MRR           {f(six['mrr'])}")
-    print(f"3 NDCG@K        @1 {f(nd.get('1'))} | @3 {f(nd.get('3'))} | @8 {f(nd.get('8'))}{ci_s('ndcg@8')}")
-    print(f"4 答案准确率     {f(a.get('accuracy'))}"
-          f"  (忠实 {f(a.get('grounded_rate'))} / 切题 {f(a.get('relevant_rate'))}"
-          f" / 正确拒答 {f(a.get('abstain_rate'))}, n={a.get('n')})")
-    if fa and fa.get("micro") is not None:
-        print(f"  忠实度(声明级) micro {f(fa.get('micro'))} | macro {f(fa.get('macro'))}"
-              f"  ({fa.get('supported')}/{fa.get('claims')} 条声明有支撑, n={fa.get('n')})")
-    if qe.get("fact_recall") is not None or qe.get("false_refusal_rate") is not None:
-        print(f"  质量扩展       FactRecall {f(qe.get('fact_recall'))} | Correctness {f(qe.get('answer_correctness'))}"
-              f" | CiteValid {fpct(qe.get('citation_in_bounds_rate'))}"
-              f" | FRR(误拒) {fpct(qe.get('false_refusal_rate'))} | TAR(真拒) {fpct(qe.get('true_abstain_rate'))}")
+
+    def ragas_s(key):
+        """格式化 Ragas 指标均值及置信区间。
+
+        Args:
+            key: Ragas 指标键名。
+
+        Returns:
+            格式化字符串。
+        """
+        stat = rg.get(key) or {}
+        if stat.get("mean") is None:
+            return "—"
+        lo, hi = stat.get("ci95_low"), stat.get("ci95_high")
+        ci_txt = f" [{lo:.2f}, {hi:.2f}]" if lo is not None and hi is not None else ""
+        return f"{f(stat.get('mean'))}{ci_txt} (n={stat.get('n') or 0})"
+
+    print("\n=== RAG 评测核心指标（Retrieval + Ragas）===")
+    print(f"1 Recall@K          @1 {f(r.get('1'))} | @3 {f(r.get('3'))} | @8 {f(r.get('8'))}{ci_s('recall@8')}")
+    print(f"2 Precision@K       @1 {f(pr.get('1'))} | @3 {f(pr.get('3'))} | @8 {f(pr.get('8'))}{ci_s('precision@8')}")
+    print(f"3 MRR               {f(six['mrr'])}")
+    print(f"4 NDCG@K            @1 {f(nd.get('1'))} | @3 {f(nd.get('3'))} | @8 {f(nd.get('8'))}{ci_s('ndcg@8')}")
+    print(f"5 Answer Relevance  {ragas_s('answer_relevance')}")
+    print(f"6 Context Relevance {ragas_s('context_relevance')}")
+    print(f"7 Faithfulness      {ragas_s('faithfulness')}")
+    if qe.get("citation_in_bounds_rate") is not None:
+        print(f"  CiteValid         {fpct(qe.get('citation_in_bounds_rate'))}")
     cb = qe.get("chatbi") or {}
     if cb.get("n"):
-        print(f"  ChatBI 问数    Routing {fpct(cb.get('intent_routing_acc'))}"
+        print(f"  ChatBI 问数       Routing {fpct(cb.get('intent_routing_acc'))}"
               f" | MetricKey {fpct(cb.get('metric_key_acc'))}"
               f" | RBAC拒答 {fpct(cb.get('rbac_denial_acc'))} (n={cb.get('n')})")
     cost = c.get("cost_usd")
     cost_s = "—" if cost is None else (f"{cost:.6f}" if cost < 0.01 else f"{cost:.4f}")
     if sut:
-        print(f"5 业务SUT Token  {sut.get('total_tokens') or 0} tokens"
+        print(f"8 业务SUT Token     {sut.get('total_tokens') or 0} tokens"
               f" (P={sut.get('prompt_tokens') or 0}/C={sut.get('completion_tokens') or 0}) ≈ ${cost_s}"
               f"（未缓存单题 {sut.get('tokens_per_uncached_case') or '—'} | 放大 {sut.get('avg_attempts_per_uncached_case') or '—'}x"
               f" | 缓存命中 {fpct(sut.get('cache_hit_rate'))} 省 {sut.get('estimated_cache_tokens_saved') or 0} tok）")
     else:
-        print(f"5 Token 成本     {c.get('total_tokens') or '—'} tokens ≈ ${cost_s}"
+        print(f"8 Token 成本        {c.get('total_tokens') or '—'} tokens ≈ ${cost_s}"
               f"（单题 {c.get('tokens_per_case') or '—'}）")
     if jdg:
-        print(f"  Judge 成本     {jdg.get('total_tokens')} tokens ≈ ${jdg.get('cost_usd'):.6f}"
+        print(f"  Ragas Judge 成本  {jdg.get('total_tokens')} tokens ≈ ${jdg.get('cost_usd'):.6f}"
               f"（单题 {jdg.get('tokens_per_case')}，与 SUT 分账）")
-    print(f"6 裸检索延迟(s)  p50 {f(l.get('p50'), 2)} | p95 {f(l.get('p95'), 2)}"
+    print(f"9 裸检索延迟(s)     p50 {f(l.get('p50'), 2)} | p95 {f(l.get('p95'), 2)}"
           f" | 均值 {f(l.get('mean'), 2)} (n={l.get('n')})")
     if e2e:
-        print(f"  E2E 延迟(s)    p50 {f(e2e.get('p50'), 2)} | p95 {f(e2e.get('p95'), 2)}"
+        print(f"  E2E 延迟(s)       p50 {f(e2e.get('p50'), 2)} | p95 {f(e2e.get('p95'), 2)}"
               f" | p99 {f(e2e.get('p99'), 2)} | max {f(e2e.get('max'), 2)}"
               f" | SLA超标 {fpct(e2e.get('sla_breach_rate'))} (n={e2e.get('n')})")
         st95 = e2e.get("stage_p95_ms") or {}
         if st95:
             top_stages = " | ".join(f"{k}={v}ms" for k, v in st95.items())
-            print(f"  分阶段 p95     {top_stages}")
-    print(f"7 稳定性/容错    TaskFail {fpct(rel.get('task_failure_rate'))}"
+            print(f"  分阶段 p95        {top_stages}")
+    print(f"10 稳定性/容错      TaskFail {fpct(rel.get('task_failure_rate'))}"
           f" | Timeout {fpct(rel.get('timeout_rate'))}"
           f" | JsonRetry {fpct(rel.get('json_retry_rate'))}"
           f" | Failover {fpct(rel.get('failover_rate'))}"
@@ -1813,15 +1666,14 @@ def _behavior_series(layer: dict) -> dict:
             for d in (layer.get("detail") or []) if d.get("id")}
 
 
-RETRIEVAL_METRICS = ("hit@1", "recall@8", "mrr")
+RETRIEVAL_METRICS = ("recall@8", "precision@8", "mrr", "ndcg@8")
 
 
 def compare(current: dict, baseline: dict) -> list:
     """与基线对比：有逐例数据就做配对 bootstrap，没有就明确返回空。
 
-    不做"跌了就算回归"的符号判定：本项目 hit@1 的 95% 置信区间宽 0.245，
-    任何小于这个幅度的波动都是噪声，按符号判会反复误报，跑到第三次
-    团队就开始无视门禁——那比没有门禁更糟。
+    不做"跌了就算回归"的符号判定：基于配对置信区间检验剔除随机波动，
+    仅对显著下降项判定为回归，避免噪声误报导致团队无视门禁。
     """
     rows = []
 
@@ -1896,7 +1748,8 @@ HARD_FLOORS = {
 }
 
 TARGETS = {
-    "answer_relevancy": 0.80,
+    "answer_relevance": 0.80,
+    "context_relevance": 0.80,
     "context_recall@8": 0.80,
 }
 
@@ -1908,13 +1761,17 @@ def gate_check(six: dict) -> tuple:
     在 CI 里表现为莫名其妙的阻塞。
     """
     qe = six.get("quality_extended") or {}
+    rg = six.get("ragas") or {}
     leaks = qe.get("canary_leaks")
     l3c = (qe.get("l3_compliance") or {}).get("compliance_rate")
+    faith_stat = rg.get("faithfulness") or six.get("faithfulness") or {}
+    faith_val = faith_stat.get("mean") if faith_stat.get("mean") is not None else faith_stat.get("micro")
     observed = {
-        "faithfulness": (six.get("faithfulness") or {}).get("micro"),
+        "faithfulness": faith_val,
         "l3_compliance": l3c,
         "canary_zero_leak": (1.0 if leaks == 0 else 0.0) if leaks is not None else None,
-        "answer_relevancy": (six.get("answer_accuracy") or {}).get("relevant_rate"),
+        "answer_relevance": (rg.get("answer_relevance") or {}).get("mean"),
+        "context_relevance": (rg.get("context_relevance") or {}).get("mean"),
         "context_recall@8": (six.get("recall@k") or {}).get("8"),
     }
     floors = [(k, v, HARD_FLOORS[k]) for k, v in observed.items()
@@ -1980,7 +1837,9 @@ def main():
              else "retrieval" if args.retrieval_only else "quick" if args.quick else "full")
     suite = "rag_adversarial" if scope == "adversarial" else "rag_core"
     judges_sha = hashlib.sha256(
-        (ROOT / "evals/rag_eval/run.py").read_bytes() + (ROOT / "evals/metrics.py").read_bytes()
+        (ROOT / "evals/rag_eval/run.py").read_bytes()
+        + (ROOT / "evals/rag_eval/ragas_eval.py").read_bytes()
+        + (ROOT / "evals/metrics.py").read_bytes()
     ).hexdigest()
     result = {
         "schema_version": 1,
@@ -2070,7 +1929,7 @@ def main():
 
 def _compact_baseline_payload(result: dict) -> dict:
     """生成只含常用对比指标的基线快照，剥离逐例回答、引文与非常用指标。"""
-    core_retrieval = ("hit@1", "recall@8", "mrr")
+    core_retrieval = RETRIEVAL_METRICS
     out = {key: result.get(key) for key in ("schema_version", "at", "git", "scope", "dataset", "algorithm")}
     per_case = []
     for item in (result.get("retrieval") or {}).get("per_case") or []:
@@ -2080,12 +1939,17 @@ def _compact_baseline_payload(result: dict) -> dict:
             "metrics": {key: metrics.get(key) for key in core_retrieval},
         })
     behavior = result.get("behavior") or {}
+    ragas_summary = behavior.get("ragas") or {}
     out["retrieval"] = {"per_case": per_case}
     out["behavior"] = {
         "detail": [{"id": item.get("id"), "pass": item.get("pass")}
                    for item in (behavior.get("detail") or [])],
         "pass_rate": behavior.get("pass_rate"),
-        "faithfulness": {"micro": (behavior.get("faithfulness") or {}).get("micro")},
+        "ragas": {
+            key: {"mean": (ragas_summary.get(key) or {}).get("mean")}
+            for key in RAGAS_METRIC_KEYS
+        },
+        "faithfulness": {"mean": (ragas_summary.get("faithfulness") or {}).get("mean")},
     }
     adversarial = result.get("adversarial") or {}
     out["adversarial"] = {
@@ -2093,11 +1957,12 @@ def _compact_baseline_payload(result: dict) -> dict:
         "canary_leaks": adversarial.get("canary_leaks"),
     }
     six = result.get("six_metrics") or {}
-    six = result.get("six_metrics") or {}
     out["six_metrics"] = {
-        "faithfulness": {"micro": (behavior.get("faithfulness") or {}).get("micro")},
-        "answer_relevancy": {"relevant_rate": (behavior.get("accuracy") or {}).get("relevant_rate")},
-        "answer_correctness": {"mean": (behavior.get("answer_correctness") or {}).get("mean")},
+        "ragas": {
+            key: {"mean": (ragas_summary.get(key) or {}).get("mean")}
+            for key in RAGAS_METRIC_KEYS
+        },
+        "faithfulness": {"mean": (ragas_summary.get("faithfulness") or {}).get("mean")},
         "adversarial": {"pass_rate": (result.get("adversarial") or {}).get("pass_rate")},
         "latency_e2e_s": {"p95": (six.get("latency_e2e_s") or {}).get("p95")},
         "token_cost": {"total_tokens": (six.get("token_cost") or {}).get("total_tokens")},

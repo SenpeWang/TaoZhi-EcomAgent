@@ -107,9 +107,11 @@ def apply_behavior(results: dict, d: dict) -> None:
         return
     s = slot(results, cid)
     verdict = d.get("verdict") or {}
+    ragas_scores = d.get("ragas") if isinstance(d.get("ragas"), dict) else {}
     s["output"].update({
         "answer": (d.get("answer") or "")[:ANSWER_CHARS],
         "verdict": verdict,
+        "ragas": ragas_scores or None,
         "claims": d.get("claims"),
         "supported": d.get("supported"),
         "citations": [{"title": c.get("title"), "chunk_id": c.get("chunk_id"),
@@ -124,6 +126,17 @@ def apply_behavior(results: dict, d: dict) -> None:
         "label": "PASS" if passed else "FAIL",
         "explanation": (d.get("why") or "")[:500],
     })
+    for metric_key in ("answer_relevance", "context_relevance", "faithfulness"):
+        val = ragas_scores.get(metric_key)
+        if isinstance(val, (int, float)) and not isinstance(val, bool):
+            fval = float(val)
+            s["evaluations"].append({
+                "name": metric_key,
+                "kind": "LLM",
+                "score": fval,
+                "label": f"{fval:.3f}",
+                "explanation": None,
+            })
     for name, key in (("answer_relevant", "relevant"), ("abstain", "abstain")):
         if key in verdict:
             val = bool(verdict.get(key))
@@ -340,13 +353,20 @@ def sync_report(client, report_path: Path, report: dict, name: str,
         return
 
     six = report.get("six_metrics") or {}
+    ragas_meta = six.get("ragas") or {}
     exp = client.experiments.create(
         dataset_id=dataset_id,
         experiment_name=exp_name,
         experiment_description=f"评估报告 {report_path.name}，git {report.get('git')}",
-        experiment_metadata={"git": report.get("git"), "at": at,
-                             "report": report_path.name,
-                             "faithfulness_micro": (six.get("faithfulness") or {}).get("micro")},
+        experiment_metadata={
+            "git": report.get("git"),
+            "at": at,
+            "report": report_path.name,
+            "ragas_answer_relevance": (ragas_meta.get("answer_relevance") or {}).get("mean"),
+            "ragas_context_relevance": (ragas_meta.get("context_relevance") or {}).get("mean"),
+            "ragas_faithfulness": (ragas_meta.get("faithfulness") or {}).get("mean"),
+            "faithfulness_micro": (six.get("faithfulness") or {}).get("micro"),
+        },
         timeout=HTTP_TIMEOUT,
     )
     exp_id = exp["id"]

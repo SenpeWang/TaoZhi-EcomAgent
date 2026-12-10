@@ -311,9 +311,12 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
             continue
         case_id = str(item.get("case_id") or "")
         metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
-        hit8 = to_number(metrics.get("hit@8"))
         recall8 = to_number(metrics.get("recall@8"))
-        status = "passed" if max(hit8 or 0.0, recall8 or 0.0) > 0 else "failed"
+        precision8 = to_number(metrics.get("precision@8"))
+        mrr = to_number(metrics.get("mrr"))
+        ndcg8 = to_number(metrics.get("ndcg@8"))
+        hit8 = to_number(metrics.get("hit@8"))
+        status = "passed" if max(recall8 or 0.0, hit8 or 0.0) > 0 else "failed"
         definition = cases_index.get(case_id)
         retrieved = [
             {key: entry.get(key) for key in ("rank", "document_id", "chunk_id", "in_expected", "score", "rerank_score")}
@@ -335,7 +338,8 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
             "steps_complete": None,
             "verdicts": [{
                 "judge": "RetrievalKPI", "dimension": "recall", "status": status,
-                "reason": f"hit@8={hit8} recall@8={recall8}", "issues": [],
+                "reason": f"recall@8={recall8} precision@8={precision8} mrr={mrr} ndcg@8={ndcg8}",
+                "issues": [],
             }],
         })
     return rows
@@ -360,6 +364,9 @@ def _rag_behavior_rows(raw: dict, cases_index: dict) -> list[dict]:
         status = "passed" if item.get("pass") else "failed"
         definition = cases_index.get(case_id) or {}
         reason = str(item.get("why") or "").strip()
+        observed_payload = {"why": reason}
+        if isinstance(item.get("ragas"), dict):
+            observed_payload["ragas"] = item.get("ragas")
         rows.append({
             "case_id": f"behavior:{case_id}",
             "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
@@ -371,7 +378,7 @@ def _rag_behavior_rows(raw: dict, cases_index: dict) -> list[dict]:
             "hard_failure": False,
             "trace_id": None,
             "expected": [],
-            "observed": {"why": reason},
+            "observed": observed_payload,
             "steps_complete": None,
             "verdicts": [{
                 "judge": "BehaviorJudge", "dimension": "answer_quality", "status": status,

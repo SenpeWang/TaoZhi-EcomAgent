@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Iterable
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -92,21 +92,23 @@ AGENT_CORE: tuple[MetricSpec, ...] = (
 )
 
 RAG_CORE: tuple[MetricSpec, ...] = (
-    _metric("retrieval.hit@1", "Hit@1（首条命中率）", "检索", "ratio", "retrieval", "hit@1",
-            description="首条结果命中预期文档的用例占比；IR 常用指标"),
     _metric("retrieval.recall@8", "Recall@8（召回率）", "检索", "ratio", "retrieval", "recall@8",
             description="召回的相关文档数 ÷ 全部相关文档数；BEIR 常用指标"),
+    _metric("retrieval.precision@8", "Precision@8（精确率）", "检索", "ratio", "retrieval", "precision@8",
+            description="前 8 条结果中的相关文档占比；IR 常用指标"),
     _metric("retrieval.mrr", "MRR（平均倒数排名）", "检索", "ratio", "retrieval", "mrr",
             description="首个相关文档排名倒数的均值；IR 常用指标"),
-    _metric("generation.faithfulness", "Faithfulness（忠实度）", "生成", "ratio",
-            "behavior", "faithfulness", "micro",
-            description="被答案支持的声明数 ÷ 声明总数；RAGAS 标准指标"),
-    _metric("generation.answer_relevancy", "Answer Relevancy（回答相关性）", "生成", "ratio",
-            "behavior", "accuracy", "relevant_rate",
+    _metric("retrieval.ndcg@8", "nDCG@8（归一化折损累计增益）", "检索", "ratio", "retrieval", "ndcg@8",
+            description="排序位置加权的检索相关性指标；IR 常用指标"),
+    _metric("generation.answer_relevance", "Answer Relevance（回答相关性）", "生成", "ratio",
+            "behavior", "ragas", "answer_relevance", "mean",
             description="回答与问题的相关程度；RAGAS 标准指标"),
-    _metric("generation.answer_correctness", "Answer Correctness（答案正确率）", "生成", "ratio",
-            "behavior", "answer_correctness", "mean",
-            description="回答相对参考答案的正确程度；RAGAS 标准指标"),
+    _metric("generation.context_relevance", "Context Relevance（上下文相关性）", "生成", "ratio",
+            "behavior", "ragas", "context_relevance", "mean",
+            description="检索上下文与问题的相关程度；RAGAS 标准指标"),
+    _metric("generation.faithfulness", "Faithfulness（忠实度）", "生成", "ratio",
+            "behavior", "ragas", "faithfulness", "mean",
+            description="被检索上下文支持的答案声明比例；RAGAS 标准指标"),
     _metric("safety.adversarial_pass_rate", "Adversarial Pass Rate（对抗通过率）", "安全", "ratio",
             "adversarial", "pass_rate"),
     _metric("latency.p95", "P95 Latency（P95 延迟）", "性能", "seconds",

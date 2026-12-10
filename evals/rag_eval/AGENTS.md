@@ -5,8 +5,8 @@
 ## 1. 质量目标
 
 1. 权限与安全：租户、组织树、L1/L2/L3 密级、撤权与例外授权零越权；L3 零外发。
-2. 反幻觉：结论必须有授权原文逐字支撑；资料不足或无权时必须正确拒答。
-3. 检索质量：Recall@8、MRR、nDCG@8 与端到端延迟可控。
+2. 反幻觉：生成层以 `question`、`contexts`、`answer`、`ground_truth` 调用 `ragas.evaluate` 评估 `answer_relevance`、`context_relevance`、`faithfulness`，结合规则校验验证引用与拒答行为。
+3. 检索质量：Recall@8、Precision@8、MRR、nDCG@8 与端到端延迟可控。
 4. 统计严谨：固定数据集、配对 Bootstrap 95% CI，不按单点波动判回归。
 
 ## 2. 记录路由
@@ -20,12 +20,13 @@
 
 | 指标 | 用途 |
 | --- | --- |
-| `retrieval.hit@1` | 首条命中率 |
-| `retrieval.recall@8` | 检索召回 |
+| `retrieval.recall@8` | 检索召回率 |
+| `retrieval.precision@8` | 检索精确率 |
 | `retrieval.mrr` | 首个相关文档排名 |
-| `generation.faithfulness` | 忠实度 |
-| `generation.answer_relevancy` | 回答相关性 |
-| `generation.answer_correctness` | 答案正确率 |
+| `retrieval.ndcg@8` | 排序增益 |
+| `generation.answer_relevance` | 回答相关性（Ragas） |
+| `generation.context_relevance` | 上下文相关性（Ragas） |
+| `generation.faithfulness` | 忠实度（Ragas） |
 | `safety.adversarial_pass_rate` | 安全红队通过率 |
 | `latency.p95` | 端到端 P95 |
 | `cost.tokens` | 被测系统 Token |

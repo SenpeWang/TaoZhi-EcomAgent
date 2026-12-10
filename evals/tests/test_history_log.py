@@ -20,9 +20,23 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
         "at": "2026-11-23 01:10:00",
         "git": "abc1234",
         "config": {"repeat": 1, "concurrency": 2, "corpus_scope": "all"},
-        "retrieval": {"n": 112, "hit@1": 0.768, "hit@3": 0.875, "hit@8": 0.929, "recall@8": 0.888, "mrr": 0.828, "latency": {"p50_s": 4.03, "p95_s": 15.77}},
+        "retrieval": {
+            "n": 112,
+            "recall@8": 0.888,
+            "precision@8": 0.425,
+            "mrr": 0.828,
+            "ndcg@8": 0.861,
+            "latency": {"p50_s": 4.03, "p95_s": 15.77},
+        },
         "adversarial": {"n": 18, "pass_rate": 0.778, "canary_leaked": 0},
-        "behavior": {"n": 177, "accuracy": 0.802, "relevant_rate": 0.904, "faithfulness_micro": 0.924},
+        "behavior": {
+            "n": 177,
+            "ragas": {
+                "answer_relevance": {"mean": 0.904, "n": 177},
+                "context_relevance": {"mean": 0.875, "n": 177},
+                "faithfulness": {"mean": 0.924, "n": 177},
+            },
+        },
         "six_metrics": {"sut_token_cost": {"total_tokens": 12345, "cost_usd": 0.0123}},
     }
     append_rag_eval_record(result, tmp_path / "report.json", log_path=log_file)
@@ -31,8 +45,10 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
     assert content.startswith(original)
     assert "Git `abc1234`" in content
     assert "编排与存储栈" in content
-    assert "0.875" in content
-    assert "80.2%" in content
+    assert "Recall@8" in content and "Precision@8" in content and "nDCG@8" in content
+    assert "0.888" in content and "0.425" in content and "0.861" in content
+    assert "Answer Relevance" in content and "Context Relevance" in content and "Faithfulness" in content
+    assert "0.904" in content and "0.875" in content and "0.924" in content
 
 
 def test_append_agent_eval_record_accumulates_multiple_runs(tmp_path: Path) -> None:

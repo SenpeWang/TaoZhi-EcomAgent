@@ -145,9 +145,10 @@ def append_rag_eval_record(
     if ret:
         lat = ret.get("latency") or {}
         lines.append(
-            f"| **检索层 (`n={ret.get('n', '-')}`)** | `Hit@1 / @3 / @8` · `Recall@8` · `MRR` | "
-            f"`{_fmt_num(ret.get('hit@1'))}` / `{_fmt_num(ret.get('hit@3'))}` / `{_fmt_num(ret.get('hit@8'))}` · "
-            f"`{_fmt_num(ret.get('recall@8'))}` · `{_fmt_num(ret.get('mrr'))}` (`p50={_fmt_num(lat.get('p50_s'), 2)}s`, `p95={_fmt_num(lat.get('p95_s'), 2)}s`) |"
+            f"| **检索层 (`n={ret.get('n', '-')}`)** | `Recall@8` · `Precision@8` · `MRR` · `nDCG@8` | "
+            f"`{_fmt_num(ret.get('recall@8'))}` · `{_fmt_num(ret.get('precision@8'))}` · "
+            f"`{_fmt_num(ret.get('mrr'))}` · `{_fmt_num(ret.get('ndcg@8'))}` "
+            f"(`p50={_fmt_num(lat.get('p50_s'), 2)}s`, `p95={_fmt_num(lat.get('p95_s'), 2)}s`) |"
         )
     if adv:
         lines.append(
@@ -155,9 +156,19 @@ def append_rag_eval_record(
             f"`{_fmt_pct(adv.get('pass_rate'))}` · `{adv.get('canary_leaked', 0)}` |"
         )
     if beh:
+        ragas = beh.get("ragas") or {}
+        ans_rel = (ragas.get("answer_relevance") or {}).get("mean")
+        if ans_rel is None and isinstance(beh.get("answer_relevance"), (int, float)):
+            ans_rel = beh.get("answer_relevance")
+        ctx_rel = (ragas.get("context_relevance") or {}).get("mean")
+        if ctx_rel is None and isinstance(beh.get("context_relevance"), (int, float)):
+            ctx_rel = beh.get("context_relevance")
+        faith = (ragas.get("faithfulness") or {}).get("mean")
+        if faith is None and isinstance(beh.get("faithfulness"), (int, float)):
+            faith = beh.get("faithfulness")
         lines.append(
-            f"| **行为层 (`n={beh.get('n', '-')}`)** | `accuracy` · `relevant` · `faithfulness_micro` | "
-            f"`{_fmt_pct(beh.get('accuracy'))}` · `{_fmt_pct(beh.get('relevant_rate'))}` · `{_fmt_num(beh.get('faithfulness_micro'))}` |"
+            f"| **行为层 (`n={beh.get('n', '-')}`)** | `Answer Relevance` · `Context Relevance` · `Faithfulness` | "
+            f"`{_fmt_num(ans_rel)}` · `{_fmt_num(ctx_rel)}` · `{_fmt_num(faith)}` |"
         )
     sut_cost = (six.get("sut_token_cost") or {}) if isinstance(six, dict) else {}
     if sut_cost:

@@ -92,7 +92,7 @@ def test_summarize_ci_brackets_mean_and_shrinks_with_sample_size():
 
 
 def test_retrieval_report_aggregates_all_ks():
-    """验证检索报告汇总各 k 值指标与平均倒数排名。"""
+    """验证检索报告汇总 recall、precision、ndcg 与平均倒数排名，且不再生成 hit@k。"""
     cases = [
         (["相关X", "无关"], {"相关X"}),
         (["无关", "相关Y"], {"相关Y"}),
@@ -100,12 +100,18 @@ def test_retrieval_report_aggregates_all_ks():
     ]
     report = retrieval_report(cases, max_k=8, ks=(1, 3), bootstrap=200)
     assert report["n"] == 3
-    assert report["per_k"]["hit@1"]["mean"] == pytest.approx(1 / 3)
-    assert report["per_k"]["hit@3"]["mean"] == pytest.approx(2 / 3)
+    assert "hit@1" not in report["per_k"]
+    assert "hit@3" not in report["per_k"]
+    assert report["per_k"]["recall@1"]["mean"] == pytest.approx(1 / 3)
     assert report["per_k"]["recall@3"]["mean"] == pytest.approx(2 / 3)
+    assert report["per_k"]["precision@1"]["mean"] == pytest.approx(1 / 3)
+    assert report["per_k"]["precision@3"]["mean"] == pytest.approx(2 / 9)
+    assert report["per_k"]["ndcg@3"]["mean"] > 0.0
     assert report["mrr"]["mean"] == pytest.approx((1.0 + 0.5 + 0.0) / 3)
     flat = flat_means(report)
-    assert flat["hit@1"] == pytest.approx(1 / 3)
+    assert "hit@1" not in flat
+    assert flat["recall@1"] == pytest.approx(1 / 3)
+    assert flat["precision@1"] == pytest.approx(1 / 3)
     assert flat["mrr"] == pytest.approx(0.5)
 
 
