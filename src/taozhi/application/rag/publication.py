@@ -37,6 +37,7 @@ _VERIFICATION_ACTIONS = {
     "model_unconfigured": "如需自动核验，请联系管理员配置知识问答模型后重新提问。",
     "budget_exhausted": "如需自动核验，请聚焦一个问题重新提问，或请管理员核对任务调用预算。",
     "model_unavailable": "如需自动核验，请在模型服务恢复后重新提问。",
+    "model_empty_output": "自动核验未提取到可引用原文，请人工核对上方原文片段。",
 }
 
 

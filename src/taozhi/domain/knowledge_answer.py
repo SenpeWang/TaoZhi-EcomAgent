@@ -16,7 +16,8 @@ AnswerBasis = Literal[
     "general_knowledge",
     "insufficient_evidence",
 ]
-VerificationIssue = Literal["model_unconfigured", "budget_exhausted", "model_unavailable"]
+VerificationIssue = Literal["model_unconfigured", "budget_exhausted", "model_unavailable",
+                            "model_empty_output"]
 
 
 class PublicSource(TypedDict):
