@@ -36,6 +36,15 @@ def get_job_by_id(conn: Any, job_id: str, *, for_update: bool = False) -> dict |
     return fetch_one(conn, f"SELECT * FROM jobs WHERE id=%s{suffix}", (job_id,))
 
 
+def find_job_by_idempotency_key(conn: Any, tenant_id: str, owner_id: str, idempotency_key: str) -> dict | None:
+    """按租户、发起人与幂等键读取已存在的任务记录。"""
+    return fetch_one(
+        conn,
+        "SELECT * FROM jobs WHERE tenant_id=%s AND owner_id=%s AND idempotency_key=%s",
+        (tenant_id, owner_id, idempotency_key),
+    )
+
+
 def lock_running_job(conn: Any, job_id: str, run_version: int) -> dict:
     """发布结果前锁定任务，拒绝已取消、已结束或被新一轮执行替换的写入。"""
     job = get_job_by_id(conn, job_id, for_update=True)

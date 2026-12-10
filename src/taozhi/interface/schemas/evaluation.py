@@ -9,7 +9,11 @@ EvaluationKind = Literal["agent", "rag"]
 EvaluationMode = Literal["live", "synthetic_trace_regrade"]
 EvaluationScope = Literal["full", "quick", "retrieval", "adversarial", "behavior"]
 EvaluationStatus = Literal["passed", "failed", "unassessable"]
-EvaluationAuditAction = Literal["register_dataset", "register_profile", "trigger_run", "publish_run", "set_baseline", "purge_data", "migrate_dataset_versions"]
+DatasetStatus = Literal["draft", "frozen", "archived"]
+EvaluationAuditAction = Literal[
+    "register_dataset", "register_profile", "trigger_run", "publish_run",
+    "set_baseline", "purge_data", "migrate_dataset_versions", "update_dataset_status",
+]
 EvaluationJobState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected", "legacy"]
 
 
@@ -115,6 +119,8 @@ class EvaluationDataset(BaseModel):
     source: EvaluationMode
     suite: str = ""
     archived: bool = False
+    status: DatasetStatus = "frozen"
+    source_corpus_sha256: str = ""
     execution_modes: list[str] = Field(default_factory=list)
     content_sha256: str = ""
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -144,6 +150,35 @@ class EvaluationDatasetRaw(BaseModel):
     dataset: EvaluationDataset
     files: dict[str, str] = Field(default_factory=dict)
     cases: list[dict[str, Any]]
+
+
+class UpdateDatasetStatusInput(BaseModel):
+    """更新数据集生命周期状态的请求体：目标状态与变更说明。"""
+    status: DatasetStatus
+    note: str = Field(default="", max_length=500)
+
+
+class EvaluationDatasetDiffItem(BaseModel):
+    """数据集版本差异中的单条用例变更摘要。"""
+    case_id: str
+    canonical_case_id: str
+    suite: str = ""
+    capability: str = ""
+    category: str = ""
+    difficulty: str = ""
+    track: str = ""
+    base_sha256: str | None = None
+    target_sha256: str | None = None
+
+
+class EvaluationDatasetDiff(BaseModel):
+    """两个数据集版本之间的用例增删改差异汇总。"""
+    base_dataset_id: str
+    target_dataset_id: str
+    added: list[EvaluationDatasetDiffItem] = Field(default_factory=list)
+    removed: list[EvaluationDatasetDiffItem] = Field(default_factory=list)
+    modified: list[EvaluationDatasetDiffItem] = Field(default_factory=list)
+    unchanged_count: int = 0
 
 
 class EvaluationProfile(BaseModel):
@@ -231,6 +266,7 @@ class TriggerEvaluationInput(BaseModel):
     parent_run_id: str = Field(default="", max_length=128, pattern=r"^[A-Za-z0-9_.-]*$")
     mark_baseline: bool = False
     repeat: int = Field(default=1, ge=1, le=10)
+    idempotency_key: str = Field(default="", max_length=128)
 
 
 class TriggerReceipt(BaseModel):
@@ -238,6 +274,7 @@ class TriggerReceipt(BaseModel):
     job_id: str
     audit_id: str
     status: str
+    replayed: bool = False
 
 
 class EvaluationJob(BaseModel):
@@ -289,6 +326,8 @@ class EvaluationTrendItem(BaseModel):
     comparable: bool = True
     pass_rate_delta: float | None = None
     summary: dict[str, float | None] | None = None
+    metric_schema_version: int | None = None
+    schema_compatible: bool = False
 
 
 class EvaluationTrendAggregate(BaseModel):
@@ -423,3 +462,70 @@ class EvaluationRunSnapshotPage(BaseModel):
     items: list[dict[str, Any]]
     next_cursor: str | None = None
     total: int
+
+
+class EvaluationMatrixRun(BaseModel):
+    """回归矩阵中的单批次列头摘要。"""
+    run_id: str
+    created_at: datetime
+    eval_kind: EvaluationKind
+    dataset_id: str | None = None
+    dataset_version: str | None = None
+    scope: EvaluationScope
+    mode: EvaluationMode
+    profile_id: str | None = None
+    profile_version_tag: str | None = None
+    gate_passed: bool
+    pass_rate: float | None = None
+    run_seq: int | None = None
+
+
+class EvaluationMatrixCell(BaseModel):
+    """回归矩阵中单个用例在单个批次下的单元格结果。"""
+    status: EvaluationStatus
+    score: float | None = None
+    error_kind: str = ""
+    metric_scores: dict[str, Any] = Field(default_factory=dict)
+
+
+class EvaluationMatrixCase(BaseModel):
+    """回归矩阵中的单条用例行，含跨批次通过率、抖动标记与各批次单元格。"""
+    case_id: str
+    canonical_case_id: str
+    name: str = ""
+    suite: str = ""
+    capability: str = ""
+    difficulty: str = ""
+    track: str = ""
+    pass_rate: float | None = None
+    flaky: bool = False
+    cells: dict[str, EvaluationMatrixCell] = Field(default_factory=dict)
+
+
+class EvaluationRunMatrix(BaseModel):
+    """多批次跨用例回归矩阵响应。"""
+    runs: list[EvaluationMatrixRun] = Field(default_factory=list)
+    cases: list[EvaluationMatrixCase] = Field(default_factory=list)
+
+
+class EvaluationFacetBucket(BaseModel):
+    """单个维度的分面聚合统计。"""
+    key: str
+    total: int = 0
+    passed: int = 0
+    failed: int = 0
+    unassessable: int = 0
+    infra_errors: int = 0
+    business_failures: int = 0
+    pass_rate: float | None = None
+    avg_metric_scores: dict[str, float] = Field(default_factory=dict)
+
+
+class EvaluationRunFacets(BaseModel):
+    """批次逐例结果按能力、难度、赛道与错误类型的分面聚合。"""
+    run_id: str
+    total_cases: int = 0
+    capability: list[EvaluationFacetBucket] = Field(default_factory=list)
+    difficulty: list[EvaluationFacetBucket] = Field(default_factory=list)
+    track: list[EvaluationFacetBucket] = Field(default_factory=list)
+    error_kind: list[EvaluationFacetBucket] = Field(default_factory=list)

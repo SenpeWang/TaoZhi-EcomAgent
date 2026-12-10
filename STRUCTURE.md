@@ -21,7 +21,7 @@
 | `documentation/quality/` | 场景级质量、决策门控与验收需求手册 |
 | `documentation/architecture/` | 分层架构、application ports 与 SDD 规格 |
 | `migrations/` | Alembic 环境 |
-| `migrations/versions/` | 只追加已验证的数据库升级版本，当前以 `001_baseline` 为唯一基线 |
+| `migrations/versions/` | 只追加已验证的数据库升级版本，当前基于 `001_baseline` 追加增量迁移 |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
 | `scripts/` | 部署、数据管理、构建与运维；不含评估逻辑 |
 | `src/` | Python 源码根目录 |

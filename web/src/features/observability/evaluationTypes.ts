@@ -20,13 +20,17 @@ export type EvaluationStatus = 'passed' | 'failed' | 'unassessable'
  */
 export type EvaluationScope = 'full' | 'quick' | 'retrieval' | 'adversarial' | 'behavior'
 /**
+ * 数据集版本生命周期状态：draft 草稿、frozen 已冻结、archived 已归档。
+ */
+export type DatasetStatus = 'draft' | 'frozen' | 'archived'
+/**
  * 评测任务状态：queued 排队、running 执行中、review 待复核、completed 已完成、
  * cancelled 已取消、failed 失败、rejected 被拒绝、legacy 为历史遗留数据。
  */
 export type EvaluationJobState =
   'queued' | 'running' | 'review' | 'completed' | 'cancelled' | 'failed' | 'rejected' | 'legacy'
 /**
- * 评测审计动作：登记数据集、登记算法版本、触发评测、批次入库、设置基线、清理评测数据。
+ * 评测审计动作：登记数据集、登记算法版本、触发评测、批次入库、设置基线、清理评测数据、更新数据集状态。
  */
 export type EvaluationAuditAction =
   | 'register_dataset'
@@ -36,6 +40,7 @@ export type EvaluationAuditAction =
   | 'set_baseline'
   | 'purge_data'
   | 'migrate_dataset_versions'
+  | 'update_dataset_status'
 /**
  * 单个评测指标的口径定义。
  * key、label 为编码与名称；group 为分组；unit 为展示单位；
@@ -154,6 +159,8 @@ export interface EvaluationDataset {
   source: EvaluationMode
   suite: string
   archived: boolean
+  status?: DatasetStatus
+  source_corpus_sha256?: string
   execution_modes?: string[]
   content_sha256: string
   metadata: Record<string, unknown>
@@ -163,6 +170,41 @@ export interface EvaluationDataset {
   avg_pass_rate: number | null
   best_pass_rate: number | null
   passed_batches: number
+}
+
+/**
+ * 更新数据集生命周期状态的请求参数：目标状态与变更说明。
+ */
+export interface UpdateDatasetStatusInput {
+  status: DatasetStatus
+  note?: string
+}
+
+/**
+ * 数据集版本差异中的单条用例变更摘要。
+ */
+export interface EvaluationDatasetDiffItem {
+  case_id: string
+  canonical_case_id: string
+  suite: string
+  capability: string
+  category: string
+  difficulty: string
+  track: string
+  base_sha256: string | null
+  target_sha256: string | null
+}
+
+/**
+ * 两个数据集版本之间的用例增删改差异汇总。
+ */
+export interface EvaluationDatasetDiff {
+  base_dataset_id: string
+  target_dataset_id: string
+  added: EvaluationDatasetDiffItem[]
+  removed: EvaluationDatasetDiffItem[]
+  modified: EvaluationDatasetDiffItem[]
+  unchanged_count: number
 }
 
 /**
@@ -250,16 +292,28 @@ export interface TriggerEvaluationPayload {
   note: string
   parent_run_id?: string
   mark_baseline: boolean
+  idempotency_key?: string
 }
 
 /**
- * 触发评测后的回执：job_id 为任务编号，audit_id 为审计编号，status 为任务初始状态。
+ * 触发评测任务的请求参数别名，与后端 schema 命名保持同步。
+ */
+export type TriggerEvaluationInput = TriggerEvaluationPayload
+
+/**
+ * 触发评测后的回执：job_id 为任务编号，audit_id 为审计编号，status 为任务初始状态，replayed 表示幂等重放。
  */
 export interface EvaluationTriggerReceipt {
   job_id: string
   audit_id: string
   status: EvaluationJobState
+  replayed?: boolean
 }
+
+/**
+ * 触发评测回执别名，与后端 schema 命名保持同步。
+ */
+export type TriggerReceipt = EvaluationTriggerReceipt
 
 /**
  * 评测基线记录。
@@ -310,6 +364,8 @@ export interface EvaluationTrendItem {
   comparable: boolean
   pass_rate_delta: number | null
   summary: Record<string, number | null> | null
+  metric_schema_version?: number | null
+  schema_compatible?: boolean
 }
 
 /**
@@ -396,6 +452,11 @@ export interface EvaluationCase {
   status: EvaluationStatus
   score: number | null
   hard_failure: boolean
+  capability?: string
+  difficulty?: string
+  track?: string
+  error_kind?: string
+  metric_scores?: Record<string, unknown>
 }
 
 /**
@@ -422,7 +483,7 @@ export interface EvaluationStep {
 export interface EvaluationCaseDetail {
   case: EvaluationCase
   expected: string[]
-  observed: EvaluationStep[] | null
+  observed: EvaluationStep[] | Record<string, unknown> | null
   steps_complete: boolean | null
   verdicts: {
     judge: string
@@ -513,6 +574,85 @@ export interface EvaluationRunDetail {
 }
 
 /**
+ * 回归矩阵中的单批次列头摘要。
+ */
+export interface EvaluationMatrixRun {
+  run_id: string
+  created_at: string
+  eval_kind: EvaluationKind
+  dataset_id: string | null
+  dataset_version: string | null
+  scope: EvaluationScope
+  mode: EvaluationMode
+  profile_id: string | null
+  profile_version_tag: string | null
+  gate_passed: boolean
+  pass_rate: number | null
+  run_seq: number | null
+}
+
+/**
+ * 回归矩阵中单个用例在单个批次下的单元格结果。
+ */
+export interface EvaluationMatrixCell {
+  status: EvaluationStatus
+  score: number | null
+  error_kind: string
+  metric_scores: Record<string, unknown>
+}
+
+/**
+ * 回归矩阵中的单条用例行，含跨批次通过率、抖动标记与各批次单元格。
+ */
+export interface EvaluationMatrixCase {
+  case_id: string
+  canonical_case_id: string
+  name: string
+  suite: string
+  capability: string
+  difficulty: string
+  track: string
+  pass_rate: number | null
+  flaky: boolean
+  cells: Record<string, EvaluationMatrixCell>
+}
+
+/**
+ * 多批次跨用例回归矩阵响应。
+ */
+export interface EvaluationRunMatrix {
+  runs: EvaluationMatrixRun[]
+  cases: EvaluationMatrixCase[]
+}
+
+/**
+ * 单个维度的分面聚合统计。
+ */
+export interface EvaluationFacetBucket {
+  key: string
+  total: number
+  passed: number
+  failed: number
+  unassessable: number
+  infra_errors: number
+  business_failures: number
+  pass_rate: number | null
+  avg_metric_scores: Record<string, number>
+}
+
+/**
+ * 批次逐例结果按能力、难度、赛道与错误类型的分面聚合。
+ */
+export interface EvaluationRunFacets {
+  run_id: string
+  total_cases: number
+  capability: EvaluationFacetBucket[]
+  difficulty: EvaluationFacetBucket[]
+  track: EvaluationFacetBucket[]
+  error_kind: EvaluationFacetBucket[]
+}
+
+/**
  * 展示数据集执行方式的中文名称。
  * @param mode - 报告执行方式。
  * @returns 面向工作台用户的执行方式名称。
@@ -588,6 +728,7 @@ export const evaluationAuditActions: Record<EvaluationAuditAction, string> = {
   set_baseline: '设置基线',
   purge_data: '清理评测数据',
   migrate_dataset_versions: '历史数据集版本迁移',
+  update_dataset_status: '更新数据集状态',
 }
 
 /**

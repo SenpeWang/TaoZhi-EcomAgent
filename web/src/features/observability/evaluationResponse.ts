@@ -90,6 +90,10 @@ function validTrendItem(item: unknown): boolean {
     if (!isRecord(item.summary)) return false
     if (!Object.values(item.summary).every(isNullableNumber)) return false
   }
+  if (!isNullableNumber(item.metric_schema_version ?? null)) return false
+  if (item.schema_compatible !== undefined && typeof item.schema_compatible !== 'boolean') {
+    return false
+  }
   return isNullableNumber(item.pass_rate_delta)
 }
 
@@ -200,9 +204,90 @@ function validDataset(item: unknown): boolean {
     typeof item.name === 'string' &&
     typeof item.version === 'string' &&
     typeof item.archived === 'boolean' &&
+    (item.status === undefined || ['draft', 'frozen', 'archived'].includes(String(item.status))) &&
+    (item.source_corpus_sha256 === undefined || typeof item.source_corpus_sha256 === 'string') &&
     (item.execution_modes === undefined || isStringList(item.execution_modes)) &&
     typeof item.case_count === 'number' &&
     isRecord(item.metadata)
+  )
+}
+
+/**
+ * 核对数据集版本差异中的单条用例变更项。
+ * @param item - 未验证的差异条目。
+ * @returns 是否包含用例标识与规范化编号。
+ */
+function validDatasetDiffItem(item: unknown): boolean {
+  return (
+    isRecord(item) && typeof item.case_id === 'string' && typeof item.canonical_case_id === 'string'
+  )
+}
+
+/**
+ * 核对数据集版本差异响应。
+ * @param data - 未验证的数据集差异响应。
+ * @returns 是否包含基线/目标编号及增删改数组。
+ */
+function validDatasetDiff(data: JsonRecord): boolean {
+  return (
+    typeof data.base_dataset_id === 'string' &&
+    typeof data.target_dataset_id === 'string' &&
+    Array.isArray(data.added) &&
+    data.added.every(validDatasetDiffItem) &&
+    Array.isArray(data.removed) &&
+    data.removed.every(validDatasetDiffItem) &&
+    Array.isArray(data.modified) &&
+    data.modified.every(validDatasetDiffItem) &&
+    typeof data.unchanged_count === 'number'
+  )
+}
+
+/**
+ * 核对跨批次回归矩阵响应。
+ * @param data - 未验证的回归矩阵响应。
+ * @returns 是否包含合法的批次列与用例行单元格。
+ */
+function validRunMatrix(data: JsonRecord): boolean {
+  return (
+    Array.isArray(data.runs) &&
+    data.runs.every((run) => isRecord(run) && typeof run.run_id === 'string') &&
+    Array.isArray(data.cases) &&
+    data.cases.every(
+      (item) => isRecord(item) && typeof item.case_id === 'string' && isRecord(item.cells),
+    )
+  )
+}
+
+/**
+ * 核对单个分面聚合桶结构。
+ * @param bucket - 未验证的分面桶对象。
+ * @returns 是否包含分面键值、总数与通过/失败计数。
+ */
+function validFacetBucket(bucket: unknown): boolean {
+  return (
+    isRecord(bucket) &&
+    typeof bucket.key === 'string' &&
+    typeof bucket.total === 'number' &&
+    typeof bucket.passed === 'number' &&
+    typeof bucket.failed === 'number' &&
+    typeof bucket.unassessable === 'number'
+  )
+}
+
+/**
+ * 核对批次逐例分面聚合响应。
+ * @param data - 未验证的分面响应。
+ * @param runId - 请求路径中的批次编号。
+ * @returns 是否匹配批次且包含四个分面维度。
+ */
+function validRunFacets(data: JsonRecord, runId: string): boolean {
+  return (
+    typeof data.run_id === 'string' &&
+    encodeURIComponent(data.run_id) === runId &&
+    typeof data.total_cases === 'number' &&
+    ['capability', 'difficulty', 'track', 'error_kind'].every(
+      (dim) => Array.isArray(data[dim]) && data[dim].every(validFacetBucket),
+    )
   )
 }
 
@@ -295,6 +380,10 @@ export function validateEvaluationResponse(resource: string, data: JsonRecord): 
     if (!Array.isArray(data.items) || !data.items.every(validDataset)) throw invalid
     return
   }
+  if (resource === '/evaluations/datasets/diff') {
+    if (!validDatasetDiff(data)) throw invalid
+    return
+  }
   if (resource.startsWith('/evaluations/datasets/')) {
     if (resource.endsWith('/raw')) {
       if (!validDatasetRaw(data)) throw invalid
@@ -303,7 +392,15 @@ export function validateEvaluationResponse(resource: string, data: JsonRecord): 
     if (!validDatasetDetail(data)) throw invalid
     return
   }
+  if (resource === '/evaluations/runs/matrix') {
+    if (!validRunMatrix(data)) throw invalid
+    return
+  }
   const [, , , runId, child, caseId] = resource.split('/')
+  if (child === 'facets') {
+    if (!runId || !validRunFacets(data, runId)) throw invalid
+    return
+  }
   if (child === 'dataset-snapshot') {
     if (
       !runId ||

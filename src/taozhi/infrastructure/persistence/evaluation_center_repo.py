@@ -67,6 +67,14 @@ class EvaluationCenterRepository:
         """按主键读取数据集登记行（含用例内容）。"""
         return evaluation_repo.dataset_row(self._conn(tx), dataset_id)
 
+    def dataset_cases(self, tx: Any, dataset_id: str, *, suite: str | None = None) -> list[dict]:
+        """按数据集编号读取规范化用例明细。"""
+        return evaluation_repo.dataset_cases(self._conn(tx), dataset_id, suite=suite)
+
+    def replace_dataset_cases(self, tx: Any, dataset_id: str, suite: str, cases: list[dict]) -> int:
+        """替换指定数据集与套件的规范化用例明细。"""
+        return evaluation_repo.replace_dataset_cases(self._conn(tx), dataset_id, suite, cases)
+
     def upsert_dataset(self, tx: Any, dataset: dict) -> dict:
         """幂等登记数据集版本并返回登记行。"""
         return evaluation_repo.upsert_dataset(self._conn(tx), dataset)
@@ -75,9 +83,10 @@ class EvaluationCenterRepository:
         """用仓库原始用例覆盖已登记数据集的内容与元数据。"""
         self._conn(tx).execute(
             "UPDATE eval_datasets SET cases_payload=%s, case_count=%s, metadata=%s, "
-            "content_sha256=%s, suite=%s, updated_at=now() WHERE dataset_id=%s",
+            "content_sha256=%s, source_corpus_sha256=%s, suite=%s, updated_at=now() WHERE dataset_id=%s",
             (Jsonb(fields["cases_payload"]), fields["case_count"], Jsonb(fields["metadata"]),
-             fields["content_sha256"], fields["suite"], fields["dataset_id"]),
+             fields["content_sha256"], fields.get("source_corpus_sha256") or "",
+             fields["suite"], fields["dataset_id"]),
         )
 
     def dataset_ids_matching(self, tx: Any,
@@ -304,16 +313,15 @@ class EvaluationCenterRepository:
         self._conn(tx).execute("DELETE FROM eval_datasets WHERE dataset_id=ANY(%s)", (dataset_ids,))
 
     def reset_center_tables(self, tx: Any) -> None:
-        """清空评测中心写入表（数据集、批次、逐例、报告、基线与审计）。"""
+        """清空评测中心写入表（数据集、用例、批次、逐例、报告、基线与审计）。"""
         self._conn(tx).execute(
             "TRUNCATE TABLE eval_case_results, eval_run_reports, eval_baselines, "
-            "eval_runs, eval_datasets, eval_audit_logs"
+            "eval_runs, eval_dataset_cases, eval_datasets, eval_audit_logs"
         )
 
     def retire_dataset(self, tx: Any, dataset_id: str) -> None:
         """把数据集标记为归档。"""
-        self._conn(tx).execute(
-            "UPDATE eval_datasets SET archived=true, updated_at=now() WHERE dataset_id=%s", (dataset_id,))
+        evaluation_repo.retire_dataset(self._conn(tx), dataset_id)
 
     def move_runs_to_dataset(self, tx: Any, old_dataset_id: str,
                              new_dataset_id: str, dataset_version: str) -> int:

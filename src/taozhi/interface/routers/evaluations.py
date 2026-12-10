@@ -1,17 +1,18 @@
 """评测中心接口：数据集版本、算法版本、基线、批次、指标、审计与评测任务。"""
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Query, Response
+from fastapi import APIRouter, Depends, Header, Path, Query, Response
 
 from taozhi.application.services import evaluation_service
 from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.interface.schemas.evaluation import (
     CreateEvalProfileInput, EvaluationAuditPage, EvaluationBaselinePage, EvaluationCaseDetail,
-    EvaluationCasePage, EvaluationComparison, EvaluationDatasetDetail, EvaluationDatasetPage,
-    EvaluationDatasetRaw, EvaluationMetricCatalog, EvaluationRunSnapshotPage,
+    EvaluationCasePage, EvaluationComparison, EvaluationDataset, EvaluationDatasetDetail,
+    EvaluationDatasetDiff, EvaluationDatasetPage, EvaluationDatasetRaw, EvaluationMetricCatalog,
+    EvaluationRunFacets, EvaluationRunMatrix, EvaluationRunSnapshotPage,
     EvaluationJob, EvaluationKind, EvaluationLayers, EvaluationMode, EvaluationProfile,
     EvaluationProfilePage, EvaluationRunDetail, EvaluationRunPage, EvaluationScope, EvaluationStatus,
-    EvaluationTrends, SetBaselineInput, TriggerEvaluationInput, TriggerReceipt,
+    EvaluationTrends, SetBaselineInput, TriggerEvaluationInput, TriggerReceipt, UpdateDatasetStatusInput,
 )
 from taozhi.interface.auth import identity
 
@@ -46,10 +47,30 @@ def runs(owner_id: str | None = Query(None, min_length=1, max_length=128, patter
 
 @catalog.get("/datasets", response_model=EvaluationDatasetPage)
 def datasets(eval_kind: EvaluationKind | None = None, version: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,32}$"),
+             source_corpus_sha256: str | None = Query(None, pattern=r"^[A-Za-z0-9_.-]{1,64}$"),
              include_archived: bool = False, p=Depends(identity), store=Depends(get_services_store)):
     """列出数据集版本及批次聚合指标。"""
-    return evaluation_service.list_datasets(store, p, eval_kind=eval_kind, version=version,
-                                            include_archived=include_archived)
+    return evaluation_service.list_datasets(
+        store, p, eval_kind=eval_kind, version=version,
+        source_corpus_sha256=source_corpus_sha256, include_archived=include_archived,
+    )
+
+
+@catalog.get("/datasets/diff", response_model=EvaluationDatasetDiff)
+def dataset_diff(base_dataset_id: str = Query(..., pattern=Pattern),
+                 target_dataset_id: str = Query(..., pattern=Pattern),
+                 p=Depends(identity), store=Depends(get_services_store)):
+    """比较两个数据集版本的用例增删改差异。"""
+    return evaluation_service.dataset_diff(
+        store, p, base_dataset_id=base_dataset_id, target_dataset_id=target_dataset_id,
+    )
+
+
+@catalog.patch("/datasets/{dataset_id}/status", response_model=EvaluationDataset)
+def update_dataset_status(dataset_id: Identifier, body: UpdateDatasetStatusInput,
+                          p=Depends(identity), store=Depends(get_services_store)):
+    """更新数据集生命周期状态（草稿/冻结/归档）。"""
+    return evaluation_service.update_dataset_status(store, p, dataset_id, body.status, body.note)
 
 
 @catalog.get("/datasets/{dataset_id}/raw", response_model=EvaluationDatasetRaw)
@@ -121,9 +142,11 @@ def audit_logs(action: str | None = Query(None, pattern=r"^[a-z_]{1,32}$"),
 
 
 @catalog.post("/runs/trigger", response_model=TriggerReceipt, status_code=202)
-def trigger_run(body: TriggerEvaluationInput, p=Depends(identity), store=Depends(get_services_store)):
+def trigger_run(body: TriggerEvaluationInput,
+                idempotency_key: str | None = Header(default=None, max_length=128),
+                p=Depends(identity), store=Depends(get_services_store)):
     """触发一次真实评测任务。"""
-    return evaluation_service.trigger(store, p, body.model_dump())
+    return evaluation_service.trigger(store, p, body.model_dump(), idempotency_key=idempotency_key)
 
 
 @metrics.get("/catalog", response_model=EvaluationMetricCatalog)
@@ -142,10 +165,28 @@ def trend_metrics(eval_kind: EvaluationKind | None = None,
                                      mode=mode, limit=limit)
 
 
+@router.get("/matrix", response_model=EvaluationRunMatrix)
+def run_matrix(dataset_id: str | None = Query(None, pattern=Pattern),
+               eval_kind: EvaluationKind | None = None,
+               scope: EvaluationScope | None = None,
+               limit: Annotated[int, Query(ge=1, le=50)] = 10,
+               p=Depends(identity), store=Depends(get_services_store)):
+    """返回近期多批次的逐例回归矩阵。"""
+    return evaluation_service.run_matrix(
+        store, p, dataset_id=dataset_id, eval_kind=eval_kind, scope=scope, limit=limit,
+    )
+
+
 @router.get("/{run_id}", response_model=EvaluationRunDetail)
 def run(run_id: Identifier, p=Depends(identity), store=Depends(get_services_store)):
     """读取批次详情与基线对比。"""
     return evaluation_service.get_run(store, p, run_id)
+
+
+@router.get("/{run_id}/facets", response_model=EvaluationRunFacets)
+def run_facets(run_id: Identifier, p=Depends(identity), store=Depends(get_services_store)):
+    """按能力、难度、赛道与错误类型聚合批次逐例表现。"""
+    return evaluation_service.run_facets(store, p, run_id)
 
 
 @router.get("/{run_id}/layers", response_model=EvaluationLayers)

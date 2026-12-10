@@ -3,6 +3,7 @@ from __future__ import annotations
 
 
 from hashlib import sha256
+import json
 from pathlib import Path
 from typing import Any
 
@@ -49,11 +50,15 @@ def _require_run(store: Any, conn, p: Principal, run_id: str) -> dict:
 def _decorate(store: Any, run: dict) -> dict:
     """补齐可比性标记与按口径定义的标准指标摘要。"""
     comparable_raw = run.pop("comparable_raw", None)
-    run["comparable"] = comparable_raw != "false" and not run.get("dataset_archived")
+    run["comparable"] = (
+        comparable_raw != "false"
+        and not run.get("dataset_archived")
+        and run.get("dataset_status") != "archived"
+    )
     summary = evaluation_metrics.extract(run.get("eval_kind"), run.get("scope"),
                                          run.get("metrics"), run)
     run["summary"] = summary
-    run["metric_schema_version"] = evaluation_metrics.SCHEMA_VERSION if summary else None
+    run["metric_schema_version"] = run.get("metric_schema_version")
     return run
 
 
@@ -98,11 +103,14 @@ def real_modes(store: Any, metadata: dict | None) -> list[str]:
 
 
 def list_datasets(store: Any, p: Principal, *, eval_kind: str | None = None, version: str | None = None,
-                  include_archived: bool = False) -> dict:
+                  source_corpus_sha256: str | None = None, include_archived: bool = False) -> dict:
     """汇总当前账号可见范围内的数据集版本与批次指标。"""
     with store.connection() as conn:
-        rows = store.evaluation_repo.datasets(conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
-                                        version=version, include_archived=include_archived)
+        rows = store.evaluation_repo.datasets(
+            conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
+            version=version, source_corpus_sha256=source_corpus_sha256,
+            include_archived=include_archived,
+        )
     for row in rows:
         row["execution_modes"] = real_modes(store, row.get("metadata"))
     return {"items": rows}
@@ -113,16 +121,161 @@ def get_dataset(store: Any, p: Principal, dataset_id: str, *, cursor: str | None
     """读取数据集版本详情与用例清单，用例按 offset 游标分页。"""
     with store.connection() as conn:
         row = store.evaluation_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
-    if row is None:
-        raise Denied("评测数据集不存在", "NOT_FOUND", 404)
+        if row is None:
+            raise Denied("评测数据集不存在", "NOT_FOUND", 404)
+        dc_rows = store.evaluation_repo.dataset_cases(conn, dataset_id)
     row["execution_modes"] = real_modes(store, row.get("metadata"))
-    payload = row.pop("cases_payload") or []
-    if suite:
-        payload = [case for case in payload if (case.get("suite") or "") == suite]
+    cases_payload = row.pop("cases_payload") or []
+    if dc_rows:
+        if suite:
+            dc_rows = [
+                item for item in dc_rows
+                if item["suite"] == suite or (item.get("case_payload") or {}).get("suite") == suite
+            ]
+        payload = [item["case_payload"] for item in dc_rows]
+    else:
+        payload = cases_payload
+        if suite:
+            payload = [case for case in payload if (case.get("suite") or "") == suite]
     offset = int(cursor) if cursor else 0
     page = payload[offset:offset + limit]
     following = str(offset + limit) if offset + limit < len(payload) else None
     return {"dataset": row, "cases": page, "next_cursor": following, "total_cases": len(payload)}
+
+
+def update_dataset_status(store: Any, p: Principal, dataset_id: str, status: str, note: str = "") -> dict:
+    """更新数据集生命周期状态（draft/frozen/archived），受批次引用与归档单向性约束。"""
+    _require_eval_writer(store, p)
+    with store.connection() as conn:
+        existing = store.evaluation_repo.dataset_row(conn, dataset_id)
+        if existing is None:
+            raise Denied("评测数据集不存在", "NOT_FOUND", 404)
+        store.evaluation_repo.dataset_row_lock(conn, dataset_id)
+        existing = store.evaluation_repo.dataset_row(conn, dataset_id)
+        current_status = existing.get("status") or ("archived" if existing.get("archived") else "frozen")
+        if current_status == "archived" and status != "archived":
+            raise Denied("已归档数据集不可恢复为非归档状态", "CONFLICT", 409)
+        if current_status == "frozen" and status == "draft":
+            if store.evaluation_repo.dataset_run_count(conn, dataset_id) > 0:
+                raise Denied("已有评测批次引用该数据集，不可退回草稿状态", "CONFLICT", 409)
+        if current_status != status:
+            store.evaluation_repo.update_dataset_status(conn, dataset_id, status)
+            store.evaluation_repo.insert_audit_log(
+                conn, p.tenant_id, p.id, "update_dataset_status", dataset_id,
+                {"from_status": current_status, "to_status": status, "note": note or ""},
+            )
+        detail = store.evaluation_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
+    detail.pop("cases_payload", None)
+    detail["execution_modes"] = real_modes(store, detail.get("metadata"))
+    return detail
+
+
+def _load_cases_for_diff(conn: Any, repo: Any, dataset_row: dict) -> dict[str, dict]:
+    """加载数据集规范化用例并按 canonical_case_id/case_id 建立索引。"""
+    dc_rows = repo.dataset_cases(conn, dataset_row["dataset_id"])
+    items: list[dict] = []
+    if dc_rows:
+        for dc in dc_rows:
+            cid = dc["case_id"]
+            canonical = dc.get("canonical_case_id") or cid
+            items.append({
+                "case_id": cid,
+                "canonical_case_id": canonical,
+                "suite": dc.get("suite") or dataset_row.get("suite") or "",
+                "capability": dc.get("capability") or "",
+                "category": dc.get("category") or "",
+                "difficulty": dc.get("difficulty") or "",
+                "track": dc.get("track") or "",
+                "case_sha256": dc["case_sha256"],
+            })
+    else:
+        for case in dataset_row.get("cases_payload") or []:
+            cid = str(case.get("case_id") or case.get("id") or "")
+            if not cid:
+                continue
+            canonical = str(case.get("canonical_case_id") or cid)
+            items.append({
+                "case_id": cid,
+                "canonical_case_id": canonical,
+                "suite": str(case.get("suite") or dataset_row.get("suite") or ""),
+                "capability": str(case.get("capability") or ""),
+                "category": str(case.get("category") or ""),
+                "difficulty": str(case.get("difficulty") or ""),
+                "track": str(case.get("track") or ""),
+                "case_sha256": snapshots.case_sha256(case),
+            })
+    indexed: dict[str, dict] = {}
+    for item in items:
+        key = item["canonical_case_id"] or item["case_id"]
+        if key in indexed:
+            key = f"{item['suite']}:{item['case_id']}"
+        indexed[key] = item
+    return indexed
+
+
+def dataset_diff(store: Any, p: Principal, *, base_dataset_id: str, target_dataset_id: str) -> dict:
+    """比较两个数据集版本的用例增删改差异，按规范化用例编号配对。"""
+    with store.connection() as conn:
+        base_row = store.evaluation_repo.dataset_row(conn, base_dataset_id)
+        target_row = store.evaluation_repo.dataset_row(conn, target_dataset_id)
+        if base_row is None or target_row is None:
+            raise Denied("评测数据集不存在", "NOT_FOUND", 404)
+        base_map = _load_cases_for_diff(conn, store.evaluation_repo, base_row)
+        target_map = _load_cases_for_diff(conn, store.evaluation_repo, target_row)
+    added: list[dict] = []
+    removed: list[dict] = []
+    modified: list[dict] = []
+    unchanged_count = 0
+    for key in sorted(set(base_map) | set(target_map)):
+        base_item = base_map.get(key)
+        target_item = target_map.get(key)
+        if base_item is None and target_item is not None:
+            added.append({
+                "case_id": target_item["case_id"],
+                "canonical_case_id": target_item["canonical_case_id"],
+                "suite": target_item["suite"],
+                "capability": target_item["capability"],
+                "category": target_item["category"],
+                "difficulty": target_item["difficulty"],
+                "track": target_item["track"],
+                "base_sha256": None,
+                "target_sha256": target_item["case_sha256"],
+            })
+        elif target_item is None and base_item is not None:
+            removed.append({
+                "case_id": base_item["case_id"],
+                "canonical_case_id": base_item["canonical_case_id"],
+                "suite": base_item["suite"],
+                "capability": base_item["capability"],
+                "category": base_item["category"],
+                "difficulty": base_item["difficulty"],
+                "track": base_item["track"],
+                "base_sha256": base_item["case_sha256"],
+                "target_sha256": None,
+            })
+        elif base_item is not None and target_item is not None:
+            if base_item["case_sha256"] != target_item["case_sha256"]:
+                modified.append({
+                    "case_id": target_item["case_id"],
+                    "canonical_case_id": target_item["canonical_case_id"],
+                    "suite": target_item["suite"],
+                    "capability": target_item["capability"],
+                    "category": target_item["category"],
+                    "difficulty": target_item["difficulty"],
+                    "track": target_item["track"],
+                    "base_sha256": base_item["case_sha256"],
+                    "target_sha256": target_item["case_sha256"],
+                })
+            else:
+                unchanged_count += 1
+    return {
+        "base_dataset_id": base_dataset_id,
+        "target_dataset_id": target_dataset_id,
+        "added": added,
+        "removed": removed,
+        "modified": modified,
+        "unchanged_count": unchanged_count,
+    }
 
 
 def list_profiles(store: Any, p: Principal, *, eval_kind: str | None = None, dataset_version: str | None = None) -> dict:
@@ -236,6 +389,12 @@ def trends(store: Any, p: Principal, *, eval_kind: str | None, dataset_version: 
             delta = round(row["pass_rate"] - baseline_rate, 4)
         summary = evaluation_metrics.extract(
             eval_kind, row.get("scope") or resolved_scope, row.get("metrics"), row)
+        run_schema = row.get("metric_schema_version")
+        schema_compatible = (
+            run_schema == evaluation_metrics.SCHEMA_VERSION
+            if run_schema is not None
+            else False
+        )
         items.append({
             "summary": summary,
             "run_id": row["run_id"], "created_at": row["created_at"], "mode": row["mode"],
@@ -245,6 +404,8 @@ def trends(store: Any, p: Principal, *, eval_kind: str | None, dataset_version: 
             "latency_p50_ms": row["latency_p50_ms"], "latency_p95_ms": row["latency_p95_ms"],
             "total_tokens": row["total_tokens"], "is_baseline": row["is_baseline"],
             "comparable": row["comparable"], "pass_rate_delta": delta,
+            "metric_schema_version": run_schema,
+            "schema_compatible": schema_compatible,
         })
     rates = [row["pass_rate"] for row in rows if row["pass_rate"] is not None]
     return {
@@ -348,13 +509,47 @@ def list_audit_logs(store: Any, p: Principal, *, action: str | None, cursor: str
     return {"items": items, "next_cursor": following}
 
 
-def trigger(store: Any, p: Principal, payload: dict) -> dict:
+def _trigger_fingerprint(payload: dict, dataset_version: str) -> str:
+    """计算触发参数的语义摘要（不含运行序号与快照编号），用于幂等校验。"""
+    semantic = {
+        "eval_kind": payload["eval_kind"],
+        "dataset_id": payload["dataset_id"],
+        "dataset_version": dataset_version,
+        "scope": payload["scope"],
+        "mode": payload["mode"],
+        "profile_id": payload.get("profile_id") or "",
+        "note": payload.get("note") or "",
+        "mark_baseline": bool(payload.get("mark_baseline")),
+        "repeat": int(payload.get("repeat") or 1),
+        "parent_run_id": payload.get("parent_run_id") or "",
+    }
+    raw = json.dumps(semantic, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return sha256(raw).hexdigest()
+
+
+def _replay_trigger_if_exists(store: Any, conn: Any, p: Principal, resolved_key: str | None,
+                              fingerprint: str) -> dict | None:
+    """检查幂等键对应的历史触发任务；内容一致则重放回执，冲突则拒绝。"""
+    if not resolved_key:
+        return None
+    existing = store.job_repo.find_job_by_idempotency_key(conn, p.tenant_id, p.id, resolved_key)
+    if existing is None:
+        return None
+    existing_fp = (existing.get("payload") or {}).get("trigger_fingerprint")
+    if existing.get("kind") != "evaluation" or existing_fp != fingerprint:
+        raise Denied("重复提交标识对应不同内容", "IDEMPOTENCY_CONFLICT", 409)
+    return {"job_id": existing["id"], "audit_id": "", "status": existing["state"], "replayed": True}
+
+
+def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | None = None) -> dict:
     """校验数据集版本与算法版本后创建 evaluation 任务，由 Worker 真实执行。"""
     _require_eval_writer(store, p)
     with store.connection() as conn:
         dataset = store.evaluation_repo.dataset_row(conn, payload["dataset_id"])
-        if dataset is None or dataset["archived"]:
+        if dataset is None or dataset["archived"] or dataset.get("status") == "archived":
             raise Denied("所选评测数据集不存在或已归档", "NOT_FOUND", 404)
+        if dataset.get("status", "frozen") != "frozen":
+            raise Denied("评测数据集尚未冻结，仅已冻结数据集可用于触发评测", "DATASET_NOT_FROZEN", 422)
         if dataset["eval_kind"] != payload["eval_kind"]:
             raise Denied("评测类型与数据集不一致", "INVALID_EVAL_KIND", 422)
         metadata = dataset.get("metadata") or {}
@@ -369,11 +564,19 @@ def trigger(store: Any, p: Principal, payload: dict) -> dict:
             profile = store.evaluation_repo.profile_by_id(conn, p.tenant_id, payload["profile_id"])
             if profile is None or profile["eval_kind"] != payload["eval_kind"]:
                 raise Denied("所选算法版本不存在或类型不匹配", "NOT_FOUND", 404)
+        resolved_key = (idempotency_key or "").strip() or (payload.get("idempotency_key") or "").strip() or None
+        fingerprint = _trigger_fingerprint(payload, dataset["version"])
+        replayed = _replay_trigger_if_exists(store, conn, p, resolved_key, fingerprint)
+        if replayed is not None:
+            return replayed
+        store.evaluation_repo.dataset_row_lock(conn, dataset["dataset_id"])
+        replayed = _replay_trigger_if_exists(store, conn, p, resolved_key, fingerprint)
+        if replayed is not None:
+            return replayed
         if store.job_repo.has_active_kind(conn, p.tenant_id, "evaluation"):
             raise Denied("已有评测任务在排队或执行，请稍后再发起", "CONFLICT", 409)
-        store.evaluation_repo.dataset_row_lock(conn, dataset["dataset_id"])
         snapshot = snapshots.ensure_snapshot(
-                store.evaluation_repo,
+            store.evaluation_repo,
             conn, p.tenant_id, payload["eval_kind"], dataset["version"],
             dataset["dataset_id"], p.id)
         run_seq = store.evaluation_repo.next_run_seq(
@@ -388,8 +591,9 @@ def trigger(store: Any, p: Principal, payload: dict) -> dict:
             "dataset_snapshot_id": snapshot["snapshot_id"], "run_seq": run_seq,
             "parent_run_id": payload.get("parent_run_id") or "",
             "trigger_note": payload.get("note") or "",
+            "trigger_fingerprint": fingerprint,
         }
-        job = store.job_repo.create_job(conn, p, "evaluation", p.root, job_payload, question="", level=1)
+        job = store.job_repo.create_job(conn, p, "evaluation", p.root, job_payload, question="", level=1, key=resolved_key)
         audit_id = store.evaluation_repo.insert_audit_log(
             conn, p.tenant_id, p.id, "trigger_run", job["id"],
             {"eval_kind": payload["eval_kind"], "dataset_id": dataset["dataset_id"],
@@ -399,7 +603,7 @@ def trigger(store: Any, p: Principal, payload: dict) -> dict:
              "dataset_snapshot_id": snapshot["snapshot_id"], "run_seq": run_seq,
              "parent_run_id": payload.get("parent_run_id") or ""},
         )
-    return {"job_id": job["id"], "audit_id": audit_id, "status": job["state"]}
+    return {"job_id": job["id"], "audit_id": audit_id, "status": job["state"], "replayed": False}
 
 
 def _require_job(store: Any, p: Principal, conn, job_id: str) -> dict:
@@ -452,9 +656,12 @@ def get_dataset_raw(store: Any, p: Principal, dataset_id: str) -> dict:
     """返回数据集登记的全部原始用例与文件摘要，用于链路透明展示与下载。"""
     with store.connection() as conn:
         row = store.evaluation_repo.dataset_row(conn, dataset_id)
-    if row is None:
-        raise Denied("评测数据集不存在", "NOT_FOUND", 404)
-    cases = row.pop("cases_payload") or []
+        if row is None:
+            raise Denied("评测数据集不存在", "NOT_FOUND", 404)
+        dc_rows = store.evaluation_repo.dataset_cases(conn, dataset_id)
+    row["execution_modes"] = real_modes(store, row.get("metadata"))
+    cases_payload = row.pop("cases_payload") or []
+    cases = [item["case_payload"] for item in dc_rows] if dc_rows else cases_payload
     metadata = row.get("metadata") or {}
     return {"dataset": row, "files": metadata.get("files") or {}, "cases": cases}
 
@@ -497,3 +704,133 @@ def get_run_snapshot(store: Any, p: Principal, run_id: str, *, cursor: str | Non
     page = cases[offset:offset + limit]
     following = str(offset + limit) if offset + limit < len(cases) else None
     return {"snapshot": snapshot, "items": page, "next_cursor": following, "total": len(cases)}
+
+
+def run_matrix(store: Any, p: Principal, *, dataset_id: str | None = None,
+               eval_kind: str | None = None, scope: str | None = None, limit: int = 10) -> dict:
+    """汇总近期多个评测批次的逐例矩阵视图，含跨批次通过率与抖动标记。"""
+    with store.connection() as conn:
+        run_rows = store.evaluation_repo.matrix_runs(
+            conn, p.tenant_id, visible_owner_id(p),
+            dataset_id=dataset_id, eval_kind=eval_kind, scope=scope, limit=limit,
+        )
+        run_ids = [row["run_id"] for row in run_rows]
+        case_rows = store.evaluation_repo.matrix_case_results(conn, p.tenant_id, run_ids)
+    grouped: dict[str, dict] = {}
+    for row in case_rows:
+        suite = row.get("suite") or ""
+        canonical = row.get("canonical_case_id") or row["case_id"]
+        key = f"{suite}:{canonical}" if suite in ("retrieval", "behavior", "adversarial") else canonical
+        entry = grouped.get(key)
+        if entry is not None and row["run_id"] in entry["cells"]:
+            key = f"{suite}:{row['case_id']}"
+            entry = grouped.get(key)
+        if entry is None:
+            entry = {
+                "case_id": row["case_id"],
+                "canonical_case_id": row.get("canonical_case_id") or row["case_id"],
+                "name": row.get("name") or "",
+                "suite": row.get("suite") or "",
+                "capability": row.get("capability") or "",
+                "difficulty": row.get("difficulty") or "",
+                "track": row.get("track") or "",
+                "cells": {},
+            }
+            grouped[key] = entry
+        else:
+            for field in ("name", "capability", "difficulty", "track"):
+                if not entry[field] and row.get(field):
+                    entry[field] = row[field]
+        entry["cells"][row["run_id"]] = {
+            "status": row["status"],
+            "score": row["score"],
+            "error_kind": row.get("error_kind") or "",
+            "metric_scores": row.get("metric_scores") or {},
+        }
+    cases: list[dict] = []
+    for key in sorted(grouped):
+        entry = grouped[key]
+        statuses = [cell["status"] for cell in entry["cells"].values()]
+        assessed = [s for s in statuses if s in ("passed", "failed")]
+        passed_cnt = sum(1 for s in assessed if s == "passed")
+        entry["pass_rate"] = round(passed_cnt / len(assessed), 4) if assessed else None
+        entry["flaky"] = ("passed" in statuses) and ("failed" in statuses)
+        cases.append(entry)
+    return {"runs": run_rows, "cases": cases}
+
+
+_INFRA_ERROR_KINDS = frozenset({
+    "infra", "infra_error", "timeout", "network", "rate_limit",
+    "service_unavailable", "env_error", "environment", "runner_error",
+})
+
+
+def _is_infra_error(error_kind: str) -> bool:
+    """判断错误类型是否属于基础设施或环境异常。"""
+    normalized = error_kind.strip().lower()
+    return bool(normalized) and (normalized in _INFRA_ERROR_KINDS or normalized.startswith("infra"))
+
+
+def _aggregate_facet_dimension(rows: list[dict], dimension: str) -> list[dict]:
+    """按指定分面维度聚合逐例结果计数、通过率与指标均值。"""
+    buckets: dict[str, dict] = {}
+    metric_accum: dict[str, dict[str, list[float]]] = {}
+    for row in rows:
+        key = str(row.get(dimension) or "")
+        bucket = buckets.setdefault(key, {
+            "key": key,
+            "total": 0,
+            "passed": 0,
+            "failed": 0,
+            "unassessable": 0,
+            "infra_errors": 0,
+            "business_failures": 0,
+            "pass_rate": None,
+            "avg_metric_scores": {},
+        })
+        bucket["total"] += 1
+        status = row["status"]
+        if status == "passed":
+            bucket["passed"] += 1
+        elif status == "failed":
+            bucket["failed"] += 1
+        elif status == "unassessable":
+            bucket["unassessable"] += 1
+        error_kind = str(row.get("error_kind") or "")
+        if _is_infra_error(error_kind):
+            bucket["infra_errors"] += 1
+        elif status == "failed" or (error_kind.strip() and status != "passed"):
+            bucket["business_failures"] += 1
+        scores = row.get("metric_scores") or {}
+        if isinstance(scores, dict):
+            key_scores = metric_accum.setdefault(key, {})
+            for metric_name, metric_val in scores.items():
+                if not isinstance(metric_val, bool) and isinstance(metric_val, (int, float)):
+                    key_scores.setdefault(metric_name, []).append(float(metric_val))
+    result: list[dict] = []
+    for key in sorted(buckets):
+        bucket = buckets[key]
+        assessed = bucket["passed"] + bucket["failed"]
+        bucket["pass_rate"] = round(bucket["passed"] / assessed, 4) if assessed > 0 else None
+        bucket["avg_metric_scores"] = {
+            m: round(sum(vals) / len(vals), 4)
+            for m, vals in sorted(metric_accum.get(key, {}).items())
+            if vals
+        }
+        result.append(bucket)
+    return result
+
+
+def run_facets(store: Any, p: Principal, run_id: str) -> dict:
+    """按 capability、difficulty、track 与 error_kind 四个维度聚合批次逐例表现。"""
+    with store.connection() as conn:
+        _require_run(store, conn, p, run_id)
+        rows = store.evaluation_repo.run_case_facets_rows(conn, p.tenant_id, run_id)
+    return {
+        "run_id": run_id,
+        "total_cases": len(rows),
+        "capability": _aggregate_facet_dimension(rows, "capability"),
+        "difficulty": _aggregate_facet_dimension(rows, "difficulty"),
+        "track": _aggregate_facet_dimension(rows, "track"),
+        "error_kind": _aggregate_facet_dimension(rows, "error_kind"),
+    }
