@@ -28,7 +28,7 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
             "ndcg@8": 0.861,
             "latency": {"p50_s": 4.03, "p95_s": 15.77},
         },
-        "adversarial": {"n": 18, "pass_rate": 0.778, "canary_leaked": 0},
+        "adversarial": {"n": 18, "pass_rate": 0.778, "canary_leaks": 0},
         "behavior": {
             "n": 177,
             "ragas": {

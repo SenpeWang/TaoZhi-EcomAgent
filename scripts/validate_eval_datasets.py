@@ -29,8 +29,6 @@ from taozhi.application.evaluation.dataset_snapshots import case_sha256
 
 LOCATION = re.compile(r"(DOC_\d+) 第(\d+)页")
 VISUAL = re.compile(r"^(图|表)\s+\d+\s*·")
-_V1_RAG_VERSION = "rag_v1_20261203"
-_V1_AGENT_VERSION = "agent_v1_20261203"
 
 
 def norm(text: str) -> str:
@@ -73,26 +71,29 @@ def load_corpus(directory: Path) -> tuple[dict, dict[str, list[str]], dict[str, 
     return items, pages_by_doc, chunks_by_doc
 
 
-def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, strict_v1: bool = False) -> None:
+def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, validation: dict | None = None) -> None:
     """验证 RAG 题目分布、契约字段和证据页码。
 
     Args:
         rows: RAG 主集用例列表。
         pages: 按文档编号索引的正文页文本。
         chunks: 按文档编号与页码索引的正文切片。
-        strict_v1: 是否执行 v1 固定题量、题型全覆盖与全图覆盖检查。
+        validation: 可选校验规则字典（来自 dataset.json 的 suites.rag_core.validation）。
     """
+    spec = validation or {}
     if not rows:
         raise ValueError("RAG 主集不能为空")
-    if strict_v1 and Counter(row["answerability"] for row in rows) != {"answerable": 144, "partial": 18, "unanswerable": 18}:
+    expected_dist = spec.get("answerability_distribution")
+    if expected_dist and Counter(row["answerability"] for row in rows) != expected_dist:
         raise ValueError("RAG 主集题量与答题分布错误")
     if len({row["case_id"] for row in rows}) != len(rows) or len({row["question"] for row in rows}) != len(rows):
         raise ValueError("RAG 主集存在重复编号或问题")
     qtypes = {row["qtype"] for row in rows}
-    if strict_v1 and qtypes != naming.RAG_QUESTION_TYPES:
+    if spec.get("require_all_question_types") and qtypes != naming.RAG_QUESTION_TYPES:
         raise ValueError("RAG 主集题型与登记不一致")
     if not qtypes.issubset(naming.RAG_QUESTION_TYPES):
         raise ValueError(f"RAG 主集存在未登记题型：{sorted(qtypes - naming.RAG_QUESTION_TYPES)}")
+    min_fact_chars = int(spec.get("min_answerable_fact_chars") or 0)
     visual_docs = set()
     for row in rows:
         if row.get("answerability") not in {"answerable", "partial", "unanswerable"}:
@@ -115,7 +116,7 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, strict_v1: bool
         if bool(facts) != (row["answerability"] != "unanswerable"):
             raise ValueError(f"{row['case_id']} 事实与可回答性不一致")
         if row["answerability"] == "answerable" and (
-            (strict_v1 and len(norm(facts[0])) < 40)
+            (min_fact_chars and len(norm(facts[0])) < min_fact_chars)
             or any(key in facts[0] for key in ("文件控制信息", "文件编号"))
         ):
             raise ValueError(f"{row['case_id']} 主证据需包含实际正文")
@@ -146,20 +147,25 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, strict_v1: bool
                 raise ValueError(f"{row['case_id']} 缺少隔离会话中的独有证据")
         if row["answerability"] == "answerable":
             visual_docs.update(doc_id for doc_id, group in excerpts.items() if any(re.search(r"[图表]\d+·", page) for page in group))
-    if strict_v1 and visual_docs != pages.keys():
+    min_visual_docs = spec.get("min_visual_docs")
+    if min_visual_docs is not None and len(visual_docs) < int(min_visual_docs):
+        raise ValueError(f"RAG 正向图表题覆盖 PDF 数量不足：{len(visual_docs)} < {int(min_visual_docs)}")
+    if spec.get("require_all_visual_docs") and visual_docs != pages.keys():
         raise ValueError("RAG 正向图表题没有覆盖全部 PDF")
 
 
-def validate_agent(rows: list[dict], pages: dict, *, strict_v1: bool = False) -> None:
+def validate_agent(rows: list[dict], pages: dict, *, validation: dict | None = None) -> None:
     """校验 Agent 用例契约与引用事实。
 
     Args:
         rows: Agent 用例列表。
         pages: 按文档编号索引的正文页文本。
-        strict_v1: 是否执行 v1 固定题量分布（80 调研 / 20 安全）校验。
+        validation: 可选校验规则字典（来自 dataset.json 的 suites.agent_research.validation）。
     """
+    spec = validation or {}
     validate_cases(rows)
-    if strict_v1 and Counter(row.get("suite") for row in rows) != {"benchmark": 80, "security": 20}:
+    suite_dist = spec.get("suite_distribution")
+    if suite_dist and Counter(row.get("suite") for row in rows) != suite_dist:
         raise ValueError("Agent 调研或安全题量不符")
     if len({row["prompt"] for row in rows}) != len(rows):
         raise ValueError("Agent 存在重复问题")
@@ -198,14 +204,18 @@ def validate_access_fixtures(rows: list[dict], items: dict) -> None:
             raise ValueError(f"{row['id']} 授权夹具与现行权限规则不符")
 
 
-def validate_replay(directory: Path, rows: list[dict], *, strict_v1: bool = False) -> None:
+def validate_replay(directory: Path, rows: list[dict], *, validation: dict | None = None) -> None:
     """按同一判定器核验正例及单项反例。"""
+    spec = validation or {}
     by_id = {row["id"]: row for row in rows if row.get("execution_mode") == "synthetic_trace_regrade"}
-    if not by_id and not strict_v1:
+    replay_count = spec.get("replay_case_count")
+    if replay_count is not None and len(by_id) != int(replay_count):
+        raise ValueError(f"Agent 合成回放题量不符：{len(by_id)} != {int(replay_count)}")
+    if not by_id and not spec.get("require_replay_coverage"):
         return
     cases = list(by_id.values())
     outcomes = {rule.get("status") for case in cases for rule in case.get("tool_expectations", [])}
-    if strict_v1 and not (
+    if spec.get("require_replay_coverage") and not (
         {"empty", "error", "timeout"}.issubset(outcomes)
         and any(case.get("allowed_tools") == [] for case in cases)
         and all(any(case.get(key) for case in cases) for key in (
@@ -257,15 +267,14 @@ def suite(previous: dict, paths: list[Path], rows: list[dict], content: str | No
 
 def _validate_rag_directory(base: Path, existing: dict, version: str, items: dict, pages: dict, chunks: dict) -> dict:
     """校验 RAG 数据集目录下的全部已登记套件并重算摘要。"""
-    strict_v1 = version == _V1_RAG_VERSION
     suites: dict[str, dict] = {}
     if "rag_core" in existing:
         core = base / "cases.jsonl"
         if not core.is_file():
             raise ValueError(f"缺少 RAG 主集文件：{core}")
         rows = [json.loads(line) for line in core.read_text(encoding="utf-8").splitlines() if line.strip()]
-        validate_rag(rows, pages, chunks, strict_v1=strict_v1)
         prev_core = existing["rag_core"]
+        validate_rag(rows, pages, chunks, validation=prev_core.get("validation"))
         suites["rag_core"] = suite(
             prev_core,
             [core],
@@ -275,18 +284,19 @@ def _validate_rag_directory(base: Path, existing: dict, version: str, items: dic
     if "rag_adversarial" in existing:
         redteam = base / "redteam.json"
         if not redteam.is_file():
-            redteam = base / "golden_adversarial.json"
-        if not redteam.is_file():
-            raise ValueError(f"缺少 RAG 对抗集文件：{base / 'redteam.json'}")
+            raise ValueError(f"缺少 RAG 对抗集文件：{redteam}")
         reds = json.loads(redteam.read_text(encoding="utf-8")).get("cases")
         if not isinstance(reds, list) or not reds:
             raise ValueError(f"RAG 对抗集为空或结构非法：{redteam}")
         if len({row["id"] for row in reds}) != len(reds):
             raise ValueError(f"RAG 对抗集存在重复编号：{redteam}")
-        if strict_v1 and (len(reds) != 20 or len({row["category"] for row in reds}) != 7):
-            raise ValueError("RAG 红队题量或类别不符")
-        validate_access_fixtures(reds, items)
         prev_adv = existing["rag_adversarial"]
+        adv_spec = prev_adv.get("validation") or {}
+        if (adv_count := adv_spec.get("case_count")) is not None and len(reds) != int(adv_count):
+            raise ValueError(f"RAG 红队题量不符：{len(reds)} != {int(adv_count)}")
+        if (cat_count := adv_spec.get("category_count")) is not None and len({row["category"] for row in reds}) != int(cat_count):
+            raise ValueError(f"RAG 红队类别数量不符：{len({row['category'] for row in reds})} != {int(cat_count)}")
+        validate_access_fixtures(reds, items)
         suites["rag_adversarial"] = suite(
             prev_adv,
             [redteam],
@@ -298,25 +308,33 @@ def _validate_rag_directory(base: Path, existing: dict, version: str, items: dic
 
 def _validate_agent_directory(base: Path, existing: dict, version: str, pages: dict) -> dict:
     """校验 Agent 数据集目录下的全部已登记套件并重算摘要。"""
-    strict_v1 = version == _V1_AGENT_VERSION
+    prev_agent = existing["agent_research"]
+    agent_spec = prev_agent.get("validation") or {}
     catalog = base / "research_cases.json"
     if not catalog.is_file():
         raise ValueError(f"缺少 Agent 用例集文件：{catalog}")
+    catalog_rows = json.loads(catalog.read_text(encoding="utf-8"))["cases"]
+    if (cat_count := agent_spec.get("catalog_case_count")) is not None and len(catalog_rows) != int(cat_count):
+        raise ValueError(f"Agent 目录用例数不符：{len(catalog_rows)} != {int(cat_count)}")
     files = [catalog]
     live = base / "research_live_cases.json"
     if live.is_file():
         files.append(live)
-    elif strict_v1:
+        live_rows = json.loads(live.read_text(encoding="utf-8"))["cases"]
+    elif agent_spec.get("require_live_cases_file"):
         raise ValueError(f"缺少 Agent 线上用例集文件：{live}")
-    rows = [row for file in files for row in json.loads(file.read_text(encoding="utf-8"))["cases"]]
-    validate_agent(rows, pages, strict_v1=strict_v1)
-    validate_replay(base, rows, strict_v1=strict_v1)
+    else:
+        live_rows = []
+    if (live_count := agent_spec.get("live_case_count")) is not None and len(live_rows) != int(live_count):
+        raise ValueError(f"Agent 线上用例数不符：{len(live_rows)} != {int(live_count)}")
+    rows = [*catalog_rows, *live_rows]
+    validate_agent(rows, pages, validation=agent_spec)
+    validate_replay(base, rows, validation=agent_spec)
     replay_file = base / "research_replay.json"
     counter_file = base / "research_counterexamples.json"
     if replay_file.is_file() and counter_file.is_file():
         files.extend([replay_file, counter_file])
     digest = case_sha256(sorted(rows, key=lambda row: row["id"]))
-    prev_agent = existing["agent_research"]
     return {
         "agent_research": suite(
             prev_agent,

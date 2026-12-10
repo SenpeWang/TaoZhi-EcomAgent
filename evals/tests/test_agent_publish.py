@@ -50,7 +50,7 @@ def test_batch_metrics_and_judge_summary_are_projected():
     run, rows = project_report(record())
     assert run["dataset_name"] == "agent_research"
     assert run["dataset_id"] == "agent_research-v0_legacy"
-    assert run["dataset_version"] == "v0_legacy" and run["dataset_archived"] is True
+    assert run["dataset_version"] == "v0_legacy" and run["dataset_status"] == "archived"
     assert run["dataset_content_sha256"] == ""
     assert run["pass_rate"] == 0 and run["mean_score"] == 0
     assert run["total_tokens"] is None and run["latency_p50_ms"] is None
@@ -70,10 +70,10 @@ def test_verified_dataset_version_binds_registered_projection():
                         "content_sha256": definition["content_sha256"]})
     run, _ = project_report(raw)
     assert run["dataset_id"] == f"agent_research-{version}"
-    assert run["dataset_version"] == version and run["dataset_archived"] is False
+    assert run["dataset_version"] == version and run["dataset_status"] == "frozen"
     assert run["dataset_content_sha256"] == definition["content_sha256"]
     assert run["dataset_case_count"] == definition["case_count"]
-    assert len(run["cases_payload"]) == definition["case_count"]
+    assert len(run["cases"]) == definition["case_count"]
     assert run["metrics"]["provenance"]["comparable"] is True
 
 
@@ -168,3 +168,62 @@ def test_invalid_source_digest_rejects_report(key):
     """
     with pytest.raises(ValueError):
         project_report({**record(), key: "private-source"})
+
+
+def test_resolve_report_snapshot_locks_dataset_before_next_run_seq(monkeypatch):
+    """验证未指定 run_seq 时先锁数据集行再分配运行序号。"""
+    from types import SimpleNamespace
+
+    from evals.center import publish
+
+    calls: list[tuple[str, str]] = []
+    snapshot = {
+        "snapshot_id": "snap-1",
+        "metadata": {"suites": [{"dataset_id": "ds-1", "content_sha256": "a" * 64}]},
+    }
+
+    class FakeCenterStore:
+        """模拟评测中心仓储。"""
+
+        def dataset_snapshot_row(self, tx, tenant_id, snapshot_id):
+            """返回预置快照元信息。"""
+            return snapshot
+
+        def dataset_snapshot_cases(self, tx, tenant_id, snapshot_id):
+            """返回空快照用例列表。"""
+            return []
+
+        def dataset_row_lock(self, tx, dataset_id):
+            """记录行锁调用顺序。"""
+            calls.append(("dataset_row_lock", dataset_id))
+
+        def next_run_seq(self, tx, tenant_id, dataset_id, eval_kind, scope, mode):
+            """记录序号分配调用顺序。"""
+            calls.append(("next_run_seq", dataset_id))
+            return 7
+
+    monkeypatch.setattr(
+        "taozhi.application.evaluation.dataset_snapshots.validate_report_cases",
+        lambda *args, **kwargs: {},
+    )
+    monkeypatch.setattr(publish, "get_evaluation_store", lambda: SimpleNamespace(evaluation_center=FakeCenterStore()))
+    run = {
+        "dataset_id": "ds-1",
+        "dataset_version": "rag_v1_20261203",
+        "eval_kind": "rag",
+        "scope": "quick",
+        "mode": "live",
+        "dataset_sha256": "a" * 64,
+    }
+    res = publish._resolve_report_snapshot(
+        object(), "tenant-1", "owner-1", run, [], snapshot_id="snap-1", run_seq=None,
+    )
+    assert res == {"dataset_snapshot_id": "snap-1", "run_seq": 7}
+    assert calls == [("dataset_row_lock", "ds-1"), ("next_run_seq", "ds-1")]
+
+    calls.clear()
+    res_preset = publish._resolve_report_snapshot(
+        object(), "tenant-1", "owner-1", run, [], snapshot_id="snap-1", run_seq=3,
+    )
+    assert res_preset == {"dataset_snapshot_id": "snap-1", "run_seq": 3}
+    assert calls == []

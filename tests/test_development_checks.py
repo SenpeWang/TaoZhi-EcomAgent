@@ -203,6 +203,9 @@ def workspace(tmp_path, monkeypatch):
     (root / "web/package.json").write_text('{\n  "type": "module"\n}\n')
     (root / "web/node_modules").symlink_to(PROJECT / "web/node_modules", target_is_directory=True)
     (root / "web/src/App.vue").write_text("<template>\n  <div>中文界面</div>\n</template>\n")
+    (root / "README.md").write_text("合成仓库\n")
+    (root / "web/README.md").write_text("前端\n")
+    (root / "web/src/README.md").write_text("前端源码\n")
     (root / "STRUCTURE.md").write_text(
         "| 目录 | 职责 |\n| --- | --- |\n"
         "| `web/` | 前端 |\n| `web/src/` | 源码 |\n"
@@ -221,7 +224,8 @@ def workspace(tmp_path, monkeypatch):
     git("config", "user.email", "boundary@example.invalid")
     git("config", "core.hooksPath", "/dev/null")
     git("add", "web/src/App.vue", "web/package.json", "web/eslint.config.js",
-        "web/.prettierrc.json", "web/.prettierignore", "web/commitlint.config.cjs", "STRUCTURE.md")
+        "web/.prettierrc.json", "web/.prettierignore", "web/commitlint.config.cjs",
+        "STRUCTURE.md", "README.md", "web/README.md", "web/src/README.md")
     return root, git
 
 
@@ -403,7 +407,7 @@ def test_unregistered_and_removed_directory(workspace):
     assert any("未在" in problem for problem in development.repository.inspect_tree(None))
     git("rm", "--cached", "extra/tool.py")
     git("commit", "-m", "chore: 初始化合成结构")
-    git("rm", "web/src/App.vue")
+    git("rm", "web/src/App.vue", "web/src/README.md")
     assert any("没有跟踪文件" in problem for problem in development.repository.inspect_tree(None))
 
 

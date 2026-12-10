@@ -189,7 +189,7 @@ def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> N
     class _StubResult:
         """模拟带评分列表的评估结果。"""
 
-        scores = [{"answer_relevance": 0.9, "context_relevance": 0.85, "faithfulness": 0.92}]
+        scores = [{"answer_relevancy": 0.9, "nv_context_relevance": 0.85, "faithfulness": 0.92}]
 
     def _stub_ragas_evaluate(*, dataset, metrics, llm=None, embeddings=None, callbacks=None, show_progress=False):
         """模拟 ragas.evaluate 并触发回调写入 Token 统计。"""

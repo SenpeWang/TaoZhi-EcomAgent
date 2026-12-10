@@ -170,7 +170,8 @@ def test_runtime_snapshot_and_datasets_expose_explicit_id_and_corpus_sha(
     assert custom_meta["dataset_id"] == "explicit-rag-v2-core"
     assert custom_meta["source_corpus_sha256"] == runtime_snapshot.corpus_sha256(DOCUMENTS / "manifest.json")
     assert datasets.dataset_id("rag_v2_20261210", "rag_core") == "explicit-rag-v2-core"
-    assert datasets.dataset_id("arbitrary_missing_ver", "rag_core") == "rag_core-arbitrary_missing_ver"
+    with pytest.raises(ValueError):
+        datasets.dataset_id("arbitrary_missing_ver", "rag_core")
 
 
 def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
@@ -188,7 +189,7 @@ def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
                 "question": sample_row["question"],
                 "category": sample_row["category"],
                 "expected_document_ids": sample_row["expected_documents"],
-                "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 1.0, "ndcg@8": 0.9, "hit@8": 1.0},
+                "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 1.0, "ndcg@8": 0.9},
                 "retrieved": [],
             }],
         },

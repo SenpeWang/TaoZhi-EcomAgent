@@ -246,7 +246,7 @@ def _check_run_snapshots(tx: Any, tenant_id: str, failures: list[str]) -> dict:
     }
     groups: dict[tuple, list[dict]] = {}
     for row in rows:
-        legacy = (bool(row.get("dataset_archived"))
+        legacy = (row.get("dataset_status") == "archived"
                   or row.get("dataset_version") == datasets.LEGACY_VERSION)
         snapshot_id = row.get("dataset_snapshot_id")
         if legacy:
@@ -309,9 +309,9 @@ def _run_check(tenant_code: str) -> tuple[list[str], dict]:
             if int(row.get("case_count") or 0) != actual:
                 failures.append(f"数据集 {row['dataset_id']} 登记用例数 {row.get('case_count')} "
                                 f"与用例集 {actual} 不一致")
-            payload = row.get("cases_payload") or []
-            if payload and len(payload) != actual:
-                failures.append(f"数据集 {row['dataset_id']} 用例 payload 数 {len(payload)} 不一致")
+            stored_cases = store.dataset_cases(tx, row["dataset_id"], suite=suite)
+            if stored_cases and len(stored_cases) != actual:
+                failures.append(f"数据集 {row['dataset_id']} 入库用例数 {len(stored_cases)} 与用例集 {actual} 不一致")
 
         duplicate_keys = store.duplicate_active_baselines(tx, tenant_id)
         for row in duplicate_keys:
@@ -425,7 +425,7 @@ def build_parser() -> argparse.ArgumentParser:
     register.add_argument("--rag-version", help="RAG 数据集版本，默认最新 rag_v*")
     register.add_argument("--agent-version", help="Agent 数据集版本，默认最新 agent_v*")
     register.add_argument("--refresh", action="store_true",
-                          help="用仓库原始用例覆盖已登记 payload（存量数据透明化刷新）")
+                          help="用仓库原始用例覆盖已登记元数据与用例明细（存量数据透明化刷新）")
     _add_identity(register, actor_name="actor")
     register.add_argument("--owner-username", dest="owner_username", help=argparse.SUPPRESS)
     register.set_defaults(handler=_cmd_register)

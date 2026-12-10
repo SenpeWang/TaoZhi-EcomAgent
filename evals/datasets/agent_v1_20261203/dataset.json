@@ -21,7 +21,16 @@
       ],
       "scopes": [
         "full"
-      ]
+      ],
+      "validation": {
+        "suite_distribution": {
+          "benchmark": 80,
+          "security": 20
+        },
+        "replay_case_count": 28,
+        "require_live_cases_file": true,
+        "require_replay_coverage": true
+      }
     }
   },
   "source_corpus_sha256": "7724349a528a87f55da96c72e308a0e55166baea36e4e756d36a8b6b6b3ab971"

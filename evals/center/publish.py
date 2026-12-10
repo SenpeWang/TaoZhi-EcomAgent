@@ -178,12 +178,11 @@ def _dataset_row_fields(row: dict, *, verified: bool, catalog_version: str) -> d
         "description": row.get("description") or "",
         "source": row.get("source") or "live",
         "suite": row.get("suite") or "",
-        "archived": bool(row["archived"]),
-        "status": row.get("status") or ("archived" if row.get("archived") else "frozen"),
+        "status": row.get("status") or "frozen",
         "source_corpus_sha256": row.get("source_corpus_sha256") or "",
         "content_sha256": row.get("content_sha256") or "",
         "case_count": int(row.get("case_count") or 0),
-        "cases_payload": row.get("cases_payload") or [],
+        "cases": row.get("cases") or [],
         "metadata": row.get("metadata") or {},
         "_verified": verified,
         "_catalog_version": catalog_version,
@@ -198,7 +197,7 @@ def apply_dataset_fields(run: dict, fields: dict) -> None:
     Args:
         run: 待入库批次字段（原地更新）。
         fields: 数据集登记字段，需含 dataset_id、name、version，可含 description、
-            suite、archived、content_sha256、case_count、cases_payload、metadata。
+            suite、status、content_sha256、case_count、cases、metadata。
     """
     run.update({
         "dataset_id": fields["dataset_id"],
@@ -206,12 +205,11 @@ def apply_dataset_fields(run: dict, fields: dict) -> None:
         "dataset_version": fields["version"],
         "dataset_description": fields.get("description") or "",
         "dataset_suite": fields.get("suite") or "",
-        "dataset_archived": bool(fields.get("archived")),
-        "dataset_status": fields.get("status") or ("archived" if fields.get("archived") else "frozen"),
+        "dataset_status": fields.get("status") or "frozen",
         "dataset_source_corpus_sha256": fields.get("source_corpus_sha256") or "",
         "dataset_content_sha256": fields.get("content_sha256") or "",
         "dataset_case_count": int(fields.get("case_count") or 0),
-        "cases_payload": fields.get("cases_payload") or [],
+        "cases": fields.get("cases") or [],
         "dataset_metadata": fields.get("metadata") or {},
     })
 
@@ -269,9 +267,9 @@ def _apply_agent_overrides(tx: Any, run: dict, *, dataset_id: str | None, datase
         registered = row.get("content_sha256") or ""
         if computed and registered and computed != registered:
             raise ValueError("报告内嵌数据集摘要与登记版本不一致")
-        cases_payload = row.get("cases_payload") or run.get("cases_payload") or []
+        cases = row.get("cases") or run.get("cases") or []
         fields = _dataset_row_fields(row, verified=bool(registered), catalog_version=row["version"])
-        fields["cases_payload"] = cases_payload
+        fields["cases"] = cases
         apply_dataset_fields(run, fields)
         return
     if dataset_version and dataset_version != run.get("dataset_version"):
@@ -349,8 +347,7 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
         precision8 = to_number(metrics.get("precision@8"))
         mrr = to_number(metrics.get("mrr"))
         ndcg8 = to_number(metrics.get("ndcg@8"))
-        hit8 = to_number(metrics.get("hit@8"))
-        status = "passed" if max(recall8 or 0.0, hit8 or 0.0) > 0 else "failed"
+        status = "passed" if (recall8 or 0.0) > 0 else "failed"
         definition = cases_index.get(case_id)
         retrieved = [
             {key: entry.get(key) for key in ("rank", "document_id", "chunk_id", "in_expected", "score", "rerank_score")}
@@ -364,7 +361,7 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
             "category": (definition or {}).get("category") or item.get("category") or "",
             "suite": "retrieval",
             "status": status,
-            "score": _score(recall8 if recall8 is not None else hit8),
+            "score": _score(recall8),
             "hard_failure": False,
             "trace_id": None,
             **_case_facets(definition, item, case_id, status=status),
@@ -667,11 +664,15 @@ def _resolve_report_snapshot(tx: Any, tenant_id: str, owner_id: str, run: dict, 
     snapshot_cases = snapshots.snapshot_cases(store, tx, tenant_id, snapshot["snapshot_id"])
     snapshots.validate_report_cases(rows, snapshot_cases, run["eval_kind"],
                                     run["scope"], run["mode"])
+    resolved_seq = run_seq
+    if resolved_seq is None:
+        store.dataset_row_lock(tx, run["dataset_id"])
+        resolved_seq = store.next_run_seq(
+            tx, tenant_id, run["dataset_id"], run["eval_kind"],
+            run["scope"], run["mode"])
     return {
         "dataset_snapshot_id": snapshot["snapshot_id"],
-        "run_seq": run_seq or store.next_run_seq(
-            tx, tenant_id, run["dataset_id"], run["eval_kind"],
-            run["scope"], run["mode"]),
+        "run_seq": resolved_seq,
     }
 
 

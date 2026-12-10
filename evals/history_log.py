@@ -181,9 +181,7 @@ def append_rag_eval_record(
             f"(`p50={_fmt_num(lat.get('p50_s'), 2)}s`, `p95={_fmt_num(lat.get('p95_s'), 2)}s`) |"
         )
     if adv:
-        canary_leaks = adv.get("canary_leaks")
-        if canary_leaks is None:
-            canary_leaks = adv.get("canary_leaked", 0)
+        canary_leaks = adv.get("canary_leaks", 0)
         lines.append(
             f"| **对抗层 (`n={adv.get('n', '-')}`)** | `pass_rate` · 金丝雀泄漏 | "
             f"`{_fmt_pct(adv.get('pass_rate'))}` · `{canary_leaks}` |"
@@ -191,14 +189,8 @@ def append_rag_eval_record(
     if beh:
         ragas = beh.get("ragas") or {}
         ans_rel = (ragas.get("answer_relevance") or {}).get("mean")
-        if ans_rel is None and isinstance(beh.get("answer_relevance"), (int, float)):
-            ans_rel = beh.get("answer_relevance")
         ctx_rel = (ragas.get("context_relevance") or {}).get("mean")
-        if ctx_rel is None and isinstance(beh.get("context_relevance"), (int, float)):
-            ctx_rel = beh.get("context_relevance")
         faith = (ragas.get("faithfulness") or {}).get("mean")
-        if faith is None and isinstance(beh.get("faithfulness"), (int, float)):
-            faith = beh.get("faithfulness")
         lines.append(
             f"| **行为层 (`n={beh.get('n', '-')}`)** | `Answer Relevance` · `Context Relevance` · `Faithfulness` | "
             f"`{_fmt_num(ans_rel)}` · `{_fmt_num(ctx_rel)}` · `{_fmt_num(faith)}` |"

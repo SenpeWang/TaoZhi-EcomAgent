@@ -5,7 +5,7 @@ from pathlib import Path
 
 from evals import naming, runtime_snapshot
 from evals.rag_eval.scenarios import conversation_turns
-from scripts.rebuild_eval_v1 import refresh
+from scripts.validate_eval_datasets import refresh
 
 DATASETS = runtime_snapshot.DATASETS
 RAG = DATASETS / "rag_v1_20261203"

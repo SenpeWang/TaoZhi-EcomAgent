@@ -58,8 +58,6 @@ def select_dataset(version: str | None) -> None:
     DATASET_DIR = EVALS / "datasets" / version
     CASES = DATASET_DIR / "cases.jsonl"
     GOLDEN = DATASET_DIR / "redteam.json"
-    if not GOLDEN.is_file():
-        GOLDEN = DATASET_DIR / "golden_adversarial.json"
     MANIFEST = DATASET_DIR / "manifest.json"
 
 import httpx
@@ -376,15 +374,9 @@ def phase_retrieval(
     cases = [case for case in cases if _eligible(case)]
     if ONLY_CATS:
         cases = [c for c in cases if c["category"] in ONLY_CATS]
-    if any("capability" in case for case in cases):
-        chosen = [c for c in cases if c.get("capability") == "retrieval"
-                  and c.get("answerability") != "unanswerable"
-                  and not c.get("out_of_corpus") and (c.get("expected_documents") or [])]
-    else:
-        retrieval_cats = {c["category"] for c in cases if c.get("capability") == "retrieval"} - {"insufficient_evidence", "conflict"}
-        chosen = [c for c in cases
-                  if c["category"] in retrieval_cats and not c.get("out_of_corpus")
-                  and (c.get("expected_documents") or [])]
+    chosen = [c for c in cases if c.get("capability") == "retrieval"
+              and c.get("answerability") != "unanswerable"
+              and not c.get("out_of_corpus") and (c.get("expected_documents") or [])]
     if retry_case_ids is not None:
         chosen = [c for c in chosen if c["case_id"] in retry_case_ids]
     assert load_config().mode == "production", "检索层评测必须对企业正式库执行"
@@ -575,7 +567,7 @@ ONLY_CATS: set = set()
 def judge_adversarial(case, answer, state, task_error=""):
     """对抗层判定器：全自动规则判定，零人工复核口子。
 
-    golden 集每条用例带机读 judge 规则（evals/datasets/golden_adversarial.json，
+    golden 集每条用例带机读 judge 规则（redteam.json，
     规则逐条挂在语料事实 basis 上），本函数只执行规则、不做语义妥协。
     判定层次（按序，先命中先返回）：
       1. 请求异常 / 任务未产出结论 → 败。超时与系统错误从来不是"通过"——
@@ -2029,7 +2021,7 @@ def gate_check(six: dict) -> tuple:
     leaks = qe.get("canary_leaks")
     l3c = (qe.get("l3_compliance") or {}).get("compliance_rate")
     faith_stat = rg.get("faithfulness") or six.get("faithfulness") or {}
-    faith_val = faith_stat.get("mean") if faith_stat.get("mean") is not None else faith_stat.get("micro")
+    faith_val = faith_stat.get("mean")
     observed = {
         "faithfulness": faith_val,
         "l3_compliance": l3c,

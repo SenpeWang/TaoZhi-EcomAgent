@@ -236,3 +236,42 @@ def test_log_case_treats_409_as_already_logged():
     client = type("C", (), {"experiments": Experiments()})()
     now = datetime.now()
     assert _log_case(client, "e1", "node-1", {"output": {}, "evaluations": []}, now, now) == -1
+
+
+def test_sync_report_experiment_metadata_excludes_faithfulness_micro(tmp_path):
+    """验证同步实验元数据只写 Ragas 三项指标均值，不再包含 faithfulness_micro。"""
+    from evals.sync_phoenix import sync_report
+
+    class Dataset(list):
+        """模拟 Phoenix 数据集对象的桩类。"""
+
+        id = "ds-1"
+
+    report_path = tmp_path / "20261210-080000-abc1234.json"
+    report = {
+        "at": "2026-12-10 08:00:00",
+        "git": "abc1234",
+        "behavior": {"detail": [{"id": "C1", "pass": True, "why": "ok", "answer": "ans"}]},
+        "six_metrics": {
+            "ragas": {
+                "answer_relevance": {"mean": 0.91},
+                "context_relevance": {"mean": 0.85},
+                "faithfulness": {"mean": 0.94},
+            },
+            "faithfulness": {"mean": 0.94, "micro": 0.93},
+        },
+    }
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+
+    client = Mock()
+    client.datasets.get_dataset.return_value = Dataset([{"metadata": {"case_id": "C1"}, "node_id": "ex-1"}])
+    client.experiments.list.return_value = []
+    client.experiments.create.return_value = {"id": "exp-1"}
+    client.experiments.log_run.return_value = {"id": "run-1"}
+
+    sync_report(client, report_path, report, "ds-name", "http://127.0.0.1:6006", force=False, dry_run=False)
+    meta = client.experiments.create.call_args.kwargs["experiment_metadata"]
+    assert meta["ragas_answer_relevance"] == 0.91
+    assert meta["ragas_context_relevance"] == 0.85
+    assert meta["ragas_faithfulness"] == 0.94
+    assert "faithfulness_micro" not in meta

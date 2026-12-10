@@ -103,6 +103,11 @@ def apply(tx: Any) -> dict:
         if existing is None:
             metadata = dict(row.get("metadata") or {})
             metadata["files"] = rewrite_files(eval_kind, dict(metadata.get("files") or {}))
+            migrated_cases = [
+                item["case_payload"]
+                for item in store.dataset_cases(tx, row["dataset_id"], suite=row["suite"])
+                if isinstance(item.get("case_payload"), dict)
+            ]
             store.upsert_dataset(tx, {
                 "dataset_id": dataset_id,
                 "name": row["name"],
@@ -111,10 +116,11 @@ def apply(tx: Any) -> dict:
                 "description": row.get("description") or "",
                 "source": row.get("source") or "live",
                 "suite": row["suite"],
-                "archived": bool(row.get("archived")),
+                "status": row.get("status") or "frozen",
+                "source_corpus_sha256": row.get("source_corpus_sha256") or "",
                 "content_sha256": row.get("content_sha256") or "",
                 "case_count": int(row.get("case_count") or 0),
-                "cases_payload": row.get("cases_payload") or [],
+                "cases": migrated_cases,
                 "metadata": metadata,
                 "schema_version": int(row.get("schema_version") or 1),
             })

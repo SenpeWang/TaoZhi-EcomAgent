@@ -365,7 +365,6 @@ def sync_report(client, report_path: Path, report: dict, name: str,
             "ragas_answer_relevance": (ragas_meta.get("answer_relevance") or {}).get("mean"),
             "ragas_context_relevance": (ragas_meta.get("context_relevance") or {}).get("mean"),
             "ragas_faithfulness": (ragas_meta.get("faithfulness") or {}).get("mean"),
-            "faithfulness_micro": (six.get("faithfulness") or {}).get("micro"),
         },
         timeout=HTTP_TIMEOUT,
     )

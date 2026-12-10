@@ -134,7 +134,7 @@ def read_entries(revision: str | None) -> list[tuple[str, str, str]]:
 
 
 def inspect_tree(revision: str | None) -> list[str]:
-    """检查索引或提交树：文件边界、敏感信息与 STRUCTURE.md 目录登记一致性。
+    """检查索引或提交树：文件边界、敏感信息、目录文档与 STRUCTURE.md 目录登记一致性。
 
     Args:
         revision: 提交引用；None 表示检查当前索引。
@@ -157,10 +157,19 @@ def inspect_tree(revision: str | None) -> list[str]:
         problems.extend(f"{path}: {reason}" for reason in reasons)
     structure = blobs.get("STRUCTURE.md", b"").decode("utf-8", errors="replace")
     registered = set(re.findall(r"\x60([^\x60\n]+/)\x60", structure))
-    directories = set()
+    all_directories = {"./"}
     for path, _, _ in entries:
-        directories.update(str(parent) + "/" for parent in PurePosixPath(path).parents if str(parent) != ".")
-    directories = {item for item in directories if item == "data/" or not item.startswith("data/")}
+        all_directories.update(
+            str(parent) + "/" for parent in PurePosixPath(path).parents if str(parent) != "."
+        )
+    for directory in sorted(all_directories):
+        prefix = "" if directory == "./" else directory
+        if f"{prefix}README.md" not in blobs and f"{prefix}AGENTS.md" not in blobs:
+            problems.append(f"{directory}: 缺少 README.md 或 AGENTS.md")
+    directories = {
+        item for item in all_directories
+        if item != "./" and (item == "data/" or not item.startswith("data/"))
+    }
     registered = {item for item in registered if item == "data/" or not item.startswith("data/")}
     for directory in sorted(directories - registered):
         problems.append(f"{directory}: 未在 STRUCTURE.md 登记职责")

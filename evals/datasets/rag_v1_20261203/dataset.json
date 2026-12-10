@@ -22,7 +22,17 @@
         "quick",
         "retrieval",
         "behavior"
-      ]
+      ],
+      "validation": {
+        "answerability_distribution": {
+          "answerable": 144,
+          "partial": 18,
+          "unanswerable": 18
+        },
+        "require_all_question_types": true,
+        "min_answerable_fact_chars": 40,
+        "min_visual_docs": 50
+      }
     },
     "rag_adversarial": {
       "dataset_id": "rag_adversarial-rag_v1_20261203",
@@ -41,7 +51,10 @@
         "adversarial",
         "full",
         "quick"
-      ]
+      ],
+      "validation": {
+        "category_count": 7
+      }
     }
   }
 }

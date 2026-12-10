@@ -32,12 +32,8 @@ RAGAS_METRIC_KEYS: tuple[str, ...] = (
     "faithfulness",
 )
 
-_COLUMN_ALIASES: dict[str, str] = {
-    "answer_relevance": "answer_relevance",
+_RAGAS_OUTPUT_MAP: dict[str, str] = {
     "answer_relevancy": "answer_relevance",
-    "response_relevancy": "answer_relevance",
-    "context_relevance": "context_relevance",
-    "context_relevancy": "context_relevance",
     "nv_context_relevance": "context_relevance",
     "faithfulness": "faithfulness",
 }
@@ -292,7 +288,7 @@ def _extract_rows(result: Any) -> list[dict[str, float | None]]:
         item: dict[str, float | None] = {key: None for key in RAGAS_METRIC_KEYS}
         if isinstance(row, Mapping):
             for col, raw_val in row.items():
-                canonical = _COLUMN_ALIASES.get(str(col))
+                canonical = _RAGAS_OUTPUT_MAP.get(str(col))
                 if canonical is None:
                     continue
                 cleaned = _clean_score(raw_val)

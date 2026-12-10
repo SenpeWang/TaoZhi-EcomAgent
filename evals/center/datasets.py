@@ -3,14 +3,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from evals import runtime_snapshot
+from taozhi.domain.evaluation_modes import SUITE_CASE_ID_FIELDS
 from taozhi.domain.interfaces.ports import get_evaluation_store
 
 SUITES: tuple[str, ...] = ("agent_research", "rag_core", "rag_adversarial")
 LEGACY_VERSION = "v0_legacy"
-MAX_CASES_PAYLOAD_BYTES = 2 * 1024 * 1024
 _AGENT_SUITE = "agent_research"
 
 
@@ -60,15 +60,15 @@ def validate_suite(version: str, suite: str) -> dict:
 
 
 def dataset_id(version: str, suite: str) -> str:
-    """优先读取描述符中的显式数据集编号，缺失时按套件与版本生成稳定编号。"""
+    """读取描述符中的显式数据集编号，缺失时抛出 ValueError。"""
     try:
         definition = suite_definition(version, suite)
-    except (ValueError, RuntimeError, OSError):
-        definition = {}
+    except RuntimeError as exc:
+        raise ValueError(str(exc)) from exc
     explicit = definition.get("dataset_id")
-    if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip()
-    return f"{suite}-{version}"
+    if not isinstance(explicit, str) or not explicit.strip():
+        raise ValueError(f"数据集版本 {version} 的套件 {suite} 缺少 dataset_id")
+    return explicit.strip()
 
 
 def version_for_content_sha(suite: str, digest: str) -> str | None:
@@ -84,18 +84,6 @@ def version_for_content_sha(suite: str, digest: str) -> str | None:
         if definition.get("content_sha256") == digest:
             return version
     return None
-
-
-def _payload_size(cases: Iterable[dict]) -> int:
-    """估算用例集合的紧凑 JSON 字节数。
-
-    Args:
-        cases: 用例定义列表。
-
-    Returns:
-        UTF-8 字节数。
-    """
-    return len(json.dumps(list(cases), ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
 
 
 def _agent_cases(version: str, definition: dict) -> list[dict]:
@@ -165,10 +153,7 @@ def _rag_adversarial_cases(version: str, definition: dict) -> list[dict]:
     Returns:
         对抗用例定义列表。
     """
-    base = runtime_snapshot.DATASETS / version
-    path = base / "redteam.json"
-    if not path.is_file():
-        path = base / "golden_adversarial.json"
+    path = runtime_snapshot.DATASETS / version / "redteam.json"
     if not path.is_file():
         raise ValueError(f"数据集文件缺失：{path}")
     payload = json.loads(path.read_text(encoding="utf-8"))
@@ -231,11 +216,13 @@ def case_index(version: str | None, suite: str) -> dict[str, dict]:
     Returns:
         case_id 到原始用例定义的映射；文件缺失或结构非法时返回空映射。
     """
+    if suite not in SUITE_CASE_ID_FIELDS:
+        raise ValueError(f"未知的数据集套件：{suite}")
     try:
         cases = _raw_cases(version or current_version(suite), suite)
     except (ValueError, RuntimeError, OSError):
         return {}
-    key_field = "case_id" if suite == "rag_core" else "id"
+    key_field = SUITE_CASE_ID_FIELDS[suite]
     index: dict[str, dict] = {}
     for case in cases:
         key = case.get(key_field)
@@ -262,7 +249,6 @@ def dataset_fields(version: str, suite: str) -> dict:
     definition = validate_suite(version, suite)
     cases = _raw_cases(version, suite)
     metadata = dataset_metadata(version, suite)
-    payload = cases if _payload_size(cases) < MAX_CASES_PAYLOAD_BYTES else []
     modes = definition.get("modes") or ["live"]
     eval_kind = definition.get("eval_kind") or ("agent" if suite == _AGENT_SUITE else "rag")
     return {
@@ -273,12 +259,10 @@ def dataset_fields(version: str, suite: str) -> dict:
         "description": definition.get("description") or "",
         "source": modes[0],
         "suite": suite,
-        "archived": False,
         "status": "frozen",
         "source_corpus_sha256": descriptor.get("source_corpus_sha256") or "",
         "content_sha256": definition.get("content_sha256") or "",
         "case_count": int(definition.get("case_count") or len(cases)),
-        "cases_payload": payload,
         "cases": cases,
         "metadata": metadata,
     }
@@ -296,12 +280,11 @@ def legacy_dataset_fields(eval_kind: str, suite: str, report_git: str | None,
         "description": f"历史版本数据集（{suite}）：用例内容已与当前版本不同，仅作历史留档，不可直接比较。",
         "source": resolved_source,
         "suite": suite,
-        "archived": True,
         "status": "archived",
         "source_corpus_sha256": "",
         "content_sha256": "",
         "case_count": 0,
-        "cases_payload": [],
+        "cases": [],
         "metadata": {
             "legacy": True,
             "comparable": False,
@@ -315,7 +298,7 @@ def legacy_dataset_fields(eval_kind: str, suite: str, report_git: str | None,
 
 def ensure_legacy_dataset(tx: Any, eval_kind: str, suite: str, report_git: str | None,
                           *, source: str = "live") -> dict:
-    """幂等登记历史版本数据集（archived=true，content_sha256 为空）。"""
+    """幂等登记历史版本数据集（status=archived，content_sha256 为空）。"""
     return get_evaluation_store().evaluation_center.upsert_dataset(
         tx, legacy_dataset_fields(eval_kind, suite, report_git, source=source))
 
@@ -350,7 +333,7 @@ def register(tx: Any, versions: dict[str, str] | None, tenant_id: str, actor_id:
         versions: 按体系或套件指定的版本；缺省使用各体系最新版本。
         tenant_id: 租户编号，写入审计。
         actor_id: 操作账号编号，写入审计。
-        refresh: 为 True 时用仓库原始用例覆盖已登记的 cases_payload/用例数/元数据，
+        refresh: 为 True 时用仓库原始用例覆盖已登记元数据、用例数与用例明细，
             用于数据集透明化改造后的存量刷新；该版本已有批次引用时拒绝刷新。
 
     Returns:
@@ -369,15 +352,13 @@ def register(tx: Any, versions: dict[str, str] | None, tenant_id: str, actor_id:
         existing = store.dataset_row(tx, fields["dataset_id"])
         if existing is not None and refresh:
             _assert_refresh_without_runs(tx, fields)
-            store.refresh_dataset_payload(tx, fields)
-            if hasattr(store, "replace_dataset_cases"):
-                store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields.get("cases") or [])
+            store.refresh_dataset_metadata(tx, fields)
+            store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields["cases"])
             row = store.dataset_row(tx, fields["dataset_id"])
         else:
             row = store.upsert_dataset(tx, fields)
-            if fields.get("cases") and hasattr(store, "replace_dataset_cases") and hasattr(store, "dataset_cases"):
-                if not store.dataset_cases(tx, fields["dataset_id"], suite=suite):
-                    store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields["cases"])
+            if existing is None:
+                store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields["cases"])
         if existing is None or refresh:
             store.insert_audit_log(
                 tx, tenant_id, actor_id, "register_dataset", fields["dataset_id"],

@@ -82,3 +82,39 @@ def test_push_scans_deleted_secret_commit(monkeypatch, tmp_path):
     run("commit", "-m", "delete secret")
     assert any("API" in item for item in guard.inspect_tree(first))
     assert not any("API" in item for item in guard.inspect_tree("HEAD"))
+
+
+def test_every_tracked_directory_requires_readme_or_agents(monkeypatch, tmp_path):
+    """验证根目录与所有子目录（含 data 子目录）都必须存在 README.md 或 AGENTS.md。"""
+    monkeypatch.setattr(guard, "ROOT", tmp_path)
+
+    def run(*args):
+        """在临时仓库中执行 Git 命令。"""
+        subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
+    run("init", "-b", "main")
+    run("config", "user.name", "Test")
+    run("config", "user.email", "test@example.invalid")
+    (tmp_path / "data/documents").mkdir(parents=True)
+    (tmp_path / "src/pkg").mkdir(parents=True)
+    (tmp_path / "STRUCTURE.md").write_text(
+        "| 目录 | 职责 |\n| --- | --- |\n"
+        "| `data/` | 数据 |\n| `src/` | 源码 |\n| `src/pkg/` | 模块 |\n"
+    )
+    (tmp_path / "data/documents/manifest.json").write_text("{}\n")
+    (tmp_path / "src/pkg/mod.py").write_text('"""模块。"""\n')
+    run("add", "-A")
+    problems = guard.inspect_tree(None)
+    assert "./: 缺少 README.md 或 AGENTS.md" in problems
+    assert "data/: 缺少 README.md 或 AGENTS.md" in problems
+    assert "data/documents/: 缺少 README.md 或 AGENTS.md" in problems
+    assert "src/: 缺少 README.md 或 AGENTS.md" in problems
+    assert "src/pkg/: 缺少 README.md 或 AGENTS.md" in problems
+
+    (tmp_path / "README.md").write_text("root\n")
+    (tmp_path / "data/README.md").write_text("data\n")
+    (tmp_path / "data/documents/AGENTS.md").write_text("docs\n")
+    (tmp_path / "src/README.md").write_text("src\n")
+    (tmp_path / "src/pkg/AGENTS.md").write_text("pkg\n")
+    run("add", "-A")
+    assert guard.inspect_tree(None) == []
