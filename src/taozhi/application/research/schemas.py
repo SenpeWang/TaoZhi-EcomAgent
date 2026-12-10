@@ -4,7 +4,7 @@ from __future__ import annotations
 import operator
 from typing import Annotated, Any, Dict, List, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import TypedDict
 
 from taozhi.domain.research import EvidenceRecord
@@ -12,26 +12,43 @@ from taozhi.domain.research import EvidenceRecord
 
 class LeadSubtaskSchema(BaseModel):
     """协调员动态派发子任务的结构化规约。"""
+
+    model_config = ConfigDict(extra="forbid")
+
     role: Literal[
         "research.market_intelligence", "research.sourcing",
         "research.amazon_benchmark", "research.generalist",
-    ] = Field(description="执行角色编号：市场情报、采购、亚马逊比价或综合调研")
-    goal: str = Field(description="本轮指派给该子智能体的明确调查目标")
-    suggested_tools: List[str] = Field(default_factory=list, description="建议工具，仅作参考，不再硬性限制调用")
-    seed_queries: List[str] = Field(default_factory=list, description="建议起步检索关键词或网址列表")
-    channel_hint: Literal["web", "sourcing", "auto"] = "auto"
+    ] = Field(description="执行角色编号：research.market_intelligence（市场情报）、research.sourcing（1688 采购）、research.amazon_benchmark（亚马逊比价）或 research.generalist（综合调研）")
+    goal: str = Field(min_length=1, description="本轮指派给该子智能体的明确、非空调查目标")
+    suggested_tools: List[str] = Field(
+        default_factory=list,
+        description="建议子智能体优先考虑的 MCP 工具名列表（仅作参考，受调研边界白名单约束）",
+    )
+    seed_queries: List[str] = Field(
+        default_factory=list,
+        description="建议起步检索关键词或目标 URL 列表；留空时默认回落调研主关键词",
+    )
+    channel_hint: Literal["web", "sourcing", "auto"] = Field(
+        default="auto",
+        description="渠道提示：web（全网/文档）、sourcing（1688/Amazon 货源比价）或 auto（由工具调用自动判定）",
+    )
     output_format: str = Field(default="findings_summary + key_metrics + gaps_or_errors 三段式结论", description="期望交付格式")
     source_guidance: str = Field(default="优先官方/规格/平台原始页面，保留 URL 与数据时间", description="来源要求")
     boundaries: str = Field(default="只覆盖本目标，不重复其他子任务，不补充未授权渠道", description="任务边界")
     expected_evidence: str = Field(default="可核对的来源、关键数字与缺口", description="预期证据")
-    model_tier: Literal["fast", "strong"] = Field(default="fast", description="该子任务使用的模型层级")
+    model_tier: Literal["fast", "strong"] = Field(
+        default="fast",
+        description="该子任务使用的模型层级：fast（常规信息采集，默认）或 strong（复杂交叉分析）",
+    )
 
 
 class LeadTaskStepSchema(BaseModel):
     """Lead 维护的工作记忆步骤：三态进度与可追溯备注。"""
 
-    id: int = Field(description="步骤编号，从 1 开始，服务端按编号去重排序")
-    title: str = Field(description="具体可执行的子步骤名称")
+    model_config = ConfigDict(extra="forbid")
+
+    id: int = Field(ge=1, description="步骤编号，从 1 开始的正整数，服务端按编号去重排序")
+    title: str = Field(min_length=1, description="具体可执行的子步骤名称（非空）")
     status: Literal["pending", "in_progress", "completed"] = Field(description="步骤状态")
     notes: str = Field(default="", description="失败尝试、关键结论或避坑记录")
 
@@ -41,7 +58,10 @@ class SubagentFindingsSchema(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    findings_summary: str = Field(description="基于工具实测结果的客观结论摘要")
+    findings_summary: str = Field(
+        min_length=1,
+        description="基于工具实测结果的客观结论摘要（非空）；若工具失败或无结果也需如实概括",
+    )
     key_metrics: List[str] = Field(
         default_factory=list,
         description="从工具结果直接提取的关键数据事实（含价格/起订量/销量/痛点，严禁编造）",
@@ -57,7 +77,7 @@ class LeadToolArguments(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    reason: str = Field(description="本轮决策依据（写入审计轨迹）")
+    reason: str = Field(min_length=1, description="本轮决策依据（非空，写入审计轨迹）")
     outline: List[str] = Field(default_factory=list, description="3-4 个核心研报章节维度")
     invalidate_evidence_ids: List[str] = Field(default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）")
     working_steps: List[LeadTaskStepSchema] = Field(
@@ -67,53 +87,95 @@ class LeadToolArguments(BaseModel):
 
 
 class TeamTaskCreateArguments(LeadToolArguments):
-    """team_task_create：把调研拆成互不重叠的 Team 任务写入任务板。"""
+    """team_task_create：把调研拆成互不重叠的 Team 任务写入任务板（本轮不派发）。"""
 
-    subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="待派发的子任务列表")
+    subtasks: List[LeadSubtaskSchema] = Field(
+        min_length=1,
+        description="待写入任务板的互不重叠子任务列表（至少 1 项）；本工具仅登记，本轮不派发执行",
+    )
 
 
 class SpawnSubagentArguments(LeadToolArguments):
-    """spawn_subagent：为 Team 任务派发子智能体。"""
+    """spawn_subagent：并发派发子智能体并在本轮阻塞收集结果。"""
 
-    subtasks: List[LeadSubtaskSchema] = Field(default_factory=list, description="本轮派发的子任务列表")
-    task_id: str = Field(default="", description="复用已有 Team 任务编号")
+    subtasks: List[LeadSubtaskSchema] = Field(
+        default_factory=list,
+        description="本轮并发派发的新子任务列表；传非空列表时优先按列表派发，留空时配合 task_id 复用任务板已有任务",
+    )
+    task_id: str = Field(
+        default="",
+        description="复用任务板已有 Team 任务编号（仅在 subtasks 留空时生效）",
+    )
 
 
 class WaitSubagentsArguments(LeadToolArguments):
     """wait_subagents：等待在跑子智能体完成或超时。"""
 
-    timeout_ms: int = Field(default=0, ge=0, description="等待上限（毫秒）；0 表示剩余预算")
+    timeout_ms: int = Field(default=0, ge=0, description="等待上限（毫秒）；0 表示等待至本轮剩余全局时间预算上限")
 
 
 class SendSubagentMessageArguments(LeadToolArguments):
-    """send_subagent_message：向在跑/待派发子智能体补充要求。"""
+    """send_subagent_message：向在跑或待派发子智能体补充要求。"""
 
-    task_id: str = Field(default="", description="目标 Team 任务编号")
-    subagent_name: str = Field(default="", description="目标子智能体名称或任务号")
-    message: str = Field(default="", description="发给子智能体的原文消息")
+    task_id: str = Field(default="", description="目标 Team 任务编号（优先匹配，与 subagent_name 至少填一项）")
+    subagent_name: str = Field(
+        default="",
+        description="目标子智能体角色编号（如 research.market_intelligence）或任务编号，非中文展示名；与 task_id 至少填一项",
+    )
+    message: str = Field(min_length=1, description="发给子智能体的非空补充指令原文")
+
+    @model_validator(mode="after")
+    def _require_target(self) -> SendSubagentMessageArguments:
+        """校验消息目标至少指定 task_id 或 subagent_name。"""
+        if not (self.task_id.strip() or self.subagent_name.strip()):
+            raise ValueError("task_id 与 subagent_name 至少提供一项")
+        return self
 
 
 class InterruptAgentArguments(LeadToolArguments):
-    """interrupt_agent：中断一个跑偏的子智能体。"""
+    """interrupt_agent：请求中断一个在跑子智能体。"""
 
-    task_id: str = Field(default="", description="目标 Team 任务编号")
-    subagent_name: str = Field(default="", description="目标子智能体名称或任务号")
+    task_id: str = Field(default="", description="目标 Team 任务编号（优先匹配，与 subagent_name 至少填一项）")
+    subagent_name: str = Field(
+        default="",
+        description="目标子智能体角色编号（如 research.market_intelligence）或任务编号，非中文展示名；与 task_id 至少填一项",
+    )
+
+    @model_validator(mode="after")
+    def _require_target(self) -> InterruptAgentArguments:
+        """校验中断目标至少指定 task_id 或 subagent_name。"""
+        if not (self.task_id.strip() or self.subagent_name.strip()):
+            raise ValueError("task_id 与 subagent_name 至少提供一项")
+        return self
 
 
 class CallToolArguments(LeadToolArguments):
-    """call_tool：协调员直接调用一次轻量核验工具。"""
+    """call_tool：协调员直接调用一次授权 MCP 工具做轻量核验。"""
 
-    tool_name: str = Field(default="", description="要调用的授权 MCP 工具名")
-    query_or_url: str = Field(default="", description="检索词或目标 URL")
-    timezone: str | None = Field(default=None, description="读取时间时的 IANA 时区")
+    tool_name: Literal[
+        "search_web",
+        "fetch_web_page",
+        "search_1688",
+        "search_amazon",
+        "search_documents",
+        "get_current_time",
+    ] = Field(description="要调用的授权 MCP 工具名（必须在本轮 MCP 工具目录白名单内）")
+    query_or_url: str = Field(
+        default="",
+        description="检索关键词或目标 URL：search_web/search_amazon/search_documents 映射为 query，search_1688 映射为 keyword，fetch_web_page 映射为 url；调用 get_current_time 时留空",
+    )
+    timezone: str | None = Field(
+        default=None,
+        description="仅调用 get_current_time 时可选的 IANA 时区名（如 Asia/Shanghai、UTC）；留空默认 Asia/Shanghai",
+    )
 
 
 class FinalizeReportArguments(LeadToolArguments):
-    """finalize_report：基于黑板有效证据收敛生成终审研报。"""
+    """finalize_report：终止工具；黑板至少存在 1 份有效证据时按大纲收敛生成终审研报。"""
 
 
 class QuickAnswerArguments(LeadToolArguments):
-    """quick_answer：简单问题直接速答，不生成完整研报。"""
+    """quick_answer：终止工具；仅首轮、无有效证据且无动态干预时用于简单问题速答。"""
 
 
 class AutonomousAgentState(TypedDict):

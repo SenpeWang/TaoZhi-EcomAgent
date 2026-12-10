@@ -18,6 +18,7 @@ from taozhi.domain.tool_result import ToolOutcome
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
+    SOURCING_TOOLS,
     AgentRunState,
     ResearchStatus,
     StopReason,
@@ -76,6 +77,7 @@ class _QuickAnswerRun:
                     name=str(spec["name"]),
                     description=str(spec.get("description") or ""),
                     parameters=dict(spec.get("inputSchema") or {}),
+                    output_schema=spec.get("outputSchema"),
                 ),
                 execute=self._executor(str(spec["name"])),
             )
@@ -113,6 +115,10 @@ class _QuickAnswerRun:
 
     def run_tool(self, tool_name: str, arguments: Dict[str, Any]) -> str:
         """执行一次授权工具并采集观测、渠道与缺口。"""
+        try:
+            enforce_tool_allowed(tool_name, self.scope, caller=ToolCaller.QUICK_ANSWER)
+        except Denied as exc:
+            return self._record_refusal(exc)
         try:
             outcome = self.adapter.call_tool(
                 tool_name,
@@ -160,9 +166,10 @@ class _QuickAnswerRun:
                         f"{reading} ({outcome.items[0].get('timezone', '')})"
                     )
         elif outcome.items:
-            self.channel = "web"
+            channel = "sourcing" if tool_name in SOURCING_TOOLS else "web"
+            self.channel = channel
             self.platform_items = {
-                "web": [item for item in outcome.items if isinstance(item, dict)][:10]
+                channel: [item for item in outcome.items if isinstance(item, dict)][:10]
             }
 
     def evidence_status(self, answer: str) -> str:

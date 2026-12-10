@@ -2,8 +2,24 @@
 from __future__ import annotations
 
 import inspect
+import threading
+from unittest.mock import MagicMock
 
-from taozhi.application.research.schemas import SubagentFindingsSchema
+import pytest
+from pydantic import ValidationError
+
+from taozhi.application.research import coordinator_tool
+from taozhi.application.research.hooks import RuntimeHooks
+from taozhi.application.research.lead_actions import _ACTION_TOOLS
+from taozhi.application.research.quick_answer import _QuickAnswerRun
+from taozhi.application.research.schemas import (
+    InterruptAgentArguments,
+    SendSubagentMessageArguments,
+    SubagentFindingsSchema,
+)
+from taozhi.application.research.subagents import _SubagentReAct
+from taozhi.domain.research import classify_research_scope
+from taozhi.domain.tool_result import ToolOutcome
 from taozhi.infrastructure.tools import (
     current_time,
     search_1688,
@@ -27,16 +43,17 @@ TOOL_FUNCTIONS = {
 }
 
 DESCRIPTION_KEYWORDS = {
-    "search_web": ("MCP", "DuckDuckGo", "Bing", "空列表", "title", "url", "snippet", "source", "exa-mcp"),
+    "search_web": ("MCP", "Bing", "DuckDuckGo", "空列表", "title", "url", "snippet", "source", "exa-mcp"),
     "search_1688": (
         "1688", "网关", "空列表", "采集器", "title", "url", "price_text", "moq", "shop", "sales",
+        "CNY", "1688-gateway", "1688-local",
     ),
     "search_amazon": (
         "Amazon", "ASIN", "DuckDuckGo", "Bing", "空列表", "price_text", "price_value",
-        "rating_value", "price_source",
+        "rating_value", "price_source", "amazon-gateway",
     ),
     "fetch_web_page": ("公网", "正文", "2 MiB", "代理", "回退", "truncated", "status_code", "error_code"),
-    "search_documents": ("当前企业文档库", "只读", "不访问外部网络", "doc_id", "snippet"),
+    "search_documents": ("当前企业文档库", "只读", "不访问外部网络", "doc_id", "snippet", "local-document"),
     "get_current_time": ("IANA", "时区", "current_time", "timezone"),
 }
 
@@ -216,3 +233,187 @@ def test_amazon_output_drops_legacy_dual_fields():
     assert "rating" not in schema and "rating_score" not in schema
     assert "price" not in schema
     assert {"price_text", "price_value", "currency", "rating_value", "price_source"} <= set(schema)
+
+
+def test_lead_team_tools_have_closed_documented_schemas():
+    """8 个 Lead Team 工具与嵌套对象必须闭合、字段含描述且关键入参必填。"""
+    assert set(_ACTION_TOOLS) == {
+        "team_task_create",
+        "spawn_subagent",
+        "wait_subagents",
+        "send_subagent_message",
+        "interrupt_agent",
+        "call_tool",
+        "quick_answer",
+        "finalize_report",
+    }
+    for name, (description, model) in _ACTION_TOOLS.items():
+        assert len(description.strip()) >= 12, name
+        schema = model.model_json_schema()
+        assert schema["type"] == "object", name
+        assert schema["additionalProperties"] is False, name
+        assert "reason" in (schema.get("required") or ()), name
+        for prop_name, prop_spec in schema["properties"].items():
+            assert str(prop_spec.get("description") or "").strip(), (name, prop_name)
+        for def_name, def_spec in (schema.get("$defs") or {}).items():
+            assert def_spec["additionalProperties"] is False, (name, def_name)
+            for prop_name, prop_spec in def_spec["properties"].items():
+                assert str(prop_spec.get("description") or "").strip(), (name, def_name, prop_name)
+
+    assert "subtasks" in _ACTION_TOOLS["team_task_create"][1].model_json_schema()["required"]
+    assert "tool_name" in _ACTION_TOOLS["call_tool"][1].model_json_schema()["required"]
+    assert "message" in _ACTION_TOOLS["send_subagent_message"][1].model_json_schema()["required"]
+    step_def = _ACTION_TOOLS["team_task_create"][1].model_json_schema()["$defs"]["LeadTaskStepSchema"]
+    assert step_def["properties"]["id"]["minimum"] == 1
+
+
+def test_lead_and_subagent_argument_validators_reject_empty_targets():
+    """消息/中断工具不得同时省略目标；交卷工具禁止提交空摘要。"""
+    with pytest.raises(ValidationError):
+        SendSubagentMessageArguments(reason="补充要求", message="继续查")
+    with pytest.raises(ValidationError):
+        InterruptAgentArguments(reason="跑偏")
+    with pytest.raises(ValidationError):
+        SubagentFindingsSchema(findings_summary="")
+
+
+def test_mcp_validation_rejects_whitespace_and_returns_specific_errors():
+    """纯空白必填参数必须被拒，且报错包含具体字段名便于模型自纠。"""
+    server = EcommerceMcpServer()
+    blank = server.call_tool("search_web", {"query": "   "})
+    assert blank.isError
+    assert "query" in blank.content[0].text
+
+    missing = server.call_tool("search_1688", {})
+    assert missing.isError
+    assert "keyword" in missing.content[0].text
+
+    extra = server.call_tool("search_web", {"query": "case", "bogus": 1})
+    assert extra.isError
+    assert "bogus" in extra.content[0].text
+
+
+def test_amazon_gateway_channel_normalizes_to_output_schema(monkeypatch):
+    """Amazon 外部网关返回必须严格归一化为 _OUTPUT_AMAZON 的 11 个闭合字段。"""
+    monkeypatch.setenv("ECOM_AMAZON_SEARCH_URL", "https://gw.test/amazon")
+
+    class _Resp:
+        """模拟 Amazon 网关响应。"""
+
+        def raise_for_status(self):
+            """模拟 HTTP 200 成功。"""
+            return None
+
+        def json(self):
+            """返回精简网关载荷，含非标字段与缺失可选字段。"""
+            return {
+                "items": [
+                    {
+                        "title": "MagSafe Case",
+                        "asin": "B0GATEWAY1",
+                        "price": "$19.99",
+                        "extra_noise": "ignored",
+                    }
+                ]
+            }
+
+    class _Client:
+        """模拟 httpx.Client。"""
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def post(self, *_args, **_kwargs):
+            """返回预置响应。"""
+            return _Resp()
+
+    monkeypatch.setattr(search_amazon.httpx, "Client", lambda **_kw: _Client())
+    result = search_amazon._gateway_channel("case", 5, 5.0)
+    assert result.status == "ok"
+    expected_fields = set(_tools()["search_amazon"].outputSchema["items"]["properties"])
+    item = result.items[0]
+    assert set(item) == expected_fields
+    assert item["url"] == "https://www.amazon.com/dp/B0GATEWAY1"
+    assert item["price_value"] == 19.99
+    assert item["currency"] == "USD"
+    assert item["price_source"] == "gateway"
+    assert item["source"] == "amazon-gateway"
+
+
+def test_subagent_and_quick_answer_forward_output_schema():
+    """子智能体与速答 Worker 构造的模型工具声明必须透传 output_schema。"""
+    specs = McpClientAdapter().list_tool_specs(["search_web"])
+    quick = _QuickAnswerRun(
+        hooks=RuntimeHooks(),
+        adapter=McpClientAdapter(),
+        scope=classify_research_scope("手机壳价格"),
+        query="手机壳价格",
+        keyword="手机壳",
+        remaining_seconds=10.0,
+    )
+    quick_tools = quick.tools(specs)
+    assert quick_tools[0].spec.output_schema == specs[0]["outputSchema"]
+
+    from taozhi.config import get_settings
+    from taozhi.domain.research import SubagentTaskSpec
+
+    react = _SubagentReAct(
+        task=SubagentTaskSpec(task_id="t1", role="research.market_intelligence", goal="调研"),
+        scope=classify_research_scope("手机壳价格"),
+        hooks=RuntimeHooks(),
+        workspace=MagicMock(),
+        mcp_client=McpClientAdapter(),
+        mcp_specs=specs,
+        keyword="手机壳",
+        query="手机壳价格",
+        settings=get_settings(),
+        memory_block="",
+        max_steps=2,
+        timeout_seconds=10.0,
+        started_at=0.0,
+        cancel_event=threading.Event(),
+        steering_messages=[],
+    )
+    sub_tools = react.tools()
+    assert sub_tools[0].spec.output_schema == specs[0]["outputSchema"]
+
+
+def test_coordinator_tool_maps_search_1688_to_keyword_and_sourcing_channel(monkeypatch):
+    """协调员直接调用 search_1688 时必须映射 keyword 参数并归入 sourcing 渠道。"""
+    captured: dict = {}
+
+    class _FakeAdapter:
+        """记录 call_tool 入参的模拟适配器。"""
+
+        def call_tool(self, tool_name, arguments, **_kwargs):
+            """记录工具名与入参，返回模拟 1688 条目。"""
+            captured["tool_name"] = tool_name
+            captured["arguments"] = dict(arguments)
+            return ToolOutcome(
+                tool_name=tool_name,
+                status="ok",
+                dispatched=True,
+                items=[{"title": "东莞源头厂", "url": "https://detail.1688.com/offer/1.html"}],
+                data_count=1,
+                elapsed=0.1,
+            )
+
+    monkeypatch.setattr(coordinator_tool, "get_mcp_client", lambda: _FakeAdapter())
+    delta = coordinator_tool.coordinator_tool_node({
+        "job_id": "job_1688",
+        "user_query": "查保温杯 1688 出厂价",
+        "keyword": "保温杯",
+        "tool_name": "search_1688",
+        "query_or_url": "不锈钢保温杯",
+        "coordinator_tool_calls": 0,
+        "steering_inbox": [],
+        "hook_run_id": "",
+    })
+    assert captured == {"tool_name": "search_1688", "arguments": {"keyword": "不锈钢保温杯"}}
+    evidence = delta["evidence_pool"][0]
+    assert evidence["channel"] == "sourcing"
+    assert "sourcing" in evidence["platform_items"]
+    assert delta["coordinator_tool_calls"] == 1

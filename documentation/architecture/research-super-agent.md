@@ -27,16 +27,20 @@
 
 ## 3. Lead 工具契约（模型可见）
 
-| 工具 | 输入 | 输出 | 规则 |
+所有 Lead 工具均继承公共决策字段 `LeadToolArguments`（`reason` 必填非空、`outline`、`invalidate_evidence_ids`、`working_steps`），并由各自独立闭合 JSON Schema 声明特有入参：
+
+| 工具 | 特有入参 | 行为与结果 | 前置约束与规则 |
 | --- | --- | --- | --- |
-| `team_task_create` | title/detail/depends_on/write_scopes | task | 数量受 `max_subtasks` 限制；写范围仅提示 |
-| `team_task_list` | filter/owner | tasks | 只读 |
-| `team_task_update` | task_id/status/result/revision | task | 认领/完成/重新打开；CAS 防过期 |
-| `spawn_subagent` | name/role/goal/tools/seed_queries/output_format/expected_evidence/task_id | name | 名称同 Lead 子级唯一；并发受 `max_parallel_subagents` 限制 |
-| `send_subagent_message` | name/body/purpose | receipt | 只能发给本 Lead 的子级 |
-| `list_subagents` | — | rows | 名称、角色、状态、任务 |
-| `wait_subagents` | names/timeout_ms | settled | 等待完成通知或超时；不返回长正文 |
-| `finalize_report` | outline/report_markdown | delivery | 仅 Lead 可调用；报告必须可追溯到证据/账本 |
+| `team_task_create` | `subtasks`（必填，至少 1 项 `LeadSubtaskSchema`） | 登记任务板并返回创建计数 | 本轮仅登记不立即派发；提案受 `ResearchScope` 与 `max_parallel_subagents` 裁剪 |
+| `spawn_subagent` | `subtasks`、`task_id` | 并发派发子智能体并阻塞收集本轮证据 | 传非空 `subtasks` 并发派发新任务；`subtasks` 留空时配合 `task_id` 复用任务板已有任务；受并发与领域白名单约束 |
+| `wait_subagents` | `timeout_ms` | 阻塞等待在跑子智能体并收取完成结果 | `0` 表示等待至本轮剩余全局时间预算上限；不返回长正文 |
+| `send_subagent_message` | `task_id`、`subagent_name`、`message`（必填非空） | 向在跑子智能体注入指令，或写入待派发队列 | `task_id` 与 `subagent_name`（角色编号）至少填一项；优先按 `task_id` 匹配 |
+| `interrupt_agent` | `task_id`、`subagent_name` | 触发目标在跑子智能体取消信号 | `task_id` 与 `subagent_name`（角色编号）至少填一项；优先按 `task_id` 匹配 |
+| `call_tool` | `tool_name`（必填枚举）、`query_or_url`、`timezone` | 协调员直接调用一次授权 MCP 工具并吸收证据 | 仅作轻量核验；受 `max_coordinator_tool_calls` 与 `ResearchScope` 约束；`search_1688` 映射 `keyword`、`fetch_web_page` 映射 `url` |
+| `quick_answer` | 无额外字段 | 终止工具；转交速答 Worker 直接生成简洁答复 | 仅限首轮、黑板无有效证据且无动态干预时可用；不生成完整研报 |
+| `finalize_report` | 无额外字段 | 终止工具；等待在跑子智能体后按 `outline` 合成终审研报 | 黑板必须已存在至少 1 份有效证据；报告数字与引文只能追溯黑板证据/账本 |
+
+Team 任务板与在跑子智能体目录每轮由 `lead_context.py` 注入上下文，不单独暴露只读查询工具。
 
 Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，模型通过原生 function calling 选择 Team 工具（每个工具独立 JSON Schema），由 `AgentTool` 执行并把结果记入工具账本；直到 `finalize_report` 或预算耗尽/取消。策略按职责拆分：`lead_context`（上下文准备）、`lead_actions`（Team 动作）、`lead_board`（黑板与并发执行）、`lead_agent`（轮前预算与终态收敛）。预算沿用现有`ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
 

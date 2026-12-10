@@ -42,7 +42,8 @@ from .schemas import SubagentFindingsSchema
 
 _FINDINGS_TOOL = "submit_findings"
 _FINDINGS_DESCRIPTION = (
-    "提交本轮调研结论并结束。必须基于工具真实观测，不得编造未返回的数字或链接。"
+    "终止工具；提交三段式调研结论（必填非空 findings_summary，及基于工具结果的 key_metrics 与 gaps_or_errors）并结束本子智能体。"
+    "必须基于工具真实观测，严禁编造未返回的数字或链接；工具报错或无匹配时必须如实写入 gaps_or_errors。"
 )
 
 
@@ -104,6 +105,7 @@ class _SubagentReAct:
                     name=str(spec["name"]),
                     description=str(spec.get("description") or ""),
                     parameters=dict(spec.get("inputSchema") or {}),
+                    output_schema=spec.get("outputSchema"),
                 ),
                 execute=self._executor(str(spec["name"])),
             )

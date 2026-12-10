@@ -1,4 +1,4 @@
-"""全网网页实时搜索工具（MCP / 外部网关 / DuckDuckGo / Bing 多级降级）。
+"""全网网页实时搜索工具（MCP / 外部网关 / Bing / DuckDuckGo 多级降级）。
 
 提取标题、核心摘要与真实网页链接供多智能体开展竞品舆情、市场趋势与差评洞察分析。
 """
@@ -223,7 +223,7 @@ def search_web(
     limit: int = 10,
     timeout: float = 12.0,
 ) -> List[Dict[str, Any]]:
-    """检索公开网页，依次尝试远端 MCP、外部网关、DuckDuckGo、Bing。
+    """检索公开网页，依次尝试远端 MCP、外部网关、Bing、DuckDuckGo。
 
     Args:
         query: 搜索关键词或调研主题。

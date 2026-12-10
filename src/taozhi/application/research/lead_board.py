@@ -41,6 +41,7 @@ _MERGE_VALUE_KEYS = (
     "stop_reason",
     "cancelled",
     "decision_reason",
+    "coordinator_tool_calls",
 )
 
 
@@ -119,6 +120,7 @@ class LeadBoard:
             "stop_reason": str(state.get("stop_reason") or StopReason.CONTINUE.value),
             "cancelled": bool(state.get("cancelled", False)),
             "decision_reason": str(state.get("decision_reason") or ""),
+            "coordinator_tool_calls": int(state.get("coordinator_tool_calls", 0)),
             "working_memory": dict(state["working_memory"]),
             "long_term_memory": list(state["long_term_memory"]),
             "compactions": list(state["compactions"]),

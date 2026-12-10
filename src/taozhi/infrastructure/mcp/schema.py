@@ -37,11 +37,12 @@ def validate_arguments(schema: Mapping[str, Any], arguments: Mapping[str, Any]) 
     """
     properties = schema.get("properties") or {}
     actual = dict(arguments or {})
-    unknown = set(actual) - set(properties)
+    unknown = sorted(set(actual) - set(properties))
     if unknown:
-        raise ValueError("存在未声明的参数")
-    if not required_names(schema) <= set(actual):
-        raise ValueError("缺少必填参数")
+        raise ValueError(f"存在未声明的参数: {', '.join(unknown)}")
+    missing = sorted(required_names(schema) - set(actual))
+    if missing:
+        raise ValueError(f"缺少必填参数: {', '.join(missing)}")
     for name, value in actual.items():
         _validate_value(name, properties.get(name) or {}, value)
 
@@ -50,16 +51,19 @@ def _validate_value(name: str, spec: Mapping[str, Any], value: Any) -> None:
     """校验单个属性值；只支持工具契约实际使用的 JSON Schema 子集。"""
     expected = spec.get("type")
     if expected in _TYPE_CHECKS and not _TYPE_CHECKS[expected](value):
-        raise ValueError(f"参数 {name} 类型不正确")
+        raise ValueError(f"参数 {name} 类型不正确（期望 {expected}）")
     if "enum" in spec and value not in spec["enum"]:
-        raise ValueError(f"参数 {name} 不在允许范围")
+        allowed = ", ".join(str(item) for item in spec["enum"])
+        raise ValueError(f"参数 {name} 不在允许范围（允许：{allowed}）")
     if expected in ("integer", "number"):
         if "minimum" in spec and value < spec["minimum"]:
-            raise ValueError(f"参数 {name} 小于最小值")
+            raise ValueError(f"参数 {name} 小于最小值 {spec['minimum']}")
         if "maximum" in spec and value > spec["maximum"]:
-            raise ValueError(f"参数 {name} 大于最大值")
+            raise ValueError(f"参数 {name} 大于最大值 {spec['maximum']}")
     if expected == "string":
-        if "minLength" in spec and len(value) < spec["minLength"]:
-            raise ValueError(f"参数 {name} 过短")
+        if "minLength" in spec:
+            min_len = int(spec["minLength"])
+            if len(value) < min_len or (min_len >= 1 and len(value.strip()) < min_len):
+                raise ValueError(f"参数 {name} 不能为空白且长度不能少于 {min_len}")
         if "maxLength" in spec and len(value) > spec["maxLength"]:
-            raise ValueError(f"参数 {name} 过长")
+            raise ValueError(f"参数 {name} 超过最大长度 {spec['maxLength']}")

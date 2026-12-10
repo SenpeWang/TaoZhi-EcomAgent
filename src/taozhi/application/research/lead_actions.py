@@ -39,14 +39,38 @@ from .schemas import (
 )
 
 _ACTION_TOOLS: Dict[str, tuple[str, type[BaseModel]]] = {
-    "team_task_create": ("在 Team 任务板登记待派发的调研子任务", TeamTaskCreateArguments),
-    "spawn_subagent": ("并发派发调研子智能体并在本轮收集结果", SpawnSubagentArguments),
-    "wait_subagents": ("等待在跑子智能体完成或超时后继续决策", WaitSubagentsArguments),
-    "send_subagent_message": ("向在跑/待派发的子智能体补充要求", SendSubagentMessageArguments),
-    "interrupt_agent": ("中断一个跑偏的子智能体", InterruptAgentArguments),
-    "call_tool": ("协调员直接调用一次授权 MCP 工具", CallToolArguments),
-    "quick_answer": ("简单问题直接速答，不生成完整研报", QuickAnswerArguments),
-    "finalize_report": ("基于黑板有效证据收敛生成终审研报", FinalizeReportArguments),
+    "team_task_create": (
+        "在 Team 任务板登记待派发的互不重叠子任务（至少 1 项 subtasks）；本轮仅登记不立即执行，后续可用 spawn_subagent 按 task_id 或新 subtasks 派发。",
+        TeamTaskCreateArguments,
+    ),
+    "spawn_subagent": (
+        "并发派发一个或多个调研子智能体（受 max_parallel_subagents 预算限制）并在本轮同步阻塞等待收集结果回写黑板；可传 subtasks 派发新任务，或留空 subtasks 并传 task_id 复用任务板已有任务。",
+        SpawnSubagentArguments,
+    ),
+    "wait_subagents": (
+        "等待当前全部在跑子智能体完成或达到 timeout_ms 超时上限（0 表示剩余预算），并把已完成结果收取到黑板后继续决策。",
+        WaitSubagentsArguments,
+    ),
+    "send_subagent_message": (
+        "向在跑或待派发的子智能体转发补充要求（按 task_id 优先匹配，其次按角色编号 subagent_name 匹配；不在运行中则写入待派发队列）。",
+        SendSubagentMessageArguments,
+    ),
+    "interrupt_agent": (
+        "向指定在跑子智能体发送取消中断信号（按 task_id 优先匹配，其次按角色编号 subagent_name 匹配）。",
+        InterruptAgentArguments,
+    ),
+    "call_tool": (
+        "协调员直接调用一次授权 MCP 工具做轻量核验（如读取当前时间、核验单个 URL 或单次检索），受 max_coordinator_tool_calls 预算限制，不用于广泛多轮检索。",
+        CallToolArguments,
+    ),
+    "quick_answer": (
+        "终止工具；仅限首轮、黑板无有效证据且无动态干预时用于简单单一事实/时间/概念问题，转速答 Worker 直接作答，不生成完整研报。",
+        QuickAnswerArguments,
+    ),
+    "finalize_report": (
+        "终止工具；仅当黑板已存在至少 1 份有效证据时可用，等待在跑子智能体结束后按 outline（3-4 个章节）合成终审研报并结束调研。",
+        FinalizeReportArguments,
+    ),
 }
 
 _TERMINAL_ACTIONS = ("quick_answer", "finalize_report")
@@ -309,18 +333,30 @@ class TeamActions:
         self.board.wait(timeout)
         return "已收集完成子智能体的证据"
 
+    def _find_running(self, task_id: str, subagent_name: str) -> Any:
+        """按任务编号优先、其次按子智能体角色编号查找在跑子智能体句柄。"""
+        target = task_id or subagent_name
+        entry = self.board.running.get(target)
+        if entry is not None:
+            return entry
+        return next(
+            (
+                item
+                for running_id, item in self.board.running.items()
+                if running_id == target
+                or (
+                    subagent_name
+                    and self.board.team_tasks.get(running_id) is not None
+                    and self.board.team_tasks[running_id].role == subagent_name
+                )
+            ),
+            None,
+        )
+
     def _send_message(self, arguments: SendSubagentMessageArguments) -> str:
         """向在跑或待派发子智能体转发 Lead 补充指令。"""
         target = arguments.task_id or arguments.subagent_name
-        entry = self.board.running.get(target)
-        if entry is None:
-            entry = next(
-                (item for task_id, item in self.board.running.items()
-                 if task_id == target or (
-                     self.board.team_tasks.get(task_id)
-                     and self.board.team_tasks[task_id].role == arguments.subagent_name)),
-                None,
-            )
+        entry = self._find_running(arguments.task_id, arguments.subagent_name)
         if entry is not None and arguments.message:
             entry.messages.append(arguments.message)
             emit_progress(
@@ -336,7 +372,7 @@ class TeamActions:
     def _interrupt_agent(self, arguments: InterruptAgentArguments) -> str:
         """请求中断指定在跑子智能体。"""
         target = arguments.task_id or arguments.subagent_name
-        entry = self.board.running.get(target)
+        entry = self._find_running(arguments.task_id, arguments.subagent_name)
         if entry is None:
             return "目标子智能体不在运行中"
         entry.cancel_event.set()
@@ -351,13 +387,13 @@ class TeamActions:
             raise ValueError("协调员直接工具调用预算已用尽，请改派子智能体或收敛交付。")
         if not arguments.tool_name.strip():
             raise ValueError("call_tool 缺少 tool_name，请指定一个授权 MCP 工具。")
+        previous_calls = self.board.coordinator_calls
         self.board.coordinator_calls += 1
-        emit_progress(
-            self.hooks, f"[tool_execution_start] [调研协调员] 直接调用工具 {arguments.tool_name}"
-        )
+        self.board.work["coordinator_tool_calls"] = self.board.coordinator_calls
         delta = coordinator_tool_node({
             **self.state,
             **self.board.work,
+            "coordinator_tool_calls": previous_calls,
             "tool_name": arguments.tool_name.strip(),
             "query_or_url": arguments.query_or_url.strip(),
             "timezone": arguments.timezone,

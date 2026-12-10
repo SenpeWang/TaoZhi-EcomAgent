@@ -10,6 +10,7 @@ from taozhi.application.agent.harness import ToolExecution, ToolLedger
 from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
+    SOURCING_TOOLS,
     AgentRunState,
     ResearchStatus,
     StopReason,
@@ -30,9 +31,11 @@ def _arguments(state: AutonomousAgentState) -> Dict[str, Any]:
     query_or_url = str(state.get("query_or_url") or "").strip()
     if tool_name == "get_current_time":
         timezone = state.get("timezone")
-        return {"timezone": timezone} if timezone is not None else {}
+        return {"timezone": timezone} if isinstance(timezone, str) and timezone.strip() else {}
     if tool_name == "fetch_web_page":
         return {"url": query_or_url}
+    if tool_name == "search_1688":
+        return {"keyword": query_or_url}
     return {"query": query_or_url}
 
 
@@ -112,7 +115,11 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         telemetry.record_diagnostic("tool.error", "failed", exc)
 
     elapsed = round(time.perf_counter() - started, 2)
-    channel = "clock" if tool_name == "get_current_time" else "web"
+    channel = (
+        "clock"
+        if tool_name == "get_current_time"
+        else ("sourcing" if tool_name in SOURCING_TOOLS else "web")
+    )
     platform_items: Dict[str, List[Dict[str, Any]]] = {}
     time_references: List[str] = []
     status = "error"
@@ -123,7 +130,7 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             if reading:
                 time_references.append(f"{reading} ({outcome.items[0].get('timezone', '')})")
         elif outcome.items:
-            platform_items = {"web": [item for item in outcome.items if isinstance(item, dict)][:10]}
+            platform_items = {channel: [item for item in outcome.items if isinstance(item, dict)][:10]}
 
     evidence = build_evidence(
         evidence_id=f"coord_{state.get('job_id') or 'task'}_{current_calls + 1}",

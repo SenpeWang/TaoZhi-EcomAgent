@@ -101,6 +101,76 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
     return dedupe_items(items)[:limit]
 
 
+def _gateway_float(value: Any) -> float | None:
+    """将网关数值或带符号价格/评分转为浮点数；区间等无法解析值返回 None。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if not isinstance(value, str):
+        return None
+    match = re.fullmatch(r"\s*\$?\s*([0-9]+(?:\.[0-9]+)?)\s*", value.replace(",", ""))
+    return float(match.group(1)) if match else None
+
+
+def _gateway_int(value: Any) -> int | None:
+    """将网关整数值转为非负整数；无法解析时返回 None。"""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, float) and value.is_integer():
+        return int(value) if value >= 0 else None
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip().replace(",", "")
+    return int(cleaned) if cleaned.isdigit() else None
+
+
+def _normalize_gateway_items(raw_items: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+    """把外部亚马逊网关条目归一化为闭合输出契约的 11 个字段。"""
+    normalized: List[Dict[str, Any]] = []
+    for item in raw_items:
+        title = str(item.get("title") or "").strip()
+        asin = str(item.get("asin") or "").strip() or None
+        url = str(item.get("url") or "").strip()
+        if not url and asin:
+            url = f"{AMAZON_BASE_URL}dp/{asin}"
+        if not title or not url:
+            continue
+        if asin is None:
+            asin_match = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})", url)
+            asin = asin_match.group(1) if asin_match else None
+        raw_price_text = item.get("price_text") if item.get("price_text") is not None else item.get("price")
+        price_text = str(raw_price_text).strip() if raw_price_text is not None else ""
+        price_value = _gateway_float(item.get("price_value"))
+        if price_value is None:
+            price_value = _gateway_float(raw_price_text)
+        currency = str(item.get("currency") or "").strip() or ("USD" if price_value is not None else None)
+        rating_value = _gateway_float(item.get("rating_value"))
+        reviews_count = _gateway_int(item.get("reviews_count"))
+        raw_prime = item.get("is_prime")
+        is_prime = raw_prime if isinstance(raw_prime, bool) else None
+        price_source = str(item.get("price_source") or "").strip() or "gateway"
+        source = str(item.get("source") or "").strip() or "amazon-gateway"
+        normalized.append(
+            {
+                "title": title,
+                "url": url,
+                "asin": asin,
+                "price_text": price_text or None,
+                "price_value": price_value,
+                "currency": currency,
+                "rating_value": rating_value,
+                "reviews_count": reviews_count,
+                "is_prime": is_prime,
+                "price_source": price_source,
+                "source": source,
+            }
+        )
+    return dedupe_items(normalized)[:limit]
+
+
 def _gateway_channel(query: str, limit: int, timeout: float) -> ChannelResult:
     """外部亚马逊网关通道。"""
     url = os.environ.get("ECOM_AMAZON_SEARCH_URL", "").strip()
@@ -114,7 +184,8 @@ def _gateway_channel(query: str, limit: int, timeout: float) -> ChannelResult:
         with httpx.Client(timeout=timeout) as client:
             resp = client.post(url, json={"query": query, "limit": limit}, headers=headers)
             resp.raise_for_status()
-            items = result_items(resp.json(), "items", limit, required=("title",))
+            raw_items = result_items(resp.json(), "items", limit, required=("title",))
+            items = _normalize_gateway_items(raw_items, limit)
     except (TimeoutError, httpx.TimeoutException) as exc:
         return ChannelResult("amazon-gateway", "timeout", error=str(exc)[:200])
     except ToolInvocationError as exc:

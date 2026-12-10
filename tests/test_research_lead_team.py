@@ -9,8 +9,11 @@ from research_support import answer, scripted, tool_call
 
 from taozhi.application.research import lead_agent, lead_board
 from taozhi.application.research.hooks import RuntimeHooks, register_hooks, unregister_hooks
-from taozhi.application.research.schemas import LeadSubtaskSchema, LeadTaskStepSchema
+from taozhi.application.research.lead_actions import TeamActions
+from taozhi.application.research.lead_board import LeadBoard, RunningSubagent
+from taozhi.application.research.schemas import InterruptAgentArguments, LeadSubtaskSchema, LeadTaskStepSchema
 from taozhi.application.research.task_board import use_task_board
+from taozhi.domain.research import ResearchBudget, SubagentTaskSpec
 
 
 class _Board:
@@ -252,3 +255,66 @@ def test_lead_node_cancels_running_subagent_on_close(research_llm, monkeypatch):
     assert cancelled
     assert any("取消" in stage for stage in events)
     assert not _alive_team_threads()
+
+
+def test_interrupt_agent_matches_by_subagent_role_name():
+    """interrupt_agent 传角色编号 subagent_name 时必须能命中并取消在跑子智能体。"""
+    from concurrent.futures import Future
+
+    events: list[str] = []
+    hooks = RuntimeHooks(emit_fn=lambda stage, _pct: events.append(stage))
+    board = LeadBoard(state=_state(), budget=ResearchBudget(), hooks=hooks)
+    cancel_event = threading.Event()
+    board.team_tasks["t1_sub1"] = SubagentTaskSpec(
+        task_id="t1_sub1",
+        role="research.market_intelligence",
+        goal="采集评价",
+    )
+    board.running["t1_sub1"] = RunningSubagent(
+        future=Future(),
+        cancel_event=cancel_event,
+        messages=[],
+    )
+    actions = TeamActions(
+        board=board,
+        state=_state(),
+        hooks=hooks,
+        budget=ResearchBudget(),
+        started_at=0.0,
+        keyword="保温杯",
+        settings=None,
+    )
+    reply = actions._interrupt_agent(
+        InterruptAgentArguments(reason="跑偏中断", subagent_name="research.market_intelligence")
+    )
+    assert reply == "已请求中断"
+    assert cancel_event.is_set()
+    assert any("中断" in stage for stage in events)
+
+
+def test_coordinator_call_tool_increments_counter_and_emits_single_start(research_llm):
+    """连续调用 call_tool 时必须生成唯一证据 ID 且每次只发一次启动事件。"""
+    board = _Board()
+    mock_llm = MagicMock()
+    mock_llm.chat.return_value = "# 研报"
+    scripted(
+        mock_llm,
+        lead=[
+            tool_call("call_tool", reason="核验时间 1", tool_name="get_current_time"),
+            tool_call("call_tool", reason="核验时间 2", tool_name="get_current_time"),
+            tool_call("finalize_report", reason="完成", outline=["概览"]),
+        ],
+    )
+    events: list[str] = []
+    hooks = RuntimeHooks(emit_fn=lambda stage, _pct: events.append(stage))
+    register_hooks("run_coord_seq", hooks)
+    state = {**_state(), "max_coordinator_tool_calls": 2, "hook_run_id": "run_coord_seq"}
+    try:
+        with research_llm(mock_llm), use_task_board(board):
+            result = lead_agent.lead_agent_node(state)
+    finally:
+        unregister_hooks("run_coord_seq")
+    coord_ev_ids = [ev["evidence_id"] for ev in result["evidence_pool"]]
+    assert coord_ev_ids == ["coord_job_team_1", "coord_job_team_2"]
+    start_events = [stage for stage in events if "[tool_execution_start]" in stage]
+    assert len(start_events) == 2

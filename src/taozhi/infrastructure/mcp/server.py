@@ -173,8 +173,8 @@ class EcommerceMcpServer:
             "DuckDuckGo / Bing 定向检索；无真实结果时返回空列表，不编造数据。"
             "输出字段：title、url、asin、price_text、price_value、currency、rating_value、"
             "reviews_count、is_prime、price_source、source；未知值一律为 null，"
-            "price_source 区分商品页报价与搜索摘要报价；source 取值 amazon、amazon-ddg、"
-            "amazon-bing；仅支持 amazon.com 与美元。",
+            "price_source 区分商品页报价、网关报价与搜索摘要报价；source 取值 "
+            "amazon-gateway、amazon、amazon-ddg、amazon-bing；仅支持 amazon.com 与美元。",
             {
                 "type": "object",
                 "properties": {
@@ -207,7 +207,8 @@ class EcommerceMcpServer:
             "检索 1688 批发渠道的源头工厂报价、销量与供应商线索；优先外部网关，其次本地 "
             "Playwright 采集（需运行时已安装采集器）；无匹配时返回空列表。"
             "输出字段：title、url、price_text、price_value、currency、moq、shop、sales、source；"
-            "moq 与 shop 只在通道返回时提供，缺 url 的条目会被丢弃，未知值为 null。",
+            "currency 在解析出单价时为 CNY（否则为 null），moq 与 shop 只在通道返回时提供，"
+            "source 取值 1688-gateway、1688-local；缺 url 的条目会被丢弃，未知值为 null。",
             {
                 "type": "object",
                 "properties": {
@@ -238,9 +239,9 @@ class EcommerceMcpServer:
         (
             "search_web",
             "检索公开网页的行业趋势、卖点与用户评价；依次尝试远端 MCP、外部检索网关、"
-            "DuckDuckGo、Bing；无匹配时返回空列表。"
+            "Bing、DuckDuckGo；无匹配时返回空列表。"
             "输出字段：title、url、snippet、source；snippet 缺失为 null，source 取值 exa-mcp、"
-            "gateway、duckduckgo、bing；实际返回条数受通道单页上限约束（通常不超过 10 条）。",
+            "gateway、bing、duckduckgo；实际返回条数受通道单页上限约束（通常不超过 10 条）。",
             {
                 "type": "object",
                 "properties": {
@@ -271,7 +272,8 @@ class EcommerceMcpServer:
         (
             "search_documents",
             "检索当前企业文档库中的制度、SOP、质量与产品文档；按文档编号、标题或正文关键词"
-            "返回可核对片段，只读，不访问外部网络。输出 doc_id、code、title、level、snippet、source。",
+            "返回可核对片段，只读，不访问外部网络；无匹配时返回空列表。"
+            "输出字段：doc_id、code、title、level（文档密级整数）、snippet、source（local-document）。",
             {
                 "type": "object",
                 "properties": {
@@ -414,8 +416,9 @@ class EcommerceMcpServer:
             else:
                 code = "tool.timeout" if timed_out else "tool.error"
             record_diagnostic(code, "failed", exc)
+            message = f"{CATALOG[code][1]}：{exc}" if code == "tool.invalid_arguments" else CATALOG[code][1]
             return McpCallToolResult(
-                content=[McpContentItem(type="text", text=CATALOG[code][1])],
+                content=[McpContentItem(type="text", text=message)],
                 isError=True,
             )
 
