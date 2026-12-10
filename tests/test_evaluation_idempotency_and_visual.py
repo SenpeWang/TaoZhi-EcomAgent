@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -97,6 +98,101 @@ def test_alembic_002_reversibility() -> None:
             assert hit is not None, f"missing {table_name}.{col_name}"
 
 
+def test_alembic_003_reversibility_and_backfill() -> None:
+    """验证 003 迁移可逆性、Python 规范化 sha256 回填及降级无损恢复 cases_payload。"""
+    cfg = AlembicConfig(str(ROOT / "alembic.ini"))
+    alembic_command.upgrade(cfg, "head")
+    alembic_command.downgrade(cfg, "002_eval_idempotency_and_visual_model")
+    rag_case = {
+        "case_id": "MIG-RAG-1",
+        "canonical_case_id": "CANON-MIG-1",
+        "capability": "retrieval",
+        "category": "exact",
+        "qtype": "fact",
+        "difficulty": "easy",
+        "track": "golden",
+        "question": "问题一",
+    }
+    agent_case = {
+        "id": "MIG-AGENT-1",
+        "capability": "sourcing",
+        "track": "benchmark",
+        "prompt": "提示一",
+    }
+    with database_connection() as conn:
+        for col_name in ("archived", "cases_payload"):
+            hit = fetch_one(
+                conn,
+                "SELECT 1 AS hit FROM information_schema.columns "
+                "WHERE table_schema='public' AND table_name='eval_datasets' AND column_name=%s",
+                (col_name,),
+            )
+            assert hit is not None, f"downgrade 后缺少 {col_name}"
+        conn.execute(
+            "TRUNCATE eval_dataset_cases, eval_datasets CASCADE"
+        )
+        rag_payload = json.dumps([rag_case], ensure_ascii=False)
+        agent_payload = json.dumps([agent_case], ensure_ascii=False)
+        conn.execute(
+            """
+            INSERT INTO eval_datasets(dataset_id, name, eval_kind, version, source, suite,
+                                      archived, status, content_sha256, case_count,
+                                      cases_payload, metadata, schema_version)
+            VALUES
+                ('ds_mig_rag', 'rag_core', 'rag', 'v_mig', 'live', 'rag_core',
+                 true, 'frozen', '1', 1, %s::jsonb, '{}'::jsonb, 1),
+                ('ds_mig_agent', 'agent_research', 'agent', 'v_mig', 'live', 'agent_research',
+                 false, 'frozen', '2', 1, %s::jsonb, '{}'::jsonb, 1)
+            """,
+            (rag_payload, agent_payload),
+        )
+    alembic_command.upgrade(cfg, "head")
+    with database_connection() as conn:
+        for col_name in ("archived", "cases_payload"):
+            hit = fetch_one(
+                conn,
+                "SELECT 1 AS hit FROM information_schema.columns "
+                "WHERE table_schema='public' AND table_name='eval_datasets' AND column_name=%s",
+                (col_name,),
+            )
+            assert hit is None, f"upgrade 后仍残留 {col_name}"
+        rag_ds = fetch_one(conn, "SELECT status FROM eval_datasets WHERE dataset_id='ds_mig_rag'")
+        assert rag_ds["status"] == "archived"
+        rag_cases = evaluation_repo.dataset_cases(conn, "ds_mig_rag")
+        assert len(rag_cases) == 1
+        assert rag_cases[0]["case_id"] == "MIG-RAG-1"
+        assert rag_cases[0]["canonical_case_id"] == "CANON-MIG-1"
+        assert rag_cases[0]["case_sha256"] == snapshots.case_sha256(rag_case)
+        assert rag_cases[0]["capability"] == "retrieval"
+        assert rag_cases[0]["category"] == "exact"
+        assert rag_cases[0]["qtype"] == "fact"
+        assert rag_cases[0]["difficulty"] == "easy"
+        assert rag_cases[0]["track"] == "golden"
+        assert rag_cases[0]["ordinal"] == 0
+        agent_cases = evaluation_repo.dataset_cases(conn, "ds_mig_agent")
+        assert len(agent_cases) == 1
+        assert agent_cases[0]["case_id"] == "MIG-AGENT-1"
+        assert agent_cases[0]["canonical_case_id"] == "MIG-AGENT-1"
+        assert agent_cases[0]["case_sha256"] == snapshots.case_sha256(agent_case)
+        assert agent_cases[0]["capability"] == "sourcing"
+        assert agent_cases[0]["track"] == "benchmark"
+    alembic_command.downgrade(cfg, "002_eval_idempotency_and_visual_model")
+    with database_connection() as conn:
+        rag_restored = fetch_one(
+            conn, "SELECT archived, cases_payload FROM eval_datasets WHERE dataset_id='ds_mig_rag'"
+        )
+        assert rag_restored["archived"] is True
+        assert rag_restored["cases_payload"] == [rag_case]
+        agent_restored = fetch_one(
+            conn, "SELECT archived, cases_payload FROM eval_datasets WHERE dataset_id='ds_mig_agent'"
+        )
+        assert agent_restored["archived"] is False
+        assert agent_restored["cases_payload"] == [agent_case]
+    alembic_command.upgrade(cfg, "head")
+    with database_connection() as conn:
+        conn.execute("TRUNCATE eval_dataset_cases, eval_datasets CASCADE")
+
+
 def test_trigger_idempotency_key_and_conflict(seeded_db) -> None:
     """验证触发评测的 Idempotency-Key 重放、并发排队不冲突与参数冲突拒绝。"""
     with database_connection() as conn:
@@ -110,7 +206,7 @@ def test_trigger_idempotency_key_and_conflict(seeded_db) -> None:
             "status": "frozen",
             "content_sha256": "1" * 64,
             "case_count": 1,
-            "cases_payload": [{"id": "CASE-1", "question": "q1", "execution_mode": "live"}],
+            "cases": [{"id": "CASE-1", "question": "q1", "execution_mode": "live"}],
             "metadata": {"modes": ["live"], "scopes": ["full"]},
         })
 
@@ -181,7 +277,8 @@ def test_insert_report_sha256_idempotency(seeded_db) -> None:
         "dataset_id": "ds_sha_v1",
         "dataset_name": "agent_research",
         "dataset_version": "v1_sha",
-        "cases_payload": [{"id": "C1", "question": "q"}],
+        "dataset_suite": "agent_research",
+        "cases": [{"id": "C1", "question": "q"}],
         "schema_version": 1,
         "metric_schema_version": evaluation_metrics.SCHEMA_VERSION,
         "pass_rate": 1.0,
@@ -232,7 +329,7 @@ def test_insert_report_sha256_idempotency(seeded_db) -> None:
 
 
 def test_dataset_cases_decoupling_and_snapshot_reuse(seeded_db) -> None:
-    """验证 eval_dataset_cases 独立读写与快照幂等复用（即使 cases_payload 为空）。"""
+    """验证 eval_dataset_cases 独立读写与快照幂等复用。"""
     admin_info = _user_info("admin")
     cases = [
         {
@@ -268,7 +365,6 @@ def test_dataset_cases_decoupling_and_snapshot_reuse(seeded_db) -> None:
             "source_corpus_sha256": "f" * 64,
             "content_sha256": "e" * 64,
             "case_count": 2,
-            "cases_payload": [],
             "metadata": {"modes": ["live"], "scopes": ["full"]},
         })
         inserted_count = evaluation_repo.replace_dataset_cases(conn, "ds_decoupled_v1", "rag_core", cases)
@@ -316,7 +412,7 @@ def test_dataset_lifecycle_state_machine(seeded_db) -> None:
             "status": "draft",
             "content_sha256": "2" * 64,
             "case_count": 1,
-            "cases_payload": [{"id": "LIFE-1", "question": "q"}],
+            "cases": [{"id": "LIFE-1", "question": "q"}],
             "metadata": {"modes": ["live"], "scopes": ["full"]},
         })
 
@@ -400,7 +496,7 @@ def test_dataset_lifecycle_state_machine(seeded_db) -> None:
     )
     assert archived.status_code == 200
     assert archived.json()["status"] == "archived"
-    assert archived.json()["archived"] is True
+    assert "archived" not in archived.json()
 
     unarchive = admin.patch(
         "/api/evaluations/datasets/ds_life_v1/status",
@@ -437,7 +533,6 @@ def test_visualization_diff_matrix_facets_and_trends_schema(seeded_db) -> None:
                 "status": "frozen",
                 "content_sha256": ver.ljust(64, "0")[:64],
                 "case_count": len(items),
-                "cases_payload": [],
                 "metadata": {"modes": ["live"], "scopes": ["full"]},
             })
             evaluation_repo.replace_dataset_cases(conn, ds_id, "rag_core", items)

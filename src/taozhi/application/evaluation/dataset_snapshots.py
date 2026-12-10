@@ -12,6 +12,8 @@ from hashlib import sha256
 import json
 from typing import Any
 
+from taozhi.domain.evaluation_modes import SUITE_CASE_ID_FIELDS
+
 
 _COVERAGE_SUITES: dict[tuple[str, str], tuple[str, ...]] = {
     ("agent", "full"): ("agent_research",),
@@ -32,11 +34,14 @@ def case_sha256(value: Any) -> str:
     return sha256(canonical_json(value)).hexdigest()
 
 
-def case_id_of(case: dict) -> str:
-    """读取数据集用例编号（RAG 用 case_id，Agent 用 id）。"""
-    value = case.get("case_id") or case.get("id")
+def case_id_of(case: dict, suite: str) -> str:
+    """按套件 schema 读取数据集用例编号，不做跨套件字段回退。"""
+    field = SUITE_CASE_ID_FIELDS.get(suite)
+    if field is None:
+        raise ValueError(f"未知数据集套件：{suite}")
+    value = case.get(field)
     if not isinstance(value, str) or not value:
-        raise ValueError("数据集用例缺少 case_id/id")
+        raise ValueError(f"套件 {suite} 的用例缺少标识字段 {field}")
     return value
 
 
@@ -96,40 +101,24 @@ def ensure_snapshot(repo: Any, conn: Any, tenant_id: str, eval_kind: str, datase
                                          "bundle_sha256": bundle_sha256})[:16]
     pending: list[dict] = []
     for row in rows:
-        dc_rows = repo.dataset_cases(conn, row["dataset_id"]) if hasattr(repo, "dataset_cases") else []
-        if dc_rows:
-            for ordinal, dc in enumerate(dc_rows):
-                case = dc.get("case_payload") or {}
-                cid = dc.get("case_id") or case_id_of(case)
-                pending.append({
-                    "snapshot_id": snapshot_id,
-                    "suite": dc.get("suite") or row["suite"],
-                    "case_id": cid,
-                    "canonical_case_id": dc.get("canonical_case_id") or cid,
-                    "case_sha256": dc.get("case_sha256") or case_sha256(case),
-                    "ordinal": dc["ordinal"] if dc.get("ordinal") is not None else ordinal,
-                    "capability": dc.get("capability") or str(case.get("capability") or ""),
-                    "category": dc.get("category") or str(case.get("category") or ""),
-                    "difficulty": dc.get("difficulty") or str(case.get("difficulty") or ""),
-                    "track": dc.get("track") or str(case.get("track") or ""),
-                    "case_payload": case,
-                })
-        else:
-            for ordinal, case in enumerate(row["cases_payload"] or []):
-                cid = case_id_of(case)
-                pending.append({
-                    "snapshot_id": snapshot_id,
-                    "suite": row["suite"],
-                    "case_id": cid,
-                    "canonical_case_id": str(case.get("canonical_case_id") or cid),
-                    "case_sha256": case_sha256(case),
-                    "ordinal": ordinal,
-                    "capability": str(case.get("capability") or ""),
-                    "category": str(case.get("category") or ""),
-                    "difficulty": str(case.get("difficulty") or ""),
-                    "track": str(case.get("track") or ""),
-                    "case_payload": case,
-                })
+        dc_rows = repo.dataset_cases(conn, row["dataset_id"])
+        for ordinal, dc in enumerate(dc_rows):
+            case = dc.get("case_payload") or {}
+            suite_name = dc.get("suite") or row["suite"]
+            cid = dc.get("case_id") or case_id_of(case, suite_name)
+            pending.append({
+                "snapshot_id": snapshot_id,
+                "suite": suite_name,
+                "case_id": cid,
+                "canonical_case_id": dc.get("canonical_case_id") or cid,
+                "case_sha256": dc.get("case_sha256") or case_sha256(case),
+                "ordinal": dc["ordinal"] if dc.get("ordinal") is not None else ordinal,
+                "capability": dc.get("capability") or str(case.get("capability") or ""),
+                "category": dc.get("category") or str(case.get("category") or ""),
+                "difficulty": dc.get("difficulty") or str(case.get("difficulty") or ""),
+                "track": dc.get("track") or str(case.get("track") or ""),
+                "case_payload": case,
+            })
     repo.insert_dataset_snapshot(
         conn, snapshot_id=snapshot_id, tenant_id=tenant_id, eval_kind=eval_kind,
         dataset_version=dataset_version, primary_dataset_id=primary_dataset_id,

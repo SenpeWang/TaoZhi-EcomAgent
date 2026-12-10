@@ -64,8 +64,12 @@ class EvaluationCenterRepository:
         return load_principal(self._conn(tx), user_id)
 
     def dataset_row(self, tx: Any, dataset_id: str) -> dict | None:
-        """按主键读取数据集登记行（含用例内容）。"""
+        """按主键读取数据集登记行（不含用例正文）。"""
         return evaluation_repo.dataset_row(self._conn(tx), dataset_id)
+
+    def dataset_row_lock(self, tx: Any, dataset_id: str) -> None:
+        """锁定数据集登记行，串行化同一数据集的运行序号分配。"""
+        evaluation_repo.dataset_row_lock(self._conn(tx), dataset_id)
 
     def dataset_cases(self, tx: Any, dataset_id: str, *, suite: str | None = None) -> list[dict]:
         """按数据集编号读取规范化用例明细。"""
@@ -79,14 +83,15 @@ class EvaluationCenterRepository:
         """幂等登记数据集版本并返回登记行。"""
         return evaluation_repo.upsert_dataset(self._conn(tx), dataset)
 
-    def refresh_dataset_payload(self, tx: Any, fields: dict) -> None:
-        """用仓库原始用例覆盖已登记数据集的内容与元数据。"""
+    def refresh_dataset_metadata(self, tx: Any, fields: dict) -> None:
+        """用仓库原始元数据覆盖已登记数据集的元数据与状态。"""
         self._conn(tx).execute(
-            "UPDATE eval_datasets SET cases_payload=%s, case_count=%s, metadata=%s, "
-            "content_sha256=%s, source_corpus_sha256=%s, suite=%s, updated_at=now() WHERE dataset_id=%s",
-            (Jsonb(fields["cases_payload"]), fields["case_count"], Jsonb(fields["metadata"]),
+            "UPDATE eval_datasets SET case_count=%s, metadata=%s, "
+            "content_sha256=%s, source_corpus_sha256=%s, suite=%s, status=%s, updated_at=now() "
+            "WHERE dataset_id=%s",
+            (fields["case_count"], Jsonb(fields["metadata"]),
              fields["content_sha256"], fields.get("source_corpus_sha256") or "",
-             fields["suite"], fields["dataset_id"]),
+             fields["suite"], fields.get("status") or "frozen", fields["dataset_id"]),
         )
 
     def dataset_ids_matching(self, tx: Any,
@@ -114,8 +119,10 @@ class EvaluationCenterRepository:
         conn = self._conn(tx)
         return {
             "datasets": fetch_one(conn, "SELECT count(*) AS n FROM eval_datasets")["n"],
-            "datasets_active": fetch_one(conn, "SELECT count(*) AS n FROM eval_datasets WHERE NOT archived")["n"],
-            "legacy_datasets": fetch_one(conn, "SELECT count(*) AS n FROM eval_datasets WHERE archived")["n"],
+            "datasets_active": fetch_one(
+                conn, "SELECT count(*) AS n FROM eval_datasets WHERE status <> 'archived'")["n"],
+            "legacy_datasets": fetch_one(
+                conn, "SELECT count(*) AS n FROM eval_datasets WHERE status = 'archived'")["n"],
             "runs": fetch_one(conn, "SELECT count(*) AS n FROM eval_runs")["n"],
             "cases": fetch_one(conn, "SELECT count(*) AS n FROM eval_case_results")["n"],
             "reports": fetch_one(conn, "SELECT count(*) AS n FROM eval_run_reports")["n"],
@@ -130,7 +137,7 @@ class EvaluationCenterRepository:
         """读取指定版本与套件的数据集登记行。"""
         return fetch_all(
             self._conn(tx),
-            "SELECT dataset_id, suite, version, archived, case_count, cases_payload "
+            "SELECT dataset_id, suite, version, status, case_count "
             "FROM eval_datasets WHERE version=%s AND suite=%s ORDER BY dataset_id",
             (version, suite),
         )
@@ -143,7 +150,7 @@ class EvaluationCenterRepository:
     def archived_dataset_ids(self, tx: Any) -> list[str]:
         """返回全部归档数据集编号。"""
         return [row["dataset_id"] for row in fetch_all(
-            self._conn(tx), "SELECT dataset_id FROM eval_datasets WHERE archived ORDER BY dataset_id")]
+            self._conn(tx), "SELECT dataset_id FROM eval_datasets WHERE status='archived' ORDER BY dataset_id")]
 
     def tenant_run_ids(self, tx: Any, tenant_id: str) -> list[str]:
         """返回租户全部批次编号。"""
@@ -155,7 +162,7 @@ class EvaluationCenterRepository:
         return [row["run_id"] for row in fetch_all(
             self._conn(tx),
             "SELECT r.run_id FROM eval_runs r JOIN eval_datasets d ON d.dataset_id=r.dataset_id "
-            "WHERE r.tenant_id=%s AND d.archived ORDER BY r.run_id", (tenant_id,))]
+            "WHERE r.tenant_id=%s AND d.status='archived' ORDER BY r.run_id", (tenant_id,))]
 
     def run_by_id(self, tx: Any, tenant_id: str, run_id: str) -> dict | None:
         """按批次编号读取租户内批次。"""
@@ -394,7 +401,7 @@ class EvaluationCenterRepository:
             SELECT r.run_id, r.dataset_id, r.dataset_version, r.eval_kind, r.scope, r.mode,
                    r.dataset_snapshot_id, r.run_seq,
                    s.snapshot_id AS joined_snapshot_id, s.case_count AS snapshot_case_count,
-                   COALESCE(d.archived, false) AS dataset_archived
+                   COALESCE(d.status, 'frozen') AS dataset_status
             FROM eval_runs r
             LEFT JOIN eval_dataset_snapshots s ON s.snapshot_id = r.dataset_snapshot_id
             LEFT JOIN eval_datasets d ON d.dataset_id = r.dataset_id

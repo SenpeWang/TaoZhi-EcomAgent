@@ -55,7 +55,7 @@
               >
                 {{ suiteLabel(suite) }}
               </el-tag>
-              <el-tag v-if="group.archived" type="info" size="small">归档</el-tag>
+              <el-tag v-if="group.status === 'archived'" type="info" size="small">归档</el-tag>
             </span>
             <span class="evaluation-dataset-card-meta">
               {{ group.caseCount }} 例 · {{ group.batchCount }} 个批次
@@ -396,6 +396,7 @@ import {
   evaluationModeLabel,
   evaluationScopeLabel,
   evaluationSuites,
+  type DatasetStatus,
   type EvaluationDataset,
   type EvaluationKind,
   type EvaluationRun,
@@ -440,7 +441,7 @@ interface DatasetSuiteGroup {
   caseCount: number
   batchCount: number
   lastRunAt: string | null
-  archived: boolean
+  status: DatasetStatus
 }
 
 interface CompositionItem {
@@ -595,12 +596,14 @@ function groupDatasets(items: EvaluationDataset[]): DatasetSuiteGroup[] {
       caseCount: 0,
       batchCount: 0,
       lastRunAt: null as string | null,
-      archived: true,
+      status: item.status,
     }
     current.suites.push(item)
     current.caseCount += item.case_count
     current.batchCount += item.batch_count
-    current.archived = current.archived && item.archived
+    if (current.status === 'archived' && item.status !== 'archived') {
+      current.status = item.status
+    }
     if (item.last_run_at && (!current.lastRunAt || item.last_run_at > current.lastRunAt)) {
       current.lastRunAt = item.last_run_at
     }

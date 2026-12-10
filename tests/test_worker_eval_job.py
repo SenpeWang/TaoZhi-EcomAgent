@@ -65,7 +65,8 @@ def _register_dataset() -> None:
             "dataset_id": DATASET_ID, "name": "agent_research", "eval_kind": "agent",
             "version": "v1_20261123", "description": "Agent 调研基准 V1",
             "source": "live", "suite": "agent_research",
-            "content_sha256": "c" * 64, "case_count": 22, "cases_payload": [],
+            "content_sha256": "c" * 64, "case_count": 22,
+            "cases": [{"id": "AGENT-001", "execution_mode": "live"}],
             "metadata": {"modes": ["live"], "scopes": ["full"]},
         })
 

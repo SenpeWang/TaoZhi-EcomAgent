@@ -118,7 +118,6 @@ class EvaluationDataset(BaseModel):
     description: str = ""
     source: EvaluationMode
     suite: str = ""
-    archived: bool = False
     status: DatasetStatus = "frozen"
     source_corpus_sha256: str = ""
     execution_modes: list[str] = Field(default_factory=list)

@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from psycopg.types.json import Jsonb
 
+from taozhi.domain.evaluation_modes import SUITE_CASE_ID_FIELDS
 from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
 
 
@@ -19,7 +20,7 @@ _RUN = """
            r.metrics->'provenance'->>'model_config_sha256' AS model_config_sha256,
            r.metrics->'provenance'->>'comparable' AS comparable_raw,
            r.passed_cases+r.failed_cases+r.unassessable_cases AS total_cases, r.metrics, r.report_sha256, r.baseline_sha256,
-            r.dataset_id, d.name AS dataset_name, d.version AS dataset_version, d.archived AS dataset_archived,
+            r.dataset_id, d.name AS dataset_name, d.version AS dataset_version,
             d.status AS dataset_status,
             r.dataset_snapshot_id, r.run_seq, r.parent_run_id, r.trigger_note,
             r.eval_kind, r.profile_id, p.version_tag AS profile_version_tag, p.version_no AS profile_version_no,
@@ -45,7 +46,7 @@ _DATASET_AGG = """
     COALESCE(sum(CASE WHEN r.gate_passed THEN 1 ELSE 0 END), 0) AS passed_batches
 """
 _DATASET_COLUMNS = (
-    "d.dataset_id, d.name, d.eval_kind, d.version, d.description, d.source, d.suite, d.archived, "
+    "d.dataset_id, d.name, d.eval_kind, d.version, d.description, d.source, d.suite, "
     "d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata"
 )
 
@@ -56,13 +57,16 @@ def _case_sha256(case: Any) -> str:
     return sha256(raw).hexdigest()
 
 
-def _extract_case_metadata(case: dict, default_suite: str = "") -> dict:
+def _extract_case_metadata(case: dict, suite: str) -> dict:
     """提取用例标准标识与分面元数据。"""
-    case_id = case.get("case_id") or case.get("id")
+    field = SUITE_CASE_ID_FIELDS.get(suite)
+    if field is None:
+        raise ValueError(f"未知数据集套件：{suite}")
+    case_id = case.get(field)
     if not isinstance(case_id, str) or not case_id:
-        raise ValueError("数据集用例缺少 case_id/id")
+        raise ValueError(f"套件 {suite} 的用例缺少标识字段 {field}")
     return {
-        "suite": str(case.get("suite") or default_suite or ""),
+        "suite": suite,
         "case_id": case_id,
         "canonical_case_id": str(case.get("canonical_case_id") or case_id),
         "case_sha256": _case_sha256(case),
@@ -149,7 +153,7 @@ def datasets(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str 
     if owner_id is not None:
         join_filter += " AND r.owner_id=%s"
         params.append(owner_id)
-    filters = ["true" if include_archived else "(d.archived=false AND d.status<>'archived')"]
+    filters = ["true" if include_archived else "d.status<>'archived'"]
     if eval_kind is not None:
         filters.append("d.eval_kind=%s")
         params.append(eval_kind)
@@ -166,8 +170,8 @@ def datasets(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str 
         LEFT JOIN eval_runs r ON {join_filter}
         {where}
         GROUP BY d.dataset_id, d.name, d.eval_kind, d.version, d.description, d.source, d.suite,
-                 d.archived, d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata
-        ORDER BY d.archived, max(r.created_at) DESC NULLS LAST, d.version DESC, d.dataset_id
+                 d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata
+        ORDER BY (d.status = 'archived'), max(r.created_at) DESC NULLS LAST, d.version DESC, d.dataset_id
     """, tuple(params))
 
 
@@ -180,18 +184,18 @@ def dataset_detail(conn: Any, tenant_id: str, owner_id: str | None, dataset_id: 
         params.append(owner_id)
     params.append(dataset_id)
     return fetch_one(conn, f"""
-        SELECT {_DATASET_COLUMNS}, d.cases_payload, {_DATASET_AGG}
+        SELECT {_DATASET_COLUMNS}, {_DATASET_AGG}
         FROM eval_datasets d
         LEFT JOIN eval_runs r ON {join_filter}
         WHERE d.dataset_id=%s
         GROUP BY d.dataset_id, d.name, d.eval_kind, d.version, d.description, d.source, d.suite,
-                 d.archived, d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata, d.cases_payload
+                 d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata
     """, tuple(params))
 
 
 def dataset_row(conn: Any, dataset_id: str) -> dict | None:
     """按主键读取数据集版本登记行（跨租户资产，用于入库与触发校验）。"""
-    return fetch_one(conn, f"SELECT {_DATASET_COLUMNS}, d.cases_payload FROM eval_datasets d WHERE d.dataset_id=%s",
+    return fetch_one(conn, f"SELECT {_DATASET_COLUMNS} FROM eval_datasets d WHERE d.dataset_id=%s",
                      (dataset_id,))
 
 
@@ -250,34 +254,31 @@ def replace_dataset_cases(conn: Any, dataset_id: str, suite: str, cases: list[di
 
 def upsert_dataset(conn: Any, dataset: dict) -> dict:
     """幂等登记数据集版本；已有行只补齐缺失内容，不覆盖已登记描述与用例。"""
-    archived = bool(dataset.get("archived")) or (dataset.get("status") == "archived")
-    status = "archived" if archived else (dataset.get("status") or "frozen")
-    cases_payload = dataset.get("cases_payload") or []
+    status = dataset.get("status") or "frozen"
+    suite = dataset.get("suite") or ""
     row = fetch_one(conn, """
-        INSERT INTO eval_datasets(dataset_id, name, eval_kind, version, description, source, suite, archived,
-                                  status, source_corpus_sha256, content_sha256, case_count, cases_payload,
+        INSERT INTO eval_datasets(dataset_id, name, eval_kind, version, description, source, suite,
+                                  status, source_corpus_sha256, content_sha256, case_count,
                                   metadata, schema_version)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (dataset_id) DO UPDATE SET
             case_count=GREATEST(eval_datasets.case_count, EXCLUDED.case_count),
             description=CASE WHEN eval_datasets.description='' THEN EXCLUDED.description ELSE eval_datasets.description END,
             source_corpus_sha256=CASE WHEN eval_datasets.source_corpus_sha256='' THEN EXCLUDED.source_corpus_sha256 ELSE eval_datasets.source_corpus_sha256 END,
             content_sha256=CASE WHEN eval_datasets.content_sha256='' THEN EXCLUDED.content_sha256 ELSE eval_datasets.content_sha256 END,
-            cases_payload=CASE WHEN jsonb_array_length(eval_datasets.cases_payload)=0
-                               THEN EXCLUDED.cases_payload ELSE eval_datasets.cases_payload END,
             metadata=eval_datasets.metadata || EXCLUDED.metadata,
             updated_at=now()
-        RETURNING dataset_id, name, eval_kind, version, description, source, suite, archived, status,
+        RETURNING dataset_id, name, eval_kind, version, description, source, suite, status,
                   source_corpus_sha256, content_sha256, case_count, metadata
     """, (
         dataset["dataset_id"], dataset["name"], dataset["eval_kind"], dataset["version"],
-        dataset.get("description") or "", dataset.get("source") or "live", dataset.get("suite") or "",
-        archived, status, dataset.get("source_corpus_sha256") or "",
+        dataset.get("description") or "", dataset.get("source") or "live", suite,
+        status, dataset.get("source_corpus_sha256") or "",
         dataset.get("content_sha256") or "", int(dataset.get("case_count") or 0),
-        Jsonb(cases_payload), Jsonb(dataset.get("metadata") or {}),
+        Jsonb(dataset.get("metadata") or {}),
         int(dataset.get("schema_version") or 1),
     ))
-    cases_for_table = dataset.get("cases") or cases_payload
+    cases_for_table = dataset.get("cases") or []
     if cases_for_table:
         existing_count = fetch_one(
             conn, "SELECT count(*) AS n FROM eval_dataset_cases WHERE dataset_id=%s", (row["dataset_id"],)
@@ -294,10 +295,10 @@ def dataset_run_count(conn: Any, dataset_id: str) -> int:
 
 
 def update_dataset_status(conn: Any, dataset_id: str, status: str) -> None:
-    """更新数据集生命周期状态并同步归档标记。"""
+    """更新数据集生命周期状态。"""
     conn.execute(
-        "UPDATE eval_datasets SET status=%s, archived=%s, updated_at=now() WHERE dataset_id=%s",
-        (status, status == "archived", dataset_id),
+        "UPDATE eval_datasets SET status=%s, updated_at=now() WHERE dataset_id=%s",
+        (status, dataset_id),
     )
 
 
@@ -585,7 +586,7 @@ def dataset_version_rows(conn: Any, eval_kind: str, dataset_version: str) -> lis
     """读取某评测类型与版本下全部已登记数据集套件行。"""
     return fetch_all(conn, """
         SELECT dataset_id, suite, content_sha256, source_corpus_sha256, status,
-               case_count, cases_payload, metadata, archived
+               case_count, metadata
         FROM eval_datasets
         WHERE eval_kind=%s AND version=%s
         ORDER BY dataset_id
@@ -730,7 +731,7 @@ def trace_link(conn: Any, tenant_id: str, owner_id: str | None, trace_id: str) -
 
 def retire_dataset(conn: Any, dataset_id: str) -> None:
     """把旧数据集版本标记为归档（仍保留历史批次与报告）。"""
-    conn.execute("UPDATE eval_datasets SET archived=true, status='archived', updated_at=now() WHERE dataset_id=%s",
+    conn.execute("UPDATE eval_datasets SET status='archived', updated_at=now() WHERE dataset_id=%s",
                  (dataset_id,))
 
 
@@ -819,13 +820,12 @@ def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: 
         "description": report.get("dataset_description") or "",
         "source": report["mode"],
         "suite": report.get("dataset_suite") or "",
-        "archived": bool(report.get("dataset_archived")),
-        "status": report.get("dataset_status") or ("archived" if report.get("dataset_archived") else "frozen"),
+        "status": report.get("dataset_status") or "frozen",
         "source_corpus_sha256": report.get("dataset_source_corpus_sha256") or "",
         "content_sha256": report.get("dataset_content_sha256") or "",
         "case_count": report.get("dataset_case_count") or (
             report["passed_cases"] + report["failed_cases"] + report["unassessable_cases"]),
-        "cases_payload": report.get("cases_payload") or [],
+        "cases": report.get("cases") or [],
         "metadata": report.get("dataset_metadata") or {},
         "schema_version": report["schema_version"],
     })

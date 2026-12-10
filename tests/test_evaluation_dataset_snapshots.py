@@ -68,3 +68,67 @@ def test_validate_agent_full_respects_execution_mode() -> None:
     assert stats["expected"] == 1 and stats["covered"] == 1
     with pytest.raises(ValueError, match="full 口径缺少用例"):
         snapshots.validate_report_cases([], [live, replay], "agent", "full", "live")
+
+
+def test_case_id_of_enforces_suite_schema() -> None:
+    """不同套件严格读取各自的标识字段，不做跨字段兼容回退。"""
+    assert snapshots.case_id_of({"case_id": "R-1"}, "rag_core") == "R-1"
+    assert snapshots.case_id_of({"id": "ADV-1"}, "rag_adversarial") == "ADV-1"
+    assert snapshots.case_id_of({"id": "AG-1"}, "agent_research") == "AG-1"
+    with pytest.raises(ValueError, match="缺少标识字段 case_id"):
+        snapshots.case_id_of({"id": "R-1"}, "rag_core")
+    with pytest.raises(ValueError, match="缺少标识字段 id"):
+        snapshots.case_id_of({"case_id": "AG-1"}, "agent_research")
+    with pytest.raises(ValueError, match="未知数据集套件"):
+        snapshots.case_id_of({"id": "X"}, "unknown_suite")
+
+
+def test_ensure_snapshot_reads_exclusively_from_dataset_cases() -> None:
+    """快照创建只读取 dataset_cases，不再回退读取 cases_payload。"""
+    class FakeRepo:
+        """只实现 dataset_cases 的最小快照仓储替身。"""
+
+        def __init__(self) -> None:
+            self.snapshot = None
+            self.inserted_items: list[dict] = []
+
+        def dataset_version_rows(self, conn, eval_kind: str, dataset_version: str) -> list[dict]:
+            """返回不含 cases_payload 的数据集套件行。"""
+            return [{
+                "dataset_id": "ds_fake_1",
+                "suite": "rag_core",
+                "content_sha256": "a" * 64,
+                "case_count": 1,
+                "metadata": {"files": {"rag/cases.jsonl": "b" * 64}},
+            }]
+
+        def dataset_snapshot_by_bundle(self, conn, tenant_id: str, eval_kind: str,
+                                       dataset_version: str, bundle_sha256: str):
+            """返回当前内存中的快照。"""
+            return self.snapshot
+
+        def dataset_cases(self, conn, dataset_id: str) -> list[dict]:
+            """返回规范化用例明细（不含预填 case_id，触发按套件解析）。"""
+            return [{
+                "suite": "rag_core",
+                "case_payload": {"case_id": "RAG-ONLY-1", "question": "q"},
+                "ordinal": 0,
+            }]
+
+        def insert_dataset_snapshot(self, conn, **kwargs) -> None:
+            """记录快照元信息。"""
+            self.snapshot = kwargs
+
+        def dataset_snapshot_row(self, conn, tenant_id: str, snapshot_id: str):
+            """返回已保存的快照行。"""
+            return self.snapshot
+
+        def insert_dataset_snapshot_cases(self, conn, items: list[dict]) -> None:
+            """记录写入的快照用例明细。"""
+            self.inserted_items = items
+
+    repo = FakeRepo()
+    snap = snapshots.ensure_snapshot(repo, object(), "tenant", "rag", "rag_v1", "ds_fake_1", "actor")
+    assert snap["case_count"] == 1
+    assert len(repo.inserted_items) == 1
+    assert repo.inserted_items[0]["case_id"] == "RAG-ONLY-1"

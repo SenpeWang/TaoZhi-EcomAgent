@@ -158,8 +158,7 @@ export interface EvaluationDataset {
   description: string
   source: EvaluationMode
   suite: string
-  archived: boolean
-  status?: DatasetStatus
+  status: DatasetStatus
   source_corpus_sha256?: string
   execution_modes?: string[]
   content_sha256: string
@@ -296,11 +295,6 @@ export interface TriggerEvaluationPayload {
 }
 
 /**
- * 触发评测任务的请求参数别名，与后端 schema 命名保持同步。
- */
-export type TriggerEvaluationInput = TriggerEvaluationPayload
-
-/**
  * 触发评测后的回执：job_id 为任务编号，audit_id 为审计编号，status 为任务初始状态，replayed 表示幂等重放。
  */
 export interface EvaluationTriggerReceipt {
@@ -309,11 +303,6 @@ export interface EvaluationTriggerReceipt {
   status: EvaluationJobState
   replayed?: boolean
 }
-
-/**
- * 触发评测回执别名，与后端 schema 命名保持同步。
- */
-export type TriggerReceipt = EvaluationTriggerReceipt
 
 /**
  * 评测基线记录。

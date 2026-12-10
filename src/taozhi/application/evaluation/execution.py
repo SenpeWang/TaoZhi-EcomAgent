@@ -15,10 +15,10 @@ import threading
 import time
 
 from taozhi.config import load_config
+from taozhi.domain.evaluation_modes import REAL_EVAL_MODES
 
 _LOG = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parents[4]
-DATASETS = ROOT / "evals" / "datasets"
 RUNTIME = ROOT / "data" / "runtime" / "eval_jobs"
 POLL_SECONDS = 2.0
 SCOPE_FLAGS = {
@@ -58,16 +58,6 @@ def _environment(repo: Any, progress_file: Path, report_dir: Path) -> dict[str, 
         paths.append(existing)
     env["PYTHONPATH"] = os.pathsep.join(paths)
     return env
-
-
-def _dataset_file(repo: Any, dataset: dict, name: str) -> Path | None:
-    """按数据集登记的文件清单解析仓库内文件路径。"""
-    files = (dataset.get("metadata") or {}).get("files") or {}
-    relative = files.get(name)
-    if not relative:
-        return None
-    path = DATASETS / dataset["version"] / relative
-    return path if path.is_file() else None
 
 
 def _materialize_cases(repo: Any, conn, job: dict, work_dir: Path) -> Path:
@@ -152,22 +142,18 @@ def _publish_failure_reason(repo: Any, publish: subprocess.CompletedProcess) -> 
 
 def _runner_command(repo: Any, job: dict, dataset: dict, report_dir: Path, progress_file: Path,
                     cases_file: Path) -> list[str]:
-    """按评测类型、口径、执行方式与重复次数组装运行器命令。"""
+    """按评测类型、口径与重复次数组装运行器命令（仅支持 live 模式）。"""
     python = _python(repo)
     report_arg = report_dir / "report.json"
     payload = job["payload"]
+    if payload["mode"] not in REAL_EVAL_MODES:
+        raise EvaluationFailed("评测中心只支持真实执行（live）模式")
     repeat = int(payload.get("repeat") or 1)
     if payload["eval_kind"] == "agent":
         command = [python, "-m", "evals.agent_eval.runner", "--output-dir", str(report_dir),
                    "--progress-jsonl", str(progress_file), "--cases-file", str(cases_file),
                    "--dataset-version", payload["dataset_version"]]
-        if payload["mode"] == "synthetic_trace_regrade":
-            if repeat > 1:
-                raise EvaluationFailed("合成回放不支持重复次数大于 1")
-            replay = _dataset_file(repo, dataset, "agent/research_replay.json") or (
-                DATASETS / dataset["version"] / "agent/research_replay.json")
-            command.extend(["--dataset", "synthetic", "--replay", str(replay)])
-        elif repeat > 1:
+        if repeat > 1:
             command.extend(["--trials", str(repeat)])
         return command
     command = [python, "-m", "evals.rag_eval.run", *SCOPE_FLAGS.get(payload["scope"], ["--full"]),
@@ -179,7 +165,7 @@ def _runner_command(repo: Any, job: dict, dataset: dict, report_dir: Path, progr
 
 
 def _latest_report(repo: Any, report_dir: Path, eval_kind: str) -> Path:
-    """定位运行器产出的报告文件；合成回放会写入子目录。"""
+    """定位运行器产出的报告文件。"""
     candidates = sorted(
         (path for path in report_dir.rglob("*.json") if path.name != "report.json" or eval_kind == "rag"),
         key=lambda path: path.stat().st_mtime,

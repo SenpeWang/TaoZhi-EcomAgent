@@ -37,7 +37,9 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
   const kindDatasets = computed(() =>
     datasets.value.filter((item) => item.eval_kind === evalKind.value),
   )
-  const activeDatasets = computed(() => kindDatasets.value.filter((item) => !item.archived))
+  const activeDatasets = computed(() =>
+    kindDatasets.value.filter((item) => item.status !== 'archived'),
+  )
   const datasetVersions = computed(() => {
     const versions = new Set(activeDatasets.value.map((item) => item.version))
     return [...versions].sort((a, b) => compareVersions(b, a))

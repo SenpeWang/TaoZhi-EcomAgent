@@ -52,7 +52,6 @@ def _decorate(store: Any, run: dict) -> dict:
     comparable_raw = run.pop("comparable_raw", None)
     run["comparable"] = (
         comparable_raw != "false"
-        and not run.get("dataset_archived")
         and run.get("dataset_status") != "archived"
     )
     summary = evaluation_metrics.extract(run.get("eval_kind"), run.get("scope"),
@@ -125,18 +124,12 @@ def get_dataset(store: Any, p: Principal, dataset_id: str, *, cursor: str | None
             raise Denied("评测数据集不存在", "NOT_FOUND", 404)
         dc_rows = store.evaluation_repo.dataset_cases(conn, dataset_id)
     row["execution_modes"] = real_modes(store, row.get("metadata"))
-    cases_payload = row.pop("cases_payload") or []
-    if dc_rows:
-        if suite:
-            dc_rows = [
-                item for item in dc_rows
-                if item["suite"] == suite or (item.get("case_payload") or {}).get("suite") == suite
-            ]
-        payload = [item["case_payload"] for item in dc_rows]
-    else:
-        payload = cases_payload
-        if suite:
-            payload = [case for case in payload if (case.get("suite") or "") == suite]
+    if suite:
+        dc_rows = [
+            item for item in dc_rows
+            if item["suite"] == suite or (item.get("case_payload") or {}).get("suite") == suite
+        ]
+    payload = [item["case_payload"] for item in dc_rows]
     offset = int(cursor) if cursor else 0
     page = payload[offset:offset + limit]
     following = str(offset + limit) if offset + limit < len(payload) else None
@@ -152,7 +145,7 @@ def update_dataset_status(store: Any, p: Principal, dataset_id: str, status: str
             raise Denied("评测数据集不存在", "NOT_FOUND", 404)
         store.evaluation_repo.dataset_row_lock(conn, dataset_id)
         existing = store.evaluation_repo.dataset_row(conn, dataset_id)
-        current_status = existing.get("status") or ("archived" if existing.get("archived") else "frozen")
+        current_status = existing.get("status") or "frozen"
         if current_status == "archived" and status != "archived":
             raise Denied("已归档数据集不可恢复为非归档状态", "CONFLICT", 409)
         if current_status == "frozen" and status == "draft":
@@ -165,7 +158,6 @@ def update_dataset_status(store: Any, p: Principal, dataset_id: str, status: str
                 {"from_status": current_status, "to_status": status, "note": note or ""},
             )
         detail = store.evaluation_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
-    detail.pop("cases_payload", None)
     detail["execution_modes"] = real_modes(store, detail.get("metadata"))
     return detail
 
@@ -173,42 +165,24 @@ def update_dataset_status(store: Any, p: Principal, dataset_id: str, status: str
 def _load_cases_for_diff(conn: Any, repo: Any, dataset_row: dict) -> dict[str, dict]:
     """加载数据集规范化用例并按 canonical_case_id/case_id 建立索引。"""
     dc_rows = repo.dataset_cases(conn, dataset_row["dataset_id"])
-    items: list[dict] = []
-    if dc_rows:
-        for dc in dc_rows:
-            cid = dc["case_id"]
-            canonical = dc.get("canonical_case_id") or cid
-            items.append({
-                "case_id": cid,
-                "canonical_case_id": canonical,
-                "suite": dc.get("suite") or dataset_row.get("suite") or "",
-                "capability": dc.get("capability") or "",
-                "category": dc.get("category") or "",
-                "difficulty": dc.get("difficulty") or "",
-                "track": dc.get("track") or "",
-                "case_sha256": dc["case_sha256"],
-            })
-    else:
-        for case in dataset_row.get("cases_payload") or []:
-            cid = str(case.get("case_id") or case.get("id") or "")
-            if not cid:
-                continue
-            canonical = str(case.get("canonical_case_id") or cid)
-            items.append({
-                "case_id": cid,
-                "canonical_case_id": canonical,
-                "suite": str(case.get("suite") or dataset_row.get("suite") or ""),
-                "capability": str(case.get("capability") or ""),
-                "category": str(case.get("category") or ""),
-                "difficulty": str(case.get("difficulty") or ""),
-                "track": str(case.get("track") or ""),
-                "case_sha256": snapshots.case_sha256(case),
-            })
     indexed: dict[str, dict] = {}
-    for item in items:
-        key = item["canonical_case_id"] or item["case_id"]
+    for dc in dc_rows:
+        cid = dc["case_id"]
+        canonical = dc.get("canonical_case_id") or cid
+        suite_name = dc.get("suite") or dataset_row.get("suite") or ""
+        item = {
+            "case_id": cid,
+            "canonical_case_id": canonical,
+            "suite": suite_name,
+            "capability": dc.get("capability") or "",
+            "category": dc.get("category") or "",
+            "difficulty": dc.get("difficulty") or "",
+            "track": dc.get("track") or "",
+            "case_sha256": dc["case_sha256"],
+        }
+        key = canonical or cid
         if key in indexed:
-            key = f"{item['suite']}:{item['case_id']}"
+            key = f"{suite_name}:{cid}"
         indexed[key] = item
     return indexed
 
@@ -546,9 +520,9 @@ def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | N
     _require_eval_writer(store, p)
     with store.connection() as conn:
         dataset = store.evaluation_repo.dataset_row(conn, payload["dataset_id"])
-        if dataset is None or dataset["archived"] or dataset.get("status") == "archived":
+        if dataset is None or dataset["status"] == "archived":
             raise Denied("所选评测数据集不存在或已归档", "NOT_FOUND", 404)
-        if dataset.get("status", "frozen") != "frozen":
+        if dataset["status"] != "frozen":
             raise Denied("评测数据集尚未冻结，仅已冻结数据集可用于触发评测", "DATASET_NOT_FROZEN", 422)
         if dataset["eval_kind"] != payload["eval_kind"]:
             raise Denied("评测类型与数据集不一致", "INVALID_EVAL_KIND", 422)
@@ -660,8 +634,7 @@ def get_dataset_raw(store: Any, p: Principal, dataset_id: str) -> dict:
             raise Denied("评测数据集不存在", "NOT_FOUND", 404)
         dc_rows = store.evaluation_repo.dataset_cases(conn, dataset_id)
     row["execution_modes"] = real_modes(store, row.get("metadata"))
-    cases_payload = row.pop("cases_payload") or []
-    cases = [item["case_payload"] for item in dc_rows] if dc_rows else cases_payload
+    cases = [item["case_payload"] for item in dc_rows]
     metadata = row.get("metadata") or {}
     return {"dataset": row, "files": metadata.get("files") or {}, "cases": cases}
 

@@ -203,8 +203,8 @@ function validDataset(item: unknown): boolean {
     typeof item.dataset_id === 'string' &&
     typeof item.name === 'string' &&
     typeof item.version === 'string' &&
-    typeof item.archived === 'boolean' &&
-    (item.status === undefined || ['draft', 'frozen', 'archived'].includes(String(item.status))) &&
+    typeof item.status === 'string' &&
+    ['draft', 'frozen', 'archived'].includes(item.status) &&
     (item.source_corpus_sha256 === undefined || typeof item.source_corpus_sha256 === 'string') &&
     (item.execution_modes === undefined || isStringList(item.execution_modes)) &&
     typeof item.case_count === 'number' &&
