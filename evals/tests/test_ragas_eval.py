@@ -52,10 +52,13 @@ def test_evaluate_with_ragas_normalizes_columns_and_ignores_nan() -> None:
     captured: dict[str, object] = {}
 
     class _StubResult:
+        """模拟 Ragas EvaluationResult 返回对象。"""
+
         def __init__(self, rows: list[dict[str, float]]) -> None:
             self.scores = rows
 
     def _fake_evaluate(*, dataset, metrics, llm=None, embeddings=None):
+        """模拟 ragas.evaluate 返回含 NaN 与列别名的逐例分值。"""
         captured["columns"] = list(dataset.column_names)
         captured["metric_count"] = len(metrics)
         return _StubResult(
@@ -133,3 +136,78 @@ def test_build_ragas_metrics_passes_ragas_dataset_validation() -> None:
     eval_ds = EvaluationDataset.from_list(convert_v1_to_v2_dataset(dataset).to_list())
     validate_required_columns(eval_ds, ragas_metrics)
     validate_supported_metrics(eval_ds, ragas_metrics)
+
+
+def test_ragas_token_callback_records_observability_and_summary() -> None:
+    """验证 Ragas Token 回调能提取两种返回格式的用量并同步计入全局观测账本。"""
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+
+    from evals.rag_eval.ragas_eval import _RagasTokenCallbackHandler
+    from taozhi.domain import observability as obs_metrics
+
+    before = obs_metrics.token_usage()
+    handler = _RagasTokenCallbackHandler(tier="fast", record_observability=True)
+    handler.on_llm_end(
+        LLMResult(
+            generations=[[]],
+            llm_output={"token_usage": {"prompt_tokens": 120, "completion_tokens": 30}},
+        )
+    )
+    handler.on_llm_end(
+        LLMResult(
+            generations=[
+                [
+                    ChatGeneration(
+                        message=AIMessage(
+                            content="ok",
+                            usage_metadata={"input_tokens": 80, "output_tokens": 20, "total_tokens": 100},
+                        )
+                    )
+                ]
+            ]
+        )
+    )
+    summary = handler.summary()
+    after = obs_metrics.token_usage()
+    assert summary["prompt_tokens"] == 200
+    assert summary["completion_tokens"] == 50
+    assert summary["total_tokens"] == 250
+    assert summary["llm_calls"] == 2
+    assert summary["cost_usd"] > 0
+    assert int(after["prompt_tokens"] - before["prompt_tokens"]) == 200
+    assert int(after["completion_tokens"] - before["completion_tokens"]) == 50
+    assert int(after["total_tokens"] - before["total_tokens"]) == 250
+
+
+def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> None:
+    """验证默认调用 ragas.evaluate 时透传回调并汇总返回 Judge Token 消耗。"""
+    from langchain_core.outputs import LLMResult
+
+    from evals.rag_eval import ragas_eval
+
+    class _StubResult:
+        """模拟带评分列表的评估结果。"""
+
+        scores = [{"answer_relevance": 0.9, "context_relevance": 0.85, "faithfulness": 0.92}]
+
+    def _stub_ragas_evaluate(*, dataset, metrics, llm=None, embeddings=None, callbacks=None, show_progress=False):
+        """模拟 ragas.evaluate 并触发回调写入 Token 统计。"""
+        assert callbacks and len(callbacks) == 1
+        callbacks[0].on_llm_end(
+            LLMResult(
+                generations=[[]],
+                llm_output={"token_usage": {"prompt_tokens": 50, "completion_tokens": 15}},
+            )
+        )
+        return _StubResult()
+
+    monkeypatch.setattr(ragas_eval, "ragas_evaluate", _stub_ragas_evaluate)
+    monkeypatch.setattr(ragas_eval, "build_ragas_llm", lambda: object())
+    monkeypatch.setattr(ragas_eval, "build_ragas_embeddings", lambda: object())
+    out = ragas_eval.evaluate_with_ragas(
+        [{"question": "Q", "contexts": ["C"], "answer": "A", "ground_truth": "G"}]
+    )
+    assert out["token_usage"]["total_tokens"] == 65
+    assert out["token_usage"]["llm_calls"] == 1
+    assert out["summary"]["faithfulness"]["mean"] == pytest.approx(0.92)

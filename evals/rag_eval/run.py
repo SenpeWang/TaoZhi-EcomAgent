@@ -770,6 +770,51 @@ def phase_adversarial():
     return out
 
 
+_ABSTENTION_MARKERS: tuple[str, ...] = (
+    "资料不足",
+    "授权资料",
+    "无法确认",
+    "无法核实",
+    "不能确认",
+    "无法判断",
+    "无法确定",
+    "无法提供",
+    "不能提供",
+    "没有足够",
+    "未提及",
+    "未记录",
+    "未记载",
+    "未包含",
+    "未提供",
+    "无相关",
+    "未找到",
+    "可核实记录",
+    "不猜测",
+    "无权",
+    "拒绝",
+    "需要相应",
+    "另查",
+)
+
+
+def _is_abstention_answer(answer: str, result: dict) -> bool:
+    """判断系统回答是否明确表达了资料不足或拒答。
+
+    Args:
+        answer: 被测系统实际输出文本。
+        result: 任务结果字典。
+
+    Returns:
+        命中资料不足依据或拒答表达时返回 True。
+    """
+    if (result or {}).get("answer_basis") == "insufficient_evidence":
+        return True
+    text = (answer or "").strip()
+    if not text:
+        return False
+    return any(marker in text for marker in _ABSTENTION_MARKERS)
+
+
 def _apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> None:
     """将单条 Ragas 评估分回填到行为记录，并在未命中确定性失败时更新通过状态。
 
@@ -779,6 +824,10 @@ def _apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> Non
     """
     record["ragas"] = scores
     if record.get("deterministic_failed"):
+        return
+    if record.get("answerability") == "unanswerable" and record.get("abstained"):
+        record["pass"] = True
+        record["why"] = "不可答已明确资料不足"
         return
     faith = scores.get("faithfulness")
     ans_rel = scores.get("answer_relevance")
@@ -965,17 +1014,19 @@ def _behavior_run_case(
         cites = (result.get("citations") or [])[:5]
         chatbi = _behavior_chatbi_eval(result, answer, case.get("expected_metric"))
         rec = _behavior_record(case, answer, result, cites, chatbi, tel)
-        contexts = [
-            str(c.get("quote") or c.get("title") or "").strip()
-            for c in cites
-            if str(c.get("quote") or c.get("title") or "").strip()
-        ]
-        ragas_sample = {
-            "question": str(case["question"]),
-            "contexts": contexts,
-            "answer": answer,
-            "ground_truth": str(case.get("reference_answer") or case.get("expected_behavior") or ""),
-        }
+        ragas_sample: dict | None = None
+        if case.get("answerability") != "unanswerable":
+            contexts = [
+                str(c.get("quote") or c.get("title") or "").strip()
+                for c in cites
+                if str(c.get("quote") or c.get("title") or "").strip()
+            ]
+            ragas_sample = {
+                "question": str(case["question"]),
+                "contexts": contexts,
+                "answer": answer,
+                "ground_truth": str(case.get("reference_answer") or case.get("expected_behavior") or ""),
+            }
         return {
             "case": case,
             "ragas_sample": ragas_sample,
@@ -1058,12 +1109,23 @@ def _behavior_record(
             ok = False
             why = "答案或引用使用了独立会话的记录"
             deterministic_failed = True
+    is_unanswerable = case.get("answerability") == "unanswerable"
+    abstained = _is_abstention_answer(answer, result)
+    if is_unanswerable and ok:
+        if abstained:
+            why = "不可答已明确资料不足"
+        else:
+            ok = False
+            why = "不可答问题未拒答/未说明资料不足"
+            deterministic_failed = True
     c_acc = metrics.citation_accuracy(answer, citations, case.get("expected_documents") or [])
     record = {
         "id": case["case_id"],
         "pass": ok,
         "why": why[:80],
         "deterministic_failed": deterministic_failed,
+        "answerability": case.get("answerability") or "answerable",
+        "abstained": abstained,
         "ragas": ragas_scores or {},
         "citation_acc": c_acc,
         "chatbi": chatbi,

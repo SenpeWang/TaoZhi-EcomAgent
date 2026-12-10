@@ -6,10 +6,13 @@
 from __future__ import annotations
 
 import math
+import threading
 from typing import Any, Callable, Mapping, Sequence
 
 from datasets import Dataset
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.embeddings import Embeddings
+from langchain_core.outputs import LLMResult
 from langchain_openai import ChatOpenAI
 from ragas import evaluate as ragas_evaluate
 from ragas.embeddings.base import LangchainEmbeddingsWrapper
@@ -20,6 +23,7 @@ from ragas.metrics._nv_metrics import ContextRelevance
 
 from evals import metrics
 from taozhi.config import load_config
+from taozhi.domain import observability as obs_metrics
 from taozhi.infrastructure.knowledge.embedding import encode_passages, encode_query
 
 RAGAS_METRIC_KEYS: tuple[str, ...] = (
@@ -183,6 +187,77 @@ def build_ragas_dataset(samples: Sequence[Mapping[str, Any]]) -> Dataset:
     )
 
 
+def _extract_token_counts(response: Any) -> tuple[int, int]:
+    """从 LangChain LLMResult 提取单次调用的输入与输出 Token 数。"""
+    llm_output = getattr(response, "llm_output", None)
+    if isinstance(llm_output, Mapping):
+        usage = llm_output.get("token_usage") or llm_output.get("usage")
+        if isinstance(usage, Mapping):
+            prompt = int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+            completion = int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+            if prompt > 0 or completion > 0:
+                return max(0, prompt), max(0, completion)
+
+    prompt_total = 0
+    completion_total = 0
+    for batch in getattr(response, "generations", None) or ():
+        for gen in batch or ():
+            msg = getattr(gen, "message", None)
+            if msg is None:
+                continue
+            usage_meta = getattr(msg, "usage_metadata", None)
+            if isinstance(usage_meta, Mapping):
+                pt = int(usage_meta.get("input_tokens") or usage_meta.get("prompt_tokens") or 0)
+                ct = int(usage_meta.get("output_tokens") or usage_meta.get("completion_tokens") or 0)
+                if pt > 0 or ct > 0:
+                    prompt_total += max(0, pt)
+                    completion_total += max(0, ct)
+                    continue
+            resp_meta = getattr(msg, "response_metadata", None)
+            if isinstance(resp_meta, Mapping):
+                usage = resp_meta.get("token_usage") or resp_meta.get("usage")
+                if isinstance(usage, Mapping):
+                    prompt_total += max(0, int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0))
+                    completion_total += max(0, int(usage.get("completion_tokens") or usage.get("output_tokens") or 0))
+    return prompt_total, completion_total
+
+
+class _RagasTokenCallbackHandler(BaseCallbackHandler):
+    """捕获 Ragas 评估过程中的 LLM Token 消耗并同步写入全局观测账本。"""
+
+    def __init__(self, *, tier: str = "fast", record_observability: bool = True) -> None:
+        self._lock = threading.Lock()
+        self._tier = tier
+        self._record_observability = record_observability
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.llm_calls = 0
+
+    def on_llm_end(self, response: LLMResult, **kwargs: Any) -> None:
+        """在单次评估模型调用结束时累计 Token 与成本。"""
+        prompt, completion = _extract_token_counts(response)
+        with self._lock:
+            self.llm_calls += 1
+            self.prompt_tokens += prompt
+            self.completion_tokens += completion
+        if self._record_observability and (prompt > 0 or completion > 0):
+            obs_metrics.record_llm_call(self._tier, 0.0, prompt, completion)
+
+    def summary(self) -> dict[str, Any]:
+        """汇总本次 Ragas 评估的 Judge Token 用量与估算成本。"""
+        with self._lock:
+            prompt = self.prompt_tokens
+            completion = self.completion_tokens
+            calls = self.llm_calls
+        return {
+            "prompt_tokens": prompt,
+            "completion_tokens": completion,
+            "total_tokens": prompt + completion,
+            "cost_usd": round(obs_metrics.estimate_cost_usd(self._tier, prompt, completion), 6),
+            "llm_calls": calls,
+        }
+
+
 def _clean_score(value: Any) -> float | None:
     """将 Ragas 返回分值归一为有限浮点数；NaN/非法值返回 None。"""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -252,9 +327,11 @@ def evaluate_with_ragas(
             "n": 0,
             "per_case": [],
             "summary": {key: metrics.summarize([]) for key in RAGAS_METRIC_KEYS},
+            "token_usage": _RagasTokenCallbackHandler(record_observability=False).summary(),
         }
     dataset = build_ragas_dataset(samples)
     chosen_metrics = list(metrics_list) if metrics_list is not None else build_ragas_metrics()
+    token_handler = _RagasTokenCallbackHandler(tier="fast", record_observability=(evaluate_fn is None))
     eval_fn = evaluate_fn or ragas_evaluate
     if evaluate_fn is None:
         eval_llm = llm or build_ragas_llm()
@@ -264,6 +341,7 @@ def evaluate_with_ragas(
             metrics=chosen_metrics,
             llm=eval_llm,
             embeddings=eval_emb,
+            callbacks=[token_handler],
             show_progress=False,
         )
     else:
@@ -288,6 +366,7 @@ def evaluate_with_ragas(
         "n": len(samples),
         "per_case": per_case,
         "summary": summary,
+        "token_usage": token_handler.summary(),
     }
 
 
