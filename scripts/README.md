@@ -5,6 +5,7 @@
 | 脚本 | 用途 |
 | --- | --- |
 | `import_corpus.py` | 批量导入企业语料：按目录映射权限层级，解析、切片并生成向量；也可用 `make import-corpus` |
+| `build_corpus_pdfs.py` | 按登记手稿排版生成知识库企业 PDF 原件与待核验清单 |
 | `manage_database.py` | 初始化老板账号、库表维护与切片段落生成 |
 | `rebuild_es_index.py` | 按已发布切片全量重建 Elasticsearch 索引 |
 | `backup_database.py` | 备份数据库并做隔离库恢复演练 |
@@ -13,9 +14,10 @@
 | `backfill_embeddings.py` | 回填缺失向量 |
 | `embedding_server.py` | 本地向量推理服务，供 embedding 容器调用 |
 | `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件与向量服务可用后再启动目标进程 |
-| `check_repository.py` | 敏感文件、秘密与目录契约检查 |
+| `check_repository.py` | 敏感文件、秘密、`STRUCTURE.md` 目录登记及全目录 `README.md` / `AGENTS.md` 文档门禁检查 |
+| `check_comments.py` | 仓库注释策略检查（仅允许规范 docstring / JSDoc 与脚本 shebang） |
+| `architecture_metrics.py` | 分层依赖、服务定位器与接口/适配器规模架构度量 |
 | `check_development.py` | 前端规范、暂存快照与提交信息校验 |
-| `validate_eval_datasets.py` | 校验全版本评测数据集契约、证据与语料指纹，支持 `--version` 与 `--check` |
-| `rebuild_eval_v1.py` | v1 评测数据集校验兼容入口，委托给 `validate_eval_datasets.py` |
+| `validate_eval_datasets.py` | 校验全版本评测数据集 `dataset_id` / `validation` 契约、证据与语料指纹，支持 `--version` 与 `--check` |
 | `archive_baseline.py`、`clean_cache.py` | 基线快照归档（可修订）与缓存清理 |
 | `run_with_env.py` | 先载入本地 `.env` 再执行命令，供宿主侧评测与运维使用 |

@@ -49,7 +49,8 @@
 - 口令由 `ECOM_EVAL_PASSWORD` / `EVAL_PASSWORD` 注入，不写进仓库。
 - 数据集必须匹配当前 PDF 指纹；当前 RAG 版本为 `rag_v1_20261203`。
 - 只改一个变量；不混改数据集与判定器后再归因。
-- 入库统一走 `python -m evals.rag_eval.publish`（委托 `evals/center`）。
+- 断点续跑与失败重跑使用 `checkpoint.py` 提供的 `--checkpoint-file <jsonl>`、`--resume` 与 `--retry-failed-from <report.json>`；逐例 `error_kind` 严格区分正常通过（`""`）、业务/判定失败（`"business"`）与基础设施异常（`"infra"`）。
+- `evals/history_log.py` 基于报告指纹幂等追加至 `evals/rag_eval/测评记录.md`；入库统一走 `python -m evals.rag_eval.publish`（委托 `evals/center`），并自动写入 `metric_schema_version` 与分面指标。
 
 ## 6. 数据集
 

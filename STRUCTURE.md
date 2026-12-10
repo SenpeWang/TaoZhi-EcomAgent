@@ -1,6 +1,6 @@
 # 项目结构与目录契约
 
-本文件登记公开目录及职责。新增、删除或移动目录必须在同一提交修改目录表、README 结构和所有相关引用；提交检查拒绝未登记目录。
+本文件登记公开目录及职责。新增、删除或移动目录必须在同一提交修改目录表、README 结构和所有相关引用；提交检查（`scripts/check_repository.py`）拒绝未登记目录及缺少 `README.md` 或 `AGENTS.md` 的已跟踪目录。
 
 ## 公开目录登记
 
@@ -21,9 +21,9 @@
 | `documentation/quality/` | 场景级质量、决策门控与验收需求手册 |
 | `documentation/architecture/` | 分层架构、application ports 与 SDD 规格 |
 | `migrations/` | Alembic 环境 |
-| `migrations/versions/` | 只追加已验证的数据库升级版本，当前基于 `001_baseline` 追加增量迁移 |
+| `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns`） |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
-| `scripts/` | 部署、数据管理、构建与运维；不含评估逻辑 |
+| `scripts/` | 部署、数据管理、评测数据集契约校验（`validate_eval_datasets.py`）、构建与运维；不含评估逻辑 |
 | `src/` | Python 源码根目录 |
 | `src/taozhi/` | 淘智 (TaoZhi) 智能体工程核心根包 |
 | `src/taozhi/domain/` | 领域层：核心实体、权限规则、口令策略、注入防线、排序切片与数学/引文校验（零外部框架） |
@@ -56,7 +56,7 @@
 | `evals/` | 评估模块（独立单元）：口径说明、数据集、指标、运行器、基线与报告 |
 | `evals/rag_eval/` | 企业知识库 RAG 三层评测运行器、质量门禁与实战测评记录（`测评记录.md`） |
 | `evals/agent_eval/` | 自治多智能体能力、工具调用、可观测评测体系与实战测评记录（`测评记录.md`） |
-| `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线与历史回填（`cli.py` 提供 register/publish/baseline/backfill/check） |
+| `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线、历史回填与清理（`cli.py` 提供 register/publish/baseline/migrate-versions/backfill/purge/backfill-snapshots/check） |
 | `evals/datasets/` | 评测数据集按 `rag_<版本>` / `agent_<版本>` 目录管理，随代码进 Git 可 diff |
 | `evals/datasets/rag_v1_20261203/` | RAG 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
 | `evals/datasets/agent_v1_20261203/` | Agent 第一版数据集（52 调研 + 28 合成回放 + 20 安全） |
@@ -105,4 +105,4 @@ Vue 工作台装配业务入口并管理当前会话。业务模块组合领域�
 
 PostgreSQL 保存在线状态、任务队列和 outbox。原件存入 MinIO 的 `ecom-private` 桶或本机私有目录。Kafka 的 `ecom.tasks` 分发任务编号，Worker 可通过数据库轮询领取。文档检索先圈定当前用户可读资料，再融合 Elasticsearch BM25 和 pgvector ANN 结果，并保留本地检索路径。
 
-新增目录时登记职责。路径调整时同步更新接口、脚本、评测和测试的引用。CI 使用实际提交树校对目录登记。
+新增目录时登记职责，并为每个已跟踪目录（含 `data/` 子目录）提供 `README.md` 或 `AGENTS.md`。路径调整时同步更新接口、脚本、评测和测试的引用。CI 使用实际提交树校对目录登记与文档门禁。

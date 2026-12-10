@@ -2,6 +2,14 @@
 
 使用 Alembic 管理表结构版本，`versions/` 内的文件只追加，不修改已发布的迁移。
 
+## 当前迁移链
+
+1. `001_baseline`：执行 `sql/001_baseline.sql`，建立全部业务表、评测表、索引、约束与 `vector` 扩展。
+2. `002_eval_idempotency_and_visual_model`：扩展 `alembic_version.version_num` 长度至 64；在 `eval_datasets` 新增 `source_corpus_sha256` 与 `status` 生命周期约束（`draft` / `frozen` / `archived`）；建立独立用例表 `eval_dataset_cases`（按 `(dataset_id, suite, case_id)` 主键存储规范化用例及分面索引）；在 `eval_dataset_snapshot_cases` 与 `eval_case_results` 补充 `canonical_case_id`、`capability`、`difficulty`、`track`、`error_kind` 与 `metric_scores`；在 `eval_runs` 新增 `metric_schema_version`；扩展 `eval_audit_logs` 支持 `update_dataset_status`。
+3. `003_drop_eval_legacy_compat_columns`：完成存量数据回填至 `eval_dataset_cases` 与 `eval_datasets.status` 后，移除 `eval_datasets` 上的历史兼容列；用例存储以 `eval_dataset_cases` 为准，生命周期状态由 `eval_datasets.status` 唯一管理。
+
+## 常用命令
+
 - 生成新版本：`alembic revision -m "说明"`
 - 应用迁移：`make rebuild` 启动时由 `migrate` 容器执行 `alembic upgrade head`
 - 测试库迁移：`make migrate-test`，以 `ECOM_MODE=test` 读取 `config/test.env`

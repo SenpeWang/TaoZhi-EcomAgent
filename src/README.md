@@ -1,17 +1,9 @@
 # 源码根目录
 
-`src/taozhi/` 为淘智工程根包，按职责分层，低层不得反向依赖高层，由 `tests/test_layering.py` 校验。
+`src/taozhi/` 为淘智工程唯一核心 Python 包，按 Domain / Application / Infrastructure / Interface 四层架构组织，低层不得反向依赖高层，由 `tests/test_layering.py` 校验。
 
 | 目录 | 职责 |
 | --- | --- |
-| `domain/` | 领域内核：实体、权限规则、口令策略、文本清洗与角色层级 |
-| `application/` | 用例服务：问答、调研、文档、经营看板与评测 |
-| `infrastructure/` | 适配层：持久化仓储、向量库、MCP 服务、任务队列与检索存储 |
-| `core/` | 智能体运行时：会话组合根、工具集、沙箱与记忆 |
-| `server/` | 接口层：FastAPI 装配、认证与 Worker 守护进程 |
-| `schemas/` | 请求与响应模型 |
-| `observability/` | 轨迹与诊断埋点 |
-| `ai/` | 大模型客户端与用量统计 |
-| `orchestration/` | 确定性控制器与决策引擎 |
+| `taozhi/` | 淘智核心包根目录，各分层与模块说明见 [`taozhi/README.md`](taozhi/README.md) |
 
-入口为 `taozhi.interface.api:app` 与 `taozhi.interface.worker`。
+服务入口为 `taozhi.interface.api:app` 与 `taozhi.interface.worker`。

@@ -1,0 +1,25 @@
+# 持久化仓储 (`infrastructure/persistence`)
+
+封装 PostgreSQL 连接池管理、LangGraph 检查点存储以及业务、权限、任务、轨迹、评测与维护全套 SQL 仓储。
+
+| 文件 | 职责 |
+| --- | --- |
+| `__init__.py` | 标识 PostgreSQL 持久化仓储与受控查询包 |
+| `access_repo.py` | 实时权限核验与主体加载仓储（租户纪元、文档/指标读写与下载权限） |
+| `admin_repo.py` | 租户、组织节点、用户账号、会话吊销、审批工作流与审计日志仓储 |
+| `bi_repo.py` | ChatBI 维度表与已发布语义层指标目录仓储 |
+| `business_data_repo.py` | 经营合成数据仓储，批量写入渠道、商品、SKU、订单、售后与库存 |
+| `checkpoints.py` | 提供工作流共用的 PostgreSQL LangGraph 检查点器 `postgres_checkpointer` |
+| `conversation_digest_repo.py` | 按租户、用户与会话维护唯一会话摘要记录（`load`、`upsert`） |
+| `database.py` | 管理 PostgreSQL 连接池、可重入事务上下文与通用查询辅助函数 |
+| `document_import_repo.py` | 实现 `DocumentImportRepository`，把 `DocumentRepository` 端口映射到 PostgreSQL |
+| `document_repo.py` | 文档、版本历史、切片、授权策略、单文档授权与实体提及 SQL 仓储 |
+| `evaluation_center_repo.py` | 评测中心运维与数据管理适配器 `EvaluationCenterRepository` |
+| `evaluation_repo.py` | 租户评测数据集（`eval_dataset_cases`）、不可变快照、算法版本、批次、基线、回归矩阵与分面查询 SQL 仓储 |
+| `job_repo.py` | 任务队列、幂等键检索（`find_job_by_idempotency_key`）、事件流、模型调用账本与执行租约仓储 |
+| `maintenance_repo.py` | 数据库建库、隔离恢复、快照导出及测试夹具初始化 SQL 适配 |
+| `metric_execution.py` | 指标语义层受控执行引擎，校验参数模板并安全执行指标 SQL |
+| `research_host_repo.py` | 实现 `ResearchHostRepository`，持久化调研 Host 的 Thread/Mission/Run/收件箱/交付/检查/验收与账本 |
+| `research_task_repo.py` | 调研子任务板（`research_subtasks` 等）的创建、认领、完成与取消 SQL 访问 |
+| `span_repo.py` | 批量写入任务执行中的 OpenTelemetry Span（`write_spans`） |
+| `trace_repo.py` | 读取租户可见的问答/调研任务轨迹、执行 Run、Span 列表与活动流 |

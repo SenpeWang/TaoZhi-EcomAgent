@@ -13,7 +13,7 @@ evals/
 ├── metrics.py                指标计算唯一实现
 ├── runtime_snapshot.py       数据集/算法版本快照与当前 PDF 指纹绑定
 ├── BENCHMARK.md              指标口径、报告 schema 与门禁唯一来源
-├── history_log.py            测评记录追加
+├── history_log.py            测评记录指纹去重增量追加
 └── tests/                    评估代码自身测试
 ```
 
@@ -66,7 +66,7 @@ evals/
 
 ```bash
 make evals-tests         # 评估代码单元测试
-make evals-agent-replay  # 语料、用例与合成正反例校验
+make evals-agent-replay  # 校验全版本 dataset.json 契约、证据与 PDF 指纹（validate_eval_datasets.py --check）
 make evals-quick      # 检索 + 对抗
 make evals-full       # 三层全量（需企业服务在线）
 make evals-agent      # Agent 真实调研评测
@@ -76,19 +76,22 @@ make evals-center-check
 
 Host 全链路挂架（不新增 Makefile 目标，默认运行器仍为 graph 级 harness）：live 用 `HostEvalHarness().run(case)`（需真实库与正式账号），合成回放用 `replay_host_record(case, record)`。
 
-只跑单层：
+只跑单层或断点续跑 / 失败重跑：
 
 ```bash
 PYTHONPATH=.:src .venv/bin/python -m evals.rag_eval.run --retrieval-only
 PYTHONPATH=.:src .venv/bin/python -m evals.rag_eval.run --adversarial-only
 PYTHONPATH=.:src .venv/bin/python -m evals.rag_eval.run --behavior-only
+PYTHONPATH=.:src .venv/bin/python -m evals.rag_eval.run --full --checkpoint-file evals/reports/rag_v1.ckpt.jsonl --resume
+PYTHONPATH=.:src .venv/bin/python -m evals.rag_eval.run --full --retry-failed-from evals/reports/latest.json
 ```
+
+`rag_eval/checkpoint.py` 按 `(phase, case_id, round_idx)` 持久化逐例结果，结合 `error_kind`（`""` / `"business"` / `"infra"`）隔离业务失败与基础设施故障；`history_log.py` 基于报告指纹（`report_sha256`）幂等追加 `测评记录.md`，避免重复写入。
 
 ## 报告与基线
 
-- 第一版报告：`data/reports/rag_v1_full_20261204.json`（检索 1.0、对抗 17/20、行为 0/152，真实失败未修饰）。
-- 旧基线已删除；当前 v1 的新 live 批次完成后再生成基线。
-- 原始运行报告写入 `evals/reports/`（Git 忽略）；`data/reports/` 只保留正式证据文件。
+- 原始运行报告写入 `evals/reports/`（Git 忽略）；真实运行摘要分别登记在 `evals/rag_eval/测评记录.md` 与 `evals/agent_eval/测评记录.md`。
+- 当前仓库不预置 active 基线；基于当前 v1 的新 live 批次完成并经 `evals/center` 校验持久化到数据库与对象存储后再锁定基线。
 - 评测中心只接收 `live` 结果；合成回放与轨迹重评只用于本地/CI 回归。
 
 ## 评测中心
@@ -101,7 +104,7 @@ make evals-center-publish REPORT=<report.json>
 make evals-center-check
 ```
 
-数据集版本、算法版本、批次、基线与审计按不可变快照落库；真实执行报告才可发布。
+数据集版本、独立用例明细（`eval_dataset_cases`）、算法版本、批次、基线与审计按不可变快照落库；数据集生命周期由 `status`（`draft`/`frozen`/`archived`）管理，批次按 `metric_schema_version` 隔离指标口径。HTTP 侧支持 `POST /api/evaluations/runs/trigger` 携带 `Idempotency-Key` 幂等触发，以及 `/api/evaluations/datasets/diff`、`/api/evaluations/runs/matrix` 与 `/api/evaluations/runs/{run_id}/facets` 多维分析查询。真实执行报告才可发布。
 
 ## 纪律
 

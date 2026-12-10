@@ -45,7 +45,7 @@ agent_v1_20261203/
 
 - `version` 等于目录名；
 - `source_corpus_sha256` 等于当前 PDF 指纹；
-- `suites` 的 `eval_kind/name/description/case_count/content_sha256/files/modes/scopes`；
+- `suites` 的 `dataset_id`（格式 `<suite>-<version>`）、`eval_kind/name/description/case_count/content_sha256/files/modes/scopes` 与 `validation` 契约（RAG 主集的 `answerability_distribution`、`require_all_question_types`、`min_answerable_fact_chars`、`min_visual_docs`；红队的 `category_count`；Agent 的 `suite_distribution`、`replay_case_count`、`require_live_cases_file`、`require_replay_coverage`）；
 - `files` 的 sha256 与实际文件一致。
 
 ## 4. 实验记录
@@ -56,10 +56,11 @@ agent_v1_20261203/
 
 ## 5. 完成定义
 
-- `evals.runtime_snapshot.verify_corpus(version)` 通过；
-- `verify_suite_files(version, suite)` 通过；
+- `PYTHONPATH=.:src .venv/bin/python -m scripts.validate_eval_datasets --check`（即 `make evals-agent-replay`）通过；
+- `evals.runtime_snapshot.verify_corpus(version)` 与 `verify_suite_files(version, suite)` 通过；
 - `evals/tests/test_dataset_docs.py` 通过；
 - `datasets/README.md`、两套体系 `AGENTS.md`、`STRUCTURE.md` 已同步；
+- 入库登记后用例写入 `eval_dataset_cases` 并受 `status`（`draft` / `frozen` / `archived`）生命周期约束；
 - 报告中内嵌的数据集版本与 sha256 可校验；
 - 不设置评测中心 active 基线，除非人工明确要求。
 

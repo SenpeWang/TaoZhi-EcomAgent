@@ -12,7 +12,8 @@
 ```bash
 .venv/bin/python scripts/build_corpus_pdfs.py --output /tmp/taozhi-corpus --sample
 .venv/bin/python scripts/build_corpus_pdfs.py --output /tmp/taozhi-corpus
-PYTHONPATH=.:src .venv/bin/python -m scripts.rebuild_eval_v1 --check
+PYTHONPATH=.:src .venv/bin/python -m scripts.validate_eval_datasets --check
+make evals-agent-replay
 ```
 
 样册模式生成六类的第一册供渲染检查。全量模式输出原件及清单。换版后按最终页码定位题目证据，验证 RAG 现有默认切片能够完整包含标注事实，再刷新两个描述符。在获授权的演示环境按原文档编号更新索引后，按新语料指纹记录实测批次。

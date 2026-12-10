@@ -30,7 +30,7 @@ evals/datasets/
 
 ## 维护规则
 
-- PDF 变化时按新原件重编第一版用例。运行 `PYTHONPATH=.:src .venv/bin/python -m scripts.rebuild_eval_v1` 校验已编写的题目和证据，再刷新描述符。
-- 旧报告与旧基线已删除；只保留基于当前 v1 的新结果；
+- PDF 变化时按新原件重编第一版用例。运行 `PYTHONPATH=.:src .venv/bin/python -m scripts.validate_eval_datasets` 校验 `dataset.json` 中的显式 `dataset_id`、`validation` 契约、题型证据与语料指纹，再刷新描述符（只读检查加 `--check`，单版本校验加 `--version`）。
+- 仓库只保留基于第一版语料与 v1 数据集的评测配置与新批次结果；
 - 任何用例内容变化都必须重算 `dataset.json` 的 sha256 与 `source_corpus_sha256`；
-- 评测中心登记、报告发布与基线设置由人工执行。
+- 评测中心将规范化用例存入 `eval_dataset_cases`，数据集生命周期通过 `eval_datasets.status`（`draft` / `frozen` / `archived`）管理，版本差异通过 `/api/evaluations/datasets/diff` 比对；登记、报告发布与基线设置由人工执行。

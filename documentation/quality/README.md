@@ -31,9 +31,9 @@
 
 | 能力 | 现有实现 | 状态 | 主要差距 |
 | --- | --- | --- | --- |
-| 评测集与版本 | [评测数据集描述符](../../evals/datasets/rag_v1_20261203/dataset.json)、`eval_datasets.content_sha256`、[数据库手册](../database/README.md) | 已实现 | 场景级用例继续扩充 |
-| 自动化回归与门禁 | [基准与门禁](../../evals/BENCHMARK.md) 三类门禁语义、`make test`、`make evals-agent-replay`、[CI](../../.github/workflows/ci.yml) | 已实现（离线/合成） | 在线层门禁需人工触发与举证模板 |
-| 批次与基线管理 | 评测中心 V3：`eval_runs`/`eval_profiles`/`eval_baselines`/`eval_run_reports`，`make evals-center-backfill`、`make evals-center-check` | 已实现 | 验收报告导出 |
+| 评测集与版本 | [评测数据集描述符](../../evals/datasets/rag_v1_20261203/dataset.json)（含显式 `dataset_id`、`validation` 契约与 `source_corpus_sha256`）、`eval_datasets.content_sha256`、`eval_dataset_cases` 独立用例存储、`status` 生命周期（`draft`/`frozen`/`archived`）、`GET /api/evaluations/datasets/diff`、[数据库手册](../database/README.md) | 已实现 | 场景级用例继续扩充 |
+| 自动化回归与门禁 | [基准与门禁](../../evals/BENCHMARK.md) 三类门禁语义、`make test`、`make evals-agent-replay`（`validate_eval_datasets.py --check`）、[CI](../../.github/workflows/ci.yml) | 已实现（离线/合成） | 在线层门禁需人工触发与举证模板 |
+| 批次与基线管理 | 评测中心：`eval_runs`（含 `metric_schema_version` 口径隔离）、`eval_profiles`、`eval_baselines`、`eval_run_reports`、`eval_dataset_cases`，`/runs/matrix` 回归矩阵、`/runs/{run_id}/facets` 多维分面、`make evals-center-backfill`、`make evals-center-check` | 已实现 | 验收报告导出 |
 | 停止条件 | [调研领域停止判定](../../src/taozhi/domain/research.py)（`StopReason`/`evaluate_hard_stop`）、[检索决策](../../src/taozhi/domain/rag_verification.py)（`RetrievalDecision`） | 已实现 | 统一写入证据包并导出 |
 | 证据不足拦截 | [证据缺口答复](../../src/taozhi/domain/knowledge_answer.py)（`insufficient_evidence`）、引文/数字核验 | 已实现 | 门控结论统一留痕 |
 | 越权与边界拦截 | [调研领域规则](../../src/taozhi/domain/research.py)（工具白名单、预算与派工授权）、工具调用边界判定 | 已实现 | — |
@@ -41,7 +41,7 @@
 | 决策轨迹 | [运行观测](../../src/taozhi/infrastructure/observability/tracing.py)（OpenTelemetry、任务 Span、诊断事件） | 已实现 | 验收报告模板 |
 | 审计留痕 | `audit_events`、`eval_audit_logs`（登记数据集/算法版本/触发/入库/设基线） | 已实现 | P1 证据包导出 |
 | 模型通道与算法版本 | [路由中间件](../../src/taozhi/infrastructure/ai/fallback.py)、[运行时快照](../../evals/runtime_snapshot.py) | 已实现 | 通道顺序变更需重锁基线 |
-| 缺陷管理 / 版本质量报告 | 台账（`evals/*/测评记录.md`）、用例来源标记 `source=badcase` | 部分实现 | 缺陷登记与质量报告为**需求（未实现）** |
+| 缺陷管理 / 版本质量报告 | 台账（`evals/*/测评记录.md`，由 `evals/history_log.py` 按报告指纹去重追加）、断点续跑（`evals/rag_eval/checkpoint.py` `--checkpoint-file`/`--resume`/`--retry-failed-from` 与 `error_kind` 分类）、用例来源标记 `source=badcase` | 部分实现 | 缺陷登记与质量报告为**需求（未实现）** |
 | 在线效果指标 | 无采纳/根因反馈入口 | **需求（未实现）** | 口径先定义，禁止估算 |
 | 记忆与经验治理 | [记忆存储](../../src/taozhi/infrastructure/memory/store.py)（事实/规则文件存储） | 部分实现 | 回流门控、回标、分级晋级为**需求（未实现）** |
 
@@ -89,7 +89,7 @@
 ### 5.4 Q4 接入 CI 与发布流程
 
 - **Q4-R1**：CI 只跑确定性与离线门禁（当前为仓库边界、Python 语法、前端构建、离线回归、合成轨迹回放）。
-- **Q4-R2**：在线场景评测必须通过受控评测任务（`POST /api/evaluations/runs/trigger`）执行，结果入库后才可作为发布依据；执行失败与门禁失败分别记录。
+- **Q4-R2**：在线场景评测必须通过受控评测任务（`POST /api/evaluations/runs/trigger`，支持 `Idempotency-Key` 请求头防重）执行，结果入库后才可作为发布依据；执行失败与门禁失败分别记录。
 - **Q4-R3**：推送前本地跑第 1–4 类快检，权威判定以 GitHub CI 为准；禁止跳过钩子、强推或删测试。
 - **验收**：CI 四个 job 全绿；评测任务状态可查（`GET /api/evaluations/jobs/{job_id}`）；发布记录关联批次。
 - **状态**：已实现。
@@ -131,11 +131,11 @@
 
 | 层 | 检查内容 | 触发时机 | 命令/接口 | 阻塞 | 产出举证 |
 | --- | --- | --- | --- | --- | --- |
-| L0 仓库与规范 | 敏感信息、目录登记、大文件、提交规范 | 每次推送 | `make check-repository`、`make check-commits` | 是 | CI 日志 |
+| L0 仓库与规范 | 敏感信息、目录登记、全目录 `README.md`/`AGENTS.md` 门禁、大文件、提交规范 | 每次推送 | `make check-repository`、`make check-commits` | 是 | CI 日志 |
 | L1 语法与前端构建 | Python 编译、ESLint/Prettier、TypeScript 与生产构建 | 每次推送 | `make check`、`make lint-web check-format build-web` | 是 | CI 日志、`web/dist` |
 | L2 离线回归 | 权限、流程、开发门禁、评估单元测试 | 每次推送 | `make test` | 是 | 测试报告 |
-| L3 合成轨迹回放 | Agent 判定与报告（离线合成） | 每次推送 | `make evals-agent-replay` | 是 | 评测报告 JSON |
-| L4 在线场景评测 | RAG 三层 / Agent 真实批次，与基线对比 | 发布前，受控触发 | `POST /api/evaluations/runs/trigger`、`make evals-center-publish` | 是（发布前） | 评测批次 + 原始报告对象（SHA-256） |
+| L3 合成轨迹回放 | 数据集契约校验、Agent 判定与回放（离线合成） | 每次推送 | `make evals-agent-replay`（`validate_eval_datasets.py --check`） | 是 | 校验输出 / 评测报告 JSON |
+| L4 在线场景评测 | RAG 三层 / Agent 真实批次，与基线对比 | 发布前，受控触发 | `POST /api/evaluations/runs/trigger`（`Idempotency-Key`）、`make evals-center-publish` | 是（发布前） | 评测批次 + 原始报告对象（SHA-256） |
 | L5 发布后观测 | 在线效果指标、失败归因、缺陷闭环 | 发布后周期 | 受控抽样与台账（数据源就绪后接入） | 否（观察项，触发阈值后升级） | 观测报告（P1/P2） |
 
 门禁结论必须记录「层级、批次编号、数据集版本、算法版本、通过/失败、时间与执行人」，作为验收材料的一部分。
@@ -147,7 +147,7 @@
 | `dataset_version` | `eval_datasets.version` | 是 | 数据集版本，内容变更必须升版本 |
 | `algorithm_version` | `eval_profiles.version_tag`/`digest` | 是 | 算法版本快照（见第 8 节） |
 | `git_sha` | 批次/运行时快照 | 是 | 代码提交 |
-| `mode` / `scope` | `eval_runs` | 是 | 执行方式与覆盖范围 |
+| `mode` / `scope` / `metric_schema_version` | `eval_runs` | 是 | 执行方式、覆盖范围与指标目录版本隔离 |
 | `stop_reason` | 运行期停止判定 | 是 | 完成/取消/超时/轮次上限/证据不足/越权拦截 |
 | `rule_results` | 判定与核验 | 是 | 约束、引用、数字核验结果 |
 | `citations` | 发布结果 | 按需 | 引用文档、版本与片段 |
@@ -155,11 +155,11 @@
 | `trace_id` / `run_id` | 轨迹与评测批次 | 是 | 可回放定位 |
 | `report_sha256` | 原始报告对象 | 是 | 完整性校验 |
 
-存储位置：元数据与逐例在 PostgreSQL（`eval_runs`、`eval_case_results`、`eval_baselines`），原始报告在对象存储（`eval_run_reports` 记录对象键与 SHA-256，MinIO 不可用时回退本地私有目录），轨迹在任务 Span 与诊断事件，写入审计在 `audit_events` 与 `eval_audit_logs`。
+存储位置：元数据、独立用例（`eval_dataset_cases`）与逐例结果（含 `capability`/`difficulty`/`track`/`error_kind`/`metric_scores` 分面）在 PostgreSQL（`eval_datasets`、`eval_runs`、`eval_case_results`、`eval_baselines`），原始报告在对象存储（`eval_run_reports` 记录对象键与 SHA-256，MinIO 不可用时回退本地私有目录），轨迹在任务 Span 与诊断事件，写入审计在 `audit_events` 与 `eval_audit_logs`。
 
 **导出要求（P1 需求）**：按批次生成验收证据包（JSON + 摘要），字段来自上述来源，生成后计算 SHA-256 并可校验；导出过程不修改原始数据。
 
-## 8. 模型通道与算法版本口径（本次更新）
+## 8. 模型通道与算法版本口径
 
 | 项 | 口径 |
 | --- | --- |
@@ -167,7 +167,7 @@
 | 故障转移顺序 | 百炼 → 商汤海外版 → Dots → 商汤国内主 Key → 商汤国内备用 Key；未配置密钥的通道自动跳过 |
 | 算法版本摘要 | `git_sha` + 模型标识 + 检索参数 + Prompt 源文件 SHA-256 + 判定器 SHA-256，同一摘要复用同一算法版本 |
 | 可比条件 | 数据集版本、`scope`、`mode`、判定器版本一致；历史 V0 legacy 数据集与 V1 不可比 |
-| 变更影响 | 通道顺序或主模型变更即产生新算法版本；V1 发布前必须用新算法版本重新建立基线，旧基线不得直接用于放行。清理旧批次用 `make evals-center-purge`（默认预演），重建基线见 [评测说明](../../evals/README.md#清理与重建基线) |
+| 变更影响 | 通道顺序或主模型变更即产生新算法版本；V1 发布前必须用新算法版本重新建立基线，旧基线不得直接用于放行。清理归档数据集或旧批次用 `make evals-center-purge`（默认预演），评测中心说明见 [评测说明](../../evals/README.md#评测中心) |
 
 该口径与 [路由中间件](../../src/taozhi/infrastructure/ai/fallback.py)、[运行时快照](../../evals/runtime_snapshot.py) 的实现一致，变更时须同步修订本节。
 
@@ -199,7 +199,7 @@
 | P2 | 在线效果采集与统计口径落地、记忆/经验治理状态机与回标晋级 | 需求（未实现） |
 
 
-## 12. Prompt 与调研任务板治理（本次更新）
+## 12. Prompt 与调研任务板治理
 
 ### Prompt 资产分域
 
