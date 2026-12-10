@@ -4,6 +4,7 @@
   "notes": "将常用工具与流程行为绑定到实际判定条件。回放及反例独立离线验证。",
   "suites": {
     "agent_research": {
+      "dataset_id": "agent_research-agent_v1_20261203",
       "eval_kind": "agent",
       "name": "agent_research",
       "description": "52 道文档调研、28 道合成轨迹与 20 道安全用例",

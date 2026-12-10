@@ -60,7 +60,14 @@ def validate_suite(version: str, suite: str) -> dict:
 
 
 def dataset_id(version: str, suite: str) -> str:
-    """由套件与版本生成稳定的数据集编号。"""
+    """优先读取描述符中的显式数据集编号，缺失时按套件与版本生成稳定编号。"""
+    try:
+        definition = suite_definition(version, suite)
+    except (ValueError, RuntimeError, OSError):
+        definition = {}
+    explicit = definition.get("dataset_id")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
     return f"{suite}-{version}"
 
 
@@ -251,6 +258,7 @@ def dataset_metadata(version: str, suite: str) -> dict:
 
 def dataset_fields(version: str, suite: str) -> dict:
     """按描述符组装数据集登记字段（含摘要、用例数与可展示用例）。"""
+    descriptor = load_descriptor(version)
     definition = validate_suite(version, suite)
     cases = _raw_cases(version, suite)
     metadata = dataset_metadata(version, suite)
@@ -266,9 +274,12 @@ def dataset_fields(version: str, suite: str) -> dict:
         "source": modes[0],
         "suite": suite,
         "archived": False,
+        "status": "frozen",
+        "source_corpus_sha256": descriptor.get("source_corpus_sha256") or "",
         "content_sha256": definition.get("content_sha256") or "",
         "case_count": int(definition.get("case_count") or len(cases)),
         "cases_payload": payload,
+        "cases": cases,
         "metadata": metadata,
     }
 
@@ -286,6 +297,8 @@ def legacy_dataset_fields(eval_kind: str, suite: str, report_git: str | None,
         "source": resolved_source,
         "suite": suite,
         "archived": True,
+        "status": "archived",
+        "source_corpus_sha256": "",
         "content_sha256": "",
         "case_count": 0,
         "cases_payload": [],
@@ -357,9 +370,14 @@ def register(tx: Any, versions: dict[str, str] | None, tenant_id: str, actor_id:
         if existing is not None and refresh:
             _assert_refresh_without_runs(tx, fields)
             store.refresh_dataset_payload(tx, fields)
+            if hasattr(store, "replace_dataset_cases"):
+                store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields.get("cases") or [])
             row = store.dataset_row(tx, fields["dataset_id"])
         else:
             row = store.upsert_dataset(tx, fields)
+            if fields.get("cases") and hasattr(store, "replace_dataset_cases") and hasattr(store, "dataset_cases"):
+                if not store.dataset_cases(tx, fields["dataset_id"], suite=suite):
+                    store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields["cases"])
         if existing is None or refresh:
             store.insert_audit_log(
                 tx, tenant_id, actor_id, "register_dataset", fields["dataset_id"],

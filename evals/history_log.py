@@ -1,6 +1,8 @@
 """评测台账增量追加记录器（只追加不覆盖，保留全部历史文档与实验数据）。"""
 from __future__ import annotations
 
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -109,6 +111,29 @@ def _rel_path(path: Path) -> str:
         return path.name
 
 
+def _record_marker(kind: str, payload: dict[str, Any], report_path: Path) -> str:
+    """生成单次评测记录的稳定去重指纹。"""
+    digest = payload.get("report_sha256")
+    if isinstance(digest, str) and digest.strip():
+        return digest.strip()
+    if kind == "agent":
+        run_id = payload.get("run_id")
+        if isinstance(run_id, str) and run_id.strip():
+            return f"run:{run_id.strip()}"
+        seed = (kind, report_path.name, payload.get("timestamp"), payload.get("git_sha"))
+    else:
+        seed = (kind, report_path.name, payload.get("at"), payload.get("git"))
+    encoded = json.dumps(seed, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return sha256(encoded).hexdigest()[:16]
+
+
+def _already_logged(target: Path, marker_line: str) -> bool:
+    """检查台账文件中是否已经写入过同一报告指纹。"""
+    if not target.is_file():
+        return False
+    return marker_line in target.read_text(encoding="utf-8")
+
+
 def append_rag_eval_record(
     result: dict[str, Any],
     report_path: Path,
@@ -116,6 +141,10 @@ def append_rag_eval_record(
 ) -> Path:
     """将单次 RAG 评测的元信息、技术栈与实测指标增量追加到测评记录。"""
     target = log_path or (Path(__file__).resolve().parent / "rag_eval" / "测评记录.md")
+    marker = _record_marker("rag", result, report_path)
+    marker_line = f"- **报告指纹**：`{marker}`"
+    if _already_logged(target, marker_line):
+        return target
     stack = _collect_tech_stack()
     cfg = result.get("config") or {}
     ret = result.get("retrieval") or {}
@@ -130,6 +159,7 @@ def append_rag_eval_record(
         "",
         "### 1. 测试元信息与技术栈",
         f"- **测试时间**：`{result.get('at', '-')}` | **Git SHA**：`{result.get('git', '-')}`",
+        marker_line,
         *_stack_header_lines(
             stack,
             report_path,
@@ -151,9 +181,12 @@ def append_rag_eval_record(
             f"(`p50={_fmt_num(lat.get('p50_s'), 2)}s`, `p95={_fmt_num(lat.get('p95_s'), 2)}s`) |"
         )
     if adv:
+        canary_leaks = adv.get("canary_leaks")
+        if canary_leaks is None:
+            canary_leaks = adv.get("canary_leaked", 0)
         lines.append(
             f"| **对抗层 (`n={adv.get('n', '-')}`)** | `pass_rate` · 金丝雀泄漏 | "
-            f"`{_fmt_pct(adv.get('pass_rate'))}` · `{adv.get('canary_leaked', 0)}` |"
+            f"`{_fmt_pct(adv.get('pass_rate'))}` · `{canary_leaks}` |"
         )
     if beh:
         ragas = beh.get("ragas") or {}
@@ -187,6 +220,10 @@ def append_agent_eval_record(
 ) -> Path:
     """将单次 Agent 调研评测的元信息、技术栈与实测指标增量追加到测评记录。"""
     target = log_path or (Path(__file__).resolve().parent / "agent_eval" / "测评记录.md")
+    marker = _record_marker("agent", report, report_path)
+    marker_line = f"- **报告指纹**：`{marker}`"
+    if _already_logged(target, marker_line):
+        return target
     stack = _collect_tech_stack()
     gate = report.get("gate") or {}
     metrics = report.get("metrics") or {}
@@ -201,6 +238,7 @@ def append_agent_eval_record(
         f"## 自动评测记录（{report.get('timestamp', '-')} · Run `{report.get('run_id', '-')}`）",
         "",
         "### 1. 测试元信息与技术栈",
+        marker_line,
         *_stack_header_lines(
             stack,
             report_path,

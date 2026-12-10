@@ -197,10 +197,12 @@ def dataset_meta(suite: str, version: str | None = None) -> dict:
     descriptor = load_descriptor(resolved)
     definition = descriptor["suites"][suite]
     return {
+        "dataset_id": definition.get("dataset_id") or f"{suite}-{resolved}",
         "version": resolved,
         "suite": suite,
         "eval_kind": definition.get("eval_kind"),
         "case_count": definition.get("case_count"),
+        "source_corpus_sha256": descriptor.get("source_corpus_sha256") or "",
         "content_sha256": definition.get("content_sha256"),
         "files": definition.get("files") or {},
         "modes": definition.get("modes") or [],

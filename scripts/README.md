@@ -15,5 +15,7 @@
 | `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件与向量服务可用后再启动目标进程 |
 | `check_repository.py` | 敏感文件、秘密与目录契约检查 |
 | `check_development.py` | 前端规范、暂存快照与提交信息校验 |
+| `validate_eval_datasets.py` | 校验全版本评测数据集契约、证据与语料指纹，支持 `--version` 与 `--check` |
+| `rebuild_eval_v1.py` | v1 评测数据集校验兼容入口，委托给 `validate_eval_datasets.py` |
 | `archive_baseline.py`、`clean_cache.py` | 基线快照归档（可修订）与缓存清理 |
 | `run_with_env.py` | 先载入本地 `.env` 再执行命令，供宿主侧评测与运维使用 |

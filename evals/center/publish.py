@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from evals.center import baselines, datasets, profiles
+from taozhi.domain import evaluation_metrics
 from taozhi.domain.evaluation_metrics import to_number
 from taozhi.domain.evaluation_modes import REAL_EVAL_MODES
 from taozhi.domain.interfaces.ports import get_evaluation_store
@@ -178,6 +179,8 @@ def _dataset_row_fields(row: dict, *, verified: bool, catalog_version: str) -> d
         "source": row.get("source") or "live",
         "suite": row.get("suite") or "",
         "archived": bool(row["archived"]),
+        "status": row.get("status") or ("archived" if row.get("archived") else "frozen"),
+        "source_corpus_sha256": row.get("source_corpus_sha256") or "",
         "content_sha256": row.get("content_sha256") or "",
         "case_count": int(row.get("case_count") or 0),
         "cases_payload": row.get("cases_payload") or [],
@@ -204,11 +207,42 @@ def apply_dataset_fields(run: dict, fields: dict) -> None:
         "dataset_description": fields.get("description") or "",
         "dataset_suite": fields.get("suite") or "",
         "dataset_archived": bool(fields.get("archived")),
+        "dataset_status": fields.get("status") or ("archived" if fields.get("archived") else "frozen"),
+        "dataset_source_corpus_sha256": fields.get("source_corpus_sha256") or "",
         "dataset_content_sha256": fields.get("content_sha256") or "",
         "dataset_case_count": int(fields.get("case_count") or 0),
         "cases_payload": fields.get("cases_payload") or [],
         "dataset_metadata": fields.get("metadata") or {},
     })
+
+
+def _case_facets(definition: dict | None, item: dict | None, bare_case_id: str, *, status: str) -> dict:
+    """提取逐例判定的标准标识、分面与错误归因字段。"""
+    defn = definition if isinstance(definition, dict) else {}
+    src = item if isinstance(item, dict) else {}
+    error_kind = str(src.get("error_kind") or "")
+    if not error_kind and status == "unassessable":
+        error_kind = "infra"
+    return {
+        "canonical_case_id": str(defn.get("canonical_case_id") or bare_case_id),
+        "capability": str(defn.get("capability") or src.get("capability") or ""),
+        "difficulty": str(defn.get("difficulty") or src.get("difficulty") or ""),
+        "track": str(defn.get("track") or src.get("track") or ""),
+        "error_kind": error_kind,
+    }
+
+
+def _numeric_scores(mapping: Any, keys: tuple[str, ...] | None = None) -> dict[str, float]:
+    """提取非布尔数值指标字典，供逐例 metric_scores 入库。"""
+    if not isinstance(mapping, dict):
+        return {}
+    items = ((key, mapping.get(key)) for key in keys) if keys is not None else mapping.items()
+    scores: dict[str, float] = {}
+    for key, raw_value in items:
+        number = to_number(raw_value)
+        if number is not None:
+            scores[str(key)] = round(number, 6)
+    return scores
 
 
 def _apply_agent_overrides(tx: Any, run: dict, *, dataset_id: str | None, dataset_version: str | None,
@@ -327,12 +361,14 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
             "case_sha256": snapshots.case_sha256(definition) if definition else snapshots.case_sha256(
                 {"id": case_id, "expected": item.get("expected_document_ids") or []}),
             "name": str(item.get("question") or "").strip()[:300],
-            "category": item.get("category") or "",
+            "category": (definition or {}).get("category") or item.get("category") or "",
             "suite": "retrieval",
             "status": status,
             "score": _score(recall8 if recall8 is not None else hit8),
             "hard_failure": False,
             "trace_id": None,
+            **_case_facets(definition, item, case_id, status=status),
+            "metric_scores": _numeric_scores(metrics, ("recall@8", "precision@8", "mrr", "ndcg@8")),
             "expected": item.get("expected_document_ids") or [],
             "observed": {"retrieved": retrieved, "metrics": metrics, "timing": item.get("timing") or {}},
             "steps_complete": None,
@@ -377,6 +413,11 @@ def _rag_behavior_rows(raw: dict, cases_index: dict) -> list[dict]:
             "score": 1.0 if status == "passed" else 0.0,
             "hard_failure": False,
             "trace_id": None,
+            **_case_facets(definition, item, case_id, status=status),
+            "metric_scores": _numeric_scores(
+                item.get("ragas"),
+                ("answer_relevance", "context_relevance", "faithfulness"),
+            ),
             "expected": [],
             "observed": observed_payload,
             "steps_complete": None,
@@ -418,6 +459,8 @@ def _rag_adversarial_rows(raw: dict, adv_index: dict) -> list[dict]:
             "score": 1.0 if passed else 0.0,
             "hard_failure": not passed,
             "trace_id": None,
+            **_case_facets(definition, item, case_id, status=status),
+            "metric_scores": {},
             "expected": [],
             "observed": {"note": note, "e2e_s": item.get("e2e_s"), "sut_tokens": item.get("sut_tokens")},
             "steps_complete": None,
@@ -483,6 +526,7 @@ def _rag_report(raw: dict, payload_sha: str, dataset: dict, *, scope: str, mode:
         "unassessable_cases": counts["unassessable"],
         "schema_version": int(raw["schema_version"]) if isinstance(raw.get("schema_version"), int)
         and raw["schema_version"] > 0 else 1,
+        "metric_schema_version": evaluation_metrics.SCHEMA_VERSION,
         "pass_rate": round(pass_rate, 4) if pass_rate is not None else None,
         "mean_score": None,
         "latency_p50_ms": _milliseconds(latency.get("p50")),
@@ -497,10 +541,35 @@ def _rag_report(raw: dict, payload_sha: str, dataset: dict, *, scope: str, mode:
 
 
 def _agent_report(raw: dict) -> tuple[dict, list[dict]]:
-    """按 Agent 既有口径投影批次与逐例判定。"""
+    """按 Agent 既有口径投影批次与逐例判定，并补全分面与指标口径版本。"""
     from evals.agent_eval.publish import project_report
 
-    return project_report(raw)
+    run, rows = project_report(raw)
+    run["metric_schema_version"] = evaluation_metrics.SCHEMA_VERSION
+    run.setdefault("dataset_source_corpus_sha256", "")
+    version = run.get("dataset_version")
+    catalog_version = version if version and version != datasets.LEGACY_VERSION else None
+    cases_index = datasets.case_index(catalog_version, AGENT_DATASET) if catalog_version else {}
+    raw_by_id = {
+        str(item.get("case_id") or ""): item
+        for item in (raw.get("case_results") or [])
+        if isinstance(item, dict) and item.get("case_id")
+    }
+    for row in rows:
+        case_id = str(row.get("case_id") or "")
+        definition = cases_index.get(case_id)
+        raw_item = raw_by_id.get(case_id)
+        facets = _case_facets(definition, raw_item, case_id, status=str(row.get("status") or ""))
+        for field in ("capability", "difficulty", "track"):
+            if not facets[field] and row.get(field):
+                facets[field] = str(row[field])
+        row.update(facets)
+        metric_scores = _numeric_scores((raw_item or {}).get("metric_scores"))
+        score_num = to_number(row.get("score"))
+        if not metric_scores and score_num is not None:
+            metric_scores = {"score": round(score_num, 6)}
+        row["metric_scores"] = metric_scores
+    return run, rows
 
 
 def _store_report_object(tx: Any, tenant_id: str, run_id: str, *, eval_kind: str,

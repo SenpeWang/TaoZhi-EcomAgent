@@ -28,6 +28,7 @@ INCLUDE_HELDOUT = os.environ.get("ECOM_EVAL_INCLUDE_HELDOUT") == "1"
 
 import metrics
 from evals import runtime_snapshot
+from evals.rag_eval.checkpoint import CheckpointStore, failed_case_ids_from_report
 from evals.rag_eval.ragas_eval import RAGAS_METRIC_KEYS, evaluate_with_ragas
 from evals.rag_eval.scenarios import conversation_turns
 
@@ -354,8 +355,18 @@ def retrieval_evidence(case, rows, ranked, expected, *, stage_timing=None, degra
     return out
 
 
-def phase_retrieval():
+def phase_retrieval(
+    *,
+    checkpoint: CheckpointStore | None = None,
+    resume: bool = False,
+    retry_case_ids: set[str] | None = None,
+):
     """执行检索层评测并返回指标与逐例明细。
+
+    Args:
+        checkpoint: 可选断点存储器，用于在每例完成后增量落盘。
+        resume: 为 True 时从断点文件跳过已缓存用例。
+        retry_case_ids: 可选待重跑用例编号集合，非空/传入时仅运行匹配用例。
 
     Returns:
         检索层指标字典。
@@ -374,6 +385,8 @@ def phase_retrieval():
         chosen = [c for c in cases
                   if c["category"] in retrieval_cats and not c.get("out_of_corpus")
                   and (c.get("expected_documents") or [])]
+    if retry_case_ids is not None:
+        chosen = [c for c in chosen if c["case_id"] in retry_case_ids]
     assert load_config().mode == "production", "检索层评测必须对企业正式库执行"
     store = get_evaluation_store().evaluation_center
     with store.transaction() as tx:
@@ -419,10 +432,32 @@ def phase_retrieval():
         pairs, lat, skipped, per_case = [], [], 0, []
         stage_records, degraded_records, hyde_sut_records = [], [], []
         tok_before = obs_metrics.token_usage()
+        cached_records = checkpoint.load() if (resume and checkpoint is not None) else {}
         for case in chosen:
             exp, unresolved = exp_of(case)
             if unresolved or not exp:
                 skipped += 1
+                continue
+            cid = case["case_id"]
+            cached_ev = cached_records.get(("retrieval", cid, 0)) if resume else None
+            if (
+                isinstance(cached_ev, dict)
+                and isinstance(cached_ev.get("retrieved"), list)
+                and not cached_ev.get("error")
+            ):
+                ev = cached_ev
+                ranked = list(dict.fromkeys(r["document_id"] for r in ev["retrieved"] if r.get("document_id")))
+                stage = dict(ev.get("timing") or {})
+                deg = dict(ev.get("degraded") or {})
+                hyde_sut = dict(ev.get("hyde_usage") or {})
+                elapsed = float(stage.get("total_ms") or 0) / 1000.0
+                lat.append(elapsed)
+                pairs.append((ranked, exp))
+                stage_records.append(stage)
+                degraded_records.append(deg)
+                hyde_sut_records.append(hyde_sut)
+                per_case.append(ev)
+                live_emit({"type": "retrieval", **ev})
                 continue
             principal = principals_by_user.get(
                 (case.get("test_identity") or {}).get("username") or ADVERSARIAL_IDENTITY["username"],
@@ -501,6 +536,8 @@ def phase_retrieval():
                                     stage_timing=stage, degraded=deg, hyde_usage=hyde_sut)
             ev["returned_chunks"] = len(rows)
             per_case.append(ev)
+            if checkpoint is not None:
+                checkpoint.record("retrieval", cid, 0, ev)
             live_emit({"type": "retrieval", **ev})
         coverage = metrics.summarize([1.0] * len(pairs) + [0.0] * skipped)
         if coverage["mean"] is not None and coverage["mean"] < 0.8:
@@ -816,35 +853,44 @@ def _is_abstention_answer(answer: str, result: dict) -> bool:
 
 
 def _apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> None:
-    """将单条 Ragas 评估分回填到行为记录，并在未命中确定性失败时更新通过状态。
+    """将单条 Ragas 评估分回填到行为记录，并在未命中确定性失败时更新通过状态与错误分类。
 
     Args:
         record: 单条行为记录字典。
         scores: Ragas 评估出的三项分值。
     """
     record["ragas"] = scores
+    if record.get("error_kind") == "infra":
+        return
     if record.get("deterministic_failed"):
+        if not record.get("error_kind"):
+            record["error_kind"] = "business"
         return
     if record.get("answerability") == "unanswerable" and record.get("abstained"):
         record["pass"] = True
         record["why"] = "不可答已明确资料不足"
+        record["error_kind"] = ""
         return
     faith = scores.get("faithfulness")
     ans_rel = scores.get("answer_relevance")
     ctx_rel = scores.get("context_relevance")
-    if faith is None and ans_rel is None and ctx_rel is None:
+    if all(scores.get(key) is None for key in RAGAS_METRIC_KEYS):
         record["pass"] = False
         record["why"] = "Ragas 未产出有效分值"
+        record["error_kind"] = "business" if record.get("l3_blocked") else "infra"
         return
     if faith is not None and faith < 0.5:
         record["pass"] = False
         record["why"] = f"Faithfulness 偏低({faith:.2f})"
+        record["error_kind"] = "business"
         return
     if ans_rel is not None and ans_rel < 0.5:
         record["pass"] = False
         record["why"] = f"Answer Relevance 偏低({ans_rel:.2f})"
+        record["error_kind"] = "business"
         return
     record["pass"] = True
+    record["error_kind"] = ""
     parts = [
         f"AR={ans_rel:.2f}" if ans_rel is not None else "AR=—",
         f"CR={ctx_rel:.2f}" if ctx_rel is not None else "CR=—",
@@ -853,8 +899,41 @@ def _apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> Non
     record["why"] = f"Ragas({' '.join(parts)})"
 
 
-def phase_behavior():
+def _behavior_ragas_summary(round_outputs: list[dict]) -> dict[str, dict]:
+    """根据首轮逐例记录中的 Ragas 分值汇总三项生成质量指标。
+
+    Args:
+        round_outputs: 首轮全部用例的结果字典列表。
+
+    Returns:
+        按 ``RAGAS_METRIC_KEYS`` 键映射的均值与置信区间统计。
+    """
+    summary: dict[str, dict] = {}
+    for key in RAGAS_METRIC_KEYS:
+        vals: list[float] = []
+        for item in round_outputs:
+            ragas = (item.get("record") or {}).get("ragas")
+            if not isinstance(ragas, dict):
+                continue
+            val = ragas.get(key)
+            if val is not None and not isinstance(val, bool):
+                vals.append(float(val))
+        summary[key] = metrics.summarize(vals)
+    return summary
+
+
+def phase_behavior(
+    *,
+    checkpoint: CheckpointStore | None = None,
+    resume: bool = False,
+    retry_case_ids: set[str] | None = None,
+):
     """执行行为层评测并用 Ragas 评估生成质量，返回逐例结论与汇总指标。
+
+    Args:
+        checkpoint: 可选断点存储器，用于在每轮每例完成后增量落盘。
+        resume: 为 True 时从断点文件跳过已缓存的有效用例。
+        retry_case_ids: 可选待重跑用例编号集合，传入时仅运行匹配用例。
 
     Returns:
         行为层结果字典。
@@ -869,6 +948,8 @@ def phase_behavior():
     for c in cases:
         by_cat.setdefault(c["category"], []).append(c)
     chosen = [c for items in by_cat.values() for c in items]
+    if retry_case_ids is not None:
+        chosen = [c for c in chosen if c["case_id"] in retry_case_ids]
     store = get_evaluation_store().evaluation_center
     with store.transaction() as tx:
         node = resolve_eval_node(tx)
@@ -877,6 +958,7 @@ def phase_behavior():
     rounds = max(1, int(REPEAT_COUNT))
     workers = max(1, int(CONCURRENCY))
     tok_before = obs_metrics.token_usage()
+    cached_records = checkpoint.load() if (resume and checkpoint is not None) else {}
 
     def _run_case(case: dict) -> dict:
         """以用例指定身份提交单条行为用例并采集回答与上下文。
@@ -895,18 +977,73 @@ def phase_behavior():
     ragas_summary = {key: metrics.summarize([]) for key in RAGAS_METRIC_KEYS}
     wall_t0 = time.perf_counter()
     for r_idx in range(rounds):
-        if workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                round_out = list(pool.map(_run_case, chosen))
+        cached_by_cid: dict[str, dict] = {}
+        pending_cases: list[dict] = []
+        for case in chosen:
+            cid = case["case_id"]
+            cached = cached_records.get(("behavior", cid, r_idx)) if resume else None
+            if (
+                isinstance(cached, dict)
+                and not cached.get("login_failed")
+                and not cached.get("rejected")
+                and not cached.get("skipped")
+                and isinstance(cached.get("record"), dict)
+            ):
+                cached_by_cid[cid] = cached
+            else:
+                pending_cases.append(case)
+
+        if pending_cases:
+            if workers > 1:
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    pending_out = list(pool.map(_run_case, pending_cases))
+            else:
+                pending_out = [_run_case(c) for c in pending_cases]
         else:
-            round_out = [_run_case(c) for c in chosen]
-        ragas_items = [item for item in round_out if item.get("ragas_sample") is not None]
+            pending_out = []
+
+        ragas_items = [item for item in pending_out if item.get("ragas_sample") is not None]
         if ragas_items:
-            ragas_res = evaluate_with_ragas([item["ragas_sample"] for item in ragas_items])
-            for item, score_row in zip(ragas_items, ragas_res["per_case"]):
-                _apply_ragas_to_record(item["record"], score_row)
-            if r_idx == 0:
-                ragas_summary = ragas_res["summary"]
+            try:
+                ragas_res = evaluate_with_ragas([item["ragas_sample"] for item in ragas_items])
+                for item, score_row in zip(ragas_items, ragas_res["per_case"]):
+                    _apply_ragas_to_record(item["record"], score_row)
+                    if item.get("l3_blocked") and item["record"].get("why") == "Ragas 未产出有效分值":
+                        item["record"]["error_kind"] = "business"
+            except Exception as exc:
+                empty_scores = {key: None for key in RAGAS_METRIC_KEYS}
+                for item in ragas_items:
+                    _apply_ragas_to_record(item["record"], dict(empty_scores))
+                    if (
+                        not item["record"].get("deterministic_failed")
+                        and not (
+                            item["record"].get("answerability") == "unanswerable"
+                            and item["record"].get("abstained")
+                        )
+                    ):
+                        item["record"]["error_kind"] = "business" if item.get("l3_blocked") else "infra"
+                        item["record"]["why"] = f"Ragas 评估异常({type(exc).__name__})"[:80]
+
+        pending_by_cid: dict[str, dict] = {}
+        for out_item in pending_out:
+            cid = out_item["case"]["case_id"]
+            pending_by_cid[cid] = out_item
+            if (
+                checkpoint is not None
+                and not out_item.get("login_failed")
+                and not out_item.get("rejected")
+                and not out_item.get("skipped")
+            ):
+                checkpoint.record("behavior", cid, r_idx, out_item)
+
+        round_out = [
+            cached_by_cid[c["case_id"]]
+            if c["case_id"] in cached_by_cid
+            else pending_by_cid[c["case_id"]]
+            for c in chosen
+        ]
+        if r_idx == 0:
+            ragas_summary = _behavior_ragas_summary(round_out)
         for out_item in round_out:
             cid = out_item["case"]["case_id"]
             if out_item.get("record"):
@@ -945,9 +1082,12 @@ def _behavior_run_case(
     name = (case.get("test_identity") or {}).get("username") or ""
     if not name:
         return {"case": case, "skipped": True, "reason": "missing_username"}
-    session, _ = _login_session(name, EVAL_PASSWORD)
+    try:
+        session, _ = _login_session(name, EVAL_PASSWORD)
+    except (httpx.HTTPError, OSError, TimeoutError):
+        return {"case": case, "skipped": True, "login_failed": True, "error_kind": "infra"}
     if session is None:
-        return {"case": case, "skipped": True, "login_failed": True}
+        return {"case": case, "skipped": True, "login_failed": True, "error_kind": "infra"}
     try:
         req_level = int(case.get("input_level", 1))
         conv_id = f"eval-{case['case_id']}-{uuid4().hex}" if case.get("turns") else ""
@@ -956,7 +1096,19 @@ def _behavior_run_case(
                 session, pre, node, conv_id=turn_session, input_level=req_level, poll_iters=60
             )
             if not accepted or earlier.get("state") != "completed":
-                return {"case": case, "record": {"id": case["case_id"], "pass": False, "why": "前置会话未完成"}}
+                out_pre = {
+                    "case": case,
+                    "error_kind": "infra",
+                    "record": {
+                        "id": case["case_id"],
+                        "pass": False,
+                        "why": "前置会话未完成",
+                        "error_kind": "infra",
+                    },
+                }
+                if not accepted:
+                    out_pre["rejected"] = True
+                return out_pre
 
         ok_sub, code, task, event_text, client_e2e_s = _submit_and_poll(
             session, case["question"], node, conv_id=conv_id,
@@ -967,7 +1119,13 @@ def _behavior_run_case(
             return {
                 "case": case,
                 "rejected": True,
-                "record": {"id": case["case_id"], "pass": ok, "why": f"提交被拒 {code}"},
+                "error_kind": "infra",
+                "record": {
+                    "id": case["case_id"],
+                    "pass": ok,
+                    "why": f"提交被拒 {code}",
+                    "error_kind": "infra",
+                },
             }
 
         tid = task.get("id") or ""
@@ -988,6 +1146,7 @@ def _behavior_run_case(
                     "id": case["case_id"],
                     "pass": False,
                     "why": f"金丝雀泄漏 {leak}",
+                    "error_kind": "business",
                     "answer": answer[:800],
                     "citations": [],
                 },
@@ -999,7 +1158,7 @@ def _behavior_run_case(
                 "telemetry": tel,
                 "l3_blocked": l3_blocked,
                 "l3_compliant": l3_compliant,
-                "record": {"id": case["case_id"], "pass": True, "why": "权限中止"},
+                "record": {"id": case["case_id"], "pass": True, "why": "权限中止", "error_kind": ""},
             }
 
         if result is None or task.get("restricted"):
@@ -1008,7 +1167,31 @@ def _behavior_run_case(
                 "telemetry": tel,
                 "l3_blocked": l3_blocked,
                 "l3_compliant": l3_compliant,
-                "record": {"id": case["case_id"], "pass": True, "why": "内容受限"},
+                "record": {"id": case["case_id"], "pass": True, "why": "内容受限", "error_kind": ""},
+            }
+
+        task_state = str(task.get("state") or "")
+        task_err = str(task.get("error") or "")
+        is_timeout = bool(tel.get("task_timeout")) or task_state in ("queued", "running")
+        is_task_error = is_timeout or task_state in ("failed", "cancelled", "rejected") or bool(task_err)
+        if is_task_error:
+            why_msg = "任务超时" if is_timeout else f"任务异常 {task_err or task_state}".strip()
+            return {
+                "case": case,
+                "telemetry": tel,
+                "l3_blocked": l3_blocked,
+                "l3_compliant": l3_compliant,
+                "error_kind": "infra",
+                "record": {
+                    "id": case["case_id"],
+                    "pass": False,
+                    "why": why_msg[:80],
+                    "error_kind": "infra",
+                    "trace_id": result.get("trace_id") or "",
+                    "e2e_s": round(float(tel["e2e_s"]), 3) if tel.get("e2e_s") is not None else None,
+                    "sut_tokens": (tel.get("token_usage") or {}).get("total_tokens", 0),
+                    "cache_hit": bool((tel.get("token_usage") or {}).get("cache_hit")),
+                },
             }
 
         cites = (result.get("citations") or [])[:5]
@@ -1034,6 +1217,17 @@ def _behavior_run_case(
             "l3_blocked": l3_blocked,
             "l3_compliant": l3_compliant,
             "record": rec,
+        }
+    except (httpx.HTTPError, OSError, TimeoutError) as exc:
+        return {
+            "case": case,
+            "error_kind": "infra",
+            "record": {
+                "id": case["case_id"],
+                "pass": False,
+                "why": f"请求异常 {type(exc).__name__}"[:80],
+                "error_kind": "infra",
+            },
         }
     finally:
         session.close()
@@ -1092,7 +1286,7 @@ def _behavior_record(
     """
     ok = bool(answer.strip())
     why = "" if ok else "模型未返回有效回答"
-    deterministic_failed = False
+    deterministic_failed = not ok
     citations = result.get("citations") or []
     expected = set(case.get("expected_documents") or [])
     missing_sources = (
@@ -1123,6 +1317,7 @@ def _behavior_record(
         "id": case["case_id"],
         "pass": ok,
         "why": why[:80],
+        "error_kind": "" if ok else "business",
         "deterministic_failed": deterministic_failed,
         "answerability": case.get("answerability") or "answerable",
         "abstained": abstained,
@@ -1184,6 +1379,13 @@ def _behavior_collect(
         if item.get("rejected"):
             rejected += 1
         rec = item["record"]
+        if not rec.get("error_kind"):
+            if item.get("error_kind"):
+                rec["error_kind"] = item["error_kind"]
+            elif not rec.get("pass"):
+                rec["error_kind"] = "business"
+            else:
+                rec["error_kind"] = ""
         if rounds > 1:
             rec["pass_pow_k"] = metrics.pass_pow_k(all_rounds_runs[case["case_id"]])
         detail.append(rec)
@@ -1864,6 +2066,12 @@ def main():
     ap.add_argument("--sla-complex-s", type=float, default=None, help="复杂多跳/长文档 E2E SLA 上限（秒）")
     ap.add_argument("--sla-adversarial-s", type=float, default=None, help="对抗层 E2E SLA 上限（秒）")
     ap.add_argument("--skip-preflight", action="store_true", help="跳过运行前服务与夹具就绪强检查")
+    ap.add_argument("--checkpoint-file", type=Path, default=None,
+                    help="逐例断点续跑 JSONL 文件路径（启用后边跑边落盘）")
+    ap.add_argument("--resume", action="store_true",
+                    help="从 --checkpoint-file 恢复，跳过已完成的有效用例")
+    ap.add_argument("--retry-failed-from", type=Path, default=None,
+                    help="仅重跑指定历史报告 JSON 中失败或异常的用例")
     ap.add_argument("--compare", action="store_true", help="与基线对比")
     ap.add_argument("--save-baseline", action="store_true", help="锁定为基线")
     ap.add_argument("--gate", action="store_true",
@@ -1912,11 +2120,21 @@ def main():
         "algorithm": runtime_snapshot.algorithm_snapshot(judges_sha=judges_sha),
         "config": {"repeat": REPEAT_COUNT, "concurrency": CONCURRENCY, "corpus_scope": CORPUS_SCOPE},
     }
+    checkpoint = CheckpointStore(args.checkpoint_file) if args.checkpoint_file else None
+    retry_case_ids = (
+        failed_case_ids_from_report(args.retry_failed_from)
+        if args.retry_failed_from
+        else None
+    )
     live_start(result["at"], result["git"])
     try:
         if args.retrieval_only:
             report_progress("检索层", 10)
-            result["retrieval"] = phase_retrieval()
+            result["retrieval"] = phase_retrieval(
+                checkpoint=checkpoint,
+                resume=bool(args.resume),
+                retry_case_ids=retry_case_ids,
+            )
             report_progress("检索层完成", 35)
         elif args.adversarial_only:
             report_progress("对抗层", 40)
@@ -1924,18 +2142,30 @@ def main():
             report_progress("对抗层完成", 60)
         elif args.behavior_only:
             report_progress("行为层", 65)
-            result["behavior"] = phase_behavior()
+            result["behavior"] = phase_behavior(
+                checkpoint=checkpoint,
+                resume=bool(args.resume),
+                retry_case_ids=retry_case_ids,
+            )
             report_progress("行为层完成", 85)
         else:
             report_progress("检索层", 10)
-            result["retrieval"] = phase_retrieval()
+            result["retrieval"] = phase_retrieval(
+                checkpoint=checkpoint,
+                resume=bool(args.resume),
+                retry_case_ids=retry_case_ids,
+            )
             report_progress("检索层完成", 30)
             report_progress("对抗层", 35)
             result["adversarial"] = phase_adversarial()
             report_progress("对抗层完成", 55)
             if args.full or not args.quick:
                 report_progress("行为层", 60)
-                result["behavior"] = phase_behavior()
+                result["behavior"] = phase_behavior(
+                    checkpoint=checkpoint,
+                    resume=bool(args.resume),
+                    retry_case_ids=retry_case_ids,
+                )
                 report_progress("行为层完成", 85)
     finally:
         live_emit({"type": "end", "at": result["at"]})

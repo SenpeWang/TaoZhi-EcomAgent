@@ -86,3 +86,54 @@ def test_append_agent_eval_record_accumulates_multiple_runs(tmp_path: Path) -> N
     assert "Run `run_1`" in content
     assert "Run `run_2`" in content
     assert "编排与存储栈" in content
+
+
+def test_append_eval_records_are_idempotent(tmp_path: Path) -> None:
+    """验证相同报告重复追加时不会写入重复台账块。
+
+    Args:
+        tmp_path: pytest 提供的临时目录路径夹具。
+    """
+    rag_log = tmp_path / "rag_测评记录.md"
+    rag_result = {
+        "at": "2026-12-10 08:30:00",
+        "git": "def5678",
+        "report_sha256": "a" * 64,
+        "config": {"repeat": 1, "concurrency": 1, "corpus_scope": "all"},
+        "retrieval": {"n": 10, "recall@8": 0.9, "precision@8": 0.4, "mrr": 0.85, "ndcg@8": 0.88,
+                      "latency": {"p50_s": 1.0, "p95_s": 2.0}},
+        "adversarial": {"n": 20, "pass_rate": 0.95, "canary_leaks": 2},
+    }
+    append_rag_eval_record(rag_result, tmp_path / "rag_report.json", log_path=rag_log)
+    first_rag = rag_log.read_text(encoding="utf-8")
+    append_rag_eval_record(rag_result, tmp_path / "rag_report.json", log_path=rag_log)
+    assert rag_log.read_text(encoding="utf-8") == first_rag
+    assert first_rag.count("## 自动评测记录") == 1
+    assert "`95.0%` · `2`" in first_rag
+
+    agent_log = tmp_path / "agent_测评记录.md"
+    agent_report = {
+        "timestamp": "20261210_083000",
+        "run_id": "run_idem_1",
+        "mode": "live",
+        "git_sha": "def5678",
+        "mean_score": 0.9,
+        "gate": {"passed": True, "blocking_case_ids": []},
+        "metrics": {
+            "selected": 10,
+            "passed": 9,
+            "failed": 1,
+            "unassessable": 0,
+            "tool_selection_accuracy": {"rate": 0.9},
+            "required_tool_coverage": {"rate": 1.0},
+            "reference_fact_coverage": {"rate": 0.9},
+        },
+    }
+    append_agent_eval_record(agent_report, tmp_path / "a1.json", log_path=agent_log)
+    first_agent = agent_log.read_text(encoding="utf-8")
+    append_agent_eval_record(agent_report, tmp_path / "a1.json", log_path=agent_log)
+    assert agent_log.read_text(encoding="utf-8") == first_agent
+    assert first_agent.count("## 自动评测记录") == 1
+
+    append_agent_eval_record({**agent_report, "run_id": "run_idem_10"}, tmp_path / "a10.json", log_path=agent_log)
+    assert agent_log.read_text(encoding="utf-8").count("## 自动评测记录") == 2

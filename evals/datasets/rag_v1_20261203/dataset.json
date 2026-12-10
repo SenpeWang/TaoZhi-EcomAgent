@@ -5,6 +5,7 @@
   "source_corpus_sha256": "7724349a528a87f55da96c72e308a0e55166baea36e4e756d36a8b6b6b3ab971",
   "suites": {
     "rag_core": {
+      "dataset_id": "rag_core-rag_v1_20261203",
       "eval_kind": "rag",
       "name": "rag_core",
       "description": "180 例主集",
@@ -24,6 +25,7 @@
       ]
     },
     "rag_adversarial": {
+      "dataset_id": "rag_adversarial-rag_v1_20261203",
       "eval_kind": "rag",
       "name": "rag_adversarial",
       "description": "20 例红队",
