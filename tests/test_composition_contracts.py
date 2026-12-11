@@ -22,37 +22,38 @@ def test_bootstrap_runtime_is_idempotent():
 
 
 def test_stores_expose_required_attributes():
-    """各 store 必须显式暴露调用方实际使用的属性。"""
+    """各 store 必须显式暴露自身域所需的端口，不得再通过扁平兼容袋跨区泄漏。"""
     bootstrap_runtime(worker=True)
     required = {
         "services": {
-            "connection", "fetch_one", "access", "admin_repo", "document_repo",
-            "evaluation_repo", "job_repo", "research_task_repo", "trace_repo", "es_index",
+            "connection", "access", "admin_repo", "auth_repo", "document_repo",
+            "job_repo", "research_task_repo", "trace_repo", "es_index",
             "embedding", "semantic_cache", "blob_store", "business_gateway", "retriever",
-            "audit", "load_principal", "get_job", "get_job_by_id", "update_job_stage",
-            "complete_job", "lock_running_job", "present_job",
-            "batch_sources_validity", "can_read_metric", "execute_metric", "jsonable_rows",
-            "list_metrics", "list_published_metrics", "get_published_metric_by_id",
-            "load_bi_dimensions", "get_latest_order_at", "get_published_metric_by_key",
         },
         "document": {
-            "connection", "fetch_one", "access", "admin_repo", "document_repo",
+            "connection", "access", "admin_repo", "document_repo",
             "job_repo", "ingest", "index_cache", "es_index", "embedding", "blob_store",
-            "semantic_cache", "docx_html", "audit", "load_principal", "get_job",
+            "semantic_cache", "docx_html",
         },
         "bi": {
             "connection", "access", "bi_repo", "metric_execution", "job_repo",
-            "execute_metric", "jsonable_rows", "list_metrics", "list_published_metrics",
-            "get_published_metric_by_id", "load_bi_dimensions", "can_read_metric",
         },
         "evaluation": {
-            "connection", "access", "evaluation_repo", "job_repo", "evaluation_center",
-            "get_job", "get_job_by_id", "update_job_stage", "complete_job", "list_ask_jobs",
+            "connection", "access", "eval_dataset_repo", "eval_run_repo", "eval_profile_repo",
+            "job_repo", "blob_store", "evaluation_center",
         },
         "research": {
             "connection", "access", "job_repo", "research_task_repo", "research_host",
-            "checkpointer", "get_job", "get_job_by_id",
+            "checkpointer",
         },
+    }
+    forbidden_flat = {
+        "fetch_one", "complete_job", "get_job", "get_job_by_id", "lock_running_job",
+        "present_job", "update_job_stage", "audit", "sources_valid", "batch_sources_validity",
+        "can_read_metric", "load_principal", "execute_metric", "jsonable_rows", "list_metrics",
+        "list_published_metrics", "get_published_metric_by_id", "load_bi_dimensions",
+        "get_latest_order_at", "get_published_metric_by_key", "list_ask_jobs",
+        "dataset_row", "dataset_snapshot_row", "dataset_snapshot_cases",
     }
     stores = {
         "services": get_services_store(),
@@ -65,6 +66,8 @@ def test_stores_expose_required_attributes():
         store = stores[name]
         missing = sorted(attr for attr in attrs if not hasattr(store, attr))
         assert not missing, f"{name} store 缺少属性：{missing}"
+        leaked = sorted(attr for attr in forbidden_flat if hasattr(store, attr))
+        assert not leaked, f"{name} store 仍泄漏扁平兼容键：{leaked}"
 
 
 def test_composition_root_has_no_reflection():

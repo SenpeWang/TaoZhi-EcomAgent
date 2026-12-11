@@ -79,24 +79,23 @@ curl -fsS http://127.0.0.1:18555/health
 
 | 条件 | 核对方式 |
 | --- | --- |
-| 数据库已迁移到 `026_eval_dataset_snapshots` | `migrate` 容器退出码为 `0`，`eval_run_reports`、`eval_baselines`、`eval_dataset_snapshots` 表存在 |
+| 数据库已迁移到 `004_drop_legacy_runtime_artifacts` | `migrate` 容器退出码为 `0`，`eval_run_reports`、`eval_baselines`、`eval_dataset_snapshots`、`eval_dataset_cases` 表存在 |
 | API 与 Worker 在线 | `curl -fsS http://127.0.0.1:18080/api/health`；Worker 日志有任务认领与租约心跳 |
 | RAG 文档已导入 | 运行 `scripts/import_corpus.py`，当前 50 份企业 PDF 的切片、向量与 BM25 索引需与生产库一致 |
 | 检索与向量服务可用 | `curl -fsS http://127.0.0.1:18555/health`；启用 Elasticsearch 时对应实例健康 |
 | 对象存储可用 | MinIO 正常时原始报告写私有桶；不可用会告警并回退本地私有目录，仅适合临时排障 |
-| Worker 镜像含评测代码 | 镜像包含 `evals/`、`src/taozhi/application/evaluation/` 与 023 迁移；升级后 `make rebuild` 重建 API 与 Worker |
+| Worker 镜像含评测代码 | 镜像包含 `evals/`、`src/taozhi/application/evaluation/` 与 Alembic 迁移脚本；升级后 `make rebuild` 重建 API 与 Worker |
 
-### 回填与自检
+### 登记与自检
 
 ```bash
-make evals-center-register                 # 登记 V1 数据集（幂等）
-make evals-center-backfill                 # 回填历史数据集、报告与基线（幂等）
+make evals-center-register                 # 登记当前数据集版本（幂等）
 make evals-center-check                    # 数据集 sha、基线唯一性与报告对象自检
 ```
 
-以上目标默认使用 `ECOM_MODE=production`，需在能连生产库与对象存储的主机执行。`BACKFILL_ARGS="--reset"` 会先清空评测中心写入表，属破坏性操作，只在明确重建时使用。
+以上目标默认使用 `ECOM_MODE=production`，需在能连生产库与对象存储的主机执行。
 
-归档版本与历史批次整体替换时用 `make evals-center-purge`（默认预演，`--yes` 才执行）：`--mode legacy` 只清理归档数据集及其批次/基线/报告，`--mode runs` 清空全部批次与算法版本但保留数据集登记，`--mode all` 连同数据集一起删除。清理会删除对象存储中的原始报告并写 `purge_data` 审计；重建基线的顺序是清理 → 登记数据集 → 按口径重跑评测 → 入库 → 设为 active 基线 → `make evals-center-check`。
+需要清理或重建评测中心数据时使用 `make evals-center-purge`（默认预演，`--yes` 才执行）：`--mode runs` 清空全部批次与算法版本但保留数据集登记，`--mode all` 连同数据集一起删除。清理会删除对象存储中的原始报告并写 `purge_data` 审计；重建基线的顺序是清理 → 登记数据集 → 按口径重跑评测 → 入库 → 设为 active 基线 → `make evals-center-check`。
 
 ### 触发与观测
 

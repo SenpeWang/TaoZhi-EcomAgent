@@ -29,6 +29,8 @@ def test_source_comments_in_python_and_yaml():
     tracked = [name for name in tracked if name and not name.startswith("data/")]
     violations = []
     for name in filter(None, tracked):
+        if not (PROJECT / name).is_file():
+            continue
         source = (PROJECT / name).read_text(encoding="utf-8")
         if name.endswith(".py"):
             for token in tokenize.generate_tokens(io.StringIO(source).readline):
@@ -103,7 +105,7 @@ def test_frontend_source_has_no_non_docstring_comments():
     suffixes = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
     violations = []
     for name in tracked:
-        if not name or not name.endswith(suffixes):
+        if not name or not name.endswith(suffixes) or not (PROJECT / name).is_file():
             continue
         source = (PROJECT / name).read_text(encoding="utf-8")
         violations.extend(_frontend_comment_violations(name, source))
@@ -117,7 +119,7 @@ def test_python_modules_have_docstrings():
     ).decode().split("\0")
     missing = []
     for name in tracked:
-        if not name or name.startswith("data/"):
+        if not name or name.startswith("data/") or not (PROJECT / name).is_file():
             continue
         try:
             tree = ast.parse((PROJECT / name).read_text(encoding="utf-8"))
@@ -151,7 +153,7 @@ def test_python_class_and_function_docstrings():
     ).decode().split("\0")
     missing = []
     for name in tracked:
-        if not name or name.startswith("data/"):
+        if not name or name.startswith("data/") or not (PROJECT / name).is_file():
             continue
         try:
             tree = ast.parse((PROJECT / name).read_text(encoding="utf-8"))
@@ -182,7 +184,7 @@ def test_frontend_exports_have_jsdoc():
         r"([A-Za-z0-9_$]+)")
     missing = []
     for name in tracked:
-        if not name or not name.endswith(suffixes):
+        if not name or not name.endswith(suffixes) or not (PROJECT / name).is_file():
             continue
         lines = (PROJECT / name).read_text(encoding="utf-8").splitlines()
         for index, line in enumerate(lines):

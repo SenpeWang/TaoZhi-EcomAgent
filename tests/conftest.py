@@ -1,9 +1,10 @@
-"""pytest 配置：确保 src 在 sys.path 中，并隔离测试数据目录。"""
+"""pytest 配置：确保 src 在 sys.path 中，提供测试数据库夹具与运行期隔离。"""
 
+import importlib.util
 import os
 import sys
-import tempfile
 from contextlib import ExitStack, contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -16,20 +17,59 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 os.environ.setdefault("ECOM_MODE", "test")
-
-os.environ.setdefault("APP_ENV","dev")
-os.environ.setdefault("AUTH_ENABLED","false")
-os.environ.setdefault("API_KEY","")
-os.environ.setdefault("EMBEDDING_API_KEY","")
-
-_TMP = tempfile.mkdtemp(prefix="industry-copilot-test-")
-os.environ.setdefault("DATA_DIR", str(Path(_TMP) / "data"))
-os.environ.setdefault("REPORTS_DIR", str(Path(_TMP) / "reports"))
-os.environ.setdefault("TRACE_DIR", str(Path(_TMP) / "traces"))
-os.environ.setdefault("AUDIT_DIR", str(Path(_TMP) / "audit"))
-os.environ.setdefault("ECOM_MEMORY_DIR", str(Path(_TMP) / "memory"))
+os.environ.setdefault("API_KEY", "")
 
 from taozhi.interface.container import bootstrap_runtime
+
+
+@lru_cache(maxsize=1)
+def load_manage_database() -> Any:
+    """加载 scripts/manage_database.py 模块并缓存模块实例。"""
+    spec = importlib.util.spec_from_file_location("manage_database", ROOT / "scripts/manage_database.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def reset_and_seed_test_db(*, include_eval_tables: bool = True, seed: bool = True) -> Any:
+    """清空共享测试库租户及业务表，并按需重新写入测试账号与基础语料。
+
+    Args:
+        include_eval_tables: 是否同时清空评测中心相关表。
+        seed: 是否在清空后立即写入默认测试账号与语料。
+
+    Returns:
+        已加载的 manage_database 模块实例。
+    """
+    from taozhi.infrastructure.persistence.database import database_connection
+
+    setup = load_manage_database()
+    with database_connection() as conn:
+        if include_eval_tables:
+            conn.execute(
+                "TRUNCATE eval_audit_logs, eval_baselines, eval_run_reports, eval_case_results, "
+                "eval_runs, eval_dataset_snapshot_cases, eval_dataset_snapshots, "
+                "eval_dataset_cases, eval_datasets, eval_profiles, jobs, tenants CASCADE"
+            )
+        else:
+            conn.execute("TRUNCATE tenants CASCADE")
+        conn.execute("TRUNCATE login_attempts")
+    if seed:
+        setup.seed_test()
+    return setup
+
+
+@pytest.fixture
+def seed_test_database_fixture():
+    """在用例前重置并填充共享测试数据库。"""
+    return reset_and_seed_test_db()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def isolate_memory_dir(tmp_path_factory):
+    """隔离测试期长期记忆文件目录，避免污染默认工作区。"""
+    if "ECOM_MEMORY_DIR" not in os.environ:
+        os.environ["ECOM_MEMORY_DIR"] = str(tmp_path_factory.mktemp("memory"))
 
 
 def fake_model_runtime(mock_llm: Any) -> Any:
@@ -45,7 +85,7 @@ def fake_model_runtime(mock_llm: Any) -> Any:
     from types import SimpleNamespace
 
     return SimpleNamespace(client=lambda **_: nullcontext(mock_llm),
-                          agent_client=lambda **_: nullcontext(mock_llm))
+                           agent_client=lambda **_: nullcontext(mock_llm))
 
 
 @pytest.fixture

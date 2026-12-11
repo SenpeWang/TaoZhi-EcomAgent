@@ -21,7 +21,7 @@
 | `documentation/quality/` | 场景级质量、决策门控与验收需求手册 |
 | `documentation/architecture/` | 分层架构、application ports 与 SDD 规格 |
 | `migrations/` | Alembic 环境 |
-| `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns`） |
+| `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns` → `004_drop_legacy_runtime_artifacts`） |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
 | `scripts/` | 部署、数据管理、评测数据集契约校验（`validate_eval_datasets.py`）、构建与运维；不含评估逻辑 |
 | `src/` | Python 源码根目录 |
@@ -56,7 +56,7 @@
 | `evals/` | 评估模块（独立单元）：口径说明、数据集、指标、运行器、基线与报告 |
 | `evals/rag_eval/` | 企业知识库 RAG 三层评测运行器、质量门禁与实战测评记录（`测评记录.md`） |
 | `evals/agent_eval/` | 自治多智能体能力、工具调用、可观测评测体系与实战测评记录（`测评记录.md`） |
-| `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线、历史回填与清理（`cli.py` 提供 register/publish/baseline/migrate-versions/backfill/purge/backfill-snapshots/check） |
+| `evals/center/` | 评测中心入库编排：数据集登记、报告校验发布、算法版本、基线与清理（`cli.py` 提供 register/publish/baseline/purge/check） |
 | `evals/datasets/` | 评测数据集按 `rag_<版本>` / `agent_<版本>` 目录管理，随代码进 Git 可 diff |
 | `evals/datasets/rag_v1_20261203/` | RAG 第一版数据集（180 主集 + 20 红队，基于 50 份企业 PDF） |
 | `evals/datasets/agent_v1_20261203/` | Agent 第一版数据集（52 调研 + 28 合成回放 + 20 安全） |

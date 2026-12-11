@@ -61,7 +61,6 @@ def main() -> int:
         SRC / "application/common/guard.py",
         SRC / "application/common/guard_context.py",
         SRC / "application/common/worker_runtime.py",
-        SRC / "application/research/mcp_client.py",
     ]
     adapters = [path for path in (SRC / "infrastructure").rglob("*.py")
                 if path.name in STORE_BINDING_ADAPTER_NAMES]

@@ -33,7 +33,7 @@
 | --- | --- | --- | --- |
 | 评测集与版本 | [评测数据集描述符](../../evals/datasets/rag_v1_20261203/dataset.json)（含显式 `dataset_id`、`validation` 契约与 `source_corpus_sha256`）、`eval_datasets.content_sha256`、`eval_dataset_cases` 独立用例存储、`status` 生命周期（`draft`/`frozen`/`archived`）、`GET /api/evaluations/datasets/diff`、[数据库手册](../database/README.md) | 已实现 | 场景级用例继续扩充 |
 | 自动化回归与门禁 | [基准与门禁](../../evals/BENCHMARK.md) 三类门禁语义、`make test`、`make evals-agent-replay`（`validate_eval_datasets.py --check`）、[CI](../../.github/workflows/ci.yml) | 已实现（离线/合成） | 在线层门禁需人工触发与举证模板 |
-| 批次与基线管理 | 评测中心：`eval_runs`（含 `metric_schema_version` 口径隔离）、`eval_profiles`、`eval_baselines`、`eval_run_reports`、`eval_dataset_cases`，`/runs/matrix` 回归矩阵、`/runs/{run_id}/facets` 多维分面、`make evals-center-backfill`、`make evals-center-check` | 已实现 | 验收报告导出 |
+| 批次与基线管理 | 评测中心：`eval_runs`（含 `metric_schema_version` 口径隔离）、`eval_profiles`、`eval_baselines`、`eval_run_reports`、`eval_dataset_cases`，`/runs/matrix` 回归矩阵、`/runs/{run_id}/facets` 多维分面、`make evals-center-register`、`make evals-center-check` | 已实现 | 验收报告导出 |
 | 停止条件 | [调研领域停止判定](../../src/taozhi/domain/research.py)（`StopReason`/`evaluate_hard_stop`）、[检索决策](../../src/taozhi/domain/rag_verification.py)（`RetrievalDecision`） | 已实现 | 统一写入证据包并导出 |
 | 证据不足拦截 | [证据缺口答复](../../src/taozhi/domain/knowledge_answer.py)（`insufficient_evidence`）、引文/数字核验 | 已实现 | 门控结论统一留痕 |
 | 越权与边界拦截 | [调研领域规则](../../src/taozhi/domain/research.py)（工具白名单、预算与派工授权）、工具调用边界判定 | 已实现 | — |
@@ -166,8 +166,8 @@
 | 首选通道 | 阿里云百炼（`BAILIAN_*`，OpenAI 兼容，DeepSeek V4.1 Flash），用于首次 API 调用 |
 | 故障转移顺序 | 百炼 → 商汤海外版 → Dots → 商汤国内主 Key → 商汤国内备用 Key；未配置密钥的通道自动跳过 |
 | 算法版本摘要 | `git_sha` + 模型标识 + 检索参数 + Prompt 源文件 SHA-256 + 判定器 SHA-256，同一摘要复用同一算法版本 |
-| 可比条件 | 数据集版本、`scope`、`mode`、判定器版本一致；历史 V0 legacy 数据集与 V1 不可比 |
-| 变更影响 | 通道顺序或主模型变更即产生新算法版本；V1 发布前必须用新算法版本重新建立基线，旧基线不得直接用于放行。清理归档数据集或旧批次用 `make evals-center-purge`（默认预演），评测中心说明见 [评测说明](../../evals/README.md#评测中心) |
+| 可比条件 | 数据集版本、`scope`、`mode`、判定器版本一致 |
+| 变更影响 | 通道顺序或主模型变更即产生新算法版本；V1 发布前必须用新算法版本重新建立基线，旧基线不得直接用于放行。清理批次或数据集用 `make evals-center-purge`（默认预演），评测中心说明见 [评测说明](../../evals/README.md#评测中心) |
 
 该口径与 [路由中间件](../../src/taozhi/infrastructure/ai/fallback.py)、[运行时快照](../../evals/runtime_snapshot.py) 的实现一致，变更时须同步修订本节。
 
@@ -208,11 +208,11 @@
 | `src/taozhi/application/research/prompts.py` | runtime | 协调员、研究 Worker、速答、研报合成 |
 | `src/taozhi/application/rag/prompts.py` | runtime | HyDE、RAG 专家、通用兜底 |
 | `src/taozhi/application/orchestration/prompts.py` | runtime | 约束型离散决策 |
-| `evals/prompts.py` | eval | RAG Judge、Agent 模型盲审 |
+| `evals/prompts.py` | eval | Agent 模型盲审 |
 
 规则：一个 Prompt 一个 ID；`PromptSpec` 携带 version、purpose、model_tier、output_schema 与 checksum；运行期与评测期物理隔离，`evals/prompts.py` 不导入 `taozhi.application.*`；禁止内联 Prompt、旧常量别名与双份模板。
 
-改运行期 Prompt 必须重跑对应评测；改评测 Prompt 必须重跑 `evals/calibrate.py --agreement`。仅搬移文本时以 `tests/test_prompt_catalog.py` 冻结 checksum，算法快照记录 `prompt_catalogs`。
+改运行期 Prompt 或评测 Prompt 必须重跑对应评测；仅搬移文本时以 `tests/test_prompt_catalog.py` 冻结 checksum，算法快照记录 `prompt_catalogs`。
 
 ### 调研任务板
 
