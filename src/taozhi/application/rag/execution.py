@@ -113,7 +113,9 @@ def _try_answer_from_semantic_cache(
                 cached = cand
                 break
             if cand.get("entry_id"):
-                excluded.add(str(cand["entry_id"]))
+                entry_id = str(cand["entry_id"])
+                excluded.add(entry_id)
+                cache.invalidate(job["tenant_id"], entry_id=entry_id)
     if not cached:
         return False
 

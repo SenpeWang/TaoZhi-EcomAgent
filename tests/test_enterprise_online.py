@@ -1699,7 +1699,9 @@ def test_metric_results_follow_current_grants(monkeypatch, clients):
 def test_semantic_cache_invalidated_on_delete_and_stale_worker_check(monkeypatch, clients):
     """删除文档时清理语义缓存；worker 命中来源失效缓存条目时主动逐出，不阻塞新查询。"""
     import numpy as np
+    from taozhi.application.rag.execution import _principal_scope_hash
     from taozhi.infrastructure.knowledge import semantic_cache as sc
+    from taozhi.infrastructure.persistence.access_repo import load_principal
 
     monkeypatch.setattr(sc, "embedding_available", lambda: True)
     monkeypatch.setattr(sc, "encode_query", lambda q: np.ones((1, 512), dtype="float32"))
@@ -1719,6 +1721,9 @@ def test_semantic_cache_invalidated_on_delete_and_stale_worker_check(monkeypatch
     assert clients["boss"].delete("/api/documents/test_doc_company").status_code == 200
     assert cache.get("tenant_test", "公司切幅是多少", input_level=1, boss=False) is None
 
+    users, _ = ids()
+    with database_connection() as conn:
+        staff_scope = _principal_scope_hash(load_principal(conn, users["staff"]))
     cache.put(
         "tenant_test",
         "团队文档写什么",
@@ -1727,13 +1732,13 @@ def test_semantic_cache_invalidated_on_delete_and_stale_worker_check(monkeypatch
         [{"kind": "document", "document_id": "test_doc_team", "version": 999, "acl_version": 1, "tenant_id": "tenant_test"}],
         input_level=1,
         redacted=True,
+        acl_scope_hash=staff_scope,
     )
     fake_model(monkeypatch)
     tid = task_id(clients["staff"], "团队文档写什么")
     assert process_next_job()
-    assert cache.get("tenant_test", "团队文档写什么", input_level=1, boss=False) is None or (
-        cache.get("tenant_test", "团队文档写什么", input_level=1, boss=False)["answer"] != "跨进程脏缓存"
-    )
+    refreshed = cache.get("tenant_test", "团队文档写什么", input_level=1, boss=False, acl_scope_hash=staff_scope)
+    assert refreshed is None or refreshed["answer"] != "跨进程脏缓存"
     assert clients["staff"].get(f"/api/tasks/{tid}").json()["state"] == "completed"
 
 

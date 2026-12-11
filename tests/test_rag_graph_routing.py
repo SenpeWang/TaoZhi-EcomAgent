@@ -37,7 +37,7 @@ def rag(monkeypatch):
         monkeypatch.setattr(module, "validate_task_execution", lambda *_: (principal, job))
     decision = SimpleNamespace(selected=["product"], path=intent.DecisionPath.FAST_SEMANTIC)
     monkeypatch.setattr(intent, "get_decision_engine", lambda: SimpleNamespace(choice=lambda **_: decision))
-    cfg = SimpleNamespace(adaptive_hyde=True, hyde_rerank_threshold=0.65)
+    cfg = SimpleNamespace(adaptive_hyde=True, hyde_rerank_threshold=0.65, max_model_calls=6)
     monkeypatch.setattr(retrieval, "load_config", lambda: cfg)
     search = Mock(return_value=[_document()])
     hyde = Mock(return_value=None)
