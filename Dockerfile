@@ -2,7 +2,7 @@ FROM node:24-slim AS frontend-builder
 ARG NPM_REGISTRY=""
 WORKDIR /web
 COPY web/package.json web/package-lock.json ./
-RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm ci
+RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
@@ -44,6 +44,7 @@ ARG GIT_SHA=""
 ENV ECOM_GIT_SHA=${GIT_SHA}
 
 USER appuser
+STOPSIGNAL SIGTERM
 
 EXPOSE 18080
 CMD ["uvicorn", "taozhi.interface.api:app", "--host", "0.0.0.0", "--port", "18080", "--no-access-log"]

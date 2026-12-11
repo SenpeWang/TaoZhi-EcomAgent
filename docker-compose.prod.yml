@@ -1,0 +1,61 @@
+services:
+  postgres:
+    ports: !reset []
+
+  minio:
+    ports: !reset []
+
+  kafka:
+    ports: !reset []
+    environment:
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+
+  elasticsearch:
+    ports: !reset []
+
+  embedding:
+    ports: !reset []
+
+  migrate:
+    network_mode: !reset null
+    networks:
+      - ecom-net
+    environment:
+      ECOM_DATABASE_URL: postgresql://${ECOM_PG_USER:-ecom_production}:${ECOM_PG_PASSWORD:?请配置 ECOM_PG_PASSWORD}@postgres:5432/${ECOM_PG_DB:-ecom_production}
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      NO_PROXY: ""
+
+  api:
+    network_mode: !reset null
+    networks:
+      - ecom-net
+    ports:
+      - "127.0.0.1:18080:18080"
+    environment:
+      ECOM_DATABASE_URL: postgresql://${ECOM_PG_USER:-ecom_production}:${ECOM_PG_PASSWORD:?请配置 ECOM_PG_PASSWORD}@postgres:5432/${ECOM_PG_DB:-ecom_production}
+      ECOM_MINIO_ENDPOINT: minio:19000
+      ECOM_KAFKA_BROKERS: kafka:9092
+      ECOM_ES_URL: http://elasticsearch:9200
+      ECOM_EMBED_SERVICE_URL: http://embedding:18555
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      NO_PROXY: ""
+
+  worker:
+    network_mode: !reset null
+    networks:
+      - ecom-net
+    environment:
+      ECOM_DATABASE_URL: postgresql://${ECOM_PG_USER:-ecom_production}:${ECOM_PG_PASSWORD:?请配置 ECOM_PG_PASSWORD}@postgres:5432/${ECOM_PG_DB:-ecom_production}
+      ECOM_MINIO_ENDPOINT: minio:19000
+      ECOM_KAFKA_BROKERS: kafka:9092
+      ECOM_ES_URL: http://elasticsearch:9200
+      ECOM_EMBED_SERVICE_URL: http://embedding:18555
+      HTTP_PROXY: ""
+      HTTPS_PROXY: ""
+      NO_PROXY: ""
+    deploy:
+      replicas: ${ECOM_WORKER_REPLICAS:-1}

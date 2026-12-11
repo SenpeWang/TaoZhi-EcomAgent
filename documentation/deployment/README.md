@@ -1,6 +1,8 @@
 # 部署与运维
 
-生产环境使用 Linux、Docker Engine 和支持 `env_file.required` 的 Compose v2。API 和 Worker 共用应用镜像，向量服务单独加载模型。迁移成功且依赖服务健康后，API 和 Worker 才启动。[Compose 编排](../../docker-compose.yml) · [GPU 覆盖配置](../../docker-compose.gpu.yml)
+生产环境使用 Linux、Docker Engine 和支持 `env_file.required` 的 Compose v2。`migrate` 构建并推送/产出单一应用镜像 `taozhi-ecomagent/app:latest`，API 和 Worker 直接复用同一镜像，向量服务单独加载模型；全容器开启 `json-file` 50MB×5 日志轮转，`api` 与 `worker` 配置 `init: true`、`no-new-privileges` 与 30s 优雅停机宽限。迁移成功且依赖服务健康后，API 和 Worker 才启动。[Compose 编排（WSL2/单机）](../../docker-compose.yml) · [生产隔离覆盖配置](../../docker-compose.prod.yml) · [GPU 覆盖配置](../../docker-compose.gpu.yml)
+
+多机或云主机生产部署时叠加 [docker-compose.prod.yml](../../docker-compose.prod.yml)（`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`）：自动取消宿主机代理并切入隔离内网 `ecom-net`，收敛中间件宿主机端口仅通过 `127.0.0.1:18080` 暴露 API，且支持通过 `ECOM_WORKER_REPLICAS` 水平扩展 Worker 副本数。
 
 ## 配置部署主机
 
