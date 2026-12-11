@@ -169,7 +169,7 @@ def retrieve(state: State) -> dict:
             )
         evidence = _collect_documents(conn, principal, query, vector, search)
 
-    sufficient = any(doc.get("score", 0) >= 0.05 for doc in evidence)
+    sufficient = any(doc.get("score", 0) >= 0.05 or len(doc["quote"]) > 40 for doc in evidence)
     top_score = max((doc["rerank_score"] for doc in evidence if doc.get("rerank_score") is not None), default=None)
     decision: RetrievalDecision = "sufficient_evidence"
     if not sufficient:
