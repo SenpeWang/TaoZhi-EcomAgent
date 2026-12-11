@@ -102,6 +102,7 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { ApiClient } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import {
   EVAL_MODE,
   evaluationModeLabel,
@@ -115,12 +116,12 @@ import {
   type TriggerEvaluationPayload,
 } from './evaluationTypes'
 import { datasetScopeList, parseJsonObject } from './evaluationHelpers'
+import './evaluations.css'
 
 const props = defineProps<{
   api: ApiClient
   evalKind: EvaluationKind
   scope: EvaluationScope
-  runDatasetId: string
   datasetVersion: string
   profiles: EvaluationProfile[]
   triggerDatasets: EvaluationDataset[]
@@ -186,15 +187,10 @@ function datasetForVersion(): EvaluationDataset | null {
 
 /**
  * 打开受控评测发起弹窗，并按所选数据集登记能力预选口径与执行方式。
- * @param dataset - 从数据集页直接发起时预选的数据集。
  */
-function openTrigger(dataset?: EvaluationDataset): void {
+function openTrigger(): void {
   writeError.value = ''
-  const preferred =
-    dataset?.dataset_id ||
-    datasetForVersion()?.dataset_id ||
-    props.runDatasetId ||
-    props.triggerDatasets[0]?.dataset_id
+  const preferred = datasetForVersion()?.dataset_id || props.triggerDatasets[0]?.dataset_id
   triggerForm.dataset_id = preferred || ''
   triggerForm.profile_id = ''
   triggerForm.note = ''
@@ -233,7 +229,7 @@ async function submitProfile(): Promise<void> {
     )
     emit('profilesChanged')
   } catch (cause) {
-    writeError.value = cause instanceof Error ? cause.message : '登记版本失败'
+    writeError.value = errorMessage(cause, '登记版本失败')
   } finally {
     writeBusy.value = false
   }
@@ -271,7 +267,7 @@ async function submitTrigger(): Promise<void> {
       `已提交评测任务（任务号 ${receipt.job_id}，审计号 ${receipt.audit_id}），由 Worker 执行`,
     )
   } catch (cause) {
-    writeError.value = cause instanceof Error ? cause.message : '发起评测失败'
+    writeError.value = errorMessage(cause, '发起评测失败')
   } finally {
     writeBusy.value = false
   }

@@ -6,9 +6,10 @@
 | --- | --- |
 | `MarkdownReport.vue` | Markdown 报告正文渲染与自动目录大纲导航组件 |
 | `apiTypes.ts` | 定义全局读写接口签名（`ApiClient`、`ApiReader`）及分页/列表通用响应结构（`CursorPage`、`Items`） |
-| `documentFormat.ts` | 根据文档 MIME 类型映射展示标签与颜色的 `documentFormat` 工具 |
-| `http.ts` | 同源 JSON 请求封装（`requestJson`），自动附加环境 CSRF 令牌并处理 401 会话失效 |
-| `labels.ts` | 密级、任务/文档状态、执行阶段与时间戳的中文化格式化工具 |
+| `browser.ts` | 浏览器 Blob 文件保存、同源二进制文件下载与剪贴板复制辅助函数 |
+| `documentFormat.ts` | 根据文档 MIME 类型映射展示标签与颜色的 `documentFormat` 工具及 `DOCX_MIME` 常量 |
+| `http.ts` | 同源 JSON/二进制请求封装（`requestJson`、`fetchSameOriginBlob`）、CSRF 令牌附加及通用错误提取（`errorMessage`） |
+| `labels.ts` | 密级、任务/文档状态、执行阶段、用户角色徽章、组织名称与时间戳的中文化格式化工具 |
 | `markdown.ts` | 无第三方依赖、先做 HTML 实体转义再解析语法的 XSS 安全 Markdown 渲染器 |
 | `researchStream.ts` | 选品调研 Host 线程 SSE 事件流订阅封装（`openResearchThreadStream`） |
 | `response.ts` | JSON 对象类型守卫（`isRecord`）与列表响应基础校验（`validateItems`） |

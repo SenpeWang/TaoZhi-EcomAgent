@@ -1,7 +1,7 @@
 import { isRecord, type JsonRecord } from './response.ts'
 
 /** 调研 Host 线程事件类型，与后端 research_events.event_type 一一对应。 */
-export type ResearchEventType =
+type ResearchEventType =
   | 'stage'
   | 'result_delta'
   | 'working_memory'
@@ -19,14 +19,14 @@ export interface ResearchStreamEvent {
 }
 
 /** 订阅回调：逐条事件、连接恢复与断线通知。 */
-export interface ResearchStreamHandlers {
+interface ResearchStreamHandlers {
   onEvent: (event: ResearchStreamEvent) => void
   onOpen?: () => void
   onError?: () => void
 }
 
 /** 订阅选项：after 为起始游标（不含该事件），断线重连后从最大游标续读。 */
-export interface ResearchStreamOptions extends ResearchStreamHandlers {
+interface ResearchStreamOptions extends ResearchStreamHandlers {
   after?: number
 }
 

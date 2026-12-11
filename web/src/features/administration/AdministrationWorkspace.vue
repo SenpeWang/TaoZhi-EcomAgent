@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { levelText, stateText } from '../../shared/labels'
+import { levelText, orgNodeName, stateText } from '../../shared/labels'
 import type { ApiClient, CreatedResource, Items } from '../../shared/apiTypes'
 import type {
   AdministrationPage,
@@ -66,16 +66,6 @@ const tree = computed(
    */
   () => buildTree(null),
 )
-
-/**
- * 将组织节点编号解析为可读部门名称。
- * @param nodeId 组织节点编号。
- * @returns 部门名称，未命中时回退编号或占位符。
- */
-function orgName(nodeId?: string | null): string {
-  if (!nodeId) return '—'
-  return props.organizations.find((organization) => organization.id === nodeId)?.name || nodeId
-}
 
 /**
  * 审批或驳回待处理申请。
@@ -315,7 +305,7 @@ onMounted(async () => {
         <el-table-column prop="actor_id" label="操作账号" min-width="150" />
         <el-table-column label="关联部门" min-width="140">
           <template #default="{ row }">
-            {{ orgName(row.node_id) }}
+            {{ orgNodeName(organizations, row.node_id) }}
           </template>
         </el-table-column>
         <el-table-column label="密级" width="110">

@@ -112,7 +112,6 @@
       :api="api"
       :eval-kind="kind"
       :scope="scope"
-      run-dataset-id=""
       :dataset-version="datasetVersion"
       :profiles="profiles"
       :trigger-datasets="triggerDatasets"
@@ -127,6 +126,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { ApiClient } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import { stateTag, stateText, traceTime } from '../../shared/labels'
 import {
   type EvaluationJob,
@@ -136,6 +136,7 @@ import {
 } from './evaluationTypes'
 import { useEvaluationCatalog } from './useEvaluationCatalog'
 import EvaluationTriggerDialog from './EvaluationTriggerDialog.vue'
+import './evaluations.css'
 
 const JOB_POLL_MS = 3000
 const JOB_TERMINAL_STATES = new Set<EvaluationJobState>([
@@ -143,7 +144,6 @@ const JOB_TERMINAL_STATES = new Set<EvaluationJobState>([
   'cancelled',
   'failed',
   'rejected',
-  'legacy',
 ])
 
 const props = defineProps<{
@@ -308,7 +308,7 @@ async function pollJob(jobId: string): Promise<void> {
     }
   } catch (cause) {
     if (polledJobId !== jobId) return
-    jobError.value = cause instanceof Error ? cause.message : '读取评测任务失败'
+    jobError.value = errorMessage(cause, '读取评测任务失败')
     stopJobPolling()
   }
 }
@@ -360,7 +360,7 @@ async function cancelJob(): Promise<void> {
     )
     ElMessage.success('已请求取消评测任务')
   } catch (cause) {
-    jobError.value = cause instanceof Error ? cause.message : '取消评测任务失败'
+    jobError.value = errorMessage(cause, '取消评测任务失败')
   } finally {
     jobBusy.value = false
   }

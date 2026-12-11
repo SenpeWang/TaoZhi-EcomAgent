@@ -1,3 +1,5 @@
+import { isRecord } from './response.ts'
+
 /** 统一任务进度 SSE 事件流订阅载荷 */
 interface TaskStreamEventRow {
   id?: number
@@ -60,9 +62,7 @@ export async function pollTaskUntilTerminal<T extends { state: string }>(
 function eventData(event: Event): Record<string, unknown> | null {
   try {
     const data: unknown = JSON.parse((event as MessageEvent<string>).data)
-    return typeof data === 'object' && data !== null && !Array.isArray(data)
-      ? (data as Record<string, unknown>)
-      : null
+    return isRecord(data) ? data : null
   } catch {
     return null
   }

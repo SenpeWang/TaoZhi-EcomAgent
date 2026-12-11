@@ -64,9 +64,9 @@
         </el-table-column>
         <el-table-column label="状态" width="110">
           <template #default="{ row }">
-            <span class="status-pill" :class="approvalStateClass(row.state)">
+            <span class="status-pill" :class="statePillClass(row.state)">
               <span class="status-dot" />
-              {{ approvalStateText(row.state) }}
+              {{ stateText(row.state) }}
             </span>
           </template>
         </el-table-column>
@@ -173,8 +173,8 @@
           <el-table-column label="成员" min-width="180">
             <template #default="{ row }">
               <div class="member-cell">
-                <span class="member-avatar" :class="memberTone(row)">
-                  {{ memberInitial(row) }}
+                <span class="member-avatar" :class="userTone(row)">
+                  {{ userInitial(row) }}
                 </span>
                 <div class="member-identity">
                   <strong>{{ row.display_name }}</strong>
@@ -188,7 +188,7 @@
             <template #default="{ row }">
               <div class="role-badge-stack">
                 <el-tag
-                  v-for="r in displayRoles(row)"
+                  v-for="r in userRoleTags(row)"
                   :key="r.text"
                   size="small"
                   :type="r.type"
@@ -248,7 +248,14 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { roleName } from '../../shared/labels'
+import {
+  roleName,
+  statePillClass,
+  stateText,
+  userInitial,
+  userRoleTags,
+  userTone,
+} from '../../shared/labels'
 import type { ManagedUser, Approval, Organization, OrganizationTree } from './types'
 
 const props = defineProps<{
@@ -377,44 +384,6 @@ function filterUsersList(): ManagedUser[] {
 const filteredUsers = computed(filterUsersList)
 
 /**
- * 提取成员头像单字缩写。
- * @param row - 账号对象。
- * @returns 大写头像首字。
- */
-function memberInitial(row: ManagedUser): string {
-  const clean = (row.display_name || row.username || 'U').trim()
-  return clean ? clean.slice(0, 1).toUpperCase() : 'U'
-}
-
-/**
- * 计算成员头像的语义配色样式。
- * @param row - 账号对象。
- * @returns 配色类名。
- */
-function memberTone(row: ManagedUser): string {
-  if (row.is_boss) return 'tone-exec'
-  if (row.is_leader) return 'tone-lead'
-  if (row.system_admin) return 'tone-admin'
-  return 'tone-member'
-}
-
-/**
- * 构建成员列表展示的规范化身份标签组。
- * @param row - 账号对象。
- * @returns 展示标签与语义类型数组。
- */
-function displayRoles(
-  row: ManagedUser,
-): { text: string; type: 'primary' | 'success' | 'warning' | 'info' }[] {
-  const tags: { text: string; type: 'primary' | 'success' | 'warning' | 'info' }[] = []
-  if (row.is_boss) tags.push({ text: '企业负责人', type: 'primary' })
-  else if (row.is_leader) tags.push({ text: '部门主管', type: 'success' })
-  else tags.push({ text: '普通员工', type: 'info' })
-  if (row.system_admin) tags.push({ text: '系统管理员', type: 'warning' })
-  return tags
-}
-
-/**
  * 将组织节点类型映射为规范中文标签。
  * @param kind - 组织节点类型。
  * @returns 中文节点类别。
@@ -423,29 +392,6 @@ function orgKindLabel(kind: string): string {
   if (kind === 'company') return '企业'
   if (kind === 'department') return '部门'
   return '小组'
-}
-
-/**
- * 映射审批流程状态的视觉类名。
- * @param state - 审批状态编码。
- * @returns 样式类名。
- */
-function approvalStateClass(state: string): string {
-  if (state === 'pending') return 'status-pending'
-  if (state === 'approved') return 'status-active'
-  return 'status-disabled'
-}
-
-/**
- * 映射审批流程状态的中文文本。
- * @param state - 审批状态编码。
- * @returns 中文状态文本。
- */
-function approvalStateText(state: string): string {
-  if (state === 'pending') return '待审批'
-  if (state === 'approved') return '已通过'
-  if (state === 'rejected') return '已驳回'
-  return state
 }
 
 /**

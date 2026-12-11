@@ -20,9 +20,32 @@ const { descriptor, errors } = parse(readFileSync(file, 'utf8'), { filename: fil
 assert.deepEqual(errors, [])
 const script = compileScript(descriptor, { id: 'document-test', inlineTemplate: true,
   templateOptions: { compilerOptions: { hoistStatic: false } } })
-const { outputFiles } = require('esbuild').buildSync({
+const childTags = new Set()
+const vuePlugin = {
+  name: 'vue-sfc',
+  setup(build) {
+    build.onLoad({ filter: /\.vue$/ }, args => {
+      const { descriptor: childDescriptor, errors: childErrors } = parse(
+        readFileSync(args.path, 'utf8'),
+        { filename: args.path },
+      )
+      assert.deepEqual(childErrors, [])
+      for (const tag of childDescriptor.template?.content.match(/\bel-[\w-]+/g) || []) {
+        childTags.add(tag)
+      }
+      const childScript = compileScript(childDescriptor, {
+        id: args.path,
+        inlineTemplate: true,
+        templateOptions: { compilerOptions: { hoistStatic: false } },
+      })
+      return { contents: childScript.content, loader: 'ts', resolveDir: dirname(args.path) }
+    })
+  },
+}
+const { outputFiles } = await require('esbuild').build({
   stdin: { contents: script.content, resolveDir: dirname(file), loader: 'ts' },
   format: 'cjs', bundle: true, packages: 'external', platform: 'node', write: false,
+  plugins: [vuePlugin],
 })
 const compiled = { exports: {} }
 compileFunction(outputFiles[0].text, ['module', 'exports', 'require'])(compiled, compiled.exports, require)
@@ -85,14 +108,14 @@ const app = renderer.createApp(compiled.exports.default, {
   documents: [], organizations: [], rootOrganizationId: 'root', users: [],
   user: { id: 'member', memberships: [], capabilities: { permissions: false, write: true } },
 })
-const tags = new Set(descriptor.template.content.match(/\bel-[\w-]+/g))
+const tags = new Set([...(descriptor.template.content.match(/\bel-[\w-]+/g) || []), ...childTags])
 for (const tag of tags) {
   app.component(tag, {
     inheritAttrs: false,
     props: tag === 'el-dialog' ? { modelValue: Boolean } : {},
     setup(props, { attrs, slots }) {
       return () => tag === 'el-dialog' && !props.modelValue
-        ? null : h(tag, attrs, slots.default?.())
+        ? null : h(tag, attrs, [slots.default?.(), slots.footer?.()])
     },
   })
 }

@@ -155,6 +155,13 @@
           </dl>
         </el-collapse-item>
       </el-collapse>
+      <EvaluationFacetsSection
+        :facets="runFacets"
+        :busy="runFacetsBusy"
+        :error="runFacetsError"
+        :eval-kind="runDetail.run.eval_kind"
+        @retry="loadRunFacets"
+      />
       <h4>逐例结果</h4>
       <el-alert
         v-if="runCaseError"
@@ -360,7 +367,9 @@ import {
 } from './evaluationHelpers'
 import { useRunDetail } from './useRunDetail'
 import EvaluationComparisonSummary from './EvaluationComparisonSummary.vue'
+import EvaluationFacetsSection from './EvaluationFacetsSection.vue'
 import { traceTime } from '../../shared/labels'
+import './evaluations.css'
 
 const props = defineProps<{
   api: ApiClient
@@ -379,6 +388,9 @@ const {
   runDetail,
   runDetailBusy,
   runDetailError,
+  runFacets,
+  runFacetsBusy,
+  runFacetsError,
   runCaseRows,
   runCaseNext,
   runCaseBusy,
@@ -403,6 +415,7 @@ const {
   rawCaseJson,
   rawCaseTitle,
   openRunDetail,
+  loadRunFacets,
   openSnapshotCases,
   loadSnapshotCases,
   turnSnapshotCase,

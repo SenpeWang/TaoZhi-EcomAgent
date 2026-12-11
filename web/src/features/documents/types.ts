@@ -61,7 +61,7 @@ export interface Grant {
  * ordinal 为切片序号，page 为页码，chars 为字符数，text 为原文；
  * embedded 表示数据库已存向量；dim、preview 为实际向量维度与前若干维分量。
  */
-export interface DocumentChunk {
+interface DocumentChunk {
   id: string
   ordinal: number
   page: number
@@ -84,4 +84,40 @@ export interface DocumentChunkIndex {
   embedded: number
   dim: number
   items: DocumentChunk[]
+}
+
+/**
+ * 新建或编辑文档弹窗提交的表单载荷。
+ */
+export interface DocumentEditPayload {
+  id: string
+  title: string
+  body: string
+  scope: string
+  node_id: string
+  level: number
+  version: number
+  file: File | null
+}
+
+/**
+ * 文档权限与密级调整弹窗提交的策略载荷。
+ */
+export interface DocumentPolicyPayload {
+  scope: string
+  node_id: string
+  level: number
+  ai_allowed: boolean
+  download_allowed: boolean
+}
+
+/**
+ * 单文档人员授权弹窗提交的授权表单载荷。
+ */
+export interface DocumentGrantPayload {
+  user_id: string
+  effect: string
+  can_download: boolean
+  expires_at: string
+  revoke: boolean
 }

@@ -182,9 +182,18 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
 
 
 def test_zero_fake_thinking_in_frontend():
-    """验证前端 ResearchChatView.vue 彻底清除提交时预置的假日志占位符。"""
-    vue_file = Path(__file__).resolve().parents[1] / "web/src/features/tasks/ResearchChatView.vue"
-    content = vue_file.read_text(encoding="utf-8")
+    """验证前端调研对话模块彻底清除提交时预置的假日志占位符。"""
+    tasks_dir = Path(__file__).resolve().parents[1] / "web/src/features/tasks"
+    contents = {
+        name: (tasks_dir / name).read_text(encoding="utf-8")
+        for name in (
+            "ResearchChatView.vue",
+            "useResearchChat.ts",
+            "researchChatHelpers.ts",
+            "useResearchStreams.ts",
+        )
+    }
 
-    assert "thinkingLogs" not in content and "thinking_logs" not in content
-    assert "events: []" in content and 'turns.value = res.turns' in content
+    assert all("thinkingLogs" not in text and "thinking_logs" not in text for text in contents.values())
+    assert "events: []" in contents["researchChatHelpers.ts"]
+    assert "turns.value = res.turns" in contents["useResearchChat.ts"]

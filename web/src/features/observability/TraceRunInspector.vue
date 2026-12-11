@@ -16,14 +16,11 @@
           {{ traceTime(entry.started_at) }}
         </option>
       </select>
-      <template v-if="nextRunCursor !== null || runPageCursors.length > 1">
+      <template v-if="nextRunCursor !== null || runPageNo > 1">
         <el-button size="small" :disabled="loading || nextRunCursor === null" @click="olderRuns"
           >更早的执行</el-button
         >
-        <el-button
-          size="small"
-          :disabled="loading || runPageCursors.length === 1"
-          @click="newerRuns"
+        <el-button size="small" :disabled="loading || runPageNo === 1" @click="newerRuns"
           >较新的执行</el-button
         >
       </template>
@@ -172,7 +169,9 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, shallowRef, toRef, watch } from 'vue'
+import { errorMessage } from '../../shared/http'
 import { traceTime } from '../../shared/labels'
+import { useCursorPage } from '../../shared/useCursorPage'
 import { diagnosticCategoryLabels } from './traceActivity'
 import {
   activityCategoryLabels,
@@ -204,10 +203,20 @@ const props = defineProps<{
   api: ApiReader
 }>()
 const emit = defineEmits<{ (e: 'events'): void; (e: 'recording', active: boolean): void }>()
-const availableRuns = shallowRef<TraceRun[]>([])
 const selectedRun = shallowRef<TraceRun | null>(null)
-const runPageCursors = ref<(string | null)[]>([null])
-const nextRunCursor = ref<string | null>(null)
+const runListEndpoint = computed(() => basePath() + '?limit=30')
+const {
+  rows: availableRuns,
+  nextCursor: nextRunCursor,
+  error: runListError,
+  page: runPageNo,
+  refresh: refreshRunList,
+  turn: turnRunList,
+} = useCursorPage<TraceRun>(props.api, runListEndpoint, {
+  immediate: false,
+  clearOnLoad: false,
+  errorMessage: '读取调用链失败',
+})
 const selectedCategory = ref<ActivityCategory | ''>('')
 const selectedKind = ref<SpanKind | ''>('')
 const selectedDiagnostic = ref<DiagnosticCategory | 'all'>('all')
@@ -289,17 +298,24 @@ async function readEntries<T extends TraceSpan>(
  * 同步执行列表，并保留按 Trace ID 搜索或手动选中的链路，即使它位于别页。
  * @param preferredId - 要保留的链路编号，翻页时为空。
  * @param requestId - 本次读取的代数。
+ * @param forward - 翻页方向，刷新时不传。
  * @returns 当前应显示的执行记录。
  */
-async function readRuns(preferredId: string | null, requestId: number): Promise<TraceRun | null> {
-  const query = new URLSearchParams({ limit: '30' })
-  const cursor = runPageCursors.value.at(-1)
-  if (cursor) query.set('cursor', cursor)
-  const page = await props.api<CursorPage<TraceRun>>(basePath() + '?' + query)
+async function readRuns(
+  preferredId: string | null,
+  requestId: number,
+  forward?: boolean,
+): Promise<TraceRun | null> {
+  const ok = forward === undefined ? await refreshRunList() : await turnRunList(forward)
   if (requestSequence !== requestId) return null
-  let target = page.items[0] ?? null
+  if (!ok) {
+    if (runListError.value) throw new Error(runListError.value)
+    return null
+  }
+  const items = availableRuns.value
+  let target = items[0] ?? null
   if (preferredId) {
-    const match = page.items.find((entry) => entry.trace_id === preferredId)
+    const match = items.find((entry) => entry.trace_id === preferredId)
     if (match) target = match
     else {
       const exact = await props.api<CursorPage<TraceRun>>(
@@ -308,11 +324,9 @@ async function readRuns(preferredId: string | null, requestId: number): Promise<
       if (requestSequence !== requestId) return null
       target = exact.items[0] ?? null
       if (!target || target.trace_id !== preferredId) throw new Error('未找到所选执行链路')
-      page.items.unshift(target)
+      availableRuns.value = [target, ...items]
     }
   }
-  availableRuns.value = page.items
-  nextRunCursor.value = page.next_cursor
   return target
 }
 
@@ -320,11 +334,13 @@ async function readRuns(preferredId: string | null, requestId: number): Promise<
  * 获取当前链路与所选类型的节点，筛选切换时清除旧的分页位置。
  * @param action - 刷新、切换链路、翻页、筛选或追加节点。
  * @param traceId - 下拉列表中的执行链路编号。
+ * @param forward - 翻页时是否读取更早的一页执行版本。
  * @returns 所有当前页请求完成的异步结果。
  */
 async function load(
   action: 'refresh' | 'page' | 'select' | 'filter' | 'append',
   traceId?: string,
+  forward?: boolean,
 ): Promise<void> {
   const requestId = ++requestSequence
   loading.value = true
@@ -333,7 +349,7 @@ async function load(
     let target = selectedRun.value
     if (action === 'refresh' || action === 'page') {
       const preferredId = action === 'refresh' ? pinnedTraceId : null
-      target = await readRuns(preferredId, requestId)
+      target = await readRuns(preferredId, requestId, action === 'page' ? forward : undefined)
     } else if (action === 'select') {
       target = availableRuns.value.find((entry) => entry.trace_id === traceId) ?? null
     }
@@ -359,8 +375,7 @@ async function load(
       if (items && requestId === requestSequence) spans.value = items
     }
   } catch (cause) {
-    if (requestSequence === requestId)
-      error.value = cause instanceof Error ? cause.message : '读取调用链失败'
+    if (requestSequence === requestId) error.value = errorMessage(cause, '读取调用链失败')
   } finally {
     if (requestSequence === requestId) loading.value = false
   }
@@ -425,15 +440,13 @@ function chooseRun(event: Event): void {
 /** 加载更早的一页执行版本。 */
 function olderRuns(): void {
   if (nextRunCursor.value === null || loading.value) return
-  runPageCursors.value.push(nextRunCursor.value)
-  void load('page')
+  void load('page', undefined, true)
 }
 
 /** 回到较新的一页执行版本。 */
 function newerRuns(): void {
-  if (runPageCursors.value.length === 1 || loading.value) return
-  runPageCursors.value.pop()
-  void load('page')
+  if (runPageNo.value === 1 || loading.value) return
+  void load('page', undefined, false)
 }
 
 /** 将下一页记录追加到当前轨迹视图。 */

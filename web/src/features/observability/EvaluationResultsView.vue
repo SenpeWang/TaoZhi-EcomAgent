@@ -136,6 +136,15 @@
         @retry="loadBaselines"
         @retry-comparison="loadLatestComparison"
       />
+
+      <EvaluationMatrixSection
+        :api="api"
+        :eval-kind="evalKind"
+        :scope="scope"
+        :dataset-version="datasetVersion"
+        :datasets="kindDatasets"
+        @open-run="openRunDetail"
+      />
     </div>
 
     <el-drawer v-model="auditOpen" title="评测审计留痕" size="720px">
@@ -183,6 +192,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import type { ApiClient } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import {
   evaluationAuditActions,
   type EvaluationBaseline,
@@ -202,9 +212,11 @@ import EvaluationStatusStrip from './EvaluationStatusStrip.vue'
 import EvaluationTrendChart from './EvaluationTrendChart.vue'
 import EvaluationRunTable from './EvaluationRunTable.vue'
 import EvaluationBaselineSection from './EvaluationBaselineSection.vue'
+import EvaluationMatrixSection from './EvaluationMatrixSection.vue'
 import EvaluationBaselineDialog from './EvaluationBaselineDialog.vue'
 import EvaluationRunDetailDrawer from './EvaluationRunDetailDrawer.vue'
 import EvaluationAuditPanel from './EvaluationAuditPanel.vue'
+import './evaluations.css'
 
 const DASHBOARD_WINDOW = 30
 
@@ -232,6 +244,7 @@ const {
   catalogError,
   scope,
   datasetVersion,
+  kindDatasets,
   datasetVersions,
   versionBatchCounts,
   latestBatchVersions,
@@ -273,7 +286,7 @@ const chartMetrics = computed<EvaluationMetricSpec[]>(() =>
 const metricKey = ref('')
 
 const { trends, trendsBusy, trendsError, trendItems, latestTrend, loadTrends } =
-  useEvaluationTrends(props.api, { evalKind, scope, datasetVersion, metrics })
+  useEvaluationTrends(props.api, { evalKind, scope, datasetVersion })
 
 watch(chartMetrics, (items) => {
   if (!items.length) {
@@ -366,8 +379,7 @@ async function loadLatestComparison(): Promise<void> {
   } catch (cause) {
     if (request === comparisonRequest) {
       latestRunDetail.value = null
-      latestComparisonError.value =
-        cause instanceof Error ? cause.message : '读取最新批次基线对比失败'
+      latestComparisonError.value = errorMessage(cause, '读取最新批次基线对比失败')
     }
   } finally {
     if (request === comparisonRequest) latestComparisonBusy.value = false
@@ -452,8 +464,8 @@ watch(auditAction, () => {
 })
 
 watch(
-  () => props.preferredDatasetVersion,
-  (version) => {
+  [() => props.preferredDatasetVersion, datasetVersions],
+  ([version]) => {
     if (version && datasetVersions.value.includes(version)) datasetVersion.value = version
   },
   { immediate: true },

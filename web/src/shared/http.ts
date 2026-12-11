@@ -70,3 +70,36 @@ export async function requestJson<T>(path: string, options: RequestOptions): Pro
   validate(path, data, method)
   return data as T
 }
+
+/**
+ * 从捕获到的异常中提取可读提示；未知异常或非中文技术栈回退至默认文案。
+ * @param cause - 捕获到的异常对象。
+ * @param fallback - 兜底提示文案。
+ * @param requireChinese - 是否要求异常文本包含中文才直接展示。
+ * @returns 面向用户的提示消息。
+ */
+export function errorMessage(cause: unknown, fallback: string, requireChinese = false): string {
+  if (!(cause instanceof Error) || !cause.message) return fallback
+  if (requireChinese && !/[\u4e00-\u9fff]/.test(cause.message)) return fallback
+  return cause.message
+}
+
+/**
+ * 通过同源 Cookie 会话下载二进制文件内容。
+ * @param url - 含 /api 前缀的同源请求地址。
+ * @param statusErrors - 按 HTTP 状态码定制的错误提示。
+ * @param fallbackError - 请求失败时的默认中文提示。
+ * @returns 下载得到的 Blob 对象。
+ * @throws HTTP 响应非 2xx 时抛出中文错误。
+ */
+export async function fetchSameOriginBlob(
+  url: string,
+  statusErrors: Record<number, string> = {},
+  fallbackError = '下载文件失败',
+): Promise<Blob> {
+  const response = await fetch(url, { credentials: 'same-origin' })
+  if (!response.ok) {
+    throw new Error(statusErrors[response.status] ?? fallbackError)
+  }
+  return response.blob()
+}

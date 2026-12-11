@@ -86,6 +86,7 @@ import {
   trendWindowItems,
 } from './evaluationDashboard'
 import type { EvaluationTrends } from './evaluationTypes'
+import './evaluations.css'
 
 const props = defineProps<{
   trends: EvaluationTrends | null

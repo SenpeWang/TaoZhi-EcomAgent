@@ -3,7 +3,7 @@
  * chunk_id、document_id 定位来源，version 为引用版本，quote 为原文摘录，
  * cited 表示该引用是否在答复中被引用，page 为页码。
  */
-export interface Citation {
+interface Citation {
   chunk_id: string
   document_id: string
   title: string
@@ -36,7 +36,7 @@ export interface KnowledgeQuestion {
  * state、state_label 为采集状态及其中文名称；items_count 为采集条数；
  * brief 为平台摘要；error 为失败原因。
  */
-export interface ResearchPlatform {
+interface ResearchPlatform {
   name: string
   label: string
   state: string
@@ -52,7 +52,7 @@ export interface ResearchPlatform {
  * status 为执行状态；decision_reason、summary 为决策与产出摘要；
  * elapsed 为耗时（秒）；artifacts 为产物路径。
  */
-export interface ResearchSubagent {
+interface ResearchSubagent {
   id: string
   role: string
   display_name: string
@@ -67,15 +67,11 @@ export interface ResearchSubagent {
 }
 
 /**
- * 调研任务的评论记录。
- * author_agent 为评论智能体，body 为内容，created_at 为提交时间。
- */
-/**
  * 调研任务板条目。
  * task_key 为任务编号，role 为分工角色，status 为状态，revision 用于并发更新；
  * owner_agent 为承接智能体；brief 为任务说明；result 为执行结果；comments 为评论。
  */
-export interface ResearchTaskBoardItem {
+interface ResearchTaskBoardItem {
   id: string
   task_key: string
   role: string

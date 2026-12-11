@@ -2,14 +2,17 @@
  * 文档原件格式标签与样式映射。
  * mime_type 为当前版本原件的 MIME；未知格式返回“文件”标签。
  */
-export interface DocumentFormatTag {
+interface DocumentFormatTag {
   label: string
   type: 'danger' | 'primary' | 'success' | 'info'
 }
 
+/** Word (.docx) 文档的标准 MIME 类型。 */
+export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+
 const FORMAT_MAP: Record<string, DocumentFormatTag> = {
   'application/pdf': { label: 'PDF', type: 'danger' },
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': {
+  [DOCX_MIME]: {
     label: 'Word',
     type: 'primary',
   },

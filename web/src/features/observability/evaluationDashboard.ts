@@ -3,12 +3,12 @@ import type { EvaluationTrendItem, EvaluationTrends } from './evaluationTypes'
 /**
  * 结果页状态色：绿为正常、琥珀为关注、红为阻断、灰为无数据。
  */
-export type DashboardTone = 'success' | 'warning' | 'danger' | 'neutral'
+type DashboardTone = 'success' | 'warning' | 'danger' | 'neutral'
 
 /**
  * 结果页首屏结论：一句话状态与补充说明。
  */
-export interface DashboardHeadline {
+interface DashboardHeadline {
   tone: DashboardTone
   label: string
   detail: string

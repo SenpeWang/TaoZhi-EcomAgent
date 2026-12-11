@@ -104,9 +104,9 @@
               {{ row.question }}
             </button>
             <div class="task-meta-row">
-              <span>发起时间：{{ formatTime(row.created_at) }}</span>
+              <span>发起时间：{{ compactTime(row.created_at) }}</span>
               <span class="task-meta-sep">·</span>
-              <span :title="row.id">编号：{{ shortId(row.id) }}</span>
+              <span :title="row.id">编号：{{ shortId(row.id, 9, 4) }}</span>
               <template v-if="row.input_level >= 2">
                 <span class="task-meta-sep">·</span>
                 <span>L{{ row.input_level }}</span>
@@ -173,7 +173,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import type { Task } from './types'
-import { formatStage, stateTag, stateText, traceKind } from '../../shared/labels'
+import {
+  compactTime,
+  formatStage,
+  shortId,
+  stateTag,
+  stateText,
+  traceKind,
+} from '../../shared/labels'
 
 const props = defineProps<{
   tasks: Task[]
@@ -262,31 +269,6 @@ watch([kindFilter, stateFilter, keyword, pageSize, () => props.isReviewPage], ()
  */
 function selectStateFilter(target: string): void {
   stateFilter.value = stateFilter.value === target && target !== 'all' ? 'all' : target
-}
-
-/**
- * 将 ISO 时间字符串格式化为紧凑的本地月日时分。
- * @param iso 时间字符串。
- * @returns 可读本地时间。
- */
-function formatTime(iso?: string | null): string {
-  if (!iso) return '—'
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso.slice(0, 16).replace('T', ' ')
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const day = String(d.getDate()).padStart(2, '0')
-  const hh = String(d.getHours()).padStart(2, '0')
-  const mm = String(d.getMinutes()).padStart(2, '0')
-  return `${m}-${day} ${hh}:${mm}`
-}
-
-/**
- * 缩短任务 ID 展示，减少表格视觉噪音。
- * @param id 完整任务编号。
- * @returns 精简编号。
- */
-function shortId(id: string): string {
-  return id.length > 14 ? `${id.slice(0, 9)}…${id.slice(-4)}` : id
 }
 </script>
 

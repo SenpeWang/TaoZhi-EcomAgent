@@ -124,6 +124,7 @@ import { traceTime } from '../../shared/labels'
 import { formatPassRate } from './evaluationDashboard'
 import type { EvaluationBaseline, EvaluationComparison } from './evaluationTypes'
 import EvaluationComparisonSummary from './EvaluationComparisonSummary.vue'
+import './evaluations.css'
 
 defineProps<{
   activeBaseline: EvaluationBaseline | null

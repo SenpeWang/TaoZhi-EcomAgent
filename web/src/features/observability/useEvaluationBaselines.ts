@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import type { ApiClient, Items } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import { type EvaluationBaseline, type EvaluationKind } from './evaluationTypes'
 
 /**
@@ -43,7 +44,7 @@ export function useEvaluationBaselines(
       baselines.value = page.items
     } catch (cause) {
       if (request === baselineRequest) {
-        baselinesError.value = cause instanceof Error ? cause.message : '读取基线失败'
+        baselinesError.value = errorMessage(cause, '读取基线失败')
       }
     } finally {
       if (request === baselineRequest) baselinesBusy.value = false

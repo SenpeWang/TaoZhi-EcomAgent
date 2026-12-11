@@ -36,6 +36,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import type { ApiReader, CursorPage } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import type { TraceOwner } from './types'
 
 const props = defineProps<{ modelValue: string; api: ApiReader }>()
@@ -62,7 +63,7 @@ async function loadOwners(): Promise<void> {
     nextOwnerCursor.value = page.next_cursor
   } catch (cause) {
     if (requestId === ownerRequestSequence) {
-      ownerError.value = cause instanceof Error ? cause.message : '读取用户列表失败'
+      ownerError.value = errorMessage(cause, '读取用户列表失败')
     }
   } finally {
     if (requestId === ownerRequestSequence) ownerLoading.value = false

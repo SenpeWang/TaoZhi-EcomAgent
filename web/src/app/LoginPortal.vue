@@ -122,7 +122,7 @@
             <el-option
               v-for="acc in info.quick_accounts"
               :key="acc.username"
-              :label="`${acc.display_name}（@${acc.username} · ${formatRoleBadge(acc.role)}）`"
+              :label="`${acc.display_name}（@${acc.username} · ${roleBadgeLabel(acc.role)}）`"
               :value="acc.username"
             >
               <div class="quick-option-row">
@@ -130,8 +130,8 @@
                   {{ acc.display_name }}
                   <small>@{{ acc.username }}</small>
                 </span>
-                <span class="sandbox-role-pill" :class="roleTone(acc.role)">
-                  {{ formatRoleBadge(acc.role) }}
+                <span class="sandbox-role-pill" :class="roleBadgeTone(acc.role)">
+                  {{ roleBadgeLabel(acc.role) }}
                 </span>
               </div>
             </el-option>
@@ -146,6 +146,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
+import { roleBadgeLabel, roleBadgeTone } from '../shared/labels'
 import robotUrl from '../assets/robot.svg'
 import type { QuickAccount, WorkspaceInfo } from './workspaceTypes'
 
@@ -208,29 +209,5 @@ function onSelectQuickAccount(uname: string): void {
       break
     }
   }
-}
-
-/**
- * 将角色编码映射为规范企业角色名称。
- * @param role - 服务端返回的角色名称。
- * @returns 企业角色文案。
- */
-function formatRoleBadge(role: string): string {
-  if (role.includes('老板') || role.includes('boss')) return '企业负责人'
-  if (role.includes('组长') || role.includes('leader')) return '部门主管'
-  if (role.includes('管理员') || role.includes('admin')) return '系统管理员'
-  return '普通员工'
-}
-
-/**
- * 根据角色名称返回统一的语义配色类名。
- * @param role - 服务端返回的角色名称。
- * @returns 配色样式类。
- */
-function roleTone(role: string): string {
-  if (role.includes('老板') || role.includes('boss')) return 'tone-exec'
-  if (role.includes('组长') || role.includes('leader')) return 'tone-lead'
-  if (role.includes('管理员') || role.includes('admin')) return 'tone-admin'
-  return 'tone-member'
 }
 </script>

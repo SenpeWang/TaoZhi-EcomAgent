@@ -43,6 +43,7 @@
 import { type EvaluationAuditLog } from './evaluationTypes'
 import { auditActionLabel, summarizeJson } from './evaluationHelpers'
 import { traceTime } from '../../shared/labels'
+import './evaluations.css'
 
 defineProps<{
   auditLogs: EvaluationAuditLog[]

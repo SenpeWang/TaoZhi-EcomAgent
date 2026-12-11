@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { errorMessage } from './http'
 
 /**
  * 管理当前组件的并行操作计数，统一显示服务端错误并忽略已取消的交互。
@@ -19,7 +20,7 @@ export function useWorkspaceAction() {
     } catch (error: unknown) {
       if (error === 'cancel' || error === 'close') return
       if (error instanceof DOMException && error.name === 'AbortError') return
-      ElMessage.error(error instanceof Error ? error.message : '操作未完成，请稍后重试')
+      ElMessage.error(errorMessage(error, '操作未完成，请稍后重试'))
     } finally {
       pending.value--
     }

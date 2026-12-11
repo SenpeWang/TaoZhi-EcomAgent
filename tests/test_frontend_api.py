@@ -258,7 +258,6 @@ def test_evaluation_center_contracts_and_baseline_scope():
 import assert from 'node:assert/strict'
 import { requestApi } from './web/src/app/workspaceApi.ts'
 import { workspaceNavigation } from './web/src/app/workspaceNavigation.ts'
-import { formatEvaluationRatio } from './web/src/features/observability/evaluationTypes.ts'
 import { dashboardHeadline, formatPassRate, formatPointDelta, trendWindowItems } from './web/src/features/observability/evaluationDashboard.ts'
 
 const pages = workspaceNavigation({id:'member'}, {}, 0, 0).flatMap(group => group.items)
@@ -298,25 +297,53 @@ async function load(resource, data) {
 assert.deepEqual((await load('/evaluations/runs?owner_id=all',{items:[run],next_cursor:'next'})).items,[run])
 await assert.rejects(load('/evaluations/runs', {items:[run]}), /评测记录响应异常/)
 await assert.rejects(load('/evaluations/runs', {items:[{...run,transcript_sha256:123}],next_cursor:null}), /评测记录响应异常/)
-const empty = {numerator:0,denominator:0,rate:null}
-const zero = {numerator:0,denominator:2,rate:0}
-const half = {numerator:1,denominator:2,rate:0.5}
-const metrics = {required_tool_coverage:empty,parameter_accuracy:half,reference_fact_coverage:zero,
-  call_coverage_among_known:empty,measured_prompt_tokens:0,measured_completion_tokens:null}
+const metrics = { task_completion: 0.75, measured_prompt_tokens: 120 }
 const detail = {run,metrics,comparison:null}
 assert.equal((await load(path, detail)).comparison,null)
-assert.equal(formatEvaluationRatio(empty),'无可判定样本')
-assert.equal(formatEvaluationRatio(zero),'0.0%（0/2）')
-assert.equal(formatEvaluationRatio(half),'50.0%（1/2）')
 await assert.rejects(load(path, {...detail,run:{...run,run_id:'other'}}), /评测记录响应异常/)
-for (const key of ['required_tool_coverage','parameter_accuracy','reference_fact_coverage','call_coverage_among_known']) {
-  const missing = {...metrics}
-  delete missing[key]
-  await assert.rejects(load(path, {...detail,metrics:missing}), /评测记录响应异常/)
-  for (const invalid of [null, {...empty,rate:0}, {...zero,rate:null}, {...half,denominator:0}]) {
-    await assert.rejects(load(path, {...detail,metrics:{...metrics,[key]:invalid}}), /评测记录响应异常/)
-  }
+for (const invalidMetrics of [null, [], 'invalid']) {
+  await assert.rejects(load(path, {...detail,metrics:invalidMetrics}), /评测记录响应异常/)
 }
+const profile = {
+  profile_id:'p1', eval_kind:'agent', version_no:1, version_tag:'v1', digest:'d',
+  prompt_sha256:'s', notes:'', created_by:'u', created_at:'2026-01-01T00:00:00Z',
+  tech_stack:{}, retrieval_params:{}, prompt_snapshots:{},
+}
+assert.deepEqual((await load('/evaluations/profiles', {items:[profile]})).items, [profile])
+await assert.rejects(load('/evaluations/profiles', {}), /评测记录响应异常/)
+const baseline = {
+  baseline_id:'b1', eval_kind:'agent', dataset_id:'ds1', dataset_version:'v1',
+  scope:'full', mode:'live', run_id:'test-a', note:'ok', created_by:'u',
+  created_at:'2026-01-01T00:00:00Z', active:true,
+}
+assert.deepEqual((await load('/evaluations/baselines', {items:[baseline]})).items, [baseline])
+await assert.rejects(load('/evaluations/baselines', {items:[{...baseline,mode:'synthetic_trace_regrade'}]}), /评测记录响应异常/)
+const audit = {
+  audit_id:'a1', tenant_id:'t1', actor_id:'u1', action:'set_baseline',
+  target_id:'test-a', summary:{}, created_at:'2026-01-01T00:00:00Z',
+}
+assert.deepEqual((await load('/evaluations/audit-logs', {items:[audit], next_cursor:null})).items, [audit])
+await assert.rejects(load('/evaluations/audit-logs', {items:[audit]}), /评测记录响应异常/)
+const job = {job_id:'j1', state:'running', stage:'run', progress:20, error:'', created_at:'2026-01-01T00:00:00Z', result:null}
+assert.equal((await load('/evaluations/jobs/j1', job)).state, 'running')
+await assert.rejects(load('/evaluations/jobs/j1', {...job, state:'legacy'}), /评测记录响应异常/)
+const dataset = {dataset_id:'ds1', name:'核心集', version:'v1', status:'frozen', case_count:10, metadata:{}}
+globalThis.document = { cookie: 'ecom_csrf_demo=csrf-token' }
+globalThis.fetch = async () => Response.json(dataset)
+assert.equal((await requestApi('/evaluations/datasets/ds1/status', 'demo', () => {}, 'PATCH', {status:'frozen'})).status, 'frozen')
+globalThis.fetch = async () => Response.json({...dataset, status:'unknown'})
+await assert.rejects(requestApi('/evaluations/datasets/ds1/status', 'demo', () => {}, 'PATCH', {status:'frozen'}), /评测记录响应异常/)
+const diff = {base_dataset_id:'ds0', target_dataset_id:'ds1', added:[], removed:[], modified:[], unchanged_count:5}
+assert.equal((await load('/evaluations/datasets/diff?base_dataset_id=ds0&target_dataset_id=ds1', diff)).unchanged_count, 5)
+await assert.rejects(load('/evaluations/datasets/diff?base_dataset_id=ds0&target_dataset_id=ds1', {added:[]}), /评测记录响应异常/)
+const matrix = {runs:[{run_id:'test-a'}], cases:[{case_id:'c1', cells:{'test-a':{status:'passed', score:1}}}]}
+assert.equal((await load('/evaluations/runs/matrix', matrix)).cases.length, 1)
+await assert.rejects(load('/evaluations/runs/matrix', {runs:[]}), /评测记录响应异常/)
+const bucket = {key:'retrieval', total:2, passed:1, failed:1, unassessable:0}
+const facets = {run_id:'test-a', total_cases:2, capability:[bucket], difficulty:[], track:[], error_kind:[]}
+assert.equal((await load(path + '/facets', facets)).total_cases, 2)
+await assert.rejects(load(path + '/facets', {...facets, run_id:'other'}), /评测记录响应异常/)
+await assert.rejects(load('/research/conversations', {}), /资料列表响应异常/)
 const details = {case:item,expected:[],observed:null,steps_complete:null,verdicts:[],trace_link:null}
 const casePath = path + '/cases/SYN-X'
 assert.deepEqual(await load(casePath, details),details)

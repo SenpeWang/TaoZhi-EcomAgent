@@ -86,12 +86,12 @@
             </li>
           </ol>
           <el-empty v-else description="暂无阶段事件" :image-size="48" />
-          <div v-if="detail.has_more_events || cursors.length > 1" class="toolbar">
-            <span>第 {{ cursors.length }} 页事件</span>
-            <el-button :disabled="busy || cursors.length === 1" @click="previousEvents">
+          <div v-if="detail.has_more_events || eventPage > 1" class="toolbar">
+            <span>第 {{ eventPage }} 页事件</span>
+            <el-button :disabled="busy || eventPage === 1" @click="turnEvents(false)">
               上一页
             </el-button>
-            <el-button :disabled="busy || !detail.has_more_events" @click="nextEvents">
+            <el-button :disabled="busy || !detail.has_more_events" @click="turnEvents(true)">
               下一页
             </el-button>
           </div>
@@ -100,7 +100,7 @@
     </div>
     <template #footer>
       <span v-if="active" class="live-hint">每 5 秒自动更新</span>
-      <el-button :loading="busy" @click="loadDetail">刷新轨迹</el-button>
+      <el-button :loading="busy" @click="refreshDetail">刷新轨迹</el-button>
       <el-button @click="emit('close')">关闭</el-button>
     </template>
   </el-dialog>
@@ -109,6 +109,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { formatStage, stateTag, stateText, traceKind, traceTime } from '../../shared/labels'
+import { useCursorPage } from '../../shared/useCursorPage'
 import type { ApiReader } from '../../shared/apiTypes'
 import type { TraceDetail } from './types'
 import TraceRunInspector from './TraceRunInspector.vue'
@@ -120,12 +121,67 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 const detail = ref<TraceDetail | null>(null)
-const busy = ref(false)
-const error = ref('')
 const tab = ref('run')
 const recording = ref(false)
 const finalRefreshes = ref(0)
-const cursors = ref([0])
+const detailEndpoint = computed(
+  () => '/admin/traces/' + encodeURIComponent(props.taskId) + '?event_limit=50',
+)
+const {
+  busy,
+  error,
+  page: eventPage,
+  refresh: refreshDetail,
+  turn: turnEvents,
+} = useCursorPage<TraceDetail['events'][number], TraceDetail>(props.api, detailEndpoint, {
+  immediate: false,
+  clearOnLoad: false,
+  initialCursor: '0',
+  errorMessage: '读取执行轨迹失败',
+  buildPath:
+    /**
+     * 按事件游标拼接阶段事件查询参数。
+     * @param base - 基础接口路径。
+     * @param cursor - 上一页最后一条事件编号。
+     * @returns 含游标参数的完整路径。
+     */
+    (base, cursor) => base + '&after_event_id=' + encodeURIComponent(cursor || '0'),
+  extract:
+    /**
+     * 从轨迹详情提取阶段事件列表及下一页游标。
+     * @param snapshot - 轨迹详情响应。
+     * @returns 事件列表与下一页事件游标。
+     */
+    (snapshot) => ({
+      items: snapshot.events,
+      nextCursor:
+        snapshot.has_more_events && snapshot.events.length
+          ? String(snapshot.events[snapshot.events.length - 1].id)
+          : null,
+    }),
+  onSuccess:
+    /**
+     * 同步轨迹详情并处理终态后短时间内的补刷次数。
+     * @param snapshot - 最新轨迹详情快照。
+     */
+    (snapshot) => {
+      if (
+        snapshot.trace.finished_at &&
+        detail.value?.trace.finished_at !== snapshot.trace.finished_at &&
+        (detail.value?.trace.state === 'running' ||
+          detail.value?.trace.state === 'queued' ||
+          Math.abs(Date.now() - Date.parse(snapshot.trace.finished_at)) < 15000)
+      ) {
+        finalRefreshes.value = 3
+      } else if (finalRefreshes.value) finalRefreshes.value--
+      detail.value = snapshot
+    },
+  onError:
+    /** 读取轨迹详情失败时清空旧快照。 */
+    () => {
+      detail.value = null
+    },
+})
 const active = computed(
   /**
    * 检查任务是否仍在排队或执行中。
@@ -139,60 +195,14 @@ const active = computed(
 )
 let timer: number | undefined
 
-/** 读取任务最新记录及当前页的阶段事件。 */
-async function loadDetail(): Promise<void> {
-  if (busy.value) return
-  busy.value = true
-  error.value = ''
-  const query = new URLSearchParams({
-    after_event_id: String(cursors.value.at(-1)),
-    event_limit: '50',
-  })
-  try {
-    const snapshot = await props.api<TraceDetail>(
-      '/admin/traces/' + encodeURIComponent(props.taskId) + '?' + query,
-    )
-    if (
-      snapshot.trace.finished_at &&
-      detail.value?.trace.finished_at !== snapshot.trace.finished_at &&
-      (detail.value?.trace.state === 'running' ||
-        detail.value?.trace.state === 'queued' ||
-        Math.abs(Date.now() - Date.parse(snapshot.trace.finished_at)) < 15000)
-    ) {
-      finalRefreshes.value = 3
-    } else if (finalRefreshes.value) finalRefreshes.value--
-    detail.value = snapshot
-  } catch (cause) {
-    detail.value = null
-    error.value = cause instanceof Error ? cause.message : '读取执行轨迹失败'
-  } finally {
-    busy.value = false
-  }
-}
-
-/** 打开下页阶段事件。 */
-function nextEvents(): void {
-  const lastId = detail.value?.events.at(-1)?.id
-  if (!lastId || !detail.value?.has_more_events || busy.value) return
-  cursors.value.push(lastId)
-  void loadDetail()
-}
-
-/** 返回前页阶段事件。 */
-function previousEvents(): void {
-  if (cursors.value.length === 1 || busy.value) return
-  cursors.value.pop()
-  void loadDetail()
-}
-
 /** 仅在当前用户正在查看活跃任务时刷新。 */
 function refreshActive(): void {
-  if (active.value && !document.hidden) void loadDetail()
+  if (active.value && !document.hidden && !busy.value) void refreshDetail()
 }
 
 /** 加载首屏并启动可见任务轮询。 */
 function start(): void {
-  void loadDetail()
+  void refreshDetail()
   timer = window.setInterval(refreshActive, 5000)
 }
 

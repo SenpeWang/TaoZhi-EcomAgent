@@ -50,6 +50,7 @@ import * as echarts from 'echarts/core'
 import { LineChart } from 'echarts/charts'
 import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
+import { compactTime } from '../../shared/labels'
 import {
   formatMetricValue,
   type EvaluationMetricSpec,
@@ -57,6 +58,7 @@ import {
 } from './evaluationTypes'
 import { formatPassRate, trendWindowItems } from './evaluationDashboard'
 import { shortMetricLabel } from './evaluationHelpers'
+import './evaluations.css'
 
 echarts.use([LineChart, GridComponent, TooltipComponent, MarkLineComponent, CanvasRenderer])
 
@@ -123,21 +125,6 @@ function chartValue(
 }
 
 /**
- * 格式化横轴时间标签。
- * @param createdAt - 批次创建时间。
- * @returns 月-日 时:分。
- */
-function axisLabel(createdAt: string): string {
-  const date = new Date(createdAt)
-  if (Number.isNaN(date.getTime())) return ''
-  const month = String(date.getMonth() + 1).padStart(2, '0')
-  const day = String(date.getDate()).padStart(2, '0')
-  const hour = String(date.getHours()).padStart(2, '0')
-  const minute = String(date.getMinutes()).padStart(2, '0')
-  return `${month}-${day} ${hour}:${minute}`
-}
-
-/**
  * 格式化图表 tooltip：时间、指标值与门禁结论。
  * @param params - ECharts 当前点参数。
  * @returns 带换行的 tooltip 文本。
@@ -149,7 +136,7 @@ function formatTooltip(params: { dataIndex: number }[]): string {
   if (!row) return ''
   const value = row.summary?.[current?.key ?? ''] ?? null
   const gate = row.gate_passed ? '门禁通过' : '门禁阻断'
-  return `${axisLabel(row.created_at)}<br/>${current ? shortMetricLabel(current) : ''}：${
+  return `${compactTime(row.created_at, '')}<br/>${current ? shortMetricLabel(current) : ''}：${
     current ? formatMetricValue(current, value) : '—'
   }<br/>${gate}`
 }
@@ -188,7 +175,7 @@ function buildOption(): Record<string, unknown> {
     },
     xAxis: {
       type: 'category',
-      data: rows.map((row) => axisLabel(row.created_at)),
+      data: rows.map((row) => compactTime(row.created_at, '')),
       axisLabel: { color: '#64748b', fontSize: 12, hideOverlap: true },
       axisLine: { lineStyle: { color: '#e2e8f0' } },
     },
@@ -258,7 +245,7 @@ function disposeChart(): void {
 }
 
 watch(
-  () => [props.items, props.metricKey, props.windowSize],
+  () => [props.items, props.metricKey, props.windowSize, props.baselinePassRate],
   async () => {
     await nextTick()
     renderChart()

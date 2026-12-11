@@ -119,7 +119,7 @@ export function spanFields(span: TraceSpan) {
 }
 
 /** 节点在父子树中的位置及相对于整次执行的时间区间。 */
-export interface WaterfallRow {
+interface WaterfallRow {
   span: TraceSpan
   depth: number
   hasChildren: boolean

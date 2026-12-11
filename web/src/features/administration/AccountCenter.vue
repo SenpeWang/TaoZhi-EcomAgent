@@ -174,7 +174,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { roleName } from '../../shared/labels'
+import { roleName, userInitial, userTone } from '../../shared/labels'
 import { isAdmin, type User } from './types'
 
 const props = defineProps<{
@@ -192,17 +192,8 @@ const currentPassword = ref('')
 const newPassword = ref('')
 const confirmPassword = ref('')
 
-const avatarInitial = computed((): string => {
-  const raw = (props.user.display_name || props.user.username || 'U').trim()
-  return raw ? raw.slice(0, 1).toUpperCase() : 'U'
-})
-
-const clearanceTone = computed((): string => {
-  if (props.user.is_boss) return 'tone-exec'
-  if (props.user.is_leader) return 'tone-lead'
-  if (isAdmin(props.user)) return 'tone-admin'
-  return 'tone-member'
-})
+const avatarInitial = computed(() => userInitial(props.user))
+const clearanceTone = computed(() => userTone(props.user))
 
 const clearanceLabel = computed((): string => {
   if (props.user.is_boss) return '数据权限：机密 (L3) · 企业负责人'

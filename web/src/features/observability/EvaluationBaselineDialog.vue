@@ -34,8 +34,10 @@
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import type { ApiClient } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import { traceTime } from '../../shared/labels'
 import { evaluationScopeLabel, type EvaluationRun } from './evaluationTypes'
+import './evaluations.css'
 
 const props = defineProps<{
   modelValue: boolean
@@ -73,7 +75,7 @@ async function submit(): Promise<void> {
     emit('update:modelValue', false)
     emit('saved')
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : '设置基线失败'
+    error.value = errorMessage(cause, '设置基线失败')
   } finally {
     busy.value = false
   }

@@ -80,7 +80,7 @@ function validTrendItem(item: unknown): boolean {
     !isRecord(item) ||
     typeof item.run_id !== 'string' ||
     typeof item.created_at !== 'string' ||
-    !['live', 'synthetic_trace_regrade'].includes(String(item.mode)) ||
+    item.mode !== 'live' ||
     typeof item.gate_passed !== 'boolean' ||
     typeof item.is_baseline !== 'boolean' ||
     typeof item.comparable !== 'boolean'
@@ -123,7 +123,7 @@ function validEvaluationRun(item: unknown): item is JsonRecord & { run_id: strin
   return (
     isRecord(item) &&
     typeof item.run_id === 'string' &&
-    ['live', 'synthetic_trace_regrade'].includes(String(item.mode)) &&
+    item.mode === 'live' &&
     typeof item.dataset_sha256 === 'string' &&
     typeof item.judges_sha256 === 'string' &&
     ['git_sha', 'transcript_sha256', 'counterexamples_sha256', 'model_config_sha256'].every(
@@ -136,46 +136,6 @@ function validEvaluationRun(item: unknown): item is JsonRecord & { run_id: strin
       item.run_seq === null ||
       (typeof item.run_seq === 'number' && Number.isSafeInteger(item.run_seq)))
   )
-}
-
-/**
- * 校验批次的四项判定比例和可缺测的 Token 计数。
- * @param metrics - 已解析的批次指标。
- * @returns 是否能区分零样本和零命中。
- */
-function validEvaluationMetrics(metrics: unknown): boolean {
-  if (!isRecord(metrics)) return false
-  for (const key of [
-    'required_tool_coverage',
-    'parameter_accuracy',
-    'reference_fact_coverage',
-    'call_coverage_among_known',
-  ]) {
-    const ratio = metrics[key]
-    if (!isRecord(ratio)) return false
-    const { numerator, denominator, rate } = ratio
-    if (
-      typeof numerator !== 'number' ||
-      !Number.isSafeInteger(numerator) ||
-      numerator < 0 ||
-      typeof denominator !== 'number' ||
-      !Number.isSafeInteger(denominator) ||
-      denominator < numerator
-    )
-      return false
-    if (
-      denominator === 0
-        ? rate !== null
-        : typeof rate !== 'number' || !Number.isFinite(rate) || rate < 0 || rate > 1
-    )
-      return false
-  }
-  return ['measured_prompt_tokens', 'measured_completion_tokens'].every((key) => {
-    const count = metrics[key]
-    return (
-      count === null || (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0)
-    )
-  })
 }
 
 /**
@@ -361,13 +321,135 @@ function validDatasetRaw(data: JsonRecord): boolean {
 }
 
 /**
+ * 核对算法版本条目结构。
+ * @param item - 未验证的算法版本条目。
+ * @returns 是否具备算法版本核心字段。
+ */
+function validProfile(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    typeof item.profile_id === 'string' &&
+    ['agent', 'rag'].includes(String(item.eval_kind)) &&
+    typeof item.version_no === 'number' &&
+    typeof item.version_tag === 'string' &&
+    typeof item.digest === 'string' &&
+    typeof item.prompt_sha256 === 'string' &&
+    typeof item.notes === 'string' &&
+    typeof item.created_by === 'string' &&
+    typeof item.created_at === 'string' &&
+    isRecord(item.tech_stack) &&
+    isRecord(item.retrieval_params) &&
+    isRecord(item.prompt_snapshots)
+  )
+}
+
+/**
+ * 核对评测基线条目结构。
+ * @param item - 未验证的基线条目。
+ * @returns 是否具备基线归属与状态字段。
+ */
+function validBaseline(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    typeof item.baseline_id === 'string' &&
+    ['agent', 'rag'].includes(String(item.eval_kind)) &&
+    typeof item.dataset_id === 'string' &&
+    typeof item.dataset_version === 'string' &&
+    typeof item.scope === 'string' &&
+    item.mode === 'live' &&
+    typeof item.run_id === 'string' &&
+    typeof item.note === 'string' &&
+    typeof item.created_by === 'string' &&
+    typeof item.created_at === 'string' &&
+    typeof item.active === 'boolean'
+  )
+}
+
+/**
+ * 核对评测审计日志条目结构。
+ * @param item - 未验证的审计条目。
+ * @returns 是否具备审计动作与摘要字段。
+ */
+function validAuditLog(item: unknown): boolean {
+  return (
+    isRecord(item) &&
+    typeof item.audit_id === 'string' &&
+    typeof item.tenant_id === 'string' &&
+    typeof item.actor_id === 'string' &&
+    typeof item.action === 'string' &&
+    typeof item.target_id === 'string' &&
+    isRecord(item.summary) &&
+    typeof item.created_at === 'string'
+  )
+}
+
+/**
+ * 核对评测异步任务状态投影。
+ * @param data - 未验证的评测任务响应。
+ * @returns 是否包含任务标识、状态、进度与时间戳。
+ */
+function validJob(data: JsonRecord): boolean {
+  return (
+    typeof data.job_id === 'string' &&
+    ['queued', 'running', 'review', 'completed', 'cancelled', 'failed', 'rejected'].includes(
+      String(data.state),
+    ) &&
+    typeof data.stage === 'string' &&
+    typeof data.progress === 'number' &&
+    typeof data.error === 'string' &&
+    typeof data.created_at === 'string' &&
+    (data.result === null || data.result === undefined || isRecord(data.result))
+  )
+}
+
+/**
  * 校验评测结果的身份、分页边界和可展示内容，避免将另一条用例的详情显示在当前批次。
  * @param resource - 去除筛选参数的 API 路径。
  * @param data - 已解析的业务响应。
+ * @param method - HTTP 请求方法。
  * @throws 响应与所请求的评测资源不一致时抛出中文异常。
  */
-export function validateEvaluationResponse(resource: string, data: JsonRecord): void {
+export function validateEvaluationResponse(
+  resource: string,
+  data: JsonRecord,
+  method = 'GET',
+): void {
   const invalid = new Error('评测记录响应异常，请刷新后重试')
+  if (resource === '/evaluations/profiles') {
+    if (method === 'POST') {
+      if (!validProfile(data)) throw invalid
+      return
+    }
+    if (!Array.isArray(data.items) || !data.items.every(validProfile)) throw invalid
+    return
+  }
+  if (resource === '/evaluations/baselines') {
+    if (method === 'POST') return
+    if (!Array.isArray(data.items) || !data.items.every(validBaseline)) throw invalid
+    return
+  }
+  if (resource === '/evaluations/audit-logs') {
+    if (
+      !Array.isArray(data.items) ||
+      !data.items.every(validAuditLog) ||
+      (data.next_cursor !== null && typeof data.next_cursor !== 'string')
+    )
+      throw invalid
+    return
+  }
+  if (resource.startsWith('/evaluations/jobs/')) {
+    if (method === 'GET' && !validJob(data)) throw invalid
+    return
+  }
+  if (resource === '/evaluations/runs/trigger' && method === 'POST') {
+    if (
+      typeof data.job_id !== 'string' ||
+      typeof data.audit_id !== 'string' ||
+      typeof data.status !== 'string'
+    )
+      throw invalid
+    return
+  }
   if (resource === '/evaluations/metrics/catalog') {
     if (!validMetricCatalog(data)) throw invalid
     return
@@ -385,6 +467,10 @@ export function validateEvaluationResponse(resource: string, data: JsonRecord): 
     return
   }
   if (resource.startsWith('/evaluations/datasets/')) {
+    if (method === 'PATCH' && resource.endsWith('/status')) {
+      if (!validDataset(data)) throw invalid
+      return
+    }
     if (resource.endsWith('/raw')) {
       if (!validDatasetRaw(data)) throw invalid
       return
@@ -468,28 +554,11 @@ export function validateEvaluationResponse(resource: string, data: JsonRecord): 
       throw invalid
     return
   }
-  if (child === 'layers') {
-    if (
-      !isRecord(data) ||
-      typeof data.run_id !== 'string' ||
-      encodeURIComponent(data.run_id) !== runId ||
-      !['agent', 'rag'].includes(String(data.eval_kind)) ||
-      !isRecord(data.layers)
-    )
-      throw invalid
-    return
+  if (!child) {
+    if (!validEvaluationRun(data.run)) throw invalid
+    if (encodeURIComponent(data.run.run_id) !== runId) throw invalid
   }
-  if (!child && !validEvaluationRun(data.run)) throw invalid
-  if (!child && encodeURIComponent((data.run as JsonRecord).run_id as string) !== runId)
-    throw invalid
-  if (
-    !child &&
-    (data.run as JsonRecord).eval_kind !== 'rag' &&
-    !validEvaluationMetrics(data.metrics)
-  )
-    throw invalid
-  if (!child && (data.run as JsonRecord).eval_kind === 'rag' && !isRecord(data.metrics))
-    throw invalid
+  if (!child && !isRecord(data.metrics)) throw invalid
   if (
     !child &&
     data.dataset_snapshot !== null &&

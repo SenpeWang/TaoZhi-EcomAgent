@@ -12,15 +12,8 @@ import { validateSessionResponse } from './sessionResponse.ts'
  */
 function validateWorkspaceResponse(path: string, data: JsonRecord, method: string): void {
   const resource = path.split('?', 1)[0]
-  if (
-    method === 'GET' &&
-    (resource === '/evaluations/runs' ||
-      resource.startsWith('/evaluations/runs/') ||
-      resource.startsWith('/evaluations/metrics/') ||
-      resource === '/evaluations/datasets' ||
-      resource.startsWith('/evaluations/datasets/'))
-  ) {
-    validateEvaluationResponse(resource, data)
+  if (resource === '/evaluations' || resource.startsWith('/evaluations/')) {
+    validateEvaluationResponse(resource, data, method)
     return
   }
   if (resource === '/admin/traces' || resource.startsWith('/admin/traces/')) {
@@ -29,9 +22,15 @@ function validateWorkspaceResponse(path: string, data: JsonRecord, method: strin
   }
   const collection =
     method === 'GET' &&
-    (['/organizations', '/documents', '/tasks', '/users', '/approvals', '/audit'].includes(
-      resource,
-    ) ||
+    ([
+      '/organizations',
+      '/documents',
+      '/tasks',
+      '/users',
+      '/approvals',
+      '/audit',
+      '/research/conversations',
+    ].includes(resource) ||
       /^\/documents\/[^/]+\/(versions|grants|chunks)$/.test(resource))
   validateItems(data, collection)
   validateSessionResponse(path, data)

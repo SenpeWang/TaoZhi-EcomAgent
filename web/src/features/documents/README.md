@@ -2,7 +2,10 @@
 
 负责企业授权文档的检索浏览、原文上传与阅读权限申请管理。
 
-| 文件 | 用途 |
-| --- | --- |
-| `DocumentManager.vue` | 知识文档管理页面，支持按标题搜索、查看密级与格式、上传新版本、按编号查权限及提交阅读申请 |
-| `types.ts` | 定义 `DocumentRecord`、`DocumentListItem`、权限查询与阅读申请相关类型 |
+| 文件                            | 用途                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------ |
+| `DocumentManager.vue`           | 知识文档管理主页面，负责文档列表、标题检索、操作调度与对外暴露 `openDocument` 入口   |
+| `DocumentDetailDialog.vue`      | 文档详情弹窗，展示文档元信息、PDF/Markdown/Word 原件预览及切片与词嵌入热力条         |
+| `DocumentEditDialog.vue`        | 文档上传与新建/编辑弹窗，支持选择本地文件或在线编辑正文并提交审核                    |
+| `DocumentGovernanceDialogs.vue` | 文档权限治理弹窗集合，包含权限与密级设置、人员授权、历史版本、阅读申请与按编号查权限 |
+| `types.ts`                      | 定义 `DocumentRecord`、`DocumentListItem`、弹窗表单载荷、权限查询与阅读申请相关类型  |

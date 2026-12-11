@@ -1,9 +1,9 @@
 import { computed, ref, type Ref } from 'vue'
 import type { ApiClient } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import {
   EVAL_MODE,
   type EvaluationKind,
-  type EvaluationMetricSpec,
   type EvaluationScope,
   type EvaluationTrends,
 } from './evaluationTypes'
@@ -14,11 +14,10 @@ const TREND_LIMIT = 30
  * 评测趋势组合式函数：按评测体系、数据集版本与口径读取指标趋势，
  * 供结果页状态条与趋势图共用。执行方式固定为真实执行。
  * @param api - 已绑定账号的接口。
- * @param options - 当前筛选条件与指标目录。
+ * @param options - 当前筛选条件。
  * @param options.evalKind - 当前评测体系。
  * @param options.scope - 当前评测口径。
  * @param options.datasetVersion - 当前数据集版本；为空时不加版本过滤。
- * @param options.metrics - 当前口径的指标定义，用于校验目录就绪。
  * @returns 趋势数据、批次序列与读取方法。
  */
 export function useEvaluationTrends(
@@ -27,7 +26,6 @@ export function useEvaluationTrends(
     evalKind: Ref<EvaluationKind>
     scope: Ref<EvaluationScope>
     datasetVersion: Ref<string>
-    metrics: Ref<EvaluationMetricSpec[]>
   },
 ) {
   const trends = ref<EvaluationTrends | null>(null)
@@ -63,7 +61,7 @@ export function useEvaluationTrends(
       trends.value = response
     } catch (cause) {
       if (request === trendRequest) {
-        trendsError.value = cause instanceof Error ? cause.message : '读取指标趋势失败'
+        trendsError.value = errorMessage(cause, '读取指标趋势失败')
       }
     } finally {
       if (request === trendRequest) trendsBusy.value = false

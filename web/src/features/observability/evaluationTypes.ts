@@ -3,9 +3,9 @@
  */
 export type EvaluationKind = 'agent' | 'rag'
 /**
- * 评测执行方式：live 为真实调研，synthetic_trace_regrade 为合成记录回放与反例重判。
+ * 评测执行方式：live 为真实评测。
  */
-export type EvaluationMode = 'live' | 'synthetic_trace_regrade'
+type EvaluationMode = 'live'
 
 /**
  * 评测结果页固定的真实执行方式；前端不再提供执行方式选择。
@@ -25,10 +25,10 @@ export type EvaluationScope = 'full' | 'quick' | 'retrieval' | 'adversarial' | '
 export type DatasetStatus = 'draft' | 'frozen' | 'archived'
 /**
  * 评测任务状态：queued 排队、running 执行中、review 待复核、completed 已完成、
- * cancelled 已取消、failed 失败、rejected 被拒绝、legacy 为历史遗留数据。
+ * cancelled 已取消、failed 失败、rejected 被拒绝。
  */
 export type EvaluationJobState =
-  'queued' | 'running' | 'review' | 'completed' | 'cancelled' | 'failed' | 'rejected' | 'legacy'
+  'queued' | 'running' | 'review' | 'completed' | 'cancelled' | 'failed' | 'rejected'
 /**
  * 评测审计动作：登记数据集、登记算法版本、触发评测、批次入库、设置基线、清理评测数据、更新数据集状态。
  */
@@ -39,7 +39,6 @@ export type EvaluationAuditAction =
   | 'publish_run'
   | 'set_baseline'
   | 'purge_data'
-  | 'migrate_dataset_versions'
   | 'update_dataset_status'
 /**
  * 单个评测指标的口径定义。
@@ -70,7 +69,7 @@ export interface EvaluationMetricSchema {
 /**
  * 评测类型下的指标目录，label 为类型名称，scopes 按口径保存各自的指标目录。
  */
-export interface EvaluationMetricKind {
+interface EvaluationMetricKind {
   label: string
   scopes: Record<string, EvaluationMetricSchema>
 }
@@ -87,7 +86,7 @@ export interface EvaluationMetricCatalog {
  * 单个判定器的结果汇总。
  * judge、dimension 为判定器编码与所属维度；passed、failed、unassessable 为三态计数。
  */
-export interface EvaluationJudgeSummary {
+interface EvaluationJudgeSummary {
   judge: string
   dimension: string
   passed: number
@@ -182,7 +181,7 @@ export interface UpdateDatasetStatusInput {
 /**
  * 数据集版本差异中的单条用例变更摘要。
  */
-export interface EvaluationDatasetDiffItem {
+interface EvaluationDatasetDiffItem {
   case_id: string
   canonical_case_id: string
   suite: string
@@ -360,7 +359,7 @@ export interface EvaluationTrendItem {
 /**
  * 趋势区间的汇总：batches 为批次数，avg、best、latest_pass_rate 为平均、最佳与最新通过率。
  */
-export interface EvaluationTrendAggregate {
+interface EvaluationTrendAggregate {
   batches: number
   avg_pass_rate: number | null
   best_pass_rate: number | null
@@ -372,7 +371,7 @@ export interface EvaluationTrendAggregate {
  * baseline_id、run_id 定位基线；pass_rate、gate_passed 为成绩；
  * report_sha256 固定报告内容；created_at 为设置时间。
  */
-export interface EvaluationBaselineSummary {
+interface EvaluationBaselineSummary {
   baseline_id: string
   run_id: string
   note: string
@@ -441,11 +440,6 @@ export interface EvaluationCase {
   status: EvaluationStatus
   score: number | null
   hard_failure: boolean
-  capability?: string
-  difficulty?: string
-  track?: string
-  error_kind?: string
-  metric_scores?: Record<string, unknown>
 }
 
 /**
@@ -453,7 +447,7 @@ export interface EvaluationCase {
  * tool_name 为工具名；status 为执行状态；dispatched 表示是否派发；
  * data_count 为返回条数；parameter_keys、parameters_match 为参数校验信息。
  */
-export interface EvaluationStep {
+interface EvaluationStep {
   step: number | null
   tool_name: string
   status: string | null
@@ -505,6 +499,7 @@ interface EvaluationChanges {
  * excluded 为新增、仅基线、定义变更与不可判定等被排除的用例。
  */
 export interface EvaluationComparison {
+  baseline_sha256?: string
   comparable: boolean
   passed: boolean
   paired_counts: { standard: number; challenge: number }
@@ -519,43 +514,12 @@ export interface EvaluationComparison {
 }
 
 /**
- * 指标比例：numerator、denominator 为分子与分母，rate 为比例，分母为零时为空。
- */
-export interface EvaluationRatio {
-  numerator: number
-  denominator: number
-  rate: number | null
-}
-
-/**
- * 评测指标编码到中文名称的映射，用于报告与概览展示。
- */
-export const evaluationMeasures = {
-  required_tool_coverage: '必调工具覆盖率',
-  parameter_accuracy: '工具参数准确率',
-  reference_fact_coverage: '参考事实覆盖率',
-  call_coverage_among_known: 'Token 用量采集覆盖率',
-} as const
-
-/**
- * 批次指标集合，按 evaluationMeasures 的编码提供比例，
- * 并记录实际采集到的输入与输出 Token 数。
- */
-export interface EvaluationMetrics extends Record<
-  keyof typeof evaluationMeasures,
-  EvaluationRatio
-> {
-  measured_prompt_tokens: number | null
-  measured_completion_tokens: number | null
-}
-
-/**
  * 批次详情页数据。
- * metrics 为指标集合；run 为批次记录；comparison 为基线对比；
+ * metrics 为原始指标映射；run 为批次记录；comparison 为基线对比；
  * metric_schema、dataset_snapshot 为口径与数据集快照。
  */
 export interface EvaluationRunDetail {
-  metrics: EvaluationMetrics
+  metrics: Record<string, unknown>
   run: EvaluationRun
   comparison: EvaluationComparison | null
   metric_schema: EvaluationMetricSchema | null
@@ -659,22 +623,8 @@ export function evaluationScopeLabel(scope: EvaluationScope): string {
   return evaluationScopes[scope]
 }
 
-/**
- * 按有效分母展示判定比例，零样本单独标识。
- * @param ratio - 批次报告中的指标计数及比例。
- * @returns 百分比和样本数，或无可判定样本的提示。
- */
-export function formatEvaluationRatio(ratio: EvaluationRatio): string {
-  if (ratio.rate === null) return '无可判定样本'
-  return (ratio.rate * 100).toFixed(1) + '%（' + ratio.numerator + '/' + ratio.denominator + '）'
-}
-
-/**
- * 评测执行方式的中文名称映射。
- */
-export const evaluationModes = {
+const evaluationModes: Record<EvaluationMode, string> = {
   live: '真实调研',
-  synthetic_trace_regrade: '合成记录（回放与反例）',
 }
 /**
  * 评测口径的中文名称映射。
@@ -716,7 +666,6 @@ export const evaluationAuditActions: Record<EvaluationAuditAction, string> = {
   publish_run: '入库批次',
   set_baseline: '设置基线',
   purge_data: '清理评测数据',
-  migrate_dataset_versions: '历史数据集版本迁移',
   update_dataset_status: '更新数据集状态',
 }
 

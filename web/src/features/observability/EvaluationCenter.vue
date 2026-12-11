@@ -10,7 +10,7 @@
     :title="resultsTitle"
     @inspect="handleInspect"
     @launch="emit('launch', $event)"
-    @focus-consumed="emit('focus-consumed')"
+    @focus-consumed="emit('focusConsumed')"
   />
   <EvaluationLaunchView
     v-else
@@ -40,7 +40,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'inspect', taskId: string, traceId: string): void
   (e: 'launch', version?: string): void
-  (e: 'focus-consumed'): void
+  (e: 'focusConsumed'): void
 }>()
 
 const resultsTitle = computed(() => (props.kind === 'agent' ? 'Agent 评测结果' : 'RAG 评测结果'))

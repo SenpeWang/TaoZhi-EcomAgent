@@ -10,7 +10,7 @@ export interface Capabilities {
 }
 
 /** 系统管理员起始角色层级。 */
-export const ADMIN_ROLE_LEVEL = 4
+const ADMIN_ROLE_LEVEL = 4
 
 /**
  * 判断用户是否具备系统管理员层级。
@@ -25,7 +25,7 @@ export function isAdmin(user: { role_level?: number } | null | undefined): boole
  * 成员在组织节点上的任职关系。
  * node_id 为所属部门节点；role 为岗位角色；name 为可选的节点名称。
  */
-export interface Membership {
+interface Membership {
   node_id: string
   role: string
   name?: string
@@ -95,7 +95,7 @@ export interface OrganizationTree extends Organization {
  * 覆盖成员角色调整、文档授权、密级与有效期、账号重置等字段；
  * 未使用的字段按审批类型忽略。
  */
-export interface ApprovalPayload {
+interface ApprovalPayload {
   user_id?: string
   role?: string
   remove?: boolean

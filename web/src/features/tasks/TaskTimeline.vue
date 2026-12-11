@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { visibleTaskResult } from './knowledgeAnswers'
-import { ElMessage } from 'element-plus'
 import type { Task } from './types'
+import { copyText } from '../../shared/browser'
 import { formatStage, levelText, stateTag, stateText } from '../../shared/labels'
 import MarkdownReport from '../../shared/MarkdownReport.vue'
 import KnowledgeAnswer from './KnowledgeAnswer.vue'
@@ -27,15 +27,15 @@ const result = computed(() => visibleTaskResult(props.task))
 
 /**
  * 复制当前调研研报到剪贴板。
+ * @returns 复制操作完成后的异步结果。
  */
-async function copyReport(): Promise<void> {
-  if (!result.value?.report) return
-  try {
-    await navigator.clipboard.writeText(result.value.report)
-    ElMessage.success('已复制调研研报 Markdown')
-  } catch {
-    ElMessage.warning('复制失败，可选中报告正文手动复制')
-  }
+function copyReport(): Promise<void> {
+  if (!result.value?.report) return Promise.resolve()
+  return copyText(
+    result.value.report,
+    '已复制调研研报 Markdown',
+    '复制失败，可选中报告正文手动复制',
+  )
 }
 </script>
 

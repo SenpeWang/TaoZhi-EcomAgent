@@ -7,15 +7,24 @@ import type { TaskEventItem } from '../tasks/types'
  * state、stage、progress 为执行状态；attempts 为尝试次数；
  * matched_trace_id 为关联轨迹编号；created_at、started_at、finished_at 为时间信息。
  */
+export type TraceState =
+  'queued' | 'running' | 'review' | 'completed' | 'cancelled' | 'failed' | 'rejected'
+
+/**
+ * 轨迹列表摘要。
+ * kind 区分问答与调研；question 为原始提问；owner_id、username、display_name 为发起人；
+ * state、stage、progress 为执行状态；attempts 为尝试次数；
+ * matched_trace_id 为关联轨迹编号；created_at、started_at、finished_at 为时间信息。
+ */
 export interface TraceSummary {
   id: string
   kind: 'ask' | 'research'
   question: string
   owner_id: string
-  username: string | null
-  display_name: string | null
-  node_name: string | null
-  state: string
+  username: string
+  display_name: string
+  node_name: string
+  state: TraceState
   stage: string
   progress: number
   attempts: number
@@ -37,7 +46,7 @@ export interface TraceOwner {
 /**
  * 轨迹时间线事件，在任务事件基础上补充执行版本 run_version 与创建时间。
  */
-export interface TraceEvent extends TaskEventItem {
+interface TraceEvent extends TaskEventItem {
   run_version: number
   created_at: string
 }

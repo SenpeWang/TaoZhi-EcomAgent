@@ -1,5 +1,6 @@
 import { computed, ref, type Ref } from 'vue'
 import type { ApiClient, Items } from '../../shared/apiTypes'
+import { errorMessage } from '../../shared/http'
 import {
   evaluationScopes,
   type EvaluationDataset,
@@ -79,9 +80,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
   })
   const triggerDatasets = computed(() => {
     const latest = datasetVersions.value[0]
-    return activeDatasets.value
-      .filter((item) => item.version === latest)
-      .sort((left, right) => compareVersions(right.version, left.version))
+    return activeDatasets.value.filter((item) => item.version === latest)
   })
 
   /**
@@ -93,7 +92,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
       catalog.value = await api<EvaluationMetricCatalog>('/evaluations/metrics/catalog')
       ensureSelections()
     } catch (cause) {
-      catalogError.value = cause instanceof Error ? cause.message : '读取指标目录失败'
+      catalogError.value = errorMessage(cause, '读取指标目录失败')
     }
   }
 
@@ -115,7 +114,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
       ensureSelections()
     } catch (cause) {
       if (request === datasetRequest) {
-        datasetsError.value = cause instanceof Error ? cause.message : '读取数据集失败'
+        datasetsError.value = errorMessage(cause, '读取数据集失败')
       }
     } finally {
       if (request === datasetRequest) datasetsBusy.value = false
@@ -136,7 +135,7 @@ export function useEvaluationCatalog(api: ApiClient, evalKind: Ref<EvaluationKin
       profiles.value = page.items
     } catch (cause) {
       if (request === profileRequest) {
-        profilesError.value = cause instanceof Error ? cause.message : '读取算法版本失败'
+        profilesError.value = errorMessage(cause, '读取算法版本失败')
       }
     }
   }

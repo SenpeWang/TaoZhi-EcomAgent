@@ -69,7 +69,7 @@
           >
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
           </svg>
-          <span>数据权限：{{ clearanceShortText }}</span>
+          <span>数据权限：{{ clearanceText }}</span>
         </div>
       </div>
     </aside>
@@ -111,7 +111,7 @@
               </span>
               <span class="user-name-col">
                 <strong class="user-realname">{{ user.display_name }}</strong>
-                <small class="user-roles-text">{{ displayRoles(user) }}</small>
+                <small class="user-roles-text">{{ userRoleSummary(user) }}</small>
               </span>
               <svg
                 class="chevron-svg"
@@ -161,7 +161,7 @@
           :dashboard="dashboard"
           :documents="documents"
           :primary-org-name="primaryOrgName"
-          :roles="displayRoles(user)"
+          :roles="userRoleSummary(user)"
           :clearance-text="clearanceText"
           @open-document="documentManager?.openDocument($event)"
           @navigate="navigate"
@@ -186,6 +186,7 @@
             :key="`${user.id}:${user.role_level}:${evaluationKind}`"
             :api="api"
             :kind="evaluationKind"
+            :can-write-eval="canWriteEval"
             @open-run="openEvaluationRun"
             @launch="openEvaluationLaunch"
           />
@@ -194,7 +195,7 @@
             :key="`${user.id}:${user.role_level}:${currentPage}:${evaluationKind}`"
             :api="api"
             :is-admin="isAdmin(user)"
-            :can-write-eval="isAdmin(user) || Boolean(user.is_boss)"
+            :can-write-eval="canWriteEval"
             :view="evaluationView"
             :kind="evaluationKind"
             :focus-run-id="evaluationFocusRunId"
@@ -311,7 +312,13 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { requestApi } from './app/workspaceApi'
 import { useWorkspaceAction } from './shared/useWorkspaceAction'
-import { levelText } from './shared/labels'
+import {
+  levelText,
+  orgNodeName,
+  userInitial as computeUserInitial,
+  userRoleSummary,
+  userTone,
+} from './shared/labels'
 import robotUrl from './assets/robot.svg'
 import {
   isEvaluationPage,
@@ -431,6 +438,7 @@ const evaluationView = computed<'launch' | 'results'>(() =>
   currentPage.value === '测评启动' ? 'launch' : 'results',
 )
 const evaluationKindLabel = computed(() => evaluationKindMeta[evaluationKind.value].shortTitle)
+const canWriteEval = computed(() => isAdmin(user.value) || Boolean(user.value?.is_boss))
 const breadcrumbText = computed(() => {
   if (user.value?.must_change) return '账号安全'
   const group = currentPageDefinition.value.group
@@ -472,27 +480,8 @@ function navigateFromSelect(event: Event): void {
   void navigate(target.value)
 }
 
-/**
- * 获取当前登录用户的首字缩写。
- * @returns 大写头像缩写。
- */
-function computeUserInitial(): string {
-  const raw = (user.value?.display_name || user.value?.username || 'U').trim()
-  return raw ? raw.slice(0, 1).toUpperCase() : 'U'
-}
-const userInitial = computed(computeUserInitial)
-
-/**
- * 计算当前用户的角色视觉配色类名。
- * @returns 样式类名。
- */
-function computeUserTone(): string {
-  if (user.value?.is_boss) return 'tone-exec'
-  if (user.value?.is_leader) return 'tone-lead'
-  if (isAdmin(user.value)) return 'tone-admin'
-  return 'tone-member'
-}
-const userToneClass = computed(computeUserTone)
+const userInitial = computed(() => computeUserInitial(user.value))
+const userToneClass = computed(() => userTone(user.value))
 
 /**
  * 获取当前用户主归属部门名称。
@@ -500,19 +489,9 @@ const userToneClass = computed(computeUserTone)
  */
 function computePrimaryOrg(): string {
   const membership = user.value?.memberships?.[0]
-  return membership?.name || orgName(membership?.node_id) || '暂未分配部门'
+  return membership?.name || orgNodeName(organizations.value, membership?.node_id) || '暂未分配部门'
 }
 const primaryOrgName = computed(computePrimaryOrg)
-
-/**
- * 将组织节点编号解析为可读部门名称。
- * @param nodeId 组织节点编号。
- * @returns 部门名称，未命中时回退编号或占位符。
- */
-function orgName(nodeId?: string | null): string {
-  if (!nodeId) return '—'
-  return organizations.value.find((organization) => organization.id === nodeId)?.name || nodeId
-}
 
 /**
  * 推导当前账户的数据访问密级数值（L1/L2/L3）。
@@ -532,29 +511,6 @@ const clearanceText = computed(
    */
   () => levelText(currentUserLevel.value),
 )
-
-const clearanceShortText = computed(
-  /**
-   * 输出侧栏底部精简密级标识。
-   * @returns 精简密级标签。
-   */
-  () =>
-    `${currentUserLevel.value === 3 ? '机密 (L3)' : currentUserLevel.value === 2 ? '内部 (L2)' : '公开 (L1)'}`,
-)
-
-/**
- * 格式化用户信息条展示的岗位角色摘要。
- * @param row - 账号对象。
- * @returns 角色摘要文案。
- */
-function displayRoles(row: User): string {
-  const items: string[] = []
-  if (row.is_boss) items.push('企业负责人')
-  else if (row.is_leader) items.push('部门主管')
-  else items.push('普通员工')
-  if (isAdmin(row)) items.push('系统管理员')
-  return items.join(' · ')
-}
 
 /**
  * 清空客户端所有业务状态，确保退出或改密后不残留会话信息。
@@ -643,11 +599,7 @@ async function signIn(): Promise<void> {
     clearSession()
     const signedUser = result.user
     user.value = signedUser
-    loginForm.password = ''
     currentPage.value = signedUser.must_change ? '个人中心' : '工作概览'
-    evaluationKind.value = 'agent'
-    evaluationFocusRunId.value = null
-    evaluationPreferredVersion.value = ''
     await load()
   })
 }

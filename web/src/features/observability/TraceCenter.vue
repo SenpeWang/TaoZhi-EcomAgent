@@ -140,16 +140,7 @@ const props = defineProps<{ isAdmin: boolean; api: ApiReader }>()
 const searchPlaceholder = computed(() =>
   props.isAdmin ? '提问、发起人、任务 ID 或 Trace ID' : '提问、任务 ID 或 Trace ID',
 )
-const states = [
-  'queued',
-  'running',
-  'review',
-  'completed',
-  'failed',
-  'cancelled',
-  'rejected',
-  'legacy',
-]
+const states = ['queued', 'running', 'review', 'completed', 'failed', 'cancelled', 'rejected']
 const selectedOwnerId = ref('all')
 
 const keyword = ref('')

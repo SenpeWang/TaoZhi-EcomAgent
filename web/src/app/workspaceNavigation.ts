@@ -134,7 +134,7 @@ export { workspacePages }
  * title 为分组标题；nested 表示渲染为可展开目录（测评中心）；
  * items 为分组下当前身份可访问的页面及其图标与待办数量 badge。
  */
-export interface NavigationGroup {
+interface NavigationGroup {
   title: string
   nested?: boolean
   items: { page: WorkspacePage; iconPaths: string[]; badge?: number }[]

@@ -6,7 +6,7 @@ import type { EvaluationKind } from './evaluationTypes'
 /**
  * 评测体系展示元数据：标题、短标题与说明。
  */
-export interface EvaluationKindMeta {
+interface EvaluationKindMeta {
   title: string
   shortTitle: string
   description: string

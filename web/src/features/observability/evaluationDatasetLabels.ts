@@ -116,15 +116,6 @@ export function categoryLabel(value: string): string {
 }
 
 /**
- * 返回业务主题的可读名称；主题本身为中文时直接使用。
- * @param value - topic 值。
- * @returns 中文主题或原值。
- */
-export function topicLabel(value: string): string {
-  return CATEGORY_LABELS[value] ?? value
-}
-
-/**
  * 返回数据集版本的人类可读状态。
  * @param version - 当前版本。
  * @param latestVersion - 最新版本。

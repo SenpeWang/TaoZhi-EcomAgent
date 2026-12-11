@@ -57,14 +57,6 @@
   flex-wrap: wrap;
   gap: 8px;
 }
-.evaluation-subsection {
-  margin-bottom: 18px;
-}
-.evaluation-subsection h4 {
-  margin: 0 0 8px;
-  font-size: 14px;
-  color: var(--tz-ink);
-}
 .evaluation-json {
   max-height: 460px;
   overflow: auto;
@@ -94,12 +86,6 @@
 .evaluation-baseline-history {
   margin-top: 12px;
 }
-.evaluation-baseline-history > summary {
-  cursor: pointer;
-  color: var(--tz-ink-secondary);
-  font-size: 14px;
-  margin-bottom: 8px;
-}
 .evaluation-job-head {
   display: flex;
   align-items: center;
@@ -109,9 +95,6 @@
 }
 .evaluation-job-head .evaluation-meta {
   margin: 0;
-}
-.evaluation-job .el-progress {
-  margin-bottom: 8px;
 }
 
 .evaluation-controls {

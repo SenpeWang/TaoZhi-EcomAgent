@@ -9,15 +9,10 @@ import { BarChart, LineChart } from 'echarts/charts'
 import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components'
 import { CanvasRenderer } from 'echarts/renderers'
 import { chartAxisStyle, chartColors, chartSeriesColors } from './chartTheme'
+import type { MetricBlock } from './types'
 
 echarts.use([BarChart, LineChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer])
 
-type MetricBlock = {
-  columns: string[]
-  rows: unknown[][]
-  meta?: { metric_key?: string }
-  [k: string]: unknown
-}
 const props = defineProps<{ data: MetricBlock }>()
 const chartContainer = ref<HTMLElement | null>(null)
 let chart: echarts.ECharts | null = null

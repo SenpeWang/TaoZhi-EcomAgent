@@ -1,4 +1,5 @@
-import { ElMessage } from 'element-plus'
+import { downloadSameOriginFile } from '../../shared/browser'
+import { isRecord } from '../../shared/response'
 import {
   evaluationAuditActions,
   type EvaluationAuditAction,
@@ -108,40 +109,22 @@ export function parseJsonObject(text: string, label: string): Record<string, unk
   } catch {
     throw new Error(label + '不是合法的 JSON')
   }
-  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new Error(label + '必须是 JSON 对象')
   }
-  return value as Record<string, unknown>
-}
-
-/**
- * 通过临时 <a> 元素触发浏览器下载并释放对象 URL。
- * @param blob - 文件内容。
- * @param filename - 保存文件名。
- */
-export function saveBlob(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  document.body.append(link)
-  link.click()
-  link.remove()
-  URL.revokeObjectURL(url)
+  return value
 }
 
 /**
  * 下载批次原始报告 JSON；未保存原始报告时给出可见提示。
  * @param runId - 批次编号。
+ * @returns 下载完成后的异步结果。
  */
-export async function downloadRunReport(runId: string): Promise<void> {
-  try {
-    const response = await fetch('/api/evaluations/runs/' + encodeURIComponent(runId) + '/report')
-    if (!response.ok) {
-      throw new Error(response.status === 404 ? '该批次未保存原始报告' : '下载原始报告失败')
-    }
-    saveBlob(await response.blob(), `eval-report-${runId}.json`)
-  } catch (cause) {
-    ElMessage.error(cause instanceof Error ? cause.message : '下载原始报告失败')
-  }
+export function downloadRunReport(runId: string): Promise<void> {
+  return downloadSameOriginFile(
+    '/api/evaluations/runs/' + encodeURIComponent(runId) + '/report',
+    `eval-report-${runId}.json`,
+    { 404: '该批次未保存原始报告' },
+    '下载原始报告失败',
+  )
 }
