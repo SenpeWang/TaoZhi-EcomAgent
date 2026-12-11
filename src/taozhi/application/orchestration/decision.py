@@ -18,6 +18,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from taozhi.domain.interfaces.rag import get_rag_ports
+from taozhi.infrastructure.ai.runtime import parse_model_json
 
 logger = logging.getLogger("taozhi.application.orchestration.decision")
 
@@ -85,7 +86,7 @@ class DecisionEngine:
 
         keys = list(options.keys())
         descriptions = [f"{k}：{options[k]}" for k in keys]
-        vectors = get_rag_ports().embeddings.encode_passages(descriptions)
+        vectors = np.asarray(get_rag_ports().embeddings.encode_passages(descriptions), dtype=np.float32)
 
         with self._cache_lock:
             self._vector_cache[opt_hash] = (keys, vectors)
@@ -185,10 +186,13 @@ class DecisionEngine:
         start_time: float,
     ) -> ChoiceResult:
         """纯本地启发式规则匹配，绝对不发起任何外部网络/LLM 请求。"""
+        from taozhi.domain.ranking import tokenize_zh
+
         matched = []
+        context_tokens = set(tokenize_zh(context))
         for k, desc in options.items():
-            words = [k] + [w for w in desc.replace("：", " ").replace("、", " ").replace("，", " ").split() if len(w) >= 2]
-            if any(w in context for w in words):
+            words = [k] + [w for w in tokenize_zh(desc) if len(w) >= 2]
+            if k in context or any(w in context_tokens or (len(w) >= 2 and w in context) for w in words):
                 matched.append(k)
         if not matched:
             matched = [list(options.keys())[0]]
@@ -213,27 +217,30 @@ class DecisionEngine:
         start_time: float,
     ) -> ChoiceResult:
         """调用结构化 Fast LLM 进行约束型离散决策。"""
-        from langchain_core.output_parsers import JsonOutputParser
+        from taozhi.domain.observability import usage_scope
+        from .prompts import ORCHESTRATION_PROMPTS
 
         options_desc = "\n".join([f"- {k}: {v}" for k, v in options.items()])
         select_mode = f"选择 1 到 {top_k} 个最匹配的选项" if multi_select else "选择 1 个最匹配的选项"
-
-        from .prompts import ORCHESTRATION_PROMPTS
 
         system_prompt, user_prompt = ORCHESTRATION_PROMPTS.render(
             "orchestration.choice",
             {"options_desc": options_desc, "select_mode": select_mode, "context": context},
         )
         try:
-            raw = get_rag_ports().model.chat(
-                [{"role": "user", "content": user_prompt or ""}],
-                system=system_prompt or "", tier="fast", max_tokens=250,
-            )
-            try:
-                data = JsonOutputParser().parse(raw)
-            except Exception as exc:
-                logger.warning("结构化决策输出解析失败，回退关键词候选（%s）", type(exc).__name__)
-                data = None
+            with usage_scope() as llm_usage:
+                raw = get_rag_ports().model.chat(
+                    [{"role": "user", "content": user_prompt or ""}],
+                    system=system_prompt or "", tier="fast", max_tokens=250,
+                )
+                llm_usage.add_json_attempt()
+                try:
+                    parsed = parse_model_json(raw, None)
+                    data = parsed if isinstance(parsed, dict) else None
+                except Exception:
+                    data = None
+                if data is None:
+                    logger.warning("结构化决策输出解析失败，回退关键词候选")
             if isinstance(data, dict):
                 candidates = data.get("selected", [])
                 if isinstance(candidates, str):

@@ -109,6 +109,7 @@ class Context:
     tools: tuple[Tool, ...] = ()
     max_tokens: int | None = None
     allow_overseas: bool | None = None
+    response_format: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)

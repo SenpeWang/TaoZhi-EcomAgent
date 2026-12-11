@@ -79,6 +79,8 @@ class OpenAICompatibleProvider:
                 request["tools"] = [self._tool(tool) for tool in context.tools]
             if context.max_tokens is not None:
                 request["max_tokens"] = int(context.max_tokens)
+            if context.response_format is not None:
+                request["response_format"] = dict(context.response_format)
             for chunk in client.chat.completions.create(**request):
                 usage = self._usage(chunk) or usage
                 if not getattr(chunk, "choices", None):
@@ -103,12 +105,21 @@ class OpenAICompatibleProvider:
                             buffer["arguments"] += str(function.arguments)
             for index in sorted(tool_buffers):
                 buffer = tool_buffers[index]
+                raw_args = buffer["arguments"] or "{}"
                 try:
-                    arguments = json.loads(buffer["arguments"] or "{}")
-                except json.JSONDecodeError:
-                    yield StreamEvent(type="error", error="tool arguments 不是合法 JSON")
-                    yield StreamEvent(type="done", error="tool arguments 不是合法 JSON")
-                    return
+                    parsed_args = json.loads(raw_args)
+                    if not isinstance(parsed_args, dict):
+                        arguments = {
+                            "__malformed_json__": raw_args,
+                            "__parse_error__": f"expected JSON object, got {type(parsed_args).__name__}",
+                        }
+                    else:
+                        arguments = parsed_args
+                except json.JSONDecodeError as exc:
+                    arguments = {
+                        "__malformed_json__": raw_args,
+                        "__parse_error__": f"{type(exc).__name__}: {exc}",
+                    }
                 yield StreamEvent(
                     type="tool_call",
                     tool_call=ToolCall(id=buffer["id"] or f"call_{index}", name=buffer["name"], arguments=arguments),
@@ -120,55 +131,31 @@ class OpenAICompatibleProvider:
             yield StreamEvent(type="done", error=message)
 
     def complete(self, model: Model, context: Context) -> AssistantMessage:
-        """非流式完成：直接走 HTTP，便于网关/测试复用同一传输层。"""
-        import httpx
-
-        try:
-            request: dict[str, Any] = {
-                "model": model.id,
-                "messages": self._messages(context),
-                "stream": False,
-            }
-            if context.tools:
-                request["tools"] = [self._tool(tool) for tool in context.tools]
-            if context.max_tokens is not None:
-                request["max_tokens"] = int(context.max_tokens)
-            response = httpx.post(
-                self._config.base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {self._config.api_key}"},
-                json=request,
-                timeout=self._request_timeout(),
-            )
-            response.raise_for_status()
-            payload = response.json()
-            choice = payload["choices"][0]
-            message = choice.get("message") or {}
-            calls = []
-            for call in message.get("tool_calls") or []:
-                function = call.get("function") or {}
-                calls.append(ToolCall(
-                    id=str(call.get("id") or ""),
-                    name=str(function.get("name") or ""),
-                    arguments=json.loads(function.get("arguments") or "{}"),
-                ))
-            finish = str(choice.get("finish_reason") or "")
-            usage = payload.get("usage") or {}
-            details = usage.get("prompt_tokens_details") or {}
-            return AssistantMessage(
-                content=str(message.get("content") or ""),
-                tool_calls=tuple(calls),
-                stop_reason=(
-                    "tool_calls" if calls else "length" if finish == "length" else "stop"
-                ),
-                usage=Usage(
-                    input_tokens=int(usage.get("prompt_tokens") or 0),
-                    output_tokens=int(usage.get("completion_tokens") or 0),
-                    cache_read_tokens=(int(details["cached_tokens"]) if details.get("cached_tokens") is not None else None),
-                    total_tokens=int(usage.get("total_tokens") or 0) or None,
-                ),
-            )
-        except Exception as exc:
-            return AssistantMessage(stop_reason="error", error=f"{type(exc).__name__}: {exc}")
+        """非流式完成：聚合 stream() 事件流以统一传输层、超时与结构化响应处理。"""
+        text_parts: list[str] = []
+        calls: list[ToolCall] = []
+        usage: Usage | None = None
+        last_error: str | None = None
+        for event in self.stream(model, context):
+            if event.type == "text_delta" and event.delta:
+                text_parts.append(event.delta)
+            elif event.type == "tool_call" and event.tool_call is not None:
+                calls.append(event.tool_call)
+            elif event.type == "error":
+                last_error = event.error or "stream error"
+            elif event.type == "done":
+                usage = event.usage or usage
+                if event.error:
+                    last_error = event.error
+        if last_error and not text_parts and not calls:
+            return AssistantMessage(stop_reason="error", error=last_error, usage=usage)
+        return AssistantMessage(
+            content="".join(text_parts),
+            tool_calls=tuple(calls),
+            stop_reason="tool_calls" if calls else ("error" if last_error else "stop"),
+            usage=usage,
+            error=last_error,
+        )
 
     @staticmethod
     def _tool(tool: Tool) -> dict[str, Any]:

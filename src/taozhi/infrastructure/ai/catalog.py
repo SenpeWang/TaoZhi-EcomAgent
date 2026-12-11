@@ -30,17 +30,27 @@ def _add(entries: list[tuple[object, Model]], *, endpoint_id: str, label: str,
     entries.append((OpenAICompatibleProvider(config), model))
 
 
-def build_default_fallback(settings: Any, *, allow_overseas: bool = True) -> FallbackProvider:
-    """按旧路由优先级构建 Provider 回退链。"""
+def build_default_fallback(
+    settings: Any,
+    *,
+    allow_overseas: bool = True,
+    tier: str = "fast",
+) -> FallbackProvider:
+    """按路由优先级与模型档位构建 Provider 回退链。"""
     max_tokens = int(getattr(settings, "llm_max_tokens", 8192) or 8192)
     timeout = float(getattr(settings, "llm_timeout", 120.0) or 120.0)
     budget_seconds = float(getattr(settings, "llm_call_budget_seconds", 180.0) or 180.0)
-    target = str(getattr(settings, "model", "") or "sensenova-6.8-flash")
+    base_target = str(getattr(settings, "model", "") or "sensenova-6.8-flash")
+    strong_override = str(getattr(settings, "strong_model", "") or "").strip()
+    target = strong_override if (str(tier).lower() == "strong" and strong_override) else base_target
+    bailian_target = strong_override if (str(tier).lower() == "strong" and strong_override) else str(
+        getattr(settings, "bailian_model", "") or "deepseek-v4.1-flash"
+    )
     entries: list[tuple[object, Model]] = []
     _add(entries, endpoint_id="bailian", label="阿里云百炼",
          base_url=str(getattr(settings, "bailian_base_url", "")),
          api_key=str(getattr(settings, "bailian_api_key", "")),
-         model_id=str(getattr(settings, "bailian_model", "") or "deepseek-v4.1-flash"),
+         model_id=bailian_target,
          max_tokens=max_tokens, timeout=timeout, budget_seconds=budget_seconds)
     if allow_overseas:
         _add(entries, endpoint_id="sensenova_overseas", label="商汤海外版",
@@ -72,10 +82,10 @@ def build_default_fallback(settings: Any, *, allow_overseas: bool = True) -> Fal
                             budget_seconds=budget_seconds)
 
 
-def build_default_models(settings: Any, *, allow_overseas: bool = True) -> Models:
+def build_default_models(settings: Any, *, allow_overseas: bool = True, tier: str = "fast") -> Models:
     """构造注册了默认回退链的 Models。"""
     models = Models()
-    models.register(build_default_fallback(settings, allow_overseas=allow_overseas))
+    models.register(build_default_fallback(settings, allow_overseas=allow_overseas, tier=tier))
     return models
 
 

@@ -25,22 +25,43 @@ def tier_name(tier: Any) -> str:
     return str(tier.value if hasattr(tier, "value") else tier)
 
 
-def resolve_default_model(settings: Any, *, allow_overseas: bool = True) -> tuple[Any, Model]:
-    """按运行配置构建默认模型注册表并选出主模型。"""
-    models = build_default_models(settings, allow_overseas=allow_overseas)
+def resolve_default_model(
+    settings: Any,
+    *,
+    allow_overseas: bool = True,
+    tier: Any = "fast",
+) -> tuple[Any, Model]:
+    """按运行配置与模型档位构建默认模型注册表并选出主模型。"""
+    models = build_default_models(settings, allow_overseas=allow_overseas, tier=tier_name(tier))
     candidates = models.list_models()
     model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
     return models, model
 
 
+def _decode_first_json(text: str) -> Any:
+    """容错提取首个完整 JSON 对象或数组，兼容前后缀说明文字与代码块围栏。"""
+    cleaned = str(text or "").strip()
+    if cleaned.startswith("```"):
+        cleaned = cleaned.split("\n", 1)[-1]
+        if cleaned.rstrip().endswith("```"):
+            cleaned = cleaned.rsplit("```", 1)[0].strip()
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        decoder = json.JSONDecoder()
+        for idx, ch in enumerate(cleaned):
+            if ch in "{[":
+                try:
+                    obj, _ = decoder.raw_decode(cleaned[idx:])
+                    return obj
+                except json.JSONDecodeError:
+                    continue
+        raise
+
+
 def parse_model_json(raw: str, schema: Any) -> Any:
-    """清洗围栏并解析模型 JSON，传入 Pydantic 模型时同步校验。"""
-    text = raw.strip()
-    if text.startswith("```"):
-        text = text.split("\n", 1)[-1]
-        if text.rstrip().endswith("```"):
-            text = text.rsplit("```", 1)[0]
-    data = json.loads(text)
+    """清洗围栏并提取合法 JSON，传入 Pydantic 模型时同步校验。"""
+    data = _decode_first_json(raw)
     if schema is not None and hasattr(schema, "model_validate"):
         return schema.model_validate(data)
     return data
@@ -211,11 +232,12 @@ class AiModelClient(ModelClient):
 class AiAgentModelSession(AgentModelSession):
     """基于 AI Models 的原生工具调用会话。"""
 
-    def __init__(self, models: Any, model: Model, *, tier: str = "fast") -> None:
-        """保存 Models、默认模型与计费档位。"""
+    def __init__(self, models: Any, model: Model, *, tier: str = "fast", on_attempt: Any = None) -> None:
+        """保存 Models、默认模型、计费档位与尝试回调。"""
         self._models = models
         self._model = model
         self._tier = tier_name(tier)
+        self._on_attempt = on_attempt
 
     @property
     def model(self) -> Model:
@@ -223,7 +245,8 @@ class AiAgentModelSession(AgentModelSession):
         return self._model
 
     def stream(self, context: Context) -> Iterator[Any]:
-        """返回归一化事件流，并记录 LLM span 与 token 用量。"""
+        """返回归一化事件流，并记录 LLM span、token 用量与模型调用账本。"""
+        started_at = time.time()
         started = time.monotonic()
         usage: Any = None
         failover = False
@@ -245,14 +268,23 @@ class AiAgentModelSession(AgentModelSession):
                 failed = True
                 raise
             finally:
+                elapsed_s = time.monotonic() - started
                 record_llm_span(
                     span,
                     tier=self._tier,
-                    elapsed_seconds=time.monotonic() - started,
+                    elapsed_seconds=elapsed_s,
                     usage=usage,
                     failed=failed,
                     failover=failover,
                 )
+                if self._on_attempt is not None:
+                    self._on_attempt({
+                        "latency_ms": int(elapsed_s * 1000),
+                        "prompt_tokens": usage.input_tokens if usage is not None else 0,
+                        "completion_tokens": usage.output_tokens if usage is not None else 0,
+                        "outcome": "failed" if failed else "ok",
+                        "started_at": started_at,
+                    })
 
 
 class AiModelRuntime(ModelRuntime):
@@ -260,10 +292,10 @@ class AiModelRuntime(ModelRuntime):
 
     @contextmanager
     def client(self, *, on_attempt: Any = None, settings: Any = None,
-               allow_overseas: bool = True) -> Iterator[ModelClient]:
+               allow_overseas: bool = True, tier: Any = "fast") -> Iterator[ModelClient]:
         """打开模型客户端。"""
         current = settings or taozhi_config.get_settings()
-        models, model = resolve_default_model(current, allow_overseas=allow_overseas)
+        models, model = resolve_default_model(current, allow_overseas=allow_overseas, tier=tier)
         yield AiModelClient(
             models,
             model,
@@ -274,11 +306,12 @@ class AiModelRuntime(ModelRuntime):
 
     @contextmanager
     def agent_client(self, *, settings: Any = None,
-                     allow_overseas: bool = True) -> Iterator[AgentModelSession]:
+                     allow_overseas: bool = True, tier: Any = "fast",
+                     on_attempt: Any = None) -> Iterator[AgentModelSession]:
         """打开原生工具调用模型会话。"""
         current = settings or taozhi_config.get_settings()
-        models, model = resolve_default_model(current, allow_overseas=allow_overseas)
-        yield AiAgentModelSession(models, model)
+        models, model = resolve_default_model(current, allow_overseas=allow_overseas, tier=tier)
+        yield AiAgentModelSession(models, model, tier=tier_name(tier), on_attempt=on_attempt)
 
 
 def configure_default_model_runtime() -> None:

@@ -47,7 +47,8 @@ class ModelRuntime(Protocol):
         ...
 
     def agent_client(self, *, settings: Any = None,
-                     allow_overseas: bool = True) -> AbstractContextManager[AgentModelSession]:
+                     allow_overseas: bool = True, tier: Any = "fast",
+                     on_attempt: Any = None) -> AbstractContextManager[AgentModelSession]:
         """打开原生工具调用模型会话。"""
         ...
 

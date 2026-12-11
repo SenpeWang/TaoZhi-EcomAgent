@@ -90,6 +90,9 @@ class FallbackProvider:
                 last_error = f"{type(exc).__name__}: {exc}"
                 continue
             if result.stop_reason != "error":
+                if not str(result.content or "").strip() and not result.tool_calls:
+                    last_error = "模型返回空正文"
+                    continue
                 return replace(result, failover=True) if failed_before else result
             last_error = result.error or last_error
         return AssistantMessage(stop_reason="error", error=last_error)
@@ -153,9 +156,15 @@ class FallbackProvider:
                 last_error = f"{type(exc).__name__}: {exc}"
                 continue
             if first is None:
+                last_error = "模型流返回为空"
                 continue
             if first.type == "error":
                 last_error = first.error or last_error
+                _close_stream(iterator)
+                continue
+            if first.type == "done" and not first.error:
+                last_error = "模型返回空正文"
+                _close_stream(iterator)
                 continue
             yield replace(first, failover=True) if (failed_before and first.type == "done") else first
             try:
