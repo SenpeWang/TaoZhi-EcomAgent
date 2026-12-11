@@ -22,6 +22,7 @@ from ragas.metrics._faithfulness import Faithfulness
 from ragas.metrics._nv_metrics import ContextRelevance
 
 from evals import metrics
+from evals.runtime_snapshot import llm_endpoints
 from taozhi.config import load_config
 from taozhi.domain import observability as obs_metrics
 from taozhi.infrastructure.knowledge.embedding import encode_passages, encode_query
@@ -82,37 +83,9 @@ def _select_llm_endpoint(settings: Any) -> tuple[str, str, str]:
     Raises:
         RuntimeError: 未配置任何有效模型通道密钥时抛出。
     """
-    target = str(getattr(settings, "model", "") or "").strip()
-    candidates = (
-        (
-            str(getattr(settings, "bailian_base_url", "") or ""),
-            str(getattr(settings, "bailian_api_key", "") or ""),
-            str(getattr(settings, "bailian_model", "") or target),
-        ),
-        (
-            str(getattr(settings, "sensenova_overseas_base_url", "") or ""),
-            str(getattr(settings, "sensenova_overseas_api_key", "") or ""),
-            str(getattr(settings, "sensenova_overseas_model", "") or target),
-        ),
-        (
-            str(getattr(settings, "dots_base_url", "") or ""),
-            str(getattr(settings, "dots_api_key", "") or ""),
-            str(getattr(settings, "dots_model", "") or target),
-        ),
-        (
-            str(getattr(settings, "base_url", "") or ""),
-            str(getattr(settings, "api_key", "") or ""),
-            target,
-        ),
-        (
-            str(getattr(settings, "base_url", "") or ""),
-            str(getattr(settings, "sensenova_cn_secondary_api_key", "") or ""),
-            target,
-        ),
-    )
-    for base_url, api_key, model_id in candidates:
-        if base_url.strip() and api_key.strip() and model_id.strip():
-            return base_url.strip().rstrip("/"), api_key.strip(), model_id.strip()
+    for _eid, base_url, api_key, model_id in llm_endpoints(settings):
+        if base_url and api_key and model_id:
+            return base_url, api_key, model_id
     raise RuntimeError("未配置可用的大模型通道，无法运行 Ragas 生成质量评测")
 
 

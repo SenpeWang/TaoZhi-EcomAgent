@@ -10,7 +10,7 @@
 | `rebuild_es_index.py` | 按已发布切片全量重建 Elasticsearch 索引 |
 | `backup_database.py` | 备份数据库并做隔离库恢复演练 |
 | `provision_accounts.py` | 按企业规格初始化账号与任职 |
-| `seed_business_data.py`、`seed_metrics.py`、`seed_business_metrics.py` | 灌入业务夹具与指标口径 |
+| `seed_business_data.py`、`seed_metrics.py` | 灌入业务夹具与运营/业务指标口径（`seed_metrics.py --scope ops\|business\|all`） |
 | `backfill_embeddings.py` | 回填缺失向量 |
 | `embedding_server.py` | 本地向量推理服务，供 embedding 容器调用 |
 | `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件与向量服务可用后再启动目标进程 |
@@ -19,5 +19,5 @@
 | `architecture_metrics.py` | 分层依赖、服务定位器与接口/适配器规模架构度量 |
 | `check_development.py` | 前端规范、暂存快照与提交信息校验 |
 | `validate_eval_datasets.py` | 校验全版本评测数据集 `dataset_id` / `validation` 契约、证据与语料指纹，支持 `--version` 与 `--check` |
-| `archive_baseline.py`、`clean_cache.py` | 基线快照归档（可修订）与缓存清理 |
+| `clean_cache.py` | 清理本地 Python 与 pytest 缓存 |
 | `run_with_env.py` | 先载入本地 `.env` 再执行命令，供宿主侧评测与运维使用 |

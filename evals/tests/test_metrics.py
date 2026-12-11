@@ -14,24 +14,20 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "evals"))
 
 from metrics import (
+    citation_accuracy,
     flat_means,
-    hit_at_k,
+    latency_slo_report,
     ndcg_at_k,
+    paired_delta,
     pass_pow_k,
     precision_at_k,
     recall_at_k,
     reciprocal_rank,
     retrieval_report,
     summarize,
+    sut_token_report,
+    throughput_report,
 )
-
-
-def test_hit_at_k_counts_only_relevant_hits():
-    """验证 Hit@k 只统计相关命中，空集合为 0。"""
-    ranked = ["无关A", "相关X", "无关B"]
-    assert hit_at_k(ranked, {"相关X"}, 1) == 0.0
-    assert hit_at_k(ranked, {"相关X"}, 3) == 1.0
-    assert hit_at_k(ranked, set(), 3) == 0.0
 
 
 def test_precision_and_recall_are_not_the_same_number():
@@ -60,7 +56,7 @@ def test_ndcg_rewards_earlier_hits():
 
 
 def test_ndcg_full_recall_but_wrong_order_is_penalised():
-    """两个相关项都在，但顺序颠倒时 nDCG 应低于 1，而 hit/recall 抓不到这个差别。"""
+    """两个相关项都在，但顺序颠倒时 nDCG 应低于 1，而 recall 抓不到这个差别。"""
     relevant = {"相关X", "相关Y"}
     perfect = ndcg_at_k(["相关X", "相关Y"], relevant, 2)
     swapped = ndcg_at_k(["相关Y", "相关X"], relevant, 2)
@@ -122,11 +118,6 @@ def test_retrieval_report_handles_empty_input():
     assert report["per_k"] == {}
 
 
-
-
-from metrics import accuracy_report, cohen_kappa, paired_delta
-
-
 def test_paired_delta_flags_uniform_drop():
     """验证配对差值能识别显著下降并标记回归。"""
     base = [1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0]
@@ -163,79 +154,14 @@ def test_paired_delta_supports_lower_is_better():
     assert paired_delta(base, cur, higher_is_better=False)["verdict"] == "regression"
 
 
-def test_cohen_kappa_perfect_agreement():
-    """验证完全一致时 Cohen's kappa 为 1。"""
-    human = [True] * 10 + [False] * 10
-    res = cohen_kappa(human, human)
-    assert res["kappa"] == pytest.approx(1.0)
-    assert res["agreement"] == pytest.approx(1.0)
-
-
-def test_cohen_kappa_penalises_chance_agreement():
-    """judge 全判通过时原始一致率有 0.25，kappa 必须把这份蒙对扣成 0。"""
-    human = [True] * 5 + [False] * 15
-    judge = [True] * 20
-    res = cohen_kappa(human, judge)
-    assert res["agreement"] == pytest.approx(0.25)
-    assert res["kappa"] == pytest.approx(0.0, abs=1e-9)
-    assert res["verdict"] == "不可用"
-
-
-def test_cohen_kappa_empty_input():
-    """验证空输入时 kappa 为空。"""
-    res = cohen_kappa([], [])
-    assert res["n"] == 0
-    assert res["kappa"] is None
-
-
-def test_accuracy_report_carries_confidence_interval():
-    """验证准确率报告携带置信区间。"""
-    verdicts = [{"pass": True, "faithful": True, "relevant": True, "abstain": False}] * 8 + \
-               [{"pass": False, "faithful": False, "relevant": False, "abstain": False}] * 4
-    rep = accuracy_report(verdicts)
-    ci = rep["ci95"]["accuracy"]
-    assert ci[0] <= rep["accuracy"] <= ci[1]
-    assert rep["ci95"]["relevant_rate"] is not None
-
-
-from metrics import (
-    answer_correctness,
-    citation_accuracy,
-    context_relevancy,
-    fact_recall,
-    latency_slo_report,
-    refusal_breakdown,
-    sut_token_report,
-    throughput_report,
-)
-
-
-def test_context_relevancy_and_fact_recall_and_citations():
-    """验证上下文相关度、事实召回与引用统计口径。"""
-    assert context_relevancy(["doc1", "doc2", "doc1"], {"doc1"}) == pytest.approx(2 / 3)
-    assert context_relevancy([], {"doc1"}) == 0.0
-    assert fact_recall("支持 140W 与 USB-C，须使用 C1 口", ["140W", "usb-c", "5A"]) == pytest.approx(2 / 3)
-    assert fact_recall("abc", []) is None
+def test_citation_accuracy_metrics():
+    """验证回答引用边界检查与预期文档命中率。"""
     cites = [{"document_id": "d1"}, {"document_id": "d2"}]
     ca = citation_accuracy("结论A [1]，结论B [3]，结论C [2]", cites, expected_docs={"d1"})
     assert ca["total_refs"] == 3
     assert ca["valid_refs"] == 2
     assert ca["in_bounds_rate"] == pytest.approx(2 / 3)
     assert ca["expected_doc_rate"] == pytest.approx(1 / 3)
-
-
-def test_refusal_breakdown_and_answer_correctness():
-    """验证拒答细分与答案正确性加权计算。"""
-    cases = [
-        {"answerability": "answerable", "abstain": True, "pass": False},
-        {"answerability": "answerable", "abstain": False, "pass": True},
-        {"answerability": "unanswerable", "abstain": True, "pass": True},
-        {"answerability": "unanswerable", "abstain": False, "pass": False},
-    ]
-    rb = refusal_breakdown(cases)
-    assert rb["false_refusal_rate"] == pytest.approx(0.5)
-    assert rb["true_abstain_rate"] == pytest.approx(0.5)
-    assert answer_correctness(1.0, 0.8) == pytest.approx(0.25 + 0.6)
 
 
 def test_sut_token_slo_and_throughput_reports():
@@ -280,10 +206,11 @@ def test_sut_token_slo_and_throughput_reports():
 
 def test_recall_cutoff_format_matches_gate_before_and_after_archiving():
     """验证 recall@k 格式在归档前后都能正确用于门禁。"""
-    from evals.rag_eval.run import gate_check, six_metrics
+    from evals.rag_eval.reporting import gate_check, six_metrics
 
     metrics = six_metrics({"retrieval": {"recall@8": 0.75}})
     assert metrics["recall@k"]["8"] == 0.75
+    assert "faithfulness" not in metrics
     expected = ([], [("context_recall@8", 0.75, 0.80)])
     assert gate_check(metrics) == expected
     assert gate_check(json.loads(json.dumps(metrics))) == expected

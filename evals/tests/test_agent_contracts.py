@@ -1,11 +1,8 @@
-"""评测资产及生产诊断回灌边界的离线回归。"""
-import json
-
+"""评测资产与用例契约的离线回归。"""
 import pytest
 
 from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
 from evals.agent_eval.contracts import validate_cases
-from evals.agent_eval.feedback import collect_candidates
 
 CASE = {"id": "TEST", "name": "合成调研用例", "prompt": "调研合成商品"}
 
@@ -38,29 +35,3 @@ def test_duplicate_case_id_is_rejected():
     """验证重复的用例 ID 会被拒绝。"""
     with pytest.raises(ValueError, match="重复"):
         validate_cases([CASE, CASE])
-
-
-def test_feedback_counts_unique_spans_excludes_raw_text_and_distinguishes_outcomes():
-    """验证反馈统计按唯一 span 计数、剔除原始正文并区分执行结果。"""
-    activity = {
-        "trace_id": "private-trace", "span_id": "private-span", "attributes": {"prompt": "private-content"},
-        "diagnostics": [
-            {"code": "tool.timeout", "outcome": "retry", "message": "private-content"},
-            {"code": "tool.timeout", "outcome": "failed"},
-            {"code": "private-diagnostic", "outcome": "failed"},
-        ],
-    }
-    page = {"items": [activity]}
-    result = collect_candidates([page, page, {"items": [dict(activity, span_id="another-span")]}])
-    assert result["observed_traces"] == 1
-    assert result["observed_spans"] == result["unclassified_spans"] == 2
-    assert [(r["outcome"], r["affected_traces"], r["affected_spans"]) for r in result["candidates"]] == [
-        ("failed", 1, 2), ("retry", 1, 2),
-    ]
-    assert "private" not in json.dumps(result)
-
-
-def test_feedback_rejects_incomplete_activity_export():
-    """验证缺少追踪字段的活动导出被拒绝。"""
-    with pytest.raises(ValueError):
-        collect_candidates([{"items": [{"span_id": "missing-trace"}]}])

@@ -157,6 +157,18 @@ def _sha256_file(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def read_jsonl(path: Path) -> list[dict]:
+    """读取 JSONL 文件为对象列表。
+
+    Args:
+        path: JSONL 文件路径。
+
+    Returns:
+        解析后的字典列表。
+    """
+    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
 def verify_corpus(version: str) -> None:
     """校验数据集绑定的 PDF 清单指纹与当前语料一致。
 
@@ -234,6 +246,30 @@ def prompt_module_shas() -> dict[str, str]:
 def model_labels() -> dict[str, str]:
     """记录模型标识（不含任何密钥或地址中的凭据）。"""
     return {key: value for key, value in ((key, os.environ.get(key, "")) for key in MODEL_ENV_KEYS) if value}
+
+
+def llm_endpoints(settings: object) -> list[tuple[str, str, str, str]]:
+    """按运行期 Provider 目录优先级提取已配置的模型通道。
+
+    Args:
+        settings: 运行配置对象。
+
+    Returns:
+        按故障转移顺序排列的 ``(endpoint_id, base_url, api_key, model_id)`` 列表。
+    """
+    from taozhi.infrastructure.ai.catalog import build_default_fallback
+
+    fallback = build_default_fallback(settings)
+    endpoints: list[tuple[str, str, str, str]] = []
+    for provider, model in fallback._entries:
+        cfg = provider._config
+        endpoints.append((
+            str(provider.id),
+            str(model.base_url or cfg.base_url).strip().rstrip("/"),
+            str(cfg.api_key).strip(),
+            str(model.id).strip(),
+        ))
+    return endpoints
 
 
 def prompt_catalog_versions() -> dict[str, dict[str, str]]:

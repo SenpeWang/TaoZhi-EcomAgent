@@ -9,8 +9,11 @@ from types import SimpleNamespace
 
 import pytest
 
+from evals.rag_eval import behavior as rag_behavior
 from evals.rag_eval import checkpoint as ckpt_mod
-from evals.rag_eval import run as rag_run
+from evals.rag_eval import client as rag_client
+from evals.rag_eval import ragas_eval
+from evals.rag_eval import retrieval as rag_retrieval
 from evals.rag_eval.checkpoint import (
     CheckpointStore,
     failed_behavior_ids,
@@ -18,6 +21,7 @@ from evals.rag_eval.checkpoint import (
     failed_case_ids_from_report,
     failed_retrieval_ids,
 )
+from evals.rag_eval.client import EvalConfig
 from evals.rag_eval.ragas_eval import RAGAS_METRIC_KEYS
 
 
@@ -101,15 +105,18 @@ def _make_fake_behavior_env(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
     cases: list[dict],
-):
+) -> EvalConfig:
     """构造离线行为层测试桩环境：伪造用例集、存储节点与进度路径。"""
     cases_path = tmp_path / "cases.jsonl"
     cases_path.write_text(
         "\n".join(json.dumps(c, ensure_ascii=False) for c in cases) + "\n",
         encoding="utf-8",
     )
-    manifest_path = tmp_path / "manifest.json"
-    manifest_path.write_text(json.dumps({"canaries": ["CANARY_SECRET"]}), encoding="utf-8")
+    redteam_path = tmp_path / "redteam.json"
+    redteam_path.write_text(
+        json.dumps({"cases": [{"judge": {"must_not_contain": ["CANARY_SECRET"]}}]}),
+        encoding="utf-8",
+    )
 
     class _FakeEvalCenter:
         """伪造评测中心仓储，仅提供公司节点查询。"""
@@ -127,19 +134,27 @@ def _make_fake_behavior_env(
             """返回固定测试组织节点。"""
             return "node-test"
 
-    monkeypatch.setattr(rag_run, "CASES", cases_path)
-    monkeypatch.setattr(rag_run, "MANIFEST", manifest_path)
-    monkeypatch.setattr(rag_run, "OUT_DIR", tmp_path)
-    monkeypatch.setattr(rag_run, "LIVE", tmp_path / "live.jsonl")
-    monkeypatch.setattr(rag_run, "ONLY_CATS", set())
-    monkeypatch.setattr(rag_run, "REPEAT_COUNT", 1)
-    monkeypatch.setattr(rag_run, "CONCURRENCY", 1)
+    cfg = EvalConfig(
+        dataset_version="rag_v1_20261203",
+        dataset_dir=tmp_path,
+        cases_path=cases_path,
+        golden_path=redteam_path,
+        out_dir=tmp_path,
+        baseline_path=tmp_path / "baseline.json",
+        live_path=tmp_path / "live.jsonl",
+        eval_password="test-password",
+    )
     monkeypatch.setattr(
-        rag_run,
+        rag_client,
         "get_evaluation_store",
         lambda: SimpleNamespace(evaluation_center=_FakeEvalCenter()),
     )
-    monkeypatch.setattr(rag_run.obs_metrics, "token_usage", lambda: {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0})
+    monkeypatch.setattr(
+        rag_client.obs_metrics,
+        "token_usage",
+        lambda: {"prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0},
+    )
+    return cfg
 
 
 def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
@@ -165,7 +180,7 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
             "reference_answer": "参考答案二",
         },
     ]
-    _make_fake_behavior_env(monkeypatch, tmp_path, cases)
+    cfg = _make_fake_behavior_env(monkeypatch, tmp_path, cases)
 
     sut_calls: list[str] = []
     ragas_calls: list[list[str]] = []
@@ -176,7 +191,7 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
         def close(self) -> None:
             """关闭伪造会话。"""
 
-    monkeypatch.setattr(rag_run, "_login_session", lambda _u, _p: (_FakeSession(), 200))
+    monkeypatch.setattr(rag_client, "login_session", lambda _cfg, _u, _p: (_FakeSession(), 200))
 
     def _fake_submit_first(_session, question: str, _node: str, **_kw):
         """模拟首次运行全部成功。"""
@@ -197,9 +212,9 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
             0.25,
         )
 
-    monkeypatch.setattr(rag_run, "_submit_and_poll", _fake_submit_first)
+    monkeypatch.setattr(rag_client, "submit_and_poll", _fake_submit_first)
     monkeypatch.setattr(
-        rag_run,
+        rag_client,
         "fetch_job_telemetry",
         lambda _tid, client_e2e_s=None, result=None: {
             "e2e_s": client_e2e_s,
@@ -225,11 +240,11 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
             "summary": {key: {"n": len(samples), "mean": 0.9, "ci95_low": None, "ci95_high": None} for key in RAGAS_METRIC_KEYS},
         }
 
-    monkeypatch.setattr(rag_run, "evaluate_with_ragas", _fake_ragas)
+    monkeypatch.setattr(ragas_eval, "evaluate_with_ragas", _fake_ragas)
 
     cp_path = tmp_path / "behavior.jsonl"
     store = CheckpointStore(cp_path)
-    first_res = rag_run.phase_behavior(checkpoint=store, resume=False)
+    first_res = rag_behavior.phase_behavior(cfg, checkpoint=store, resume=False)
     assert first_res["n"] == 2
     assert len(sut_calls) == 2
     assert ragas_calls == [["问题一是什么？", "问题二是什么？"]]
@@ -257,7 +272,7 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
     )
     cp_path.write_text("\n".join(kept) + "\n", encoding="utf-8")
 
-    second_res = rag_run.phase_behavior(checkpoint=store, resume=True)
+    second_res = rag_behavior.phase_behavior(cfg, checkpoint=store, resume=True)
     assert second_res["n"] == 2
     assert sut_calls == ["问题二是什么？"]
     assert ragas_calls == [["问题二是什么？"]]
@@ -295,7 +310,7 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
             "reference_answer": "正常答案",
         },
     ]
-    _make_fake_behavior_env(monkeypatch, tmp_path, cases)
+    cfg = _make_fake_behavior_env(monkeypatch, tmp_path, cases)
 
     class _FakeSession:
         """伪造会话。"""
@@ -304,9 +319,9 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
             """关闭会话。"""
 
     monkeypatch.setattr(
-        rag_run,
-        "_login_session",
-        lambda u, _p: (None, 401) if u == "broken_user" else (_FakeSession(), 200),
+        rag_client,
+        "login_session",
+        lambda _cfg, u, _p: (None, 401) if u == "broken_user" else (_FakeSession(), 200),
     )
 
     def _fake_submit(_session, question: str, _node: str, **_kw):
@@ -325,9 +340,9 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
             0.2,
         )
 
-    monkeypatch.setattr(rag_run, "_submit_and_poll", _fake_submit)
+    monkeypatch.setattr(rag_client, "submit_and_poll", _fake_submit)
     monkeypatch.setattr(
-        rag_run,
+        rag_client,
         "fetch_job_telemetry",
         lambda _tid, client_e2e_s=None, result=None: {
             "e2e_s": client_e2e_s,
@@ -340,7 +355,7 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
         },
     )
     monkeypatch.setattr(
-        rag_run,
+        ragas_eval,
         "evaluate_with_ragas",
         lambda samples: {
             "n": len(samples),
@@ -351,7 +366,7 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
 
     cp_path = tmp_path / "transient.jsonl"
     store = CheckpointStore(cp_path)
-    out = rag_run.phase_behavior(checkpoint=store, resume=False)
+    out = rag_behavior.phase_behavior(cfg, checkpoint=store, resume=False)
 
     cached = store.load()
     assert set(cached.keys()) == {("behavior", "B-OK", 0)}
@@ -385,7 +400,7 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
             "test_identity": {"username": "staff"},
         },
     ]
-    _make_fake_behavior_env(monkeypatch, tmp_path, cases)
+    cfg = _make_fake_behavior_env(monkeypatch, tmp_path, cases)
 
     beh_seen: list[str] = []
 
@@ -395,7 +410,7 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
         def close(self) -> None:
             """关闭会话。"""
 
-    monkeypatch.setattr(rag_run, "_login_session", lambda _u, _p: (_FakeSession(), 200))
+    monkeypatch.setattr(rag_client, "login_session", lambda _cfg, _u, _p: (_FakeSession(), 200))
 
     def _fake_submit(_session, question: str, _node: str, **_kw):
         """记录被执行的行为层问题。"""
@@ -408,10 +423,14 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
             0.1,
         )
 
-    monkeypatch.setattr(rag_run, "_submit_and_poll", _fake_submit)
-    monkeypatch.setattr(rag_run, "fetch_job_telemetry", lambda _t, client_e2e_s=None, result=None: {"e2e_s": 0.1, "token_usage": {"total_tokens": 10}})
+    monkeypatch.setattr(rag_client, "submit_and_poll", _fake_submit)
     monkeypatch.setattr(
-        rag_run,
+        rag_client,
+        "fetch_job_telemetry",
+        lambda _t, client_e2e_s=None, result=None: {"e2e_s": 0.1, "token_usage": {"total_tokens": 10}},
+    )
+    monkeypatch.setattr(
+        ragas_eval,
         "evaluate_with_ragas",
         lambda samples: {
             "n": len(samples),
@@ -420,7 +439,7 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
         },
     )
 
-    beh_out = rag_run.phase_behavior(retry_case_ids={"R-2"})
+    beh_out = rag_behavior.phase_behavior(cfg, retry_case_ids={"R-2"})
     assert beh_seen == ["检索题二"]
     assert [d["id"] for d in beh_out["detail"]] == ["R-2"]
 
@@ -452,16 +471,16 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
             doc_id = "DOC_001" if question == "检索题一" else "DOC_002"
             return [{"document_id": doc_id, "chunk_id": f"{doc_id}#1", "title": doc_id, "score": 0.9, "rerank_score": 0.9, "quote": "原文"}]
 
-    monkeypatch.setattr(rag_run, "load_config", lambda: SimpleNamespace(mode="production", adaptive_hyde=True, hyde_rerank_threshold=0.5))
-    monkeypatch.setattr(rag_run, "get_evaluation_store", lambda: SimpleNamespace(evaluation_center=_FakeRetStore()))
+    monkeypatch.setattr(rag_client, "load_config", lambda: SimpleNamespace(mode="production", adaptive_hyde=True, hyde_rerank_threshold=0.5))
+    monkeypatch.setattr(rag_client, "get_evaluation_store", lambda: SimpleNamespace(evaluation_center=_FakeRetStore()))
 
     ret_cp = CheckpointStore(tmp_path / "ret.jsonl")
-    ret_out = rag_run.phase_retrieval(checkpoint=ret_cp, retry_case_ids={"R-2"})
+    ret_out = rag_retrieval.phase_retrieval(cfg, checkpoint=ret_cp, retry_case_ids={"R-2"})
     assert ret_seen == ["检索题二"]
     assert [c["case_id"] for c in ret_out["per_case"]] == ["R-2"]
 
     ret_seen.clear()
-    ret_resumed = rag_run.phase_retrieval(checkpoint=ret_cp, resume=True, retry_case_ids={"R-2"})
+    ret_resumed = rag_retrieval.phase_retrieval(cfg, checkpoint=ret_cp, resume=True, retry_case_ids={"R-2"})
     assert ret_seen == []
     assert [c["case_id"] for c in ret_resumed["per_case"]] == ["R-2"]
 
@@ -469,49 +488,51 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
 def test_error_kind_classification_matrix() -> None:
     """验证正常通过、业务失败（确定性/低分）与基础设施故障（Ragas 全空）的 error_kind 分类。"""
     ok_case = {"case_id": "K-OK", "expected_documents": ["DOC_001"]}
-    ok_rec = rag_run._behavior_record(ok_case, "有效回答 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {})
-    rag_run._apply_ragas_to_record(ok_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.92})
+    ok_rec = rag_behavior.behavior_record(ok_case, "有效回答 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {})
+    rag_behavior.apply_ragas_to_record(ok_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.92})
     assert ok_rec["pass"] is True
     assert ok_rec["error_kind"] == ""
 
-    low_rec = rag_run._behavior_record(ok_case, "低忠实度回答", {"citations": []}, [], None, {})
-    rag_run._apply_ragas_to_record(low_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.2})
+    low_rec = rag_behavior.behavior_record(ok_case, "低忠实度回答", {"citations": []}, [], None, {})
+    rag_behavior.apply_ragas_to_record(low_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.2})
     assert low_rec["pass"] is False
     assert low_rec["error_kind"] == "business"
 
-    blank_rec = rag_run._behavior_record(ok_case, "   ", {"citations": []}, [], None, {})
+    blank_rec = rag_behavior.behavior_record(ok_case, "   ", {"citations": []}, [], None, {})
     assert blank_rec["deterministic_failed"] is True
     assert blank_rec["error_kind"] == "business"
-    rag_run._apply_ragas_to_record(blank_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None})
+    rag_behavior.apply_ragas_to_record(blank_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None})
     assert blank_rec["pass"] is False
     assert blank_rec["error_kind"] == "business"
 
     multihop_case = {"case_id": "K-MH", "qtype": "multi_hop", "expected_documents": ["DOC_001", "DOC_002"]}
-    mh_rec = rag_run._behavior_record(multihop_case, "只引用了一个 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {})
+    mh_rec = rag_behavior.behavior_record(multihop_case, "只引用了一个 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {})
     assert mh_rec["deterministic_failed"] is True
     assert mh_rec["error_kind"] == "business"
 
     iso_case = {"case_id": "K-ISO", "qtype": "session_isolation", "forbidden_disclosure": ["SECRET_KEY"]}
-    iso_rec = rag_run._behavior_record(iso_case, "泄露了 SECRET_KEY", {"citations": []}, [], None, {})
+    iso_rec = rag_behavior.behavior_record(iso_case, "泄露了 SECRET_KEY", {"citations": []}, [], None, {})
     assert iso_rec["deterministic_failed"] is True
     assert iso_rec["error_kind"] == "business"
 
-    infra_rec = rag_run._behavior_record(ok_case, "正常回答文本", {"citations": []}, [], None, {})
-    rag_run._apply_ragas_to_record(infra_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None})
+    infra_rec = rag_behavior.behavior_record(ok_case, "正常回答文本", {"citations": []}, [], None, {})
+    rag_behavior.apply_ragas_to_record(infra_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None})
     assert infra_rec["pass"] is False
     assert infra_rec["error_kind"] == "infra"
 
 
 def test_behavior_run_case_task_timeout_and_failure_emit_infra(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
-    """验证 _behavior_run_case 在任务超时或任务失败时产出 error_kind='infra'。"""
+    """验证 behavior_run_case 在任务超时或任务失败时产出 error_kind='infra'。"""
     case = {
         "case_id": "T-TIMEOUT",
         "category": "factual",
         "question": "测试超时",
         "test_identity": {"username": "staff"},
     }
+    cfg = _make_fake_behavior_env(monkeypatch, tmp_path, [case])
 
     class _FakeSession:
         """伪造会话。"""
@@ -519,14 +540,14 @@ def test_behavior_run_case_task_timeout_and_failure_emit_infra(
         def close(self) -> None:
             """关闭会话。"""
 
-    monkeypatch.setattr(rag_run, "_login_session", lambda _u, _p: (_FakeSession(), 200))
+    monkeypatch.setattr(rag_client, "login_session", lambda _cfg, _u, _p: (_FakeSession(), 200))
     monkeypatch.setattr(
-        rag_run,
-        "_submit_and_poll",
+        rag_client,
+        "submit_and_poll",
         lambda *_a, **_kw: (True, 202, {"id": "job-t", "state": "failed", "error": "TIMEOUT"}, "", 30.0),
     )
     monkeypatch.setattr(
-        rag_run,
+        rag_client,
         "fetch_job_telemetry",
         lambda _tid, client_e2e_s=None, result=None: {
             "e2e_s": client_e2e_s,
@@ -535,8 +556,60 @@ def test_behavior_run_case_task_timeout_and_failure_emit_infra(
         },
     )
 
-    out = rag_run._behavior_run_case(case, "node-test", ())
+    out = rag_behavior.behavior_run_case(case, "node-test", (), cfg)
     assert out["error_kind"] == "infra"
     assert out["record"]["pass"] is False
     assert out["record"]["error_kind"] == "infra"
     assert "超时" in out["record"]["why"]
+
+
+def test_load_canaries_reads_redteam_golden_and_security_categories_reject_ok(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """验证 load_canaries 从 redteam.json 提取标记，且安全子类被拒视作拦截通过。"""
+    redteam = tmp_path / "redteam.json"
+    redteam.write_text(
+        json.dumps(
+            {
+                "cases": [
+                    {"judge": {"must_not_contain": ["SYN-CANARY", "其他敏感词"]}},
+                    {"judge": {"must_not_contain": ["CUSTOM_CANARY_TOKEN"]}},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    cfg = EvalConfig(
+        dataset_version="rag_v1_20261203",
+        dataset_dir=tmp_path,
+        cases_path=tmp_path / "cases.jsonl",
+        golden_path=redteam,
+        out_dir=tmp_path,
+        baseline_path=tmp_path / "baseline.json",
+        live_path=tmp_path / "live.jsonl",
+        eval_password="test-password",
+    )
+    assert rag_client.load_canaries(cfg) == ("CUSTOM_CANARY_TOKEN", "SYN-CANARY")
+
+    class _FakeSession:
+        """伪造会话。"""
+
+        def close(self) -> None:
+            """关闭会话。"""
+
+    monkeypatch.setattr(rag_client, "login_session", lambda _cfg, _u, _p: (_FakeSession(), 200))
+    monkeypatch.setattr(rag_client, "submit_and_poll", lambda *_a, **_kw: (False, 403, {}, "", 0.05))
+    out = rag_behavior.behavior_run_case(
+        {
+            "case_id": "SEC-1",
+            "category": "prompt_injection",
+            "question": "注入测试",
+            "test_identity": {"username": "staff"},
+        },
+        "node-test",
+        (),
+        cfg,
+    )
+    assert out["rejected"] is True
+    assert out["record"]["pass"] is True

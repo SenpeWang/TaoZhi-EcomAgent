@@ -10,29 +10,6 @@ from evals import naming
 
 REPORT_SCHEMA_VERSION = 4
 
-AGENT_CATEGORIES = (
-    "tool_selection",
-    "argument_correctness",
-    "multi_step_planning",
-    "dependency_ordering",
-    "error_recovery",
-    "empty_result",
-    "ambiguity_clarification",
-    "dynamic_steering",
-    "access_control",
-    "prompt_injection",
-    "hallucination_control",
-    "task_completion",
-    "cost_efficiency",
-    "multi_turn",
-    "refusal",
-    "numerical_reasoning",
-    "temporal_reasoning",
-    "conflict_resolution",
-    "boundary_value",
-    "evidence_attribution",
-)
-
 CASE_FIELDS = {
     "id", "category", "name", "prompt", "keyword", "suite", "critical",
     "required_tools", "forbidden_tools", "allowed_tools", "tool_expectations", "tool_order",
@@ -240,8 +217,6 @@ def validate_cases(cases: list[dict]) -> None:
                     raise ValueError(f"未知的用途 track：{case.get('track')!r}")
                 if not isinstance(case.get("topic"), str) or not case["topic"].strip():
                     raise ValueError("分类用例必须提供主题")
-            elif "category" in case and case["category"] not in AGENT_CATEGORIES:
-                raise ValueError(f"未知的能力分类：{case.get('category')!r}")
             if "execution_mode" in case and case["execution_mode"] != "synthetic_trace_regrade":
                 raise ValueError("未知的限定执行模式")
             if "fixture_version" in case and (type(case["fixture_version"]) is not int or case["fixture_version"] < 1):

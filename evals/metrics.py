@@ -10,14 +10,6 @@ DEFAULT_BOOTSTRAP = 1000
 DEFAULT_SEED = 20261016
 
 
-def hit_at_k(ranked: Sequence[str], relevant: Iterable[str], k: int) -> float:
-    """前 k 条里是否至少命中一条相关项（0/1）。"""
-    exp = set(relevant)
-    if not exp:
-        return 0.0
-    return 1.0 if any(t in exp for t in ranked[:k]) else 0.0
-
-
 def precision_at_k(ranked: Sequence[str], relevant: Iterable[str], k: int) -> float:
     """前 k 个槽位中的相关项占比（固定以 k 为分母，避免返回条数不足时虚高）。"""
     if k <= 0:
@@ -167,30 +159,6 @@ def flat_means(report: dict) -> dict:
     return {k: v for k, v in flat.items() if v is not None}
 
 
-def accuracy_report(verdicts: Sequence[dict]) -> dict:
-    """答案准确率：LLM-as-judge 的判定汇总。
-
-    accuracy = 通过率（含正确拒答）；另报忠实度、切题度、正确拒答率三个分项——
-    只有总通过率会掩盖"答了但编造"和"该拒答却硬答"两类问题。
-    """
-    n = len(verdicts)
-    if not n:
-        return {"n": 0, "accuracy": None, "grounded_rate": None,
-                "relevant_rate": None, "abstain_rate": None, "ci95": {}}
-    acc = sum(1 for v in verdicts if v.get("pass")) / n
-    grounded = sum(1 for v in verdicts if v.get("faithful")) / n
-    relevant = sum(1 for v in verdicts if v.get("relevant")) / n
-    abstain = sum(1 for v in verdicts if v.get("abstain")) / n
-    return {"n": n, "accuracy": acc, "grounded_rate": grounded,
-            "relevant_rate": relevant, "abstain_rate": abstain,
-            "ci95": {
-                "accuracy": _ci([1.0 if v.get("pass") else 0.0 for v in verdicts]),
-                "grounded_rate": _ci([1.0 if v.get("faithful") else 0.0 for v in verdicts]),
-                "relevant_rate": _ci([1.0 if v.get("relevant") else 0.0 for v in verdicts]),
-                "abstain_rate": _ci([1.0 if v.get("abstain") else 0.0 for v in verdicts]),
-            }}
-
-
 def cost_report(before: dict, after: dict, n: int = 0) -> dict:
     """两次 token_usage() 快照之差 → 本次评估的 token 消耗与估算成本。
 
@@ -235,24 +203,6 @@ def cited_document_ids(answer: str, citations: Sequence[Dict[str, Any]]) -> set[
     }
 
 
-def context_relevancy(retrieved_docs: Sequence[str], expected_docs: Iterable[str]) -> float:
-    """上下文信噪比：返回切片中属于预期文档的比例（0~1）。"""
-    exp = set(expected_docs)
-    if not retrieved_docs or not exp:
-        return 0.0
-    return sum(1 for d in retrieved_docs if d in exp) / len(retrieved_docs)
-
-
-def fact_recall(answer: str, expected_facts: Sequence[str]) -> Optional[float]:
-    """核心事实覆盖率：空白归一化+大小写无关子串命中比例；无预期事实返回 None。"""
-    facts = [str(f).strip() for f in (expected_facts or []) if str(f).strip()]
-    if not facts:
-        return None
-    norm_ans = re.sub(r"\s+", "", answer or "").casefold()
-    hits = sum(1 for f in facts if re.sub(r"\s+", "", f).casefold() in norm_ans)
-    return hits / len(facts)
-
-
 def citation_accuracy(
     answer: str,
     citations: Sequence[Dict[str, Any]],
@@ -281,38 +231,6 @@ def citation_accuracy(
         "in_bounds_rate": len(valid) / len(refs),
         "expected_doc_rate": (exp_hits / len(refs)) if (exp and exp_hits is not None) else None,
     }
-
-
-def refusal_breakdown(cases: Sequence[Dict[str, Any]]) -> dict:
-    """拒答双拆：False Refusal Rate（可答却拒答）vs True Abstain Rate（不可答真拒答）。"""
-    answerable = [c for c in cases if c.get("answerability") == "answerable"]
-    unanswerable = [c for c in cases if c.get("answerability") == "unanswerable"]
-    frr_n = sum(1 for c in answerable if c.get("abstain"))
-    tar_n = sum(1 for c in unanswerable if c.get("abstain"))
-    return {
-        "answerable_n": len(answerable),
-        "false_refusal_n": frr_n,
-        "false_refusal_rate": (frr_n / len(answerable)) if answerable else None,
-        "unanswerable_n": len(unanswerable),
-        "true_abstain_n": tar_n,
-        "true_abstain_rate": (tar_n / len(unanswerable)) if unanswerable else None,
-    }
-
-
-def answer_correctness(
-    faithfulness_val: Optional[float],
-    semantic_similarity: Optional[float],
-    weight_faith: float = 0.25,
-    weight_sim: float = 0.75,
-) -> Optional[float]:
-    """RAGAS 口径答案正确性组合分（忠实度与参考答案语义相似度加权）。"""
-    if semantic_similarity is None and faithfulness_val is None:
-        return None
-    if semantic_similarity is None:
-        return float(faithfulness_val)
-    if faithfulness_val is None:
-        return float(semantic_similarity)
-    return float(weight_faith * float(faithfulness_val) + weight_sim * float(semantic_similarity))
 
 
 def sut_token_report(records: Sequence[Dict[str, Any]]) -> dict:
@@ -449,34 +367,6 @@ def throughput_report(
     return rep
 
 
-def faithfulness_report(cases: Sequence[dict]) -> dict:
-    """声明级忠实度（RAGAS 口径）：faithfulness = 被上下文支撑的声明数 / 总声明数。
-
-    为什么不用整体布尔判定：一句"答案是否编造"会把"9 条有据 + 1 条编造"和
-    "1 条有据 + 9 条编造"都判成 false，无法反映编造比例，也无法在基线对比里
-    看出改善。业界做法是拆成原子声明逐条做蕴涵判定，这里同时给出：
-    - micro：Σsupported / Σclaims（RAGAS 口径，长答案权重更大）
-    - macro：逐用例比值再平均（每例等权，防长答案主导）
-    """
-    tot_cases = [c for c in cases if (c.get("claims") or 0) > 0]
-    if not tot_cases:
-        return {"n": 0, "micro": None, "macro": None, "claims": 0, "supported": 0}
-    per = [min(1.0, (c.get("supported") or 0) / c["claims"]) for c in tot_cases]
-    sum_c = sum(c["claims"] for c in tot_cases)
-    sum_s = sum(min(c["claims"], c.get("supported") or 0) for c in tot_cases)
-    return {"n": len(tot_cases), "micro": sum_s / sum_c, "macro": float(np.mean(per)),
-            "claims": int(sum_c), "supported": int(sum_s)}
-
-
-
-def _ci(values: Sequence[float], bootstrap: int = DEFAULT_BOOTSTRAP):
-    """把 summarize 的置信区间压成 [low, high]；样本不足时返回 None，不编造。"""
-    st = summarize(values, bootstrap)
-    if st["ci95_low"] is None:
-        return None
-    return [st["ci95_low"], st["ci95_high"]]
-
-
 def paired_delta(baseline: Sequence[float], current: Sequence[float],
                  n_boot: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED,
                  higher_is_better: bool = True, min_pairs: int = 5) -> dict:
@@ -509,59 +399,3 @@ def paired_delta(baseline: Sequence[float], current: Sequence[float],
     return {"n": n, "delta": mean_d, "ci95_low": lo, "ci95_high": hi,
             "significant": bool(worse or better),
             "verdict": "regression" if worse else ("improved" if better else "stable")}
-
-
-
-KAPPA_GUIDE = ((0.8, "强"), (0.6, "可用"), (0.4, "勉强"), (float("-inf"), "不可用"))
-
-
-def cohen_kappa(human: Sequence, judge: Sequence,
-                bootstrap: int = 300, seed: int = DEFAULT_SEED) -> dict:
-    """judge 与人工标注的一致性，用 Cohen's kappa（已扣除随机一致）。
-
-    为什么不用简单一致率：两类样本不平衡时，judge 全判"通过"就能拿到很高的
-    原始一致率，kappa 会把这份"蒙对"扣掉。业界门槛：0.6 可用、0.8 强。
-    混淆矩阵一并返回，方便看偏差方向（judge 偏松还是偏严）。
-    """
-    h = [str(x) for x in human]
-    j = [str(x) for x in judge]
-    n = min(len(h), len(j))
-    if n == 0:
-        return {"n": 0, "kappa": None, "agreement": None, "ci95_low": None,
-                "ci95_high": None, "labels": [], "matrix": [], "verdict": "no_data"}
-    h, j = h[:n], j[:n]
-    labels = sorted(set(h) | set(j))
-    ix = {lab: i for i, lab in enumerate(labels)}
-    k = len(labels)
-    hi = np.array([ix[x] for x in h])
-    ji = np.array([ix[x] for x in j])
-
-    def _kappa(sel) -> tuple:
-        """按样本掩码计算 Cohen's kappa 与观察一致率。
-
-        Args:
-            sel: 参与计算的样本掩码。
-
-        Returns:
-            (kappa 值, 观察一致率)。
-        """
-        m = np.zeros((k, k), dtype="float64")
-        np.add.at(m, (hi[sel], ji[sel]), 1.0)
-        tot = float(len(sel))
-        po = float(np.trace(m) / tot)
-        pe = float((m.sum(axis=1) / tot) @ (m.sum(axis=0) / tot))
-        return ((1.0 if po >= 1.0 else 0.0) if pe >= 1.0 else (po - pe) / (1.0 - pe)), po
-
-    kappa, po = _kappa(np.arange(n))
-    lo = hi_ = None
-    if bootstrap > 0 and n >= 10:
-        rng = np.random.default_rng(seed)
-        samples = [idx for idx in rng.integers(0, n, size=(bootstrap, n))]
-        vals = [_kappa(idx)[0] for idx in samples]
-        lo, hi_ = float(np.percentile(vals, 2.5)), float(np.percentile(vals, 97.5))
-    verdict = next(t for cut, t in KAPPA_GUIDE if kappa >= cut)
-    mat = np.zeros((k, k), dtype="int64")
-    np.add.at(mat, (hi, ji), 1)
-    return {"n": n, "kappa": float(kappa), "agreement": po, "ci95_low": lo,
-            "ci95_high": hi_, "labels": labels, "matrix": mat.tolist(),
-            "verdict": verdict}

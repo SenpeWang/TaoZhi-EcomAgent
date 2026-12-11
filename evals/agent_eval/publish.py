@@ -1,18 +1,15 @@
 """将受信运行器的 Agent JSON 报告归档到评测中心，账号归属由执行导入的运维人员指定。"""
 from __future__ import annotations
 
-from taozhi.config import DEFAULT_TENANT_CODE
-
-import argparse
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StrictBool, StrictInt, ValidationError
+from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from taozhi.domain.research import ALL_RESEARCH_TOOLS
-from evals.center.publish import AGENT_DATASET, SCOPE_VALUES, apply_dataset_fields, judge_summary
+from evals.center.publish import AGENT_DATASET, SCOPE_VALUES, _milliseconds, apply_dataset_fields, judge_summary
 from .cases import AGENT_BENCHMARK_CASES
 from .contracts import REPORT_SCHEMA_VERSION, expectation_notes
 from .reporting import FAILURE_LABELS, TOOL_OUTCOMES, TOOL_PARAMETERS, fingerprint
@@ -20,7 +17,6 @@ from .reporting import FAILURE_LABELS, TOOL_OUTCOMES, TOOL_PARAMETERS, fingerpri
 Identifier = Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,128}$")]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Count = Annotated[int, Field(ge=0, strict=True)]
-SUPPORTED_SCHEMA_VERSIONS = (3, REPORT_SCHEMA_VERSION)
 Status = Literal["passed", "failed", "unassessable"]
 
 
@@ -35,7 +31,8 @@ class Verdict(BaseModel):
     """单条判定结论：判定器、维度、状态与问题清单。"""
     judge: Literal["Observation", "ExecutionStatusJudge", "ToolExecutionJudge", "ReferenceFactJudge",
                    "ToolBoundaryJudge", "DeliverableJudge", "SteeringJudge", "AntiHallucinationJudge",
-                   "BudgetJudge", "QuickAnswerJudge", "CoordinatorToolJudge"]
+                   "BudgetJudge", "QuickAnswerJudge", "CoordinatorToolJudge",
+                   "RefusalJudge", "ReplayObservationJudge"]
     dimension: Literal["outcome", "trajectory", "governance"]
     status: Status
     failure_type: str | None = None
@@ -63,7 +60,7 @@ class CaseRecord(BaseModel):
     """报告中的单条用例结果。"""
     case_id: Identifier
     case_sha256: Digest
-    suite: Literal["benchmark", "golden", "regression", "challenge"]
+    suite: Literal["benchmark", "golden", "regression", "challenge", "security"]
     status: Status
     score: Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)] | None
     hard_failure: StrictBool
@@ -119,7 +116,7 @@ class AgentReport(BaseModel):
     schema_version: StrictInt
     run_id: Identifier
     timestamp: str
-    mode: Literal["live", "synthetic_trace_regrade"]
+    mode: Literal["live"]
     git_sha: Annotated[str, Field(pattern=r"^[a-f0-9]{7,64}$")] | None = None
     dataset_sha256: Digest
     judges_sha256: Digest
@@ -190,13 +187,8 @@ def _verdict(check: Verdict) -> dict:
     }
 
 
-def _milliseconds(seconds: float | None) -> int | None:
-    """把报告中的秒级时延换算成毫秒整数。"""
-    return None if seconds is None else int(round(float(seconds) * 1000))
-
-
 def _dataset_projection(raw: dict) -> tuple[dict, bool]:
-    """解析报告对应的数据集版本：内嵌描述符优先，其次按内容摘要反查，最后归历史版本。"""
+    """解析报告对应的数据集版本：内嵌描述符优先，其次按内容摘要反查，不匹配时显式失败。"""
     from evals.center import datasets
 
     block = raw.get("dataset")
@@ -212,8 +204,7 @@ def _dataset_projection(raw: dict) -> tuple[dict, bool]:
     version = datasets.version_for_content_sha(AGENT_DATASET, raw.get("dataset_sha256") or "")
     if version:
         return datasets.dataset_fields(version, AGENT_DATASET), True
-    return datasets.legacy_dataset_fields("agent", AGENT_DATASET, raw.get("git_sha"),
-                                          source=raw.get("mode") or "live"), False
+    raise ValueError("报告缺少已登记的数据集版本或内容摘要不匹配")
 
 
 def project_report(raw: dict) -> tuple[dict, list[dict]]:
@@ -226,11 +217,9 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
         (批次字段, 逐例判定列表)；批次字段包含数据集版本归属与可比性标记。
     """
     report = AgentReport.model_validate(raw)
-    if report.schema_version not in SUPPORTED_SCHEMA_VERSIONS:
+    if report.schema_version != REPORT_SCHEMA_VERSION:
         raise ValueError(f"评测报告版本无效：{report.schema_version}")
-    if report.mode == "synthetic_trace_regrade" and not report.transcript_sha256:
-        raise ValueError("合成评测缺少回放记录摘要")
-    if report.mode == "live" and (report.transcript_sha256 or report.counterexamples_sha256):
+    if report.transcript_sha256 or report.counterexamples_sha256:
         raise ValueError("真实调研报告不能声明合成回放来源")
     counts = Counter(row.status for row in report.case_results)
     ids = {row.case_id for row in report.case_results}
@@ -273,7 +262,7 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
         rows.append({
             "case_id": row.case_id, "case_sha256": row.case_sha256, "name": definition.get("name", row.case_id),
             "category": definition.get("category"), "suite": row.suite, "status": row.status, "score": row.score,
-            "hard_failure": row.hard_failure, "trace_id": row.trace_id if report.mode == "live" else None,
+            "hard_failure": row.hard_failure, "trace_id": row.trace_id,
             "expected": _expected(row, definition), "observed": steps, "steps_complete": row.steps_complete,
             "verdicts": [_verdict(check) for check in row.verdicts],
         })
@@ -293,104 +282,3 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
     }
     apply_dataset_fields(run, dataset)
     return run, rows
-
-
-def publish_report(path: Path, tenant_id: str, owner_id: str, *, mark_baseline: bool = False,
-                   profile_id: str | None = None) -> bool:
-    """把 Agent 报告归档进评测中心，返回是否新建批次。
-
-    Args:
-        path: 报告文件路径。
-        tenant_id: 租户编号。
-        owner_id: 批次发起人编号。
-        mark_baseline: 是否在入库成功后锁定为基线。
-        profile_id: 显式指定的算法版本编号。
-
-    Returns:
-        新建批次返回 True，已存在返回 False。
-    """
-    from evals.center import publish as center_publish
-
-    result = center_publish.publish_report(
-        Path(path), tenant_id=tenant_id, owner_id=owner_id, kind="agent",
-        profile_id=profile_id, mark_baseline=mark_baseline,
-    )
-    return bool(result["created"])
-
-
-def resolve_owner(tenant_code: str, owner_username: str) -> tuple[str, str]:
-    """按租户编码与账号名解析入库归属。
-
-    Args:
-        tenant_code: 企业租户编码。
-        owner_username: 批次发起人的登录名。
-
-    Returns:
-        (租户编号, 发起人编号)。
-    """
-    from evals.center.publish import resolve_owner as resolve
-
-    return resolve(tenant_code, owner_username)
-
-
-def pending_reports(reports_dir: Path) -> list[Path]:
-    """列出目录下尚未归档的批次报告，按时间升序。"""
-    return sorted(path for path in Path(reports_dir).glob("agent_eval_report_*.json") if path.is_file())
-
-
-def main() -> None:
-    """命令行入口：把 Agent 报告归档进评测中心。"""
-    from taozhi.interface.container import bootstrap_runtime
-
-    bootstrap_runtime()
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("report", type=Path, nargs="?")
-    parser.add_argument("--reports-dir", type=Path, help="批量导入目录，默认 evals/reports/agent_eval")
-    parser.add_argument("--tenant-id")
-    parser.add_argument("--owner-id")
-    parser.add_argument("--tenant-code", help="按租户编码解析归属，与 --owner-username 一起使用")
-    parser.add_argument("--owner-username", default="owner")
-    parser.add_argument("--profile-id", help="显式指定算法版本编号")
-    parser.add_argument("--baseline", action="store_true", help="入库后锁定为基线")
-    args = parser.parse_args()
-    if args.report is None and args.reports_dir is None:
-        parser.error("请指定报告文件或 --reports-dir")
-    try:
-        if args.tenant_id and args.owner_id:
-            tenant_id, owner_id = args.tenant_id, args.owner_id
-        else:
-            tenant_id, owner_id = resolve_owner(
-                args.tenant_code or __import__("os").environ.get("ECOM_TENANT_CODE", DEFAULT_TENANT_CODE),
-                args.owner_username)
-        paths = [args.report] if args.report is not None else pending_reports(args.reports_dir)
-    except ValueError as exc:
-        parser.exit(2, f"归属解析失败（{exc}）\n")
-    created = duplicated = skipped = failed = 0
-    for path in paths:
-        try:
-            if publish_report(path, tenant_id, owner_id, mark_baseline=args.baseline,
-                              profile_id=args.profile_id):
-                created += 1
-                print(f"已入库 {path.name}")
-            else:
-                duplicated += 1
-        except ValidationError:
-            skipped += 1
-            print(f"跳过字段不兼容的历史报告 {path.name}")
-        except ValueError as exc:
-            if "版本" in str(exc):
-                skipped += 1
-                print(f"跳过旧版本报告 {path.name}")
-            else:
-                failed += 1
-                print(f"导入失败 {path.name}（{exc}）")
-        except OSError:
-            failed += 1
-            print(f"读取失败 {path.name}")
-    print(f"入库完成：新增 {created}，已存在 {duplicated}，旧版本跳过 {skipped}，失败 {failed}")
-    if failed:
-        raise SystemExit(2)
-
-
-if __name__ == "__main__":
-    main()

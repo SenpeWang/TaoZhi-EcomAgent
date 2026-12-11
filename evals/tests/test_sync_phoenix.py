@@ -88,9 +88,8 @@ def test_collect_results_merges_behavior_and_retrieval():
     report = {
         "behavior": {"detail": [{
             "id": "C1", "pass": True, "why": "有据",
-            "verdict": {"pass": True, "faithful": True, "relevant": True, "abstain": False},
             "ragas": {"answer_relevance": 0.91, "context_relevance": 0.84, "faithfulness": 0.95},
-            "claims": 4, "supported": 3, "answer": "LX-21 为 140W",
+            "answer": "LX-21 为 140W",
             "citations": [{"title": "LX-21", "chunk_id": "ch1", "document_id": "d1", "quote": "x"}],
         }]},
         "retrieval": {"per_case": [{
@@ -106,8 +105,7 @@ def test_collect_results_merges_behavior_and_retrieval():
     assert ev["answer_relevance"]["score"] == 0.91
     assert ev["context_relevance"]["score"] == 0.84
     assert ev["faithfulness"]["score"] == 0.95
-    assert ev["faithfulness_decl"]["score"] == 0.75
-    assert "3/4" in ev["faithfulness_decl"]["explanation"]
+    assert "faithfulness_decl" not in ev
     assert ev["retrieval.recall@8"]["score"] == 0.5
     assert ev["retrieval.precision@8"]["score"] == 0.25
     assert ev["retrieval.ndcg@8"]["score"] == 0.8
@@ -117,17 +115,14 @@ def test_collect_results_merges_behavior_and_retrieval():
 
 
 def test_collect_results_failure_labels():
-    """验证失败结果映射为对应失败标签。"""
+    """验证失败结果映射为对应失败标签且不产出 pre-Ragas 旧指标。"""
     report = {"behavior": {"detail": [{
         "id": "C2", "pass": False, "why": "答非所问",
-        "verdict": {"pass": False, "faithful": False, "relevant": False, "abstain": True},
-        "claims": 0, "supported": 0, "answer": "不知道",
+        "answer": "不知道",
     }]}}
     ev = {e["name"]: e for e in collect_results(report)["C2"]["evaluations"]}
     assert ev["answer_pass"]["label"] == "FAIL"
-    assert ev["answer_relevant"]["label"] == "NO"
-    assert ev["abstain"]["label"] == "ABSTAIN"
-    assert "faithfulness_decl" not in ev
+    assert set(ev) == {"answer_pass"}
 
 
 def test_collect_results_skips_entries_without_id():
@@ -162,21 +157,18 @@ def test_apply_behavior_and_retrieval_share_one_slot():
     apply_retrieval(res, {"case_id": "C9", "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85}})
     apply_behavior(res, {"id": "C9", "pass": True, "why": "有据",
                          "ragas": {"answer_relevance": 0.88, "context_relevance": 0.79, "faithfulness": 0.93},
-                         "verdict": {"relevant": True, "abstain": False},
-                         "claims": 2, "supported": 2, "answer": "140W"})
+                         "answer": "140W"})
     ev = {e["name"]: e for e in res["C9"]["evaluations"]}
     assert ev["retrieval.recall@8"]["score"] == 1.0
     assert ev["answer_relevance"]["score"] == 0.88
     assert ev["context_relevance"]["score"] == 0.79
     assert ev["faithfulness"]["score"] == 0.93
     assert ev["answer_pass"]["score"] == 1.0
-    assert ev["faithfulness_decl"]["score"] == 1.0
     assert res["C9"]["output"]["answer"] == "140W"
     assert res["C9"]["output"]["retrieval"]["mrr"] == 0.5
     report = {"behavior": {"detail": [{"id": "C9", "pass": True, "why": "有据",
                                        "ragas": {"answer_relevance": 0.88, "context_relevance": 0.79, "faithfulness": 0.93},
-                                       "verdict": {"relevant": True, "abstain": False},
-                                       "claims": 2, "supported": 2, "answer": "140W"}]},
+                                       "answer": "140W"}]},
               "retrieval": {"per_case": [{"case_id": "C9",
                                           "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85}}]}}
     want = collect_results(report)["C9"]

@@ -7,6 +7,7 @@ import pytest
 
 from evals.agent_eval import runner
 from evals.agent_eval.publish import project_report
+from evals.agent_eval.runner import _load_cases_file
 
 
 def case(case_id, **changes):
@@ -204,11 +205,12 @@ def test_case_step_projection_exposes_contract_without_free_text(tmp_path):
 
 
 @pytest.mark.parametrize(("observed_zone", "matches"), [("America/New_York", True), ("Asia/Shanghai", False)])
-def test_clock_parameter_matches_in_replay_and_published_steps(tmp_path, observed_zone, matches):
-    """验证回放与发布步骤中的时区参数匹配结果一致。
+def test_clock_parameter_matches_in_replay_and_published_steps(tmp_path, monkeypatch, observed_zone, matches):
+    """验证回放与实盘发布步骤中的时区参数匹配结果一致。
 
     Args:
         tmp_path: pytest 提供的临时目录路径夹具。
+        monkeypatch: pytest 补丁夹具。
         observed_zone: ``observed_zone`` 参数化取值。
         matches: ``matches`` 参数化取值。
     """
@@ -218,12 +220,26 @@ def test_clock_parameter_matches_in_replay_and_published_steps(tmp_path, observe
     raw = observation("CLOCK")
     raw["tool_calls"] = [{"tool_name": clock, "parameters": {"timezone": observed_zone}, "status": "ok",
                           "dispatched": True, "data_count": 1, "sequence": 1}]
-    report = runner.run_agent_evaluations([sample], replay_file=recording(tmp_path, [raw]), reports_dir=tmp_path)
-    _, rows = project_report(report)
+    replay_report = runner.run_agent_evaluations([sample], replay_file=recording(tmp_path, [raw]), reports_dir=tmp_path)
+    replay_step = replay_report["case_results"][0]["steps"][0]
+    assert replay_step["tool_name"] == clock and replay_step["parameter_keys"] == ["timezone"]
+    assert replay_step["parameters_match"] is matches and replay_report["gate"]["passed"] is matches
+    assert replay_report["case_results"][0]["tool_calls_count"] == 1
+
+    class _LiveHarness:
+        """构造最小实盘执行夹具以生成 live 模式评测报告。"""
+
+        def run(self, target):
+            """复用标准观测构造单条实盘 ExecutionResult。"""
+            return runner.replay_transcript(target, raw)
+
+    monkeypatch.setattr(runner, "AgentEvalHarness", _LiveHarness)
+    live_report = runner.run_agent_evaluations([sample], reports_dir=tmp_path)
+    assert live_report["mode"] == "live"
+    _, rows = project_report(live_report)
     step, = rows[0]["observed"]
     assert step["tool_name"] == clock and step["parameter_keys"] == ["timezone"]
-    assert step["parameters_match"] is matches and report["gate"]["passed"] is matches
-    assert report["case_results"][0]["tool_calls_count"] == 1
+    assert step["parameters_match"] is matches and live_report["gate"]["passed"] is matches
 
 
 def test_standard_regression_independently_blocks_and_challenge_is_separate(tmp_path):
@@ -278,3 +294,28 @@ def test_pairing_excludes_definitions_missing_observations_and_different_runs(tm
         baseline_path.write_text(json.dumps({**baseline, field: new_value}))
         with pytest.raises(ValueError):
             runner.run_agent_evaluations(next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path)
+
+
+def test_load_cases_file_accepts_cases_object(tmp_path):
+    """接受带 cases 数组的 JSON 对象。"""
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps({"cases": [{"id": "A"}]}), encoding="utf-8")
+    assert _load_cases_file(path) == [{"id": "A"}]
+
+
+def test_load_cases_file_accepts_array(tmp_path):
+    """接受直接以数组给出的用例文件。"""
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps([{"id": "A"}]), encoding="utf-8")
+    assert _load_cases_file(path) == [{"id": "A"}]
+
+
+def test_load_cases_file_rejects_empty_or_invalid(tmp_path):
+    """拒绝空用例或非法 JSON。"""
+    path = tmp_path / "cases.json"
+    path.write_text(json.dumps({"cases": []}), encoding="utf-8")
+    with pytest.raises(ValueError, match="结构非法"):
+        _load_cases_file(path)
+    path.write_text("not-json", encoding="utf-8")
+    with pytest.raises(ValueError, match="不可读"):
+        _load_cases_file(path)

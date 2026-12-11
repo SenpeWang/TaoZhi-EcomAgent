@@ -211,3 +211,28 @@ def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> N
     assert out["token_usage"]["total_tokens"] == 65
     assert out["token_usage"]["llm_calls"] == 1
     assert out["summary"]["faithfulness"]["mean"] == pytest.approx(0.92)
+
+
+def test_select_llm_endpoint_uses_catalog_priority() -> None:
+    """验证 _select_llm_endpoint 按 catalog 优先级挑选首个可用端点。"""
+    from types import SimpleNamespace
+    from evals.rag_eval.ragas_eval import _select_llm_endpoint
+
+    settings = SimpleNamespace(
+        model="sensenova-6.8-flash",
+        bailian_base_url="https://bailian.example/v1/",
+        bailian_api_key="k-bailian",
+        bailian_model="deepseek-v4.1-flash",
+        base_url="https://cn.example/v1",
+        api_key="k-cn",
+    )
+    assert _select_llm_endpoint(settings) == ("https://bailian.example/v1", "k-bailian", "deepseek-v4.1-flash")
+
+    fallback_settings = SimpleNamespace(
+        model="sensenova-6.8-flash",
+        bailian_base_url="https://bailian.example/v1",
+        bailian_api_key="",
+        base_url="https://cn.example/v1/",
+        api_key="k-cn",
+    )
+    assert _select_llm_endpoint(fallback_settings) == ("https://cn.example/v1", "k-cn", "sensenova-6.8-flash")

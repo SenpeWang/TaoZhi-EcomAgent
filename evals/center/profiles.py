@@ -37,23 +37,15 @@ RETRIEVAL_FIELDS: tuple[str, ...] = (
 
 RUNTIME_FLAGS: tuple[str, ...] = (
     "minio_enabled",
-    "blob_dual_write",
     "kafka_enabled",
     "es_enabled",
     "quick_login",
 )
 
 LLM_FIELDS: tuple[str, ...] = (
-    "llm_temperature",
     "llm_max_tokens",
     "llm_timeout",
-    "llm_max_retries",
-    "llm_empty_retries",
-    "llm_output_cap",
-    "llm_max_concurrency",
-    "llm_direct_connection",
-    "specialist_timeout",
-    "specialist_max_tokens",
+    "llm_call_budget_seconds",
     "specialist_concurrency",
     "eval_timeout_seconds",
     "task_timeout",

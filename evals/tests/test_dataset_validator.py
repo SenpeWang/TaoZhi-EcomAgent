@@ -11,7 +11,7 @@ import pytest
 from evals import runtime_snapshot
 from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
 from evals.agent_eval.reporting import group_metrics
-from evals.center import datasets, publish
+from evals.center import datasets, publish, rag_projection
 from scripts.validate_eval_datasets import main as validator_main, refresh
 from taozhi.domain import evaluation_metrics
 
@@ -21,8 +21,7 @@ RAG_V1_DIR = runtime_snapshot.DATASETS / "rag_v1_20261203"
 
 def _sample_rag_rows(count: int = 2) -> list[dict]:
     """从正式 RAG 数据集读取前几条已锚定语料页码的用例。"""
-    lines = [line for line in (RAG_V1_DIR / "cases.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
-    return [json.loads(line) for line in lines[:count]]
+    return runtime_snapshot.read_jsonl(RAG_V1_DIR / "cases.jsonl")[:count]
 
 
 def _sample_redteam_payload() -> dict:
@@ -204,7 +203,7 @@ def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
         },
         "six_metrics": {"latency_e2e_s": {"p50": 1.2, "p95": 2.4}, "token_cost": {"total_tokens": 300}},
     }
-    rag_run, rag_rows = publish._rag_report(
+    rag_run, rag_rows = rag_projection.project_rag_report(
         rag_raw,
         "1" * 64,
         rag_fields,

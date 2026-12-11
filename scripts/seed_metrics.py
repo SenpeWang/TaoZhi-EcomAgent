@@ -1,13 +1,16 @@
-"""种子指标：淘智自身运营指标（基于工作台真实表，零造假数据）。
+"""种子指标：淘智运营指标与电商业务指标（销售 / 售后 / 库存 / 成本，零造假数据）。
 
-用法：.venv/bin/python scripts/seed_metrics.py
+用法：.venv/bin/python scripts/seed_metrics.py [--scope ops|business|all]
 
 指标口径模板约定（metrics.py 安全边界）：
 - 必须含 %(tenant_id)s；可含 %(since)s/%(until)s/%(filters)s；禁止自带 LIMIT/分号/注释；
-- 字面量 % 必须写成 %%；维度列必须在 dimensions 白名单内。
+- 字面量 % 必须写成 %%；维度列必须在 dimensions 白名单内；
+- 业务指标模板 = 内层明细子查询（输出列带别名）+ 外层 WHERE 1=1 %(filters)s + GROUP BY 聚合。
 """
+import argparse
 import sys
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -64,42 +67,91 @@ METRICS = [
 ]
 
 
-def main() -> int:
-    """把内置运营指标注册或更新到指标语义层。
+def _seed_ops(store: Any, conn: Any, ctx: dict) -> int:
+    """将内置运营指标写入语义层并返回写入数量。"""
+    for key, name, aliases, tpl, dims, table, unit, fmt, level, scope, desc in METRICS:
+        store.metric_execution.upsert_published_metric(
+            conn,
+            tenant_id=ctx["tenant"]["id"],
+            metric_key=key,
+            name=name,
+            aliases=aliases,
+            description=desc,
+            sql_template=tpl,
+            dimensions=dims,
+            base_table=table,
+            unit=unit,
+            fmt=fmt,
+            level=level,
+            scope=scope,
+            node_id=ctx["root"]["id"],
+            owner_id=ctx["boss"]["id"],
+        )
+    return len(METRICS)
+
+
+def _seed_business(store: Any, conn: Any, ctx: dict) -> int:
+    """将内置企业电商业务指标写入语义层并返回写入数量。"""
+    tid = ctx["tenant"]["id"]
+    root, boss, nodes = ctx["root"], ctx["boss"], ctx["nodes"]
+    count = 0
+    for key, name, aliases, tpl, dims, table, unit, fmt, level, scope, node_name, desc in (
+        store.metric_execution.BUILTIN_BUSINESS_METRICS
+    ):
+        node_id = root["id"] if node_name == "root" else nodes.get(node_name)
+        if node_name != "root" and not node_id:
+            print(f"跳过 {key}：找不到组织节点 {node_name}")
+            continue
+        store.metric_execution.upsert_published_metric(
+            conn,
+            tenant_id=tid,
+            metric_key=key,
+            name=name,
+            aliases=aliases,
+            description=desc,
+            sql_template=tpl,
+            dimensions=dims,
+            base_table=table,
+            unit=unit,
+            fmt=fmt,
+            level=level,
+            scope=scope,
+            node_id=node_id,
+            owner_id=boss["id"],
+        )
+        count += 1
+    return count
+
+
+def main(argv: list[str] | None = None) -> int:
+    """按口径范围注册或更新内置指标到指标语义层。
+
+    Args:
+        argv: 可选命令行参数列表。
 
     Returns:
         0 表示成功，1 表示缺少租户、老板账号或公司根节点。
     """
+    parser = argparse.ArgumentParser(description="注册内置运营与业务指标口径")
+    parser.add_argument("--scope", choices=("ops", "business", "all"), default="all",
+                        help="写入范围：ops=运营指标，business=业务指标，all=全部（默认）")
+    args = parser.parse_args(argv)
     bootstrap_runtime()
     store = get_bi_store()
-    with store.connection() as c:
-        ctx = store.metric_execution.load_seed_context(c)
+    with store.connection() as conn:
+        ctx = store.metric_execution.load_seed_context(conn)
         if not ctx["tenant"]:
             print("未找到租户，请先初始化企业库")
             return 1
         if not ctx["boss"] or not ctx["root"]:
             print("未找到老板账号或公司根节点，请先 bootstrap-owner")
             return 1
-        for key, name, aliases, tpl, dims, table, unit, fmt, level, scope, desc in METRICS:
-            store.metric_execution.upsert_published_metric(
-                c,
-                tenant_id=ctx["tenant"]["id"],
-                metric_key=key,
-                name=name,
-                aliases=aliases,
-                description=desc,
-                sql_template=tpl,
-                dimensions=dims,
-                base_table=table,
-                unit=unit,
-                fmt=fmt,
-                level=level,
-                scope=scope,
-                node_id=ctx["root"]["id"],
-                owner_id=ctx["boss"]["id"],
-            )
-        n = len(METRICS)
-    print(f"已注册/更新 {n} 个运营指标（负责人=老板，归属=公司根节点）")
+        ops_count = _seed_ops(store, conn, ctx) if args.scope in ("ops", "all") else 0
+        biz_count = _seed_business(store, conn, ctx) if args.scope in ("business", "all") else 0
+    if ops_count:
+        print(f"已注册/更新 {ops_count} 个运营指标（负责人=老板，归属=公司根节点）")
+    if biz_count:
+        print(f"已注册/更新 {biz_count} 个业务指标（负责人=老板；L2 归属电商运营部，其余归属公司根节点）")
     return 0
 
 

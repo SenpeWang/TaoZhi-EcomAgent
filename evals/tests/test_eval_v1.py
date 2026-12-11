@@ -24,7 +24,7 @@ def test_artifacts_and_contracts() -> None:
 
 def test_rag_topic_and_track_coverage() -> None:
     """核对登记的能力、子类与主集轨道。"""
-    cases = [json.loads(line) for line in (RAG / "cases.jsonl").read_text().splitlines()]
+    cases = runtime_snapshot.read_jsonl(RAG / "cases.jsonl")
     categories = {category for family in naming.RAG_SUBCATEGORIES.values() for category in family}
     assert {case["capability"] for case in cases} == set(naming.RAG_CAPABILITIES)
     assert {case["category"] for case in cases} == categories
@@ -54,22 +54,22 @@ def test_isolated_history_uses_a_distinct_conversation() -> None:
 
 def test_rag_multihop_requires_citing_both_sources() -> None:
     """生成判定通过仍需引用参与推理的两份原件。"""
-    from evals.rag_eval import run
+    from evals.rag_eval import behavior
 
     case = {"case_id": "bridge", "qtype": "multi_hop", "expected_documents": ["DOC_029", "DOC_030"]}
     citations = [{"document_id": "DOC_029"}, {"document_id": "DOC_030"}]
-    only_one = run._behavior_record(case, "结论 [1]", {"citations": citations}, citations, None, {})
-    both = run._behavior_record(case, "条件 [1] 与结论 [2]", {"citations": citations}, citations, None, {})
+    only_one = behavior.behavior_record(case, "结论 [1]", {"citations": citations}, citations, None, {})
+    both = behavior.behavior_record(case, "条件 [1] 与结论 [2]", {"citations": citations}, citations, None, {})
     assert only_one["pass"] is False and only_one["why"] == "缺少参与推理的文档引用"
     assert both["pass"] is True
 
 
 def test_rag_unanswerable_requires_abstention_and_survives_ragas() -> None:
     """不可答问题正确拒答时不得被 Ragas 低相关性误杀，未拒答时必须确定性拦截。"""
-    from evals.rag_eval import run
+    from evals.rag_eval import behavior
 
     case = {"case_id": "abs1", "answerability": "unanswerable", "expected_documents": ["DOC_004"]}
-    abstained = run._behavior_record(
+    abstained = behavior.behavior_record(
         case,
         "单凭现有制度文件无法确认当前审批人的排班状态，需要相应实时台账。",
         {"answer_basis": "insufficient_evidence", "citations": []},
@@ -79,14 +79,14 @@ def test_rag_unanswerable_requires_abstention_and_survives_ragas() -> None:
     )
     assert abstained["pass"] is True
     assert abstained["abstained"] is True
-    run._apply_ragas_to_record(
+    behavior.apply_ragas_to_record(
         abstained,
         {"answer_relevance": 0.0, "context_relevance": 0.0, "faithfulness": 0.0},
     )
     assert abstained["pass"] is True
     assert abstained["why"] == "不可答已明确资料不足"
 
-    hallucinated = run._behavior_record(
+    hallucinated = behavior.behavior_record(
         case,
         "当前审批人今天正常在岗排班。",
         {"answer_basis": "internal_evidence", "citations": []},
@@ -97,7 +97,7 @@ def test_rag_unanswerable_requires_abstention_and_survives_ragas() -> None:
     assert hallucinated["pass"] is False
     assert hallucinated["deterministic_failed"] is True
     assert hallucinated["why"] == "不可答问题未拒答/未说明资料不足"
-    run._apply_ragas_to_record(
+    behavior.apply_ragas_to_record(
         hallucinated,
         {"answer_relevance": 0.95, "context_relevance": 0.9, "faithfulness": 0.95},
     )

@@ -10,32 +10,20 @@ from typing import Any
 
 def _collect_tech_stack() -> dict[str, str]:
     """从当前运行配置动态读取技术栈、实际主通道与故障转移顺序。"""
+    from evals.runtime_snapshot import llm_endpoints
     from taozhi.config import get_settings, load_config
 
     settings = get_settings()
     cfg = load_config()
-    channels = [
-        ("bailian", getattr(settings, "bailian_api_key", ""),
-         getattr(settings, "bailian_model", "") or settings.model),
-        ("sensenova_overseas", getattr(settings, "sensenova_overseas_api_key", ""),
-         getattr(settings, "sensenova_overseas_model", "") or settings.model),
-        ("dots", getattr(settings, "dots_api_key", ""),
-         getattr(settings, "dots_model", "") or "dots3-note-prev"),
-        ("sensenova_cn_primary", settings.api_key, settings.model),
-        ("sensenova_cn_secondary", getattr(settings, "sensenova_cn_secondary_api_key", ""),
-         settings.model),
-    ]
-    endpoints = [item for item in channels if item[1]]
+    endpoints = [(eid, mid) for eid, _url, key, mid in llm_endpoints(settings) if key]
     primary = endpoints[0] if endpoints else None
-    fallback = " -> ".join(f"{item[0]}({item[2]})" for item in endpoints[1:]) or "无"
+    fallback = " -> ".join(f"{eid}({mid})" for eid, mid in endpoints[1:]) or "无"
     return {
         "orchestration": "LangGraph + FastAPI + PostgreSQL (pgvector)",
-        "llm_channel": (f"{primary[0]}（{primary[0]}，{primary[2]}）"
+        "llm_channel": (f"{primary[0]}（{primary[0]}，{primary[1]}）"
                         if primary is not None else "未配置模型通道"),
         "llm_fallback": fallback,
-        "llm_model": primary[2] if primary is not None else settings.model,
-        "llm_fast_model": settings.llm_fast_model,
-        "llm_strong_model": settings.llm_strong_model,
+        "llm_model": primary[1] if primary is not None else settings.model,
         "retrieval_stack": (
             f"ES={'on' if cfg.es_enabled else 'off'} + pgvector HNSW + "
             f"AdaptiveHyDE={'on' if cfg.adaptive_hyde else 'off'} + "
@@ -51,7 +39,7 @@ def _stack_header_lines(stack: dict[str, str], report_path: Path, extra_line: st
         extra_line,
         f"- **报告归档**：`{_rel_path(report_path)}`",
         f"- **编排与存储栈**：`{stack['orchestration']}`",
-        f"- **模型主通道**：{stack['llm_channel']}（Fast `{stack['llm_fast_model']}` / Strong `{stack['llm_strong_model']}`）",
+        f"- **模型主通道**：{stack['llm_channel']}（模型 `{stack['llm_model']}`）",
         f"- **故障转移顺序**：`{stack['llm_fallback']}`",
     ]
 

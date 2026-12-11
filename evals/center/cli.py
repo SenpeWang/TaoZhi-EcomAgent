@@ -1,4 +1,4 @@
-"""评测中心命令行：数据集登记、报告发布、基线设置、历史版本迁移、历史回填与入库自检。"""
+"""评测中心命令行：数据集登记、报告发布、基线设置、数据清理与入库自检。"""
 from __future__ import annotations
 
 from taozhi.interface.container import bootstrap_runtime
@@ -6,17 +6,14 @@ from taozhi.interface.container import bootstrap_runtime
 from taozhi.config import DEFAULT_TENANT_CODE
 
 import argparse
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import sys
-from typing import Any
 
-from evals.center import backfill as backfill_module
+from evals.center import check as check_module
 from evals.center import purge as purge_module
-from evals.center import baselines, datasets, publish, version_migration
-from taozhi.application.evaluation import dataset_snapshots as snapshots
+from evals.center import baselines, datasets, publish
 from taozhi.domain.interfaces.ports import get_evaluation_store
 
 SCOPES = publish.SCOPE_VALUES
@@ -124,7 +121,7 @@ def _cmd_publish(args: argparse.Namespace) -> int:
                 path, tenant_id=tenant_id, owner_id=owner_id, kind=args.kind,
                 profile_id=args.profile_id, mark_baseline=args.baseline,
                 dataset_id=args.dataset_id, dataset_version=args.dataset_version,
-                scope=args.scope, mode=args.mode, legacy=args.legacy, notes=args.notes,
+                scope=args.scope, mode=args.mode, notes=args.notes,
                 snapshot_id=args.snapshot_id or None, run_seq=args.run_seq,
                 parent_run_id=args.parent_run_id or None,
                 trigger_note=args.trigger_note or None,
@@ -167,210 +164,11 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
     return 0
 
 
-def _cmd_migrate_versions(args: argparse.Namespace) -> int:
-    """历史数据集版本前缀迁移；默认 dry-run，--apply 才写库。"""
-    store = get_evaluation_store().evaluation_center
-    with store.transaction() as tx:
-        result = version_migration.apply(tx) if args.apply else version_migration.plan(tx)
-    _print_json(result)
-    return 0
-
-
-def _cmd_backfill(args: argparse.Namespace) -> int:
-    """执行历史评测数据回填子命令。
-
-    Args:
-        args: 命令行参数。
-
-    Returns:
-        进程退出码 0。
-    """
-    stats = backfill_module.backfill(tenant_code=_tenant_code(args),
-                                     owner_username=args.owner_username or "owner",
-                                     reset=args.reset)
-    _print_json(stats)
-    return 0
-
-
-def _check_datasets(failures: list[str]) -> dict:
-    """校验最新版本各套件的描述符摘要与用例数。
-
-    Args:
-        failures: 失败信息收集列表。
-
-    Returns:
-        含版本与通过套件数的统计字典。
-    """
-    versions = {suite: datasets.current_version(suite) for suite in datasets.SUITES}
-    checked = 0
-    for suite in datasets.SUITES:
-        version = versions[suite]
-        try:
-            definition = datasets.validate_suite(version, suite)
-            cases = datasets.suite_cases(version, suite)
-        except ValueError as exc:
-            failures.append(f"数据集 {suite}（{version}）内容校验失败：{exc}")
-            continue
-        expected = int(definition.get("case_count") or 0)
-        if expected and len(cases) != expected:
-            failures.append(f"数据集 {suite} 用例数 {len(cases)} 与描述符 {expected} 不一致")
-        checked += 1
-    return {"version": versions["rag_core"], "versions": versions, "checked_suites": checked}
-
-
-def _check_run_snapshots(tx: Any, tenant_id: str, failures: list[str]) -> dict:
-    """校验批次与数据集内容快照的关联、用例数、运行序号与 legacy 豁免。
-
-    非 legacy 批次必须绑定存在的快照且快照用例数大于零；绑定快照的批次必须有
-    运行序号，且同一（数据集、类型、口径、方式）分组内序号唯一。
-
-    Args:
-        tx: 评测中心事务句柄。
-        tenant_id: 租户编号。
-        failures: 失败信息收集列表，原地追加。
-
-    Returns:
-        统计：{"runs_checked": n, "runs_with_snapshot": n, "snapshots_checked": n,
-        "snapshot_missing": n, "runs_without_snapshot": n, "legacy_runs": n,
-        "run_seq_duplicates": n}。
-    """
-    rows = get_evaluation_store().evaluation_center.snapshot_integrity_rows(tx, tenant_id)
-    stats = {
-        "runs_checked": len(rows),
-        "runs_with_snapshot": 0,
-        "snapshots_checked": 0,
-        "snapshot_missing": 0,
-        "runs_without_snapshot": 0,
-        "legacy_runs": 0,
-        "run_seq_duplicates": 0,
-    }
-    groups: dict[tuple, list[dict]] = {}
-    for row in rows:
-        legacy = (row.get("dataset_status") == "archived"
-                  or row.get("dataset_version") == datasets.LEGACY_VERSION)
-        snapshot_id = row.get("dataset_snapshot_id")
-        if legacy:
-            stats["legacy_runs"] += 1
-            if not snapshot_id:
-                continue
-        if not snapshot_id:
-            stats["runs_without_snapshot"] += 1
-            failures.append(f"批次 {row['run_id']} 未关联数据集内容快照（非 legacy 批次必须绑定快照）")
-            continue
-        stats["runs_with_snapshot"] += 1
-        if row.get("joined_snapshot_id") is None:
-            stats["snapshot_missing"] += 1
-            failures.append(f"批次 {row['run_id']} 的数据集内容快照不存在：{snapshot_id}")
-            continue
-        stats["snapshots_checked"] += 1
-        if int(row.get("snapshot_case_count") or 0) <= 0:
-            failures.append(f"批次 {row['run_id']} 的数据集内容快照 {snapshot_id} 用例数为 0")
-        if row.get("run_seq") is None:
-            failures.append(f"批次 {row['run_id']} 已绑定快照但缺少运行序号 run_seq")
-            continue
-        key = (row.get("dataset_id"), row.get("eval_kind"), row.get("scope"), row.get("mode"))
-        groups.setdefault(key, []).append(row)
-    for key, group in groups.items():
-        seqs: dict[int, list[str]] = {}
-        for row in group:
-            seqs.setdefault(int(row["run_seq"]), []).append(row["run_id"])
-        for seq in sorted(seqs):
-            if len(seqs[seq]) > 1:
-                stats["run_seq_duplicates"] += 1
-                failures.append(f"分组 {key} 运行序号 {seq} 重复：{'、'.join(seqs[seq])}")
-    return stats
-
-
-def _run_check(tenant_code: str) -> tuple[list[str], dict]:
-    """执行入库自检：描述符摘要、快照一致性、基线唯一性、报告对象与用例数一致性。
-
-    Args:
-        tenant_code: 租户编码，用于解析租户与账号编号。
-
-    Returns:
-        (失败信息列表, 统计字典)；无失败信息表示自检通过。
-    """
-    failures: list[str] = []
-    stats = _check_datasets(failures)
-    tenant_id, _actor_id = publish.resolve_owner(tenant_code, "owner")
-    store = get_evaluation_store().evaluation_center
-    with store.transaction() as tx:
-        versions = stats["versions"]
-        registered: list[dict] = []
-        for suite in datasets.SUITES:
-            registered.extend(store.dataset_rows_for_version_suite(tx, versions[suite], suite))
-        for row in registered:
-            suite = row.get("suite") or ""
-            try:
-                actual = len(datasets.suite_cases(row["version"], suite))
-            except ValueError as exc:
-                failures.append(f"数据集 {row['dataset_id']} 用例装载失败：{exc}")
-                continue
-            if int(row.get("case_count") or 0) != actual:
-                failures.append(f"数据集 {row['dataset_id']} 登记用例数 {row.get('case_count')} "
-                                f"与用例集 {actual} 不一致")
-            stored_cases = store.dataset_cases(tx, row["dataset_id"], suite=suite)
-            if stored_cases and len(stored_cases) != actual:
-                failures.append(f"数据集 {row['dataset_id']} 入库用例数 {len(stored_cases)} 与用例集 {actual} 不一致")
-
-        duplicate_keys = store.duplicate_active_baselines(tx, tenant_id)
-        for row in duplicate_keys:
-            failures.append(f"基线键存在多条 active：{row['eval_kind']}/{row['dataset_version']}/"
-                            f"{row['scope']}/{row['mode']}（{row['n']} 条）")
-
-        missing_runs = store.baselines_missing_runs(tx, tenant_id)
-        for row in missing_runs:
-            failures.append(f"基线批次不存在：{row['baseline_id']}")
-
-        reports = store.report_records(tx)
-        for record in reports:
-            try:
-                payload = store.open_report_object(record["tenant_id"], record["object_key"])
-            except Exception as exc:
-                failures.append(f"原始报告不可读：{record['run_id']}（{type(exc).__name__}）")
-                continue
-            if sha256(payload).hexdigest() != record["sha256"]:
-                failures.append(f"原始报告摘要不匹配：{record['run_id']}")
-
-        orphan_runs = store.orphan_runs(tx, tenant_id)
-        for row in orphan_runs:
-            failures.append(f"批次缺少原始报告：{row['run_id']}")
-
-        snapshot_stats = _check_run_snapshots(tx, tenant_id, failures)
-        stats.update({
-            "datasets": len(registered),
-            "runs": store.count_runs(tx, tenant_id),
-            "cases": store.count_case_results(tx, tenant_id),
-            "baselines_active": store.count_active_baselines(tx, tenant_id),
-            "reports_checked": len(reports),
-            "orphan_runs": len(orphan_runs),
-            **snapshot_stats,
-        })
-    return failures, stats
-
-
 def _cmd_purge(args: argparse.Namespace) -> int:
-    """按口径清理历史版本与旧批次；默认只预演，确认后执行并留审计。"""
+    """按口径清理评测批次或数据集；默认只预演，确认后执行并留审计。"""
     tenant_id, actor_id = _identity(args)
     stats = purge_module.purge(tenant_id=tenant_id, actor_id=actor_id, mode=args.mode,
                                include_audit=args.include_audit, dry_run=not args.yes)
-    _print_json(stats)
-    return 0
-
-
-def _cmd_backfill_snapshots(args: argparse.Namespace) -> int:
-    """执行数据集快照回填子命令（默认只预演）。
-
-    Args:
-        args: 命令行参数。
-
-    Returns:
-        进程退出码 0。
-    """
-    tenant_id, actor_id = _identity(args)
-    store = get_evaluation_store().evaluation_center
-    with store.transaction() as tx:
-        stats = snapshots.backfill_snapshots(store, tx, tenant_id, actor_id, dry_run=not args.yes)
     _print_json(stats)
     return 0
 
@@ -385,7 +183,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
         自检未通过返回 1，否则返回 0。
     """
     try:
-        failures, stats = _run_check(_tenant_code(args))
+        failures, stats = check_module.run_check(_tenant_code(args))
     except (OSError, ValueError) as exc:
         print(f"自检执行失败：{exc}")
         _print_json({"ok": False, "failures": 1})
@@ -396,7 +194,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
           f"批次 {stats['runs']}、用例 {stats['cases']}、active 基线 {stats['baselines_active']}、"
           f"报告 {stats['reports_checked']}、快照 {stats['runs_with_snapshot']} 个批次"
           f"（缺失 {stats['snapshot_missing']}、未绑定 {stats['runs_without_snapshot']}、"
-          f"legacy {stats['legacy_runs']}、序号重复 {stats['run_seq_duplicates']}）")
+          f"序号重复 {stats['run_seq_duplicates']}）")
     _print_json({"ok": not failures, "failures": len(failures), **stats})
     return 1 if failures else 0
 
@@ -427,7 +225,6 @@ def build_parser() -> argparse.ArgumentParser:
     register.add_argument("--refresh", action="store_true",
                           help="用仓库原始用例覆盖已登记元数据与用例明细（存量数据透明化刷新）")
     _add_identity(register, actor_name="actor")
-    register.add_argument("--owner-username", dest="owner_username", help=argparse.SUPPRESS)
     register.set_defaults(handler=_cmd_register)
 
     publish_cmd = sub.add_parser("publish", help="发布评测报告入库")
@@ -436,7 +233,6 @@ def build_parser() -> argparse.ArgumentParser:
     publish_cmd.add_argument("--reports-dir", type=Path, help="批量报告目录")
     publish_cmd.add_argument("--profile-id", help="指定算法版本编号")
     publish_cmd.add_argument("--baseline", action="store_true", help="入库后锁定为基线")
-    publish_cmd.add_argument("--legacy", action="store_true", help="按历史版本归档（内容摘要不可验证）")
     publish_cmd.add_argument("--dataset-id", help="指定数据集编号")
     publish_cmd.add_argument("--dataset-version", help="指定数据集版本")
     publish_cmd.add_argument("--scope", choices=SCOPES, help="评测口径")
@@ -458,29 +254,13 @@ def build_parser() -> argparse.ArgumentParser:
     _add_identity(baseline, actor_name="actor")
     baseline.set_defaults(handler=_cmd_baseline)
 
-    migrate = sub.add_parser("migrate-versions", help="历史数据集版本补 rag_/agent_ 前缀（默认 dry-run）")
-    migrate.add_argument("--apply", action="store_true", help="确认执行；缺省只输出迁移计划")
-    migrate.set_defaults(handler=_cmd_migrate_versions)
-
-    backfill = sub.add_parser("backfill", help="回填历史评测数据")
-    backfill.add_argument("--tenant-code")
-    backfill.add_argument("--owner-username")
-    backfill.add_argument("--reset", action="store_true", help="先清空评测中心写入表（破坏性）")
-    backfill.set_defaults(handler=_cmd_backfill)
-
-    purge_cmd = sub.add_parser("purge", help="清理历史版本与旧批次（默认预演）")
-    purge_cmd.add_argument("--mode", choices=purge_module.MODES, default="legacy",
-                           help="legacy=归档数据集；runs=全部批次与算法版本；all=同时删数据集")
+    purge_cmd = sub.add_parser("purge", help="清理评测批次或数据集（默认预演）")
+    purge_cmd.add_argument("--mode", choices=purge_module.MODES, default="runs",
+                           help="runs=全部批次与算法版本；all=同时删数据集")
     purge_cmd.add_argument("--include-audit", action="store_true", help="同时删除审计留痕")
     purge_cmd.add_argument("--yes", action="store_true", help="确认执行；缺省只预演")
     _add_identity(purge_cmd, actor_name="actor")
     purge_cmd.set_defaults(handler=_cmd_purge)
-
-    backfill_snapshots = sub.add_parser(
-        "backfill-snapshots", help="为存量批次补齐数据集内容快照与运行序号（默认预演）")
-    backfill_snapshots.add_argument("--yes", action="store_true", help="确认执行；缺省只预演")
-    _add_identity(backfill_snapshots, actor_name="actor")
-    backfill_snapshots.set_defaults(handler=_cmd_backfill_snapshots)
 
     check = sub.add_parser("check", help="校验数据集、基线与报告对象一致性")
     check.add_argument("--tenant-code")

@@ -1,4 +1,4 @@
-"""评测中心数据集版本：描述符校验、用例装载、幂等登记与历史版本登记。"""
+"""评测中心数据集版本：描述符校验、用例装载与幂等登记。"""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,6 @@ from taozhi.domain.evaluation_modes import SUITE_CASE_ID_FIELDS
 from taozhi.domain.interfaces.ports import get_evaluation_store
 
 SUITES: tuple[str, ...] = ("agent_research", "rag_core", "rag_adversarial")
-LEGACY_VERSION = "v0_legacy"
 _AGENT_SUITE = "agent_research"
 
 
@@ -49,9 +48,6 @@ def validate_suite(version: str, suite: str) -> dict:
         ValueError: 文件缺失或内容摘要与描述符不一致时抛出，消息指出文件与期望/实际摘要。
     """
     definition = suite_definition(version, suite)
-    base_version = definition.get("base_version")
-    if base_version:
-        validate_suite(str(base_version), suite)
     try:
         runtime_snapshot.verify_suite_files(version, suite)
     except RuntimeError as exc:
@@ -123,7 +119,7 @@ def _read_jsonl(path: Path) -> list[dict]:
     """
     if not path.is_file():
         raise ValueError(f"数据集文件缺失：{path}")
-    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return runtime_snapshot.read_jsonl(path)
 
 
 def _rag_core_cases(version: str, definition: dict) -> list[dict]:
@@ -266,41 +262,6 @@ def dataset_fields(version: str, suite: str) -> dict:
         "cases": cases,
         "metadata": metadata,
     }
-
-
-def legacy_dataset_fields(eval_kind: str, suite: str, report_git: str | None,
-                          *, source: str = "live") -> dict:
-    """组装历史版本数据集字段：内容不可与当前版本比较，显式归档。"""
-    resolved_source = source if source in ("live", "synthetic_trace_regrade") else "live"
-    return {
-        "dataset_id": f"{suite}-{LEGACY_VERSION}",
-        "name": suite,
-        "eval_kind": eval_kind,
-        "version": LEGACY_VERSION,
-        "description": f"历史版本数据集（{suite}）：用例内容已与当前版本不同，仅作历史留档，不可直接比较。",
-        "source": resolved_source,
-        "suite": suite,
-        "status": "archived",
-        "source_corpus_sha256": "",
-        "content_sha256": "",
-        "case_count": 0,
-        "cases": [],
-        "metadata": {
-            "legacy": True,
-            "comparable": False,
-            "report_git": report_git or "",
-            "suite": suite,
-            "version": LEGACY_VERSION,
-            "eval_kind": eval_kind,
-        },
-    }
-
-
-def ensure_legacy_dataset(tx: Any, eval_kind: str, suite: str, report_git: str | None,
-                          *, source: str = "live") -> dict:
-    """幂等登记历史版本数据集（status=archived，content_sha256 为空）。"""
-    return get_evaluation_store().evaluation_center.upsert_dataset(
-        tx, legacy_dataset_fields(eval_kind, suite, report_git, source=source))
 
 
 def _assert_refresh_without_runs(tx: Any, fields: dict) -> None:

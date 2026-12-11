@@ -7,8 +7,8 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 from statistics import mean
-import subprocess
 import sys
 from uuid import uuid4
 
@@ -24,15 +24,6 @@ from .reporting import case_record, fingerprint, group_metrics, release_gate, va
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORTS_DIR = ROOT / "evals/reports/agent_eval"
-
-
-def git_sha() -> str | None:
-    """在可读取 Git 元数据时记录当前提交。"""
-    try:
-        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    except OSError:
-        return None
-    return result.stdout.strip() if result.returncode == 0 else None
 
 
 def read_synthetic_replay(path: Path, known_ids: set[str]) -> tuple[dict, dict]:
@@ -155,8 +146,11 @@ def run_agent_evaluations(cases: list[dict], *,
     metrics = group_metrics(records)
     scores = [r["score"] for r in records if r["score"] is not None]
     dataset_meta = runtime_snapshot.dataset_meta("agent_research", dataset_version)
+    resolved_sha = runtime_snapshot.git_sha()
     report = {
-        "schema_version": REPORT_SCHEMA_VERSION, "git_sha": git_sha(), "timestamp": timestamp, "run_id": run_id,
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "git_sha": resolved_sha if re.fullmatch(r"[a-f0-9]{7,64}", resolved_sha) else None,
+        "timestamp": timestamp, "run_id": run_id,
         "mode": mode, "dataset_sha256": fingerprint(sorted(dataset, key=lambda c: c["id"])),
         "judges_sha256": judges_sha256, "scope": "full",
         "dataset": dataset_meta,
@@ -194,9 +188,9 @@ def run_agent_evaluations(cases: list[dict], *,
         appended = append_agent_eval_record(report, report_path, log_path=log_path)
         print(f"台账已增量追加: {appended}")
     if publish_to is not None:
-        from .publish import publish_report
+        from evals.center.publish import publish_report
 
-        publish_report(report_path, *publish_to)
+        publish_report(report_path, tenant_id=publish_to[0], owner_id=publish_to[1], kind="agent")
         print(f"评测中心已收录批次 {run_id}")
     return report
 

@@ -43,7 +43,7 @@
 - 在线全量结论应覆盖完整的在线子集并说明留出集口径。合成回放由 `make evals-agent-replay` 校验。
 - 报告中任何分数、耗时、工具序列、TraceID 必须来自 `evals/reports/agent_eval/` 真实文件。
 - 数据集必须匹配当前 PDF 指纹；PDF 变化时重新生成第一版，不新增 v2/v3。
-- 入库统一走 `python -m evals.agent_eval.publish`（委托 `evals/center`）。
+- 入库统一走 `python -m evals.center.cli publish --kind agent`（由 `evals/center` 校验、快照关联并落库）。
 - 单例评测预算默认 420 秒，可用 `ECOM_EVAL_CASE_TIMEOUT_SECONDS` 覆盖；模型调用硬预算、流式优先与运行期降级契约见
   [`../../documentation/architecture/model-runtime-resilience.md`](../../documentation/architecture/model-runtime-resilience.md)。
 

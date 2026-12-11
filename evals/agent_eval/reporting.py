@@ -18,6 +18,8 @@ from .judges import JudgeVerdict, matches_any_arguments
 FAILURE_LABELS = {
     "missing_observation": "缺少可判定的观测",
     "run_status": "执行未按预期结束",
+    "route": "路由选择或协调员调用与预期不符",
+    "deliverable": "交付内容长度或形式超出约定",
     "tool_forbidden": "实际调用了禁用工具",
     "tool_missing": "缺少必调工具",
     "tool_arguments": "工具入参未满足契约",

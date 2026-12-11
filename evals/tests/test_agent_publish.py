@@ -12,9 +12,12 @@ from evals.center import datasets
 
 def record():
     """构造一份通过校验的最小评测报告记录。"""
+    version = datasets.current_version("agent_research")
+    definition = datasets.suite_definition(version, "agent_research")
     return {
         "schema_version": REPORT_SCHEMA_VERSION, "run_id": "report_01", "timestamp": "20261120_131244_000001", "mode": "live",
-        "dataset_sha256": "a" * 64, "judges_sha256": "b" * 64,
+        "dataset_sha256": definition["content_sha256"], "judges_sha256": "b" * 64,
+        "dataset": {"version": version, "suite": "agent_research", "content_sha256": definition["content_sha256"]},
         "gate": {"passed": False}, "metrics": {**group_metrics([]), "selected": 1, "failed": 1}, "case_results": [{
             "expectation_notes": [], "expected_tools": [], "forbidden_tools": [], "expected_parameters": [], "steps": None, "steps_complete": None,
             "case_id": "SYN-1", "case_sha256": "c" * 64, "suite": "regression", "status": "failed",
@@ -47,11 +50,13 @@ def test_publish_projection_only_accepts_public_fields():
 
 def test_batch_metrics_and_judge_summary_are_projected():
     """批次指标与判定器汇总必须由逐例结果直接推导。"""
+    version = datasets.current_version("agent_research")
+    definition = datasets.suite_definition(version, "agent_research")
     run, rows = project_report(record())
     assert run["dataset_name"] == "agent_research"
-    assert run["dataset_id"] == "agent_research-v0_legacy"
-    assert run["dataset_version"] == "v0_legacy" and run["dataset_status"] == "archived"
-    assert run["dataset_content_sha256"] == ""
+    assert run["dataset_id"] == f"agent_research-{version}"
+    assert run["dataset_version"] == version and run["dataset_status"] == "frozen"
+    assert run["dataset_content_sha256"] == definition["content_sha256"]
     assert run["pass_rate"] == 0 and run["mean_score"] == 0
     assert run["total_tokens"] is None and run["latency_p50_ms"] is None
     assert run["judges"] == [
@@ -77,19 +82,62 @@ def test_verified_dataset_version_binds_registered_projection():
     assert run["metrics"]["provenance"]["comparable"] is True
 
 
-def test_unverified_dataset_is_archived_and_incomparable():
-    """验证未校验数据集被标记为历史归档且不可比较。"""
-    run, _ = project_report(record())
-    assert run["metrics"]["provenance"]["comparable"] is False
-    assert run["dataset_metadata"]["legacy"] is True
+def test_unregistered_or_mismatched_dataset_is_rejected():
+    """验证缺少有效数据集或摘要不匹配时显式拒绝，不再静默归入历史版本。"""
+    raw = record()
+    raw.pop("dataset")
+    raw["dataset_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="数据集版本或内容摘要"):
+        project_report(raw)
+    mismatched = record()
+    mismatched["dataset"]["content_sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="不一致"):
+        project_report(mismatched)
+
+
+def test_security_suite_judges_and_failure_labels_are_projected():
+    """验证 security 套件、RefusalJudge/ReplayObservationJudge 与路由/交付失败标签可正确投影。"""
+    raw = record()
+    raw["case_results"][0]["suite"] = "security"
+    raw["case_results"][0]["verdicts"] = [
+        {
+            "judge": "RefusalJudge",
+            "dimension": "outcome",
+            "status": "failed",
+            "failure_type": "forbidden_claim",
+            "issues": [{"failure_type": "forbidden_claim"}],
+        },
+        {
+            "judge": "QuickAnswerJudge",
+            "dimension": "trajectory",
+            "status": "failed",
+            "failure_type": "route",
+            "issues": [{"failure_type": "route"}, {"failure_type": "deliverable"}],
+        },
+        {
+            "judge": "ReplayObservationJudge",
+            "dimension": "trajectory",
+            "status": "passed",
+            "issues": [],
+        },
+    ]
+    _, rows = project_report(raw)
+    assert rows[0]["suite"] == "security"
+    issues = rows[0]["verdicts"][1]["issues"]
+    assert [item["failure_type"] for item in issues] == ["route", "deliverable"]
+    assert all(item["reason"] != "未分类故障" for item in issues)
 
 
 def test_unobserved_steps_do_not_bind_a_synthetic_trace():
-    """验证合成回放模式下未观测步骤不绑定真实追踪。"""
-    raw = record()
-    raw.update(mode="synthetic_trace_regrade", transcript_sha256="0" * 64)
-    raw["case_results"][0]["trace_id"] = "c" * 32
-    _, rows = project_report(raw)
+    """验证合成回放模式被拒绝，且真实模式下未观测步骤不会伪造执行步骤。"""
+    synthetic = record()
+    synthetic.update(mode="synthetic_trace_regrade", transcript_sha256="0" * 64)
+    with pytest.raises(ValueError):
+        project_report(synthetic)
+
+    live = record()
+    live["case_results"][0]["trace_id"] = None
+    _, rows = project_report(live)
     assert all(rows[0][key] is None for key in ("trace_id", "observed", "steps_complete"))
 
 
@@ -135,9 +183,13 @@ def test_incorrect_counts_old_versions_and_mixed_sources_are_rejected():
         project_report({**raw, "metrics": {**raw["metrics"], "failed": 0, "unassessable": 1}})
     with pytest.raises(ValueError, match="版本"):
         project_report({**raw, "schema_version": 2})
+    with pytest.raises(ValueError, match="版本"):
+        project_report({**raw, "schema_version": 3})
     with pytest.raises(ValueError, match="合成回放来源"):
         project_report({**raw, "counterexamples_sha256": "3" * 64})
-    with pytest.raises(ValueError, match="回放记录摘要"):
+    with pytest.raises(ValueError, match="合成回放来源"):
+        project_report({**raw, "transcript_sha256": "1" * 64})
+    with pytest.raises(ValueError):
         project_report({**raw, "mode": "synthetic_trace_regrade"})
 
 
@@ -150,13 +202,16 @@ def test_inconsistent_denominators_are_rejected():
 
 
 def test_provenance_retains_only_validated_source_digests():
-    """验证来源信息只保留通过校验的摘要。"""
+    """验证真实模式下来源信息只保留通过校验的模型配置摘要。"""
     raw = record()
-    digests = {"transcript_sha256": "1" * 64, "counterexamples_sha256": "2" * 64, "model_config_sha256": "3" * 64}
-    raw.update(digests, mode="synthetic_trace_regrade", raw_model_configuration="private-source")
+    digests = {"model_config_sha256": "3" * 64}
+    raw.update(digests, raw_model_configuration="private-source")
     run, _ = project_report(raw)
-    assert run["metrics"]["provenance"] == {**digests, "comparable": False}
-    assert project_report(record())[0]["metrics"]["provenance"] == {"comparable": False}
+    assert run["metrics"]["provenance"] == {**digests, "comparable": True}
+    assert "raw_model_configuration" not in json.dumps(run, default=str)
+    assert project_report(record())[0]["metrics"]["provenance"] == {"comparable": True}
+    with pytest.raises(ValueError):
+        project_report({**raw, "mode": "synthetic_trace_regrade"})
 
 
 @pytest.mark.parametrize("key", ["transcript_sha256", "counterexamples_sha256", "model_config_sha256"])

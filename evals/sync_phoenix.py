@@ -34,9 +34,8 @@ def load_cases() -> list:
         用例列表。
     """
     if not CASES_PATH.is_file():
-        sys.exit(f"找不到用例集：{CASES_PATH}\n先跑 `python -m evals.dataset.generate`。")
-    return [json.loads(line) for line in CASES_PATH.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
+        sys.exit(f"找不到用例集：{CASES_PATH}\n请运行 `python3 scripts/validate_eval_datasets.py --check`。")
+    return runtime_snapshot.read_jsonl(CASES_PATH)
 
 
 def latest_report() -> Path:
@@ -106,14 +105,10 @@ def apply_behavior(results: dict, d: dict) -> None:
     if not cid:
         return
     s = slot(results, cid)
-    verdict = d.get("verdict") or {}
     ragas_scores = d.get("ragas") if isinstance(d.get("ragas"), dict) else {}
     s["output"].update({
         "answer": (d.get("answer") or "")[:ANSWER_CHARS],
-        "verdict": verdict,
         "ragas": ragas_scores or None,
-        "claims": d.get("claims"),
-        "supported": d.get("supported"),
         "citations": [{"title": c.get("title"), "chunk_id": c.get("chunk_id"),
                        "document_id": c.get("document_id"),
                        "quote": (c.get("quote") or "")[:EVIDENCE_CHARS]}
@@ -137,25 +132,6 @@ def apply_behavior(results: dict, d: dict) -> None:
                 "label": f"{fval:.3f}",
                 "explanation": None,
             })
-    for name, key in (("answer_relevant", "relevant"), ("abstain", "abstain")):
-        if key in verdict:
-            val = bool(verdict.get(key))
-            s["evaluations"].append({
-                "name": name, "kind": "LLM",
-                "score": 1.0 if val else 0.0,
-                "label": ("YES" if val else "NO") if key != "abstain"
-                         else ("ABSTAIN" if val else "ANSWER"),
-                "explanation": None,
-            })
-    claims = d.get("claims") or 0
-    supported = d.get("supported") or 0
-    if claims:
-        s["evaluations"].append({
-            "name": "faithfulness_decl", "kind": "LLM",
-            "score": supported / claims,
-            "label": None,
-            "explanation": f"{supported}/{claims} 条声明有引用原文支撑",
-        })
 
 
 def apply_retrieval(results: dict, c: dict) -> None:

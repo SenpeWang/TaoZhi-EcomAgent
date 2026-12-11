@@ -9,7 +9,7 @@ evals/
 ├── rag_eval/                 RAG 三层评测：检索、对抗、行为
 ├── agent_eval/               Agent 调研评测：工具、交付、干预、反虚假（含 Host 全链路挂架）
 ├── datasets/                 数据集，只保留当前 PDF 生成的 rag_v1 / agent_v1
-├── center/                   评测中心入库编排：登记、发布、基线、回填、自检
+├── center/                   评测中心入库编排：登记、发布、基线、清理、自检
 ├── metrics.py                指标计算唯一实现
 ├── runtime_snapshot.py       数据集/算法版本快照与当前 PDF 指纹绑定
 ├── BENCHMARK.md              指标口径、报告 schema 与门禁唯一来源
