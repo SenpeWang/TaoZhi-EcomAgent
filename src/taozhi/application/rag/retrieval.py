@@ -32,6 +32,11 @@ def _hyde_allowed(job: dict) -> bool:
     return bool((job.get("payload") or {}).get("allow_external", True)) and int(job.get("input_level", 1)) < 3
 
 
+def _has_model_budget(conn, job_id: str, max_calls: int) -> bool:
+    """检查当前任务是否仍有剩余模型调用预算。"""
+    return get_rag_ports().tasks.count_model_calls(conn, job_id) < int(max_calls)
+
+
 def _query_context(conn, p: Principal, job: dict, state: State, retry: bool) -> tuple[str, str | None, bool]:
     """不将前次问题写入检查点，按其原始外发授权决定是否允许 HyDE。"""
     question = state["question"]
@@ -156,7 +161,12 @@ def retrieve(state: State) -> dict:
         query, prior_id, can_use_hyde = _query_context(conn, principal, job, state, retry=False)
         vector = None
         if not cfg.adaptive_hyde and can_use_hyde:
-            vector = build_hyde_vector(query, ports=get_rag_ports(), allowed=_hyde_allowed(job), trace_out=hyde)
+            vector = build_hyde_vector(
+                query,
+                ports=get_rag_ports(),
+                allowed=_hyde_allowed(job) and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
+                trace_out=hyde,
+            )
         evidence = _collect_documents(conn, principal, query, vector, search)
 
     sufficient = any(doc.get("score", 0) >= 0.05 for doc in evidence)
@@ -182,7 +192,12 @@ def retrieve(state: State) -> dict:
                 )
                 vector = None
                 if cfg.adaptive_hyde and can_use_hyde:
-                    vector = build_hyde_vector(query, ports=get_rag_ports(), allowed=_hyde_allowed(job), trace_out=hyde)
+                    vector = build_hyde_vector(
+                        query,
+                        ports=get_rag_ports(),
+                        allowed=_hyde_allowed(job) and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
+                        trace_out=hyde,
+                    )
                 candidate = extract_search_keyword(query)
                 rewrite = query
                 if candidate and not detect_rewrite_deadlock(candidate, [query, state["question"]]):

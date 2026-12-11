@@ -12,7 +12,7 @@ from taozhi.application.rag.execution import execute_rag_question
 from taozhi.domain import telemetry
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.ports import get_bi_store, get_services_store
+from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.question_context import (
     recalls_previous_evidence,
     refers_to_previous_question,
@@ -35,25 +35,26 @@ def _execute_bi_question(
     queue_wait_ms: int,
 ) -> None:
     """执行 ChatBI 受控问数工作流并校验权限后回填任务终态。"""
-    bi_store = get_bi_store()
-    services = get_services_store()
+    ports = get_rag_ports()
+    bi_store = ports.bi
+    execution = ports.execution
     thread_id = f"{job['id']}:{job['run_version']}"
     initial_state = {
         "job_id": job["id"],
         "run_version": job["run_version"],
         "data_intent": data_intent,
     }
-    with services.checkpointer() as saver:
+    with execution.checkpointer() as saver:
         flow = build_bi_workflow(saver, bi_store)
         with telemetry.node_span("worker.bi", "CHAIN"):
             state = flow.invoke(initial_state, {"configurable": {"thread_id": thread_id}})
             trace_id = telemetry.current_trace_id()
     validate_task_execution(state, "最终权限核验", 98)
-    with bi_store.connection() as conn:
-        row = bi_store.job_repo.lock_running_job(conn, job["id"], job["run_version"])
-        principal = bi_store.access.load_principal(conn, row["owner_id"])
+    with execution.connection() as conn:
+        row = execution.lock_running_job(conn, job["id"], job["run_version"])
+        principal = execution.load_principal(conn, row["owner_id"])
         sources = state["sources"]
-        if principal.version != row["owner_version"] or not bi_store.access.sources_valid(conn, principal, sources):
+        if principal.version != row["owner_version"] or not execution.sources_valid(conn, principal, sources):
             raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
         result = build_bi_result(state)
         requires_review = bool((row.get("payload") or {}).get("require_review"))
@@ -65,7 +66,7 @@ def _execute_bi_question(
         if trace_id:
             result["trace_id"] = trace_id
         status = "review" if requires_review else "completed"
-        bi_store.job_repo.complete_job(
+        execution.complete_job(
             conn,
             tenant_id=principal.tenant_id,
             job_id=job["id"],
@@ -77,7 +78,7 @@ def _execute_bi_question(
             input_level=state["input_level"],
         )
         if status == "completed":
-            bi_store.job_repo.delete_checkpoint_threads(conn, [thread_id])
+            execution.delete_checkpoint_threads(conn, [thread_id])
 
 
 def process_question_job(job: dict[str, Any]) -> None:
@@ -87,11 +88,11 @@ def process_question_job(job: dict[str, Any]) -> None:
     queue_wait_ms = _elapsed_ms(job.get("created_at"), job.get("started_at"))
     refusal = refusal_for_disclosure_request(question)
     if refusal:
-        services = get_services_store()
-        with services.connection() as conn:
-            row = services.job_repo.lock_running_job(conn, job["id"], job["run_version"])
-            principal = services.access.load_principal(conn, row["owner_id"])
-            services.job_repo.complete_job(
+        execution = get_rag_ports().execution
+        with execution.connection() as conn:
+            row = execution.lock_running_job(conn, job["id"], job["run_version"])
+            principal = execution.load_principal(conn, row["owner_id"])
+            execution.complete_job(
                 conn,
                 tenant_id=principal.tenant_id,
                 job_id=job["id"],
@@ -130,10 +131,10 @@ def process_question_job(job: dict[str, Any]) -> None:
     data_intent: dict[str, Any] | None = None
     if not business and not explicit_doc and not has_future_period(question) and may_request_metric(question):
         try:
-            bi_store = get_bi_store()
-            with bi_store.connection() as conn:
-                principal = bi_store.access.load_principal(conn, job["owner_id"])
-                data_intent = detect_data_intent(bi_store, conn, principal, question)
+            ports = get_rag_ports()
+            with ports.execution.connection() as conn:
+                principal = ports.execution.load_principal(conn, job["owner_id"])
+                data_intent = detect_data_intent(ports.bi, conn, principal, question)
         except Exception as exc:
             cache_allowed = False
             telemetry.record_diagnostic("workflow.intent", "fallback", exc)

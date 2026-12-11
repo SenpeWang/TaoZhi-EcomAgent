@@ -404,6 +404,51 @@ class SemanticCache:
         self._pg_store(tenant_id, query, entry)
         return True
 
+    def _pg_invalidate(
+        self,
+        tenant_id: str,
+        *,
+        entry_id: Optional[str] = None,
+        document_id: Optional[str] = None,
+    ) -> None:
+        """同步删除 PostgreSQL semantic_cache_entries 中已失效的条目。"""
+        if not self._pg_sync or (not entry_id and not document_id):
+            return
+        try:
+            from taozhi.infrastructure.persistence.database import database_connection
+
+            with database_connection() as conn, conn.transaction():
+                if entry_id:
+                    conn.execute(
+                        "DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND entry_id=%s",
+                        (tenant_id, entry_id),
+                    )
+                if document_id:
+                    conn.execute(
+                        "DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND doc_ids @> %s::jsonb",
+                        (tenant_id, json.dumps([document_id], ensure_ascii=False)),
+                    )
+        except Exception as exc:
+            record_diagnostic("storage.semantic_cache", "skipped", exc)
+
+    def _pg_clear(self, tenant_id: Optional[str] = None) -> None:
+        """同步清空 PostgreSQL semantic_cache_entries 中的缓存条目。"""
+        if not self._pg_sync:
+            return
+        try:
+            from taozhi.infrastructure.persistence.database import database_connection
+
+            with database_connection() as conn, conn.transaction():
+                if tenant_id:
+                    conn.execute(
+                        "DELETE FROM semantic_cache_entries WHERE tenant_id=%s",
+                        (tenant_id,),
+                    )
+                else:
+                    conn.execute("DELETE FROM semantic_cache_entries")
+        except Exception as exc:
+            record_diagnostic("storage.semantic_cache", "skipped", exc)
+
     def invalidate(
         self,
         tenant_id: str,
@@ -411,23 +456,24 @@ class SemanticCache:
         document_id: Optional[str] = None,
     ) -> int:
         """按条目 ID 或来源文档 ID 精准淘汰失效缓存，避免阻塞后续合规条目。"""
+        removed = 0
         with self._lock:
             entries = self._entries.get(tenant_id)
-            if not entries:
-                return 0
-            before = len(entries)
-            kept = []
-            for entry in entries:
-                if entry_id and entry.id == entry_id:
-                    continue
-                if document_id and any(s.get("document_id") == document_id for s in (entry.sources or [])):
-                    continue
-                kept.append(entry)
-            removed = before - len(kept)
-            if removed:
-                self._entries[tenant_id] = kept
-                self._rebuild_matrix(tenant_id)
-            return removed
+            if entries:
+                before = len(entries)
+                kept = []
+                for entry in entries:
+                    if entry_id and entry.id == entry_id:
+                        continue
+                    if document_id and any(s.get("document_id") == document_id for s in (entry.sources or [])):
+                        continue
+                    kept.append(entry)
+                removed = before - len(kept)
+                if removed:
+                    self._entries[tenant_id] = kept
+                    self._rebuild_matrix(tenant_id)
+        self._pg_invalidate(tenant_id, entry_id=entry_id, document_id=document_id)
+        return removed
 
     def clear(self, tenant_id: Optional[str] = None) -> None:
         """清空缓存（如知识库主版本（major）变更时调用）。"""
@@ -440,6 +486,7 @@ class SemanticCache:
                 self._entries.clear()
                 self._matrices.clear()
                 self._tenant_epochs.clear()
+        self._pg_clear(tenant_id)
 
     def stats(self) -> Dict[str, Any]:
         """返回缓存统计监控指标。"""

@@ -18,7 +18,6 @@ from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.privacy import redact
 from taozhi.domain.rag_verification import SPECIALIST_AGENTS, cited_paragraphs, conflicting_findings, fact_subjects, is_finance_evidence, missing_models, norm_text, supported_finding_text
 from taozhi.domain.text_guard import detect_injection
-from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.application.common.task_guard import authorized_running_task, empty_token_usage, merge_token_usage, validate_task_execution
 from taozhi.application.memory.context import token_profile
@@ -282,7 +281,7 @@ def ground_findings(state: State, *, stream_verbatim: bool | None = None) -> dic
     can_stream = effective_stream and not (review or hard or state["external_blocked"])
     if can_stream:
         for paragraph in cited_paragraphs(state["question"], state["evidence"], findings):
-            publish_answer_delta(get_services_store(), state["job_id"], state["run_version"], paragraph, state["sources"])
+            publish_answer_delta(get_rag_ports().services, state["job_id"], state["run_version"], paragraph, state["sources"])
     subjects = fact_subjects(state["question"])
     if len(subjects) > 1:
         covered = fact_subjects("\n".join(f["claim"] for f in findings))

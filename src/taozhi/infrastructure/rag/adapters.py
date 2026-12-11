@@ -9,9 +9,11 @@ from typing import Any, Iterator
 from openinference.semconv.trace import SpanAttributes
 
 from taozhi import config as taozhi_config
+from taozhi.domain.ai.json_parse import parse_model_json
 from taozhi.domain.ai.types import AssistantMessage, Context, SystemMessage, UserMessage
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable
+from taozhi.domain.interfaces.ports import get_bi_store, get_services_store
 from taozhi.domain.interfaces.rag import (
     HydeSettings,
     RagDataStore,
@@ -22,7 +24,6 @@ from taozhi.domain.interfaces.rag import (
 )
 from taozhi.domain.observability import get_active_usage
 from taozhi.infrastructure.ai.runtime import (
-    parse_model_json,
     record_llm_span,
     resolve_default_model,
     tier_name,
@@ -144,11 +145,14 @@ class LLMModelGateway(ModelGateway):
     """通过 AI 层 Models 实现线程安全的流式/结构化模型网关。"""
 
     def __init__(self, models: Any | None = None, *, settings: Any | None = None) -> None:
-        """保存注入依赖；未注入时在首次调用按当前设置构建。"""
+        """保存注入依赖；未注入时按当前配置与档位动态解析并随配置变化刷新。"""
         self._lock = threading.Lock()
+        self._injected = models is not None
         self._models = models
         self._model = None
-        self._settings = settings
+        self._explicit_settings = settings
+        self._cached_settings: Any = None
+        self._tier_cache: dict[str, tuple[Any, Any]] = {}
         if models is not None:
             try:
                 self._model = models.get_model("taozhi", "default")
@@ -159,14 +163,18 @@ class LLMModelGateway(ModelGateway):
     def _resolve(self, tier: str = "fast") -> tuple[Any, Any]:
         """线程安全解析当前模型注册表与档位对应的模型。"""
         with self._lock:
-            if self._models is not None:
+            if self._injected:
                 return self._models, self._model
-            settings = self._settings or taozhi_config.get_settings()
-            models, model = resolve_default_model(settings, allow_overseas=False, tier=tier)
-            if tier == "fast":
-                self._models = models
-                self._model = model
-                self._settings = settings
+            current_settings = self._explicit_settings or taozhi_config.get_settings()
+            if self._cached_settings is not current_settings:
+                self._tier_cache.clear()
+                self._cached_settings = current_settings
+            key = tier_name(tier)
+            cached = self._tier_cache.get(key)
+            if cached is not None:
+                return cached
+            models, model = resolve_default_model(current_settings, allow_overseas=False, tier=key)
+            self._tier_cache[key] = (models, model)
             return models, model
 
     @staticmethod
@@ -265,16 +273,13 @@ class LLMModelGateway(ModelGateway):
         history = list(messages)
         last_error: Exception | None = None
         for attempt in range(2):
-            try:
-                raw = self.chat(
-                    history,
-                    tier=tier,
-                    system=guidance,
-                    max_tokens=max_tokens,
-                    response_format={"type": "json_object"},
-                )
-            except TypeError:
-                raw = self.chat(history, tier=tier, system=guidance, max_tokens=max_tokens)
+            raw = self.chat(
+                history,
+                tier=tier,
+                system=guidance,
+                max_tokens=max_tokens,
+                response_format={"type": "json_object"},
+            )
             acc = get_active_usage()
             if acc is not None:
                 acc.add_json_attempt(is_retry=attempt > 0)
@@ -307,6 +312,8 @@ def build_rag_ports() -> RagPorts:
         model=LLMModelGateway(),
         embeddings=EmbeddingPassageEncoder(),
         trace=DiagnosticTraceSink(),
+        bi=get_bi_store(),
+        services=get_services_store(),
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),
         execution=RagExecutionStoreAdapter(),

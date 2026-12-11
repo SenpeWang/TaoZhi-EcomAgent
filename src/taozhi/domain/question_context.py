@@ -60,7 +60,7 @@ def requested_business_resources(question: str, payload: dict) -> dict[str, str]
     live = business_field_requests(question)
     for kind, field in (("stock", "sku_id"), ("orders", "order_id")):
         identifier = payload.get(field) or ""
-        if kind in live or (identifier and requests_record_overview(question, kind)):
+        if identifier or kind in live:
             resources[kind] = identifier
     return resources
 

@@ -16,8 +16,8 @@ from taozhi.application.rag import publication, specialists
 from taozhi.application.services import ask_service
 from taozhi.domain.ai.types import AssistantMessage, Context, Model, StreamEvent, UserMessage
 from taozhi.domain.ranking import norm_chunk_key, split_document_chunks
+from taozhi.domain.ai.json_parse import parse_model_json
 from taozhi.infrastructure.ai.fallback import FallbackProvider
-from taozhi.infrastructure.ai.runtime import parse_model_json
 from taozhi.infrastructure.knowledge import ingest, semantic_cache as sc
 
 
@@ -30,6 +30,8 @@ def _model() -> Model:
 def test_fallback_fails_over_on_empty_body_and_parse_json_recovers_prose() -> None:
     """空正文必须触发通道切换，且混排文本中的 JSON 对象可准确提取。"""
     class _EmptyProvider:
+        """始终返回空白正文的通道替身。"""
+
         id = "p1"
         name = "P1"
 
@@ -44,6 +46,8 @@ def test_fallback_fails_over_on_empty_body_and_parse_json_recovers_prose() -> No
             yield StreamEvent(type="done")
 
     class _OkProvider:
+        """返回有效非空响应的备用通道替身。"""
+
         id = "p2"
         name = "P2"
 
@@ -111,15 +115,13 @@ def test_ask_service_refuses_disclosure_before_bi_and_bi_rejects_future_years(mo
     """越权套取请求在路由 BI 前确定性拒绝；ChatBI 拒绝未来年份问数。"""
     completed = {}
     conn = nullcontext()
-    services = SimpleNamespace(
+    execution = SimpleNamespace(
         connection=lambda: conn,
-        job_repo=SimpleNamespace(
-            lock_running_job=lambda c, jid, rv: {"owner_id": "u1", "created_at": None},
-            complete_job=lambda c, **kw: completed.update(kw),
-        ),
-        access=SimpleNamespace(load_principal=lambda c, uid: SimpleNamespace(tenant_id="t1")),
+        lock_running_job=lambda c, jid, rv: {"owner_id": "u1", "created_at": None},
+        load_principal=lambda c, uid: SimpleNamespace(tenant_id="t1"),
+        complete_job=lambda c, **kw: completed.update(kw),
     )
-    monkeypatch.setattr(ask_service, "get_services_store", lambda: services)
+    monkeypatch.setattr(ask_service, "get_rag_ports", lambda: SimpleNamespace(execution=execution))
     ask_service.process_question_job({
         "id": "j_sec", "run_version": 1, "tenant_id": "t1", "owner_id": "u1",
         "input_level": 1,
@@ -193,7 +195,7 @@ def test_stage2_streaming_synthesis_withdraws_hallucinated_numbers_and_falls_bac
     monkeypatch.setattr(publication, "publish_report_delta", lambda s, j, v, txt: resets.append(txt))
 
     fake_model = SimpleNamespace(chat_stream=lambda *args, **kwargs: iter(["根据资料，价格为 9999 元 [1]。"]))
-    monkeypatch.setattr(publication, "get_rag_ports", lambda: SimpleNamespace(model=fake_model))
+    monkeypatch.setattr(publication, "get_rag_ports", lambda: SimpleNamespace(model=fake_model, services=None))
 
     state = {
         "job_id": "j_synth", "run_version": 1, "question": "A1 保修多久？",

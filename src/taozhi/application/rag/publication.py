@@ -6,7 +6,6 @@ from taozhi.domain import telemetry
 
 
 from taozhi.domain.observability import usage_scope
-from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.application.common.task_guard import merge_token_usage, validate_task_execution
 from taozhi.application.services.task_output import publish_answer_delta, publish_report_delta
@@ -147,7 +146,7 @@ def _stream_grounded_synthesis(state: State, job: dict, findings: list[dict], mi
                 chunks.append(delta)
                 if can_stream:
                     publish_answer_delta(
-                        get_services_store(),
+                        get_rag_ports().services,
                         state["job_id"],
                         state["run_version"],
                         delta,
@@ -157,7 +156,7 @@ def _stream_grounded_synthesis(state: State, job: dict, findings: list[dict], mi
         except Exception as exc:
             telemetry.record_diagnostic("rag.synthesis", "fallback", exc)
             if streamed_any and can_stream:
-                publish_report_delta(get_services_store(), state["job_id"], state["run_version"], None)
+                publish_report_delta(get_rag_ports().services, state["job_id"], state["run_version"], None)
             return None
 
     synthesized = "".join(chunks).strip()
@@ -166,15 +165,15 @@ def _stream_grounded_synthesis(state: State, job: dict, findings: list[dict], mi
     if not numbers_supported(synthesized, allowed_numbers_text, question=state["question"]):
         telemetry.record_diagnostic("rag.synthesis", "rejected_ungrounded_numbers")
         if streamed_any and can_stream:
-            publish_report_delta(get_services_store(), state["job_id"], state["run_version"], None)
+            publish_report_delta(get_rag_ports().services, state["job_id"], state["run_version"], None)
         return None
     if not _citations_in_bounds(synthesized, len(evidence)):
         telemetry.record_diagnostic("rag.synthesis", "rejected_bad_citations")
         if streamed_any and can_stream:
-            publish_report_delta(get_services_store(), state["job_id"], state["run_version"], None)
+            publish_report_delta(get_rag_ports().services, state["job_id"], state["run_version"], None)
         return None
     if not streamed_any and can_stream:
-        publish_answer_delta(get_services_store(), state["job_id"], state["run_version"], synthesized, state["sources"])
+        publish_answer_delta(get_rag_ports().services, state["job_id"], state["run_version"], synthesized, state["sources"])
     merged_usage = merge_token_usage(state.get("token_usage"), "synthesis", usage.to_dict())
     return synthesized, merged_usage
 
@@ -211,7 +210,7 @@ def draft_answer(state: State, *, stream_synthesis: bool = False, verbatim_alrea
             elif not verbatim_already_streamed and not (bool(job["payload"].get("require_review")) or state["hard_block"] or state["external_blocked"]):
                 for paragraph in fallback_paragraphs:
                     publish_answer_delta(
-                        get_services_store(),
+                        get_rag_ports().services,
                         state["job_id"],
                         state["run_version"],
                         paragraph,
@@ -220,7 +219,7 @@ def draft_answer(state: State, *, stream_synthesis: bool = False, verbatim_alrea
         elif not verbatim_already_streamed and not (bool(job["payload"].get("require_review")) or state["hard_block"] or state["external_blocked"]):
             for paragraph in fallback_paragraphs:
                 publish_answer_delta(
-                    get_services_store(),
+                    get_rag_ports().services,
                     state["job_id"],
                     state["run_version"],
                     paragraph,
