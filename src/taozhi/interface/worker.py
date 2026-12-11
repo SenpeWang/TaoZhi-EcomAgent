@@ -11,18 +11,17 @@ from contextlib import nullcontext
 
 from opentelemetry import context as otel_context
 
-from taozhi.application.documents.ingestion import process_ingestion_job
-from taozhi.domain.interfaces.ports import get_document_store
-from taozhi.application.evaluation.execution import process_evaluation_job
-from taozhi.application.services.ask_service import process_question_job
-from taozhi.application.research.host import service as research_host_service
-from taozhi.domain.interfaces.ports import get_research_store
+from taozhi.application.bi.service import execute_bi_question
 from taozhi.application.common.guard import guard_store
 from taozhi.application.common.guard_context import use_guard_store
-from taozhi.domain.interfaces.ports import get_evaluation_store
+from taozhi.application.common.worker_runtime import get_worker_runtime
+from taozhi.application.documents.ingestion import process_ingestion_job
+from taozhi.application.evaluation.execution import process_evaluation_job
+from taozhi.application.research.host import service as research_host_service
+from taozhi.application.services.ask_service import process_question_job
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
-from taozhi.application.common.worker_runtime import get_worker_runtime
+from taozhi.domain.interfaces.ports import get_bi_store, get_document_store, get_evaluation_store, get_research_store
 
 
 bootstrap_runtime(worker=True)
@@ -74,6 +73,8 @@ def run_job(job: dict) -> None:
                 with use_guard_store(guard_store()):
                     if job["kind"] == "ingest":
                         process_ingestion_job(get_document_store(), job)
+                    elif job["kind"] == "bi":
+                        execute_bi_question(get_bi_store(), job)
                     elif job["kind"] == "research":
                         research_host_service.run_research_job(get_research_store(), job)
                     elif job["kind"] == "evaluation":

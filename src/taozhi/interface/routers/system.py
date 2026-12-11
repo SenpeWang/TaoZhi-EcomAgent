@@ -1,13 +1,11 @@
 """系统健康检查、工作台概览、经营看板、审计与知识图谱路由。"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends
 
-from taozhi.application.bi.dashboard import get_bi_dashboard, get_dashboard_summary
+from taozhi.application.bi.dashboard import get_dashboard_summary
 from taozhi.application.documents.service import list_knowledge_map
-from taozhi.domain.interfaces.ports import get_services_store
-from taozhi.domain.interfaces.ports import get_document_store
-from taozhi.domain.interfaces.ports import get_bi_store
+from taozhi.domain.interfaces.ports import get_bi_store, get_document_store, get_services_store
 from taozhi.application.services import admin_service
 from taozhi.interface.auth import identity
 
@@ -42,12 +40,6 @@ def audit_list(p=Depends(identity), store=Depends(get_services_store)):
 def dashboard(p=Depends(identity), document_store=Depends(get_document_store), bi_store=Depends(get_bi_store)):
     """返回工作台首页聚合统计。"""
     return get_dashboard_summary(bi_store, document_store, p)
-
-
-@router.get("/bi/dashboard")
-def bi_dashboard(days: int = Query(30, ge=7, le=365), p=Depends(identity), bi_store=Depends(get_bi_store)):
-    """数据中台经营看板：全部指标源自语义层受控执行。"""
-    return get_bi_dashboard(bi_store, p, days)
 
 
 @router.get("/knowledge-map")

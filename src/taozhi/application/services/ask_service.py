@@ -1,23 +1,13 @@
-"""企业问答入口编排服务：区分 ChatBI 受控问数与知识库 RAG 问答。"""
+"""企业知识库问答入口编排服务：安全拦截、语义缓存权限隔离判定与 RAG 执行。"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import re
 from typing import Any
 
-from taozhi.application.bi.intent import detect_data_intent, has_future_period, may_request_metric
-from taozhi.application.bi.workflow import build_bi_result, build_bi_workflow
-from taozhi.application.common.task_guard import validate_task_execution
 from taozhi.application.rag.execution import execute_rag_question
-from taozhi.domain import telemetry
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
-from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.rag import get_rag_ports
-from taozhi.domain.question_context import (
-    recalls_previous_evidence,
-    refers_to_previous_question,
-    requested_business_resources,
-)
+from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
 
 
 def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
@@ -28,61 +18,8 @@ def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> in
     return max(0, int((end_dt - start_dt).total_seconds() * 1000))
 
 
-def _execute_bi_question(
-    job: dict[str, Any],
-    data_intent: dict[str, Any],
-    *,
-    queue_wait_ms: int,
-) -> None:
-    """执行 ChatBI 受控问数工作流并校验权限后回填任务终态。"""
-    ports = get_rag_ports()
-    bi_store = ports.bi
-    execution = ports.execution
-    thread_id = f"{job['id']}:{job['run_version']}"
-    initial_state = {
-        "job_id": job["id"],
-        "run_version": job["run_version"],
-        "data_intent": data_intent,
-    }
-    with execution.checkpointer() as saver:
-        flow = build_bi_workflow(saver, bi_store)
-        with telemetry.node_span("worker.bi", "CHAIN"):
-            state = flow.invoke(initial_state, {"configurable": {"thread_id": thread_id}})
-            trace_id = telemetry.current_trace_id()
-    validate_task_execution(state, "最终权限核验", 98)
-    with execution.connection() as conn:
-        row = execution.lock_running_job(conn, job["id"], job["run_version"])
-        principal = execution.load_principal(conn, row["owner_id"])
-        sources = state["sources"]
-        if principal.version != row["owner_version"] or not execution.sources_valid(conn, principal, sources):
-            raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
-        result = build_bi_result(state)
-        requires_review = bool((row.get("payload") or {}).get("require_review"))
-        result["timing"] = {
-            **(state.get("timing") or {}),
-            "queue_wait_ms": queue_wait_ms,
-            "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
-        }
-        if trace_id:
-            result["trace_id"] = trace_id
-        status = "review" if requires_review else "completed"
-        execution.complete_job(
-            conn,
-            tenant_id=principal.tenant_id,
-            job_id=job["id"],
-            run_version=job["run_version"],
-            state=status,
-            stage="等待业务负责人审核" if requires_review else "已完成",
-            result=result,
-            sources=sources,
-            input_level=state["input_level"],
-        )
-        if status == "completed":
-            execution.delete_checkpoint_threads(conn, [thread_id])
-
-
 def process_question_job(job: dict[str, Any]) -> None:
-    """按提问语义分发至安全拒绝、ChatBI 受控问数或企业知识库 RAG 问答。"""
+    """执行企业知识库 RAG 问答前置安全拦截并交由 RAG 工作流执行。"""
     question = job["question"]
     payload = job["payload"]
     queue_wait_ms = _elapsed_ms(job.get("created_at"), job.get("started_at"))
@@ -121,25 +58,8 @@ def process_question_job(job: dict[str, Any]) -> None:
             )
         return
 
-    business = requested_business_resources(question, payload)
-    explicit_doc = bool(re.search(r"《[^》]+》", question))
-    cache_allowed = payload.get("allow_external", True) and not (
-        business
-        or recalls_previous_evidence(question, job.get("conversation_id") or "")
+    cache_allowed = bool(payload.get("allow_external", True)) and not (
+        recalls_previous_evidence(question, job.get("conversation_id") or "")
         or refers_to_previous_question(question)
     )
-    data_intent: dict[str, Any] | None = None
-    if not business and not explicit_doc and not has_future_period(question) and may_request_metric(question):
-        try:
-            ports = get_rag_ports()
-            with ports.execution.connection() as conn:
-                principal = ports.execution.load_principal(conn, job["owner_id"])
-                data_intent = detect_data_intent(ports.bi, conn, principal, question)
-        except Exception as exc:
-            cache_allowed = False
-            telemetry.record_diagnostic("workflow.intent", "fallback", exc)
-
-    if data_intent:
-        _execute_bi_question(job, data_intent, queue_wait_ms=queue_wait_ms)
-        return
     execute_rag_question(job, allow_cache=cache_allowed, queue_wait_ms=queue_wait_ms)

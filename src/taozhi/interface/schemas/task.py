@@ -9,7 +9,7 @@ from taozhi.interface.schemas.common import Input
 
 
 class Question(Input):
-    """智能问答任务提交请求体；调研任务统一走 /api/research 接口。"""
+    """企业知识库问答任务提交请求体；智能问数走 /api/bi/queries，调研走 /api/research。"""
 
     question: str = Field(min_length=1, max_length=4000)
     kind: Literal["ask"] = "ask"
@@ -20,8 +20,6 @@ class Question(Input):
     allow_external: bool = True
     allow_public_reference: bool = True
     allow_general_knowledge: bool = False
-    sku_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
-    order_id: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
 
 
 class Tool(Input):

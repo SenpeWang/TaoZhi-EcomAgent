@@ -8,7 +8,7 @@ from taozhi.domain.trace_diagnostic import DiagnosticCategory, DiagnosticOutcome
 from taozhi.domain.trace_activity import ActivityCategory, SpanKind
 
 
-TraceKind = Literal["ask", "research"]
+TraceKind = Literal["ask", "bi", "research"]
 TraceState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected"]
 
 
