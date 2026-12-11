@@ -121,3 +121,10 @@
 - **已删除层不得回流**：`infrastructure/llm`、`route_audit_scope`/`llm_route_history`/
   `active_llm_endpoint`、`PromptPlan`/`McpToolRegistry`、`compact_observations` 均已移除，
   禁止以兼容层、别名或双写字段恢复。
+
+## 15. 生产级工程与容器交付规范
+
+- **统一以生产级标准设计与实现**：所有业务代码、数据库迁移、API 契约与部署配置必须按生产级可靠性标准开发（并发安全与行锁粒度、幂等重试、显式校验、可观测链路完整、优雅停机、秘钥与配置外部注入），禁止只在“本地能跑”前提下凑合。
+- **单一应用镜像构建与上下文瘦身**：`docker-compose.yml` 仅由 `migrate` 构建 `taozhi-ecomagent/app:latest`，`api` 与 `worker` 直接复用该镜像，禁止多服务重复构建/导出；`.dockerignore` 必须排除 `tests`、`docs`、`documentation`、`evals/tests`、`.env*` 与私有数据，严禁将本地测试、密钥或冗余缓存打入生产镜像。
+- **WSL2 单机与生产隔离双环境叠加**：`docker-compose.yml` 保持第 9 节本机 WSL2 约定；正式生产服务器必须叠加 `docker-compose.prod.yml`（`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`），切入隔离内网 `ecom-net`、关闭中间件宿主机端口与本地代理变量，仅回环暴露 API 端口给反向代理，并按需通过 `ECOM_WORKER_REPLICAS` 水平扩展 Worker。
+- **运行时安全、日志与优雅停机硬约束**：生产容器统一以非 root 用户运行并开启 `init: true` 与 `security_opt: no-new-privileges:true`；全容器强制开启 `json-file` 日志轮转（`max-size: 50m`、`max-file: 5`）；`api`/`worker` 保持 `STOPSIGNAL SIGTERM` 与 `stop_grace_period: 30s`，确保停机前完成 Kafka 位点提交与 Span 刷盘；变更提交前需通过 `test_compose_startup.py`、`test_startup_gate.py`、`test_env_contracts.py` 与 `docker compose config` 校验。
