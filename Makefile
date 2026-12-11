@@ -6,7 +6,6 @@ EVAL_ARGS ?=
 REPORTS_DIR ?= $(PROJECT_ROOT)/evals/reports/agent_eval
 PUBLISH_ARGS ?=
 REPORT ?=
-BACKFILL_ARGS ?=
 CENTER_VERSION ?=
 CENTER_RAG_VERSION ?=
 CENTER_AGENT_VERSION ?=
@@ -14,7 +13,7 @@ REGISTER_ARGS ?=
 TEST_ENV := ECOM_MODE=test PYTHONPATH=$(PROJECT_ROOT)/src
 COMPOSE := docker compose
 
-.PHONY: help start rebuild stop status logs test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-archive evals-archive-check evals-center-register evals-center-publish evals-center-backfill evals-center-check evals-center-purge evals-center-migrate-versions
+.PHONY: help start rebuild stop status logs test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
 
 GIT_SHA ?= $(shell git rev-parse HEAD 2>/dev/null)
 COMMIT_BASE ?= origin/main
@@ -43,13 +42,10 @@ help:
 	@echo "make evals-sync     评估集与最新报告同步到 Phoenix（旁路；Phoenix 离线只跳过）"
 	@echo "make evals-pipeline 三层评估 + 同步 Phoenix，一条命令走完整流程"
 	@echo "make evals-follow   跟随评估进度逐例推 Phoenix（另开一个终端，跑批时用）"
-	@echo "make evals-archive  归档/更新当前基线快照（可修订，随代码进 Git）"
-	@echo "make evals-archive-check  校验快照并把登记 md5 同步为当前内容"
 	@echo "make evals-center-register  登记 V1 数据集版本（生产库）"
 	@echo "make evals-center-publish   发布报告入库：REPORT=路径 或 PUBLISH_ARGS=\"--kind agent --reports-dir ...\""
-	@echo "make evals-center-backfill  回填历史评测数据（BACKFILL_ARGS，默认不带 --reset）"
 	@echo "make evals-center-check     校验数据集摘要、基线唯一与报告对象一致性"
-	@echo "make evals-center-purge     清理历史版本与旧批次：PURGE_ARGS=\"--mode legacy\"（默认预演，加 --yes 执行）"
+	@echo "make evals-center-purge     清理评测批次或数据集：PURGE_ARGS=\"--mode runs\"（默认预演，加 --yes 执行）"
 	@echo "make check          检查 Python 语法"
 	@echo "make build-web      构建前端生产包"
 	@echo "make clean          清除项目 Python 与 pytest 缓存"
@@ -123,7 +119,7 @@ evals-agent:
 	$(PYTHON) scripts/run_with_env.py $(PYTHON) -m evals.agent_eval.runner $(EVAL_ARGS)
 
 evals-publish:
-	$(PYTHON) scripts/run_with_env.py $(PYTHON) -m evals.agent_eval.publish --reports-dir $(REPORTS_DIR) $(PUBLISH_ARGS)
+	$(PYTHON) scripts/run_with_env.py $(PYTHON) -m evals.center.cli publish --reports-dir $(REPORTS_DIR) $(PUBLISH_ARGS)
 
 evals-agent-publish:
 	@$(MAKE) --no-print-directory evals-agent
@@ -140,29 +136,17 @@ evals-follow:
 	@test -x "$(PHOENIX_PY)" || { echo "缺 Phoenix 客户端：$(PHOENIX_PY)"; echo "搭建方式见 evals/README.md 的 Phoenix 同步一节"; exit 1; }
 	PYTHONPATH=src $(PHOENIX_PY) -m evals.sync_phoenix --follow
 
-evals-archive:
-	$(PYTHON) scripts/archive_baseline.py archive
-
-evals-archive-check:
-	$(PYTHON) scripts/archive_baseline.py check
-
 evals-center-register:
 	ECOM_MODE=production PYTHONPATH=$(PROJECT_ROOT)/src $(PYTHON) -m evals.center.cli register $(if $(CENTER_VERSION),--version $(CENTER_VERSION),) $(if $(CENTER_RAG_VERSION),--rag-version $(CENTER_RAG_VERSION),) $(if $(CENTER_AGENT_VERSION),--agent-version $(CENTER_AGENT_VERSION),) $(REGISTER_ARGS)
 
 evals-center-publish:
 	ECOM_MODE=production PYTHONPATH=$(PROJECT_ROOT)/src $(PYTHON) -m evals.center.cli publish $(if $(REPORT),--report $(REPORT),) $(PUBLISH_ARGS)
 
-evals-center-backfill:
-	ECOM_MODE=production PYTHONPATH=$(PROJECT_ROOT)/src $(PYTHON) -m evals.center.cli backfill $(BACKFILL_ARGS)
-
 evals-center-check:
 	ECOM_MODE=production PYTHONPATH=$(PROJECT_ROOT)/src $(PYTHON) -m evals.center.cli check
 
 evals-center-purge:
 	ECOM_MODE=production PYTHONPATH=$(PROJECT_ROOT)/src $(PYTHON) -m evals.center.cli purge $(PURGE_ARGS)
-
-evals-center-migrate-versions:
-	ECOM_MODE=production PYTHONPATH=$(PROJECT_ROOT)/src $(PYTHON) -m evals.center.cli migrate-versions $(if $(APPLY),--apply,)
 
 evals-pipeline:
 	@$(MAKE) --no-print-directory evals-full || { code=$$?; \
