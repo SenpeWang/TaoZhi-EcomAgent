@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.mcp import current_tool_principal
+from taozhi.domain.tool_context import current_tool_principal
 from taozhi.domain.ranking import tokenize_zh
 from taozhi.infrastructure.business_gateway import lookup as lookup_business_record
 from taozhi.infrastructure.persistence.access_repo import can_read_metric

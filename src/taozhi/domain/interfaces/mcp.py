@@ -1,9 +1,7 @@
 """MCP 客户端契约与注册表：领域端口定义，组合根注入，应用层读取。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
-from typing import Any, Iterator, Optional, Protocol, Sequence, runtime_checkable
+from typing import Any, Optional, Protocol, Sequence, runtime_checkable
 
 
 @runtime_checkable
@@ -28,22 +26,6 @@ class MCPClient(Protocol):
 
 
 _client: MCPClient | None = None
-_TOOL_PRINCIPAL: ContextVar[Any] = ContextVar("taozhi_tool_principal", default=None)
-
-
-@contextmanager
-def use_tool_principal(principal: Any) -> Iterator[None]:
-    """在当前执行上下文绑定受控工具调用主体权限（支持跨线程池继承）。"""
-    token = _TOOL_PRINCIPAL.set(principal)
-    try:
-        yield
-    finally:
-        _TOOL_PRINCIPAL.reset(token)
-
-
-def current_tool_principal() -> Any:
-    """读取当前上下文绑定的工具调用主体；未绑定时返回 None。"""
-    return _TOOL_PRINCIPAL.get()
 
 
 def configure_mcp_client(client: MCPClient) -> None:

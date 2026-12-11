@@ -7,7 +7,7 @@ from typing import Any
 from taozhi.application.research.graph import execute_autonomous_agents
 from taozhi.application.research.task_board import TaskBoard, use_task_board
 from taozhi.config import get_settings
-from taozhi.domain.interfaces.mcp import use_tool_principal
+from taozhi.domain.tool_context import use_tool_principal
 from taozhi.domain.research_host import (
     AcceptanceOutcome,
     DeliveryStatus,

@@ -10,14 +10,14 @@ import pytest
 from taozhi.config import proxy_configured
 from taozhi.domain.errors import Denied
 from taozhi.domain.url_guard import resolve_public_http_target
-from taozhi.infrastructure.mcp.adapter import MissionToolCache
+from taozhi.domain.tool_context import MissionToolCache, use_workspace_root
 from taozhi.infrastructure.mcp.registry import BUILTIN_TOOLS, get_registered_tool
 from taozhi.infrastructure.tools.channels import _Circuit, _TokenBucket
 from taozhi.infrastructure.tools.dataset_analytics import analyze_dataset
 from taozhi.infrastructure.tools.outcome import ToolOutcome
 from taozhi.infrastructure.tools.truncate import truncate_text
 from taozhi.infrastructure.tools.unit_economics import calculate_fba_landed_cost
-from taozhi.infrastructure.tools.workspace_artifact import read_workspace_artifact, use_workspace_root
+from taozhi.infrastructure.tools.workspace_artifact import read_workspace_artifact
 
 
 def test_url_guard_rejects_userinfo_and_non_standard_ports() -> None:

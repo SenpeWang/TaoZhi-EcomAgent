@@ -46,12 +46,10 @@ class ModelRuntime(Protocol):
         """打开模型客户端。"""
         ...
 
-    def agent_client(self, *, settings: Any = None,
-                     allow_overseas: bool = True, tier: Any = "fast",
-                     on_attempt: Any = None) -> AbstractContextManager[AgentModelSession]:
+    def agent_client(self, *, settings: Any = None, allow_overseas: bool = True,
+                     tier: Any = "fast", on_attempt: Any = None) -> AbstractContextManager[AgentModelSession]:
         """打开原生工具调用模型会话。"""
         ...
-
 
 
 _runtime: ModelRuntime | None = None

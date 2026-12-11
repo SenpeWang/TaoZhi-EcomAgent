@@ -5,7 +5,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 导出 MCP 服务端、客户端适配器与协议模型 |
-| `adapter.py` | 实现 `McpClientAdapter` 与 `MissionToolCache`，提供单飞去重缓存、边界净化与追踪属性 |
+| `adapter.py` | 实现 `McpClientAdapter`，联合 `domain/tool_context.py` 提供单飞去重缓存、边界净化与追踪属性 |
 | `protocol.py` | 定义 MCP 核心协议模型：`McpToolDefinition`、`McpContentItem`、`McpCallToolResult` |
 | `registry.py` | 单一声明式工具注册表 `BUILTIN_TOOLS`，自动派生 JSON Schema 与执行策略元数据 |
 | `remote_search.py` | 通过会话复用的 Streamable HTTP 调用远端 MCP 服务执行 `web_search` 与 `web_fetch` |

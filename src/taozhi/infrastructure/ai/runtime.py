@@ -10,6 +10,7 @@ from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
 
 from taozhi import config as taozhi_config
+from taozhi.domain.ai.json_parse import parse_model_json
 from taozhi.domain.ai.provider import AgentModelSession
 from taozhi.domain.ai.types import Context, Model, UserMessage
 from taozhi.domain.interfaces.model_runtime import ModelClient, ModelRuntime
@@ -36,35 +37,6 @@ def resolve_default_model(
     candidates = models.list_models()
     model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
     return models, model
-
-
-def _decode_first_json(text: str) -> Any:
-    """容错提取首个完整 JSON 对象或数组，兼容前后缀说明文字与代码块围栏。"""
-    cleaned = str(text or "").strip()
-    if cleaned.startswith("```"):
-        cleaned = cleaned.split("\n", 1)[-1]
-        if cleaned.rstrip().endswith("```"):
-            cleaned = cleaned.rsplit("```", 1)[0].strip()
-    try:
-        return json.loads(cleaned)
-    except json.JSONDecodeError:
-        decoder = json.JSONDecoder()
-        for idx, ch in enumerate(cleaned):
-            if ch in "{[":
-                try:
-                    obj, _ = decoder.raw_decode(cleaned[idx:])
-                    return obj
-                except json.JSONDecodeError:
-                    continue
-        raise
-
-
-def parse_model_json(raw: str, schema: Any) -> Any:
-    """清洗围栏并提取合法 JSON，传入 Pydantic 模型时同步校验。"""
-    data = _decode_first_json(raw)
-    if schema is not None and hasattr(schema, "model_validate"):
-        return schema.model_validate(data)
-    return data
 
 
 def record_llm_span(

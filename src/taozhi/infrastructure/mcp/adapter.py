@@ -1,19 +1,14 @@
 """MCP 智能体客户端适配器：结构化错误映射、Mission 单飞去重缓存与注入防护。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
-import hashlib
 import json
-import threading
-import time
-from typing import Any, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
 
-from taozhi.domain.interfaces.mcp import current_tool_principal
 from taozhi.domain.text_guard import sanitize_tool_preview
+from taozhi.domain.tool_context import current_mission_tool_cache, current_tool_principal
 from taozhi.infrastructure.observability.diagnostics import EVENT_NAME
 from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 from taozhi.infrastructure.tools.outcome import (
@@ -34,77 +29,6 @@ class _McpToolCallError(RuntimeError):
         self.category = category
         self.retryable = retryable
         super().__init__(message)
-
-
-class MissionToolCache:
-    """线程安全的单次调研 Mission 级工具单飞去重缓存。"""
-
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
-        self._entries: Dict[str, tuple[float, ToolOutcome]] = {}
-        self._inflight: Dict[str, threading.Event] = {}
-
-    @staticmethod
-    def build_key(tenant_id: str, user_id: str, tool_name: str, arguments: Dict[str, Any]) -> str:
-        """按租户、用户、工具名与规范化参数生成缓存键（严格隔离 RBAC 视角）。"""
-        canonical = json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str)
-        digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-        return f"{tenant_id}:{user_id}:{tool_name}:{digest}"
-
-    def get_or_acquire(self, key: str) -> tuple[ToolOutcome | None, bool]:
-        """命中未过期缓存直接返回；否则竞争单飞占位锁防止并发重复采集。"""
-        while True:
-            with self._lock:
-                cached = self._entries.get(key)
-                if cached is not None:
-                    expires_at, outcome = cached
-                    if time.monotonic() <= expires_at:
-                        return outcome, True
-                    self._entries.pop(key, None)
-                event = self._inflight.get(key)
-                if event is None:
-                    self._inflight[key] = threading.Event()
-                    return None, False
-            event.wait(timeout=15.0)
-
-    def complete(self, key: str, outcome: ToolOutcome, ttl_seconds: int) -> None:
-        """写入有效缓存并唤醒同键并发等待方。"""
-        with self._lock:
-            if outcome.status in ("ok", "empty") and ttl_seconds > 0:
-                self._entries[key] = (time.monotonic() + float(ttl_seconds), outcome)
-            event = self._inflight.pop(key, None)
-        if event is not None:
-            event.set()
-
-    def abort(self, key: str) -> None:
-        """异常路径释放单飞占位锁。"""
-        with self._lock:
-            event = self._inflight.pop(key, None)
-        if event is not None:
-            event.set()
-
-    def clear(self) -> None:
-        """清理本次 Mission 的工具缓存并唤醒可能尚未释放的等待事件。"""
-        with self._lock:
-            events = list(self._inflight.values())
-            self._inflight.clear()
-            self._entries.clear()
-        for event in events:
-            event.set()
-
-
-_ACTIVE_TOOL_CACHE: ContextVar[MissionToolCache | None] = ContextVar("taozhi_mission_tool_cache", default=None)
-
-
-@contextmanager
-def use_mission_tool_cache(cache: MissionToolCache | None = None) -> Iterator[MissionToolCache]:
-    """在当前调研任务上下文绑定共享单飞工具缓存。"""
-    instance = cache or MissionToolCache()
-    token = _ACTIVE_TOOL_CACHE.set(instance)
-    try:
-        yield instance
-    finally:
-        _ACTIVE_TOOL_CACHE.reset(token)
 
 
 def _sanitize_items(items: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], bool]:
@@ -201,7 +125,7 @@ class McpClientAdapter:
         )
 
         reg = get_registered_tool(tool_name)
-        cache = _ACTIVE_TOOL_CACHE.get()
+        cache = current_mission_tool_cache()
         cache_key = ""
         owns_inflight = False
         if cache is not None and reg is not None and reg.read_only and reg.idempotent and reg.cache_ttl_seconds > 0:

@@ -18,7 +18,7 @@ import numpy as np
 from pydantic import BaseModel, Field
 
 from taozhi.domain.interfaces.rag import get_rag_ports
-from taozhi.infrastructure.ai.runtime import parse_model_json
+from taozhi.domain.ai.json_parse import parse_model_json
 
 logger = logging.getLogger("taozhi.application.orchestration.decision")
 

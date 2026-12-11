@@ -12,7 +12,7 @@ import uuid
 from taozhi.application.agent.protocol import WorkspaceMode
 from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.config import resolve_runtime_dir
-from taozhi.infrastructure.mcp.adapter import MissionToolCache
+from taozhi.domain.tool_context import MissionToolCache
 
 
 @dataclass(frozen=True)

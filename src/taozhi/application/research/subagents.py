@@ -30,8 +30,7 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
-from taozhi.infrastructure.mcp.adapter import use_mission_tool_cache
-from taozhi.infrastructure.tools.workspace_artifact import use_workspace_root
+from taozhi.domain.tool_context import use_mission_tool_cache, use_workspace_root
 from .evidence import build_evidence, build_transition, publish_board
 from .hooks import RuntimeHooks, get_hooks, is_cancelled
 from .orchestration import deserialize_task

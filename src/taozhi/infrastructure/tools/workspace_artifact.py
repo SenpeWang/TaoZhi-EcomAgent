@@ -1,29 +1,11 @@
 """智能体工作区溢出产物受控回读工具（严格路径边界锁定与行区间分页）。"""
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, List, Optional
 
 from taozhi.domain.errors import Denied
-
-_ACTIVE_WORKSPACE_ROOT: ContextVar[Path | None] = ContextVar("taozhi_active_workspace_root", default=None)
-
-
-@contextmanager
-def use_workspace_root(root: Path | None) -> Iterator[None]:
-    """在当前执行上下文绑定 Mission 级共享工作区根目录。"""
-    token = _ACTIVE_WORKSPACE_ROOT.set(root.resolve() if root is not None else None)
-    try:
-        yield
-    finally:
-        _ACTIVE_WORKSPACE_ROOT.reset(token)
-
-
-def current_workspace_root() -> Path | None:
-    """读取当前上下文绑定的工作区根目录。"""
-    return _ACTIVE_WORKSPACE_ROOT.get()
+from taozhi.domain.tool_context import current_workspace_root
 
 
 def read_workspace_artifact(
@@ -34,7 +16,7 @@ def read_workspace_artifact(
     max_chars: int = 4000,
 ) -> Dict[str, Any]:
     """分页或按关键词回读智能体工作区中的溢出工具产物文件。"""
-    root = _ACTIVE_WORKSPACE_ROOT.get()
+    root = current_workspace_root()
     if root is None:
         raise Denied("当前上下文未挂载工作区，无法读取产物文件", "WORKSPACE_UNAVAILABLE", 403)
     raw_path = str(artifact_path or "").strip()

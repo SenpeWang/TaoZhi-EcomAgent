@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List
 
 from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.mcp import current_tool_principal
+from taozhi.domain.tool_context import current_tool_principal
 from taozhi.domain.privacy import redact
 from taozhi.infrastructure.knowledge.retriever import search_documents as retrieve_authorized_documents
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
