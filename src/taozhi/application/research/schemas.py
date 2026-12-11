@@ -96,7 +96,7 @@ class TeamTaskCreateArguments(LeadToolArguments):
 
 
 class SpawnSubagentArguments(LeadToolArguments):
-    """spawn_subagent：异步并发派发子智能体并立即返回任务句柄。"""
+    """spawn_subagent：并发派发子智能体波次（默认收集本波次结果，可选 background 异步返回句柄）。"""
 
     subtasks: List[LeadSubtaskSchema] = Field(
         default_factory=list,
@@ -105,6 +105,10 @@ class SpawnSubagentArguments(LeadToolArguments):
     task_id: str = Field(
         default="",
         description="复用任务板已有 Team 任务编号（仅在 subtasks 留空时生效）",
+    )
+    background: bool = Field(
+        default=False,
+        description="是否后台异步派发不阻塞等待；默认 False 并发执行本波次并回收结果到黑板，True 时立即返回句柄供后续 send_subagent_message / wait_subagents 编排",
     )
 
 

@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import atexit
-import contextvars
+from contextlib import ExitStack
 import inspect
 import json
 import logging
@@ -22,6 +22,14 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 from opentelemetry import context as otel_context
 
+from taozhi.domain.tool_context import (
+    current_mission_tool_cache,
+    current_tool_principal,
+    current_workspace_root,
+    use_mission_tool_cache,
+    use_tool_principal,
+    use_workspace_root,
+)
 from taozhi.domain.tool_result import ToolOutcome, ToolStatus
 from taozhi.domain.trace_diagnostic import CATALOG
 from .truncate import truncate_text
@@ -317,21 +325,26 @@ def execute_tool_with_outcome(
         if remaining_seconds is not None:
             wait_limit = max(0.5, float(remaining_seconds))
             trace_context = otel_context.get_current()
-            worker_context = contextvars.copy_context()
+            principal = current_tool_principal()
+            workspace_root = current_workspace_root()
+            mission_cache = current_mission_tool_cache()
 
-            def _run_with_cancel_and_trace():
-                """在复制上下文内绑定取消事件与追踪上下文后再调用目标函数。"""
+            def invoke_in_trace():
+                """在工具线程池内只显式继承追踪上下文与受控工具上下文。"""
                 otel_token = otel_context.attach(trace_context)
                 cancel_token = _CANCEL_EVENT.set(cancel_event)
                 try:
-                    return fn(**call_kwargs)
+                    with ExitStack() as stack:
+                        if principal is not None:
+                            stack.enter_context(use_tool_principal(principal))
+                        if workspace_root is not None:
+                            stack.enter_context(use_workspace_root(workspace_root))
+                        if mission_cache is not None:
+                            stack.enter_context(use_mission_tool_cache(mission_cache))
+                        return fn(**call_kwargs)
                 finally:
                     _CANCEL_EVENT.reset(cancel_token)
                     otel_context.detach(otel_token)
-
-            def invoke_in_trace():
-                """在工具线程池内切入继承上下文并启动受控调用。"""
-                return worker_context.run(_run_with_cancel_and_trace)
 
             pool = _get_scrape_pool() if _is_heavy_tool(tool_name) else _get_tool_pool()
             fut = pool.submit(invoke_in_trace)

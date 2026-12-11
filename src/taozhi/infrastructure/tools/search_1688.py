@@ -232,6 +232,7 @@ def search_1688(
                 "1688-gateway",
                 lambda remaining: _gateway_channel(keyword, safe_limit, remaining),
                 timeout=min(30.0, budget),
+                retries=0,
             )
         )
     specs.append(

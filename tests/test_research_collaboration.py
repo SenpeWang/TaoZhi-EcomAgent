@@ -89,10 +89,12 @@ def test_agent_loop_malformed_json_self_correction_and_doom_loop() -> None:
 def test_agent_parallel_readonly_tools_preserve_order_and_terminal_short_circuits() -> None:
     """只读并行工具批次按原请求顺序回传结果，非只读或终止工具按序执行并立即短路。"""
     def slow_first(args):
+        """模拟首条慢速只读工具调用。"""
         time.sleep(0.05)
         return f"first:{args['n']}"
 
     def fast_second(args):
+        """模拟次条快速只读工具调用。"""
         return f"second:{args['n']}"
 
     ro_tools = (
@@ -155,6 +157,8 @@ def test_subagent_task_pks_unique_sse_idor_blocked_and_lead_finish_delta_only() 
     captured_ids = []
 
     class _FakeConn:
+        """用于采集生成子任务主键的假数据库连接。"""
+
         def execute(self, sql, params=()):
             """记录 SQL 执行参数。"""
             captured_ids.append(params[0])

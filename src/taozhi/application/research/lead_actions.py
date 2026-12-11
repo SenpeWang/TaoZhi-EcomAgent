@@ -44,9 +44,9 @@ _ACTION_TOOLS: Dict[str, tuple[str, type[BaseModel]]] = {
         TeamTaskCreateArguments,
     ),
     "spawn_subagent": (
-        "异步并发派发一个或多个调研子智能体（受 max_parallel_subagents 预算限制）并立即返回任务句柄；"
-        "子智能体在后台执行，可继续派发、用 send_subagent_message 干预、用 interrupt_agent 中断，"
-        "或用 wait_subagents / finalize_report 等待回收。可传 subtasks 派发新任务，或留空 subtasks 并传 task_id 复用任务板已有任务。",
+        "并发派发一个或多个调研子智能体（受 max_parallel_subagents 预算限制）：默认并发执行本波次并等待收集结果到黑板；"
+        "设 background=true 时异步立即返回任务句柄，供继续派发、用 send_subagent_message 干预、用 interrupt_agent 中断或 wait_subagents 回收。"
+        "可传 subtasks 派发新任务，或留空 subtasks 并传 task_id 复用任务板已有任务。",
         SpawnSubagentArguments,
     ),
     "wait_subagents": (
@@ -317,7 +317,7 @@ class TeamActions:
         return f"已登记 {len(authorized)} 项 Team 任务（task_ids: {ids}）"
 
     def _spawn_subagents(self, arguments: SpawnSubagentArguments) -> str:
-        """授权并异步并发派发子智能体，立即返回运行句柄。"""
+        """授权并并发派发子智能体；默认收集本波次结果，background=True 时异步返回句柄。"""
         if arguments.subtasks:
             specs = specs_from_decision(arguments, self.keyword, self.turn)
             authorized = self._authorize(specs, create_on_board=True)
@@ -348,10 +348,21 @@ class TeamActions:
             f"[agent_start] 第 {self.turn} 轮派发 {len(authorized)} 项专职分析（{roles}）",
         )
         self.board.dispatch(authorized)
-        return (
-            f"已异步派发 {len(authorized)} 项专职分析（{handles}），子智能体正在后台并发执行；"
-            "可继续调用 send_subagent_message / interrupt_agent / wait_subagents 或 finalize_report。"
+        if arguments.background:
+            return (
+                f"已异步派发 {len(authorized)} 项专职分析（{handles}），子智能体正在后台并发执行；"
+                "可继续调用 send_subagent_message / interrupt_agent / wait_subagents 或 finalize_report。"
+            )
+        completed, still_running = self.board.wait(
+            self.board.remaining_seconds(),
+            task_ids=[task.task_id for task in authorized],
         )
+        if still_running:
+            return (
+                f"已派发 {len(authorized)} 项专职分析（{handles}）并收回 {len(completed)} 项结果，"
+                f"仍有 {len(still_running)} 项在跑（{', '.join(still_running)}）"
+            )
+        return f"已派发 {len(authorized)} 项专职分析（{handles}）并收集本波次结果（{', '.join(completed) or '已完成'}）"
 
     def _wait_subagents(self, arguments: WaitSubagentsArguments) -> str:
         """等待全部或指定在跑子智能体完成并收集证据。"""

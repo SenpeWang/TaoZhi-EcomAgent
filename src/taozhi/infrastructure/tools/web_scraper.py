@@ -109,6 +109,7 @@ class _PageTextParser(HTMLParser):
         return False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """追踪跳过节点栈以及标题和正文容器深度。"""
         low = tag.lower()
         if self._skip_stack or low in self._SKIP_TAGS or self._is_hidden_attrs(attrs):
             self._skip_stack.append(low)
@@ -119,6 +120,7 @@ class _PageTextParser(HTMLParser):
             self._main_depth += 1
 
     def handle_endtag(self, tag: str) -> None:
+        """在闭合标签处弹出跳过栈或递减容器深度。"""
         low = tag.lower()
         if self._skip_stack:
             if low in self._skip_stack:
@@ -133,6 +135,7 @@ class _PageTextParser(HTMLParser):
             self._main_depth -= 1
 
     def handle_data(self, data: str) -> None:
+        """按当前所在语义区域累计标题与正文文本。"""
         if not data or self._skip_stack:
             return
         if self._title_depth > 0:

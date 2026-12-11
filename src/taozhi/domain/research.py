@@ -183,19 +183,26 @@ class SteeringImpact:
 
 
 _EXPLICIT_DOC_ONLY = re.compile(r"只检索|仅使用企业|只使用企业知识库")
+_INTERNAL_DOC_PATTERN = re.compile(r"知识库|内部文档|制度|手册|内部资料|企业文档")
+_INTERNAL_DATA_PATTERN = re.compile(
+    r"指标|库存|订单|经营|销售额|营收|GMV|毛利|利润|成本|核算|汇率|FBA|统计|数据分析|对比表|工作区|产物",
+    re.IGNORECASE,
+)
 
 
 def classify_research_scope(
     user_query: str,
     steering_notes: Sequence[str] = (),
 ) -> ResearchScope:
-    """根据用户诉求与实时干预指令识别允许调用的工具白名单与禁用工具。"""
+    """根据用户诉求与实时干预指令按最小权限原则识别允许调用的工具白名单与禁用工具。"""
     combined = " ".join([user_query or "", *steering_notes]).strip()
     outside_titles = _DOCUMENT_PATTERN.sub(" ", combined).strip()
     has_doc = bool(_DOCUMENT_PATTERN.search(combined))
     explicit_doc_only = bool(_EXPLICIT_DOC_ONLY.search(outside_titles))
     needs_sourcing = bool(_SOURCING_PATTERN.search(outside_titles if has_doc else combined))
     needs_web = bool(_WEB_PATTERN.search(outside_titles if has_doc else combined))
+    needs_internal_docs = has_doc or bool(_INTERNAL_DOC_PATTERN.search(combined))
+    needs_internal_data = bool(_INTERNAL_DATA_PATTERN.search(combined))
 
     if has_doc and explicit_doc_only:
         allowed = DOC_TOOLS + UTILITY_TOOLS
@@ -207,8 +214,14 @@ def classify_research_scope(
         allowed = ALL_RESEARCH_TOOLS
         forbidden: Tuple[str, ...] = ()
     else:
-        allowed = WEB_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
-        forbidden = SOURCING_TOOLS
+        base: List[str] = [*WEB_TOOLS, "search_documents", CLOCK_TOOL]
+        if needs_internal_docs:
+            base.extend(DOC_TOOLS)
+        if needs_internal_data:
+            base.extend(INTERNAL_DATA_TOOLS)
+            base.extend(UTILITY_TOOLS)
+        allowed = tuple(dict.fromkeys(base))
+        forbidden = tuple(tool for tool in ALL_RESEARCH_TOOLS if tool not in allowed)
 
     return ResearchScope(
         needs_sourcing=needs_sourcing,

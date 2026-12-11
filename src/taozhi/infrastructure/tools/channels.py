@@ -10,7 +10,7 @@ from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
 import httpx
 
 from taozhi.config import get_settings, resolve_setting
-from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 from .outcome import ToolCancelled, ToolInvocationError, _CANCEL_EVENT
 
 ChannelStatus = Literal["ok", "empty", "blocked", "rate_limited", "timeout", "invalid", "unavailable"]
@@ -250,24 +250,17 @@ def degrade(
                     break
                 timeout = max(0.1, min(float(spec.timeout), remaining))
                 started = time.perf_counter()
-                with node_span(
-                    "tool.channel_attempt",
-                    "TOOL",
-                    {"tool.name": tool_name, "tool.channel": spec.name, "tool.attempt": attempt + 1},
-                ) as span:
-                    try:
-                        result = spec.call(timeout)
-                    except ToolCancelled:
-                        raise
-                    except Exception as exc:
-                        result = ChannelResult(
-                            spec.name,
-                            "unavailable",
-                            elapsed=round(time.perf_counter() - started, 2),
-                            error=str(exc)[:200],
-                        )
-                    if span is not None:
-                        span.set_attribute("tool.channel_status", result.status)
+                try:
+                    result = spec.call(timeout)
+                except ToolCancelled:
+                    raise
+                except Exception as exc:
+                    result = ChannelResult(
+                        spec.name,
+                        "unavailable",
+                        elapsed=round(time.perf_counter() - started, 2),
+                        error=str(exc)[:200],
+                    )
                 if result.status in ("ok", "empty") or result.status not in _TRANSIENT:
                     break
                 if attempt < retries:

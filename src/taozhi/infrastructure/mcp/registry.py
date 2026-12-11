@@ -26,7 +26,7 @@ from taozhi.infrastructure.tools import (
 class _StrictInput(BaseModel):
     """禁止未声明额外字段与纯空白必填字符串的严格工具入参基类。"""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", strict=True)
 
     @model_validator(mode="after")
     def _reject_blank_required_strings(self) -> "_StrictInput":
@@ -41,36 +41,42 @@ class _StrictInput(BaseModel):
 
 
 class SearchAmazonInput(_StrictInput):
+    """Amazon 商品关键词搜索入参。"""
     query: str = Field(min_length=1, description="英文或中文检索关键词（例如 iphone 16 case）")
     limit: int = Field(default=10, ge=1, le=20, description="返回商品条数上限；商品页单页通常不超过 20 条")
     timeout: float = Field(default=12.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置")
 
 
 class Search1688Input(_StrictInput):
+    """1688 批发货源关键词检索入参。"""
     keyword: str = Field(min_length=1, description="1688 检索关键词")
     limit: int = Field(default=20, ge=1, le=50, description="返回条目上限")
     timeout: float = Field(default=90.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置")
 
 
 class SearchWebInput(_StrictInput):
+    """全网公开资讯与口碑检索入参。"""
     query: str = Field(min_length=1, description="搜索关键词或调研主题")
     limit: int = Field(default=10, ge=1, le=20, description="返回条数上限；单通道单页通常不超过 10 条")
     timeout: float = Field(default=12.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置")
 
 
 class SearchDocumentsInput(_StrictInput):
+    """企业内部受控知识库检索入参。"""
     query: str = Field(min_length=1, description="文档编号、标题或正文关键词")
     limit: int = Field(default=5, ge=1, le=20, description="返回文档数上限")
     timeout: float = Field(default=10.0, ge=1, le=60, description="单次检索超时时间（秒），通常无需设置")
 
 
 class ListDocumentsInput(_StrictInput):
+    """已发布企业文档目录浏览入参。"""
     query: str = Field(default="", description="可选标题或编号过滤词")
     level: int = Field(default=0, ge=0, le=3, description="可选密级过滤（0 表示不限，1-3 表示 L1-L3）")
     limit: int = Field(default=20, ge=1, le=50, description="最多返回文档条目数")
 
 
 class ReadDocumentSectionInput(_StrictInput):
+    """企业文档指定页码或切片深读入参。"""
     doc_id: str = Field(min_length=1, description="企业文档编号（如 DOC_001）")
     page_start: int = Field(default=0, ge=0, description="起始页码（>0 时按页码范围读取）")
     page_end: int = Field(default=0, ge=0, description="结束页码")
@@ -80,28 +86,33 @@ class ReadDocumentSectionInput(_StrictInput):
 
 
 class FetchWebPageInput(_StrictInput):
+    """受控公网网页正文抓取入参。"""
     url: str = Field(min_length=1, description="目标网页 URL（仅公网 HTTP/HTTPS）")
     max_chars: int = Field(default=4000, ge=200, le=20000, description="最多截取的纯文字数")
     timeout: float = Field(default=10.0, ge=1, le=60, description="单跳请求超时时间（秒），通常无需设置")
 
 
 class FetchAmazonListingInput(_StrictInput):
+    """Amazon 单品详情页解析入参。"""
     asin_or_url: str = Field(min_length=1, description="10 位 Amazon ASIN 或包含 /dp/<ASIN> 的商品页链接")
     timeout: float = Field(default=12.0, ge=1, le=60, description="请求超时时间（秒）")
 
 
 class Fetch1688OfferDetailInput(_StrictInput):
+    """1688 商品详情与阶梯报价解析入参。"""
     url: str = Field(min_length=1, description="1688 商品详情页链接（detail.1688.com）")
     timeout: float = Field(default=12.0, ge=1, le=60, description="请求超时时间（秒）")
 
 
 class GetExchangeRateInput(_StrictInput):
+    """实时货币汇率查询入参。"""
     base_currency: str = Field(default="USD", min_length=3, max_length=3, description="源货币三位代码，默认 USD")
     target_currency: str = Field(default="CNY", min_length=3, max_length=3, description="目标货币三位代码，默认 CNY")
     timeout: float = Field(default=8.0, ge=1, le=30, description="请求超时时间（秒）")
 
 
 class CalculateUnitEconomicsInput(_StrictInput):
+    """跨境电商单品毛利与盈亏平衡测算入参。"""
     selling_price: float = Field(ge=0.01, description="单件销售价格（按 selling_currency 计价，大于 0）")
     procurement_cost: float = Field(ge=0.0, description="单件采购出厂价（按 procurement_currency 计价）")
     selling_currency: str = Field(default="USD", min_length=3, max_length=3, description="销售币种 ISO 代码，默认 USD")
@@ -114,6 +125,7 @@ class CalculateUnitEconomicsInput(_StrictInput):
 
 
 class CalculateFbaLandedCostInput(_StrictInput):
+    """Amazon FBA 到岸成本与净利润精准估算入参。"""
     selling_price: float = Field(ge=0.01, description="销售单价（按 selling_currency 计价）")
     procurement_cost: float = Field(ge=0.0, description="采购出厂价（按 procurement_currency 计价）")
     selling_currency: str = Field(default="USD", min_length=3, max_length=3, description="销售币种 ISO 代码")
@@ -134,10 +146,12 @@ class CalculateFbaLandedCostInput(_StrictInput):
 
 
 class ListBusinessMetricsInput(_StrictInput):
+    """已授权企业经营指标目录列表入参。"""
     limit: int = Field(default=30, ge=1, le=100, description="最多返回的已授权指标条目数")
 
 
 class QueryBusinessMetricsInput(_StrictInput):
+    """受控企业经营语义指标查询入参。"""
     query: str = Field(default="", description="指标自然语言描述（如 销售额、退货率）；未传 metric_key 时按关键词匹配")
     metric_key: str = Field(default="", description="精确语义指标键（如 biz.gsv、biz.order_count）")
     days: int = Field(default=30, ge=1, le=365, description="统计最近天数（1-365）")
@@ -148,11 +162,13 @@ class QueryBusinessMetricsInput(_StrictInput):
 
 
 class QueryInternalInventoryInput(_StrictInput):
+    """受控内部库存与订单状态查询入参。"""
     kind: str = Field(pattern="^(stock|orders)$", description="查询类型：stock（商品库存与售价）或 orders（订单状态）")
     identifier: str = Field(min_length=1, description="SKU 编号或订单编号（非空）")
 
 
 class ReadWorkspaceArtifactInput(_StrictInput):
+    """智能体共享工作区产物文件分页读取入参。"""
     artifact_path: str = Field(min_length=1, description="工作区产物相对路径")
     offset_lines: int = Field(default=0, ge=0, description="起始行偏移（0-based）")
     limit_lines: int = Field(default=80, ge=1, le=300, description="本次读取行数")
@@ -161,6 +177,7 @@ class ReadWorkspaceArtifactInput(_StrictInput):
 
 
 class AnalyzeDatasetInput(_StrictInput):
+    """结构化调研数据集分布与敏感性矩阵计算入参。"""
     records: List[Dict[str, Any]] = Field(description="待统计分析的字典记录列表（如搜索条目或报价列表）")
     metric_field: str = Field(default="price_value", description="统计字段名（如 price_value、rating_value）")
     group_by: str = Field(default="", description="可选分组字段名（如 source、shop）")
@@ -173,6 +190,7 @@ class AnalyzeDatasetInput(_StrictInput):
 
 
 class GetCurrentTimeInput(_StrictInput):
+    """当前时间与时区查询入参。"""
     timezone: str = Field(default=current_time.DEFAULT_TIMEZONE, min_length=1, description="IANA 时区名称，如 Asia/Shanghai 或 UTC")
 
 

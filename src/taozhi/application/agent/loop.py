@@ -5,7 +5,6 @@ from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 import json
 
-from taozhi.domain import telemetry
 from taozhi.domain.ai.types import (
     AssistantMessage,
     Context,
@@ -114,7 +113,7 @@ class Agent:
         )
 
     def _execute_tool(self, call: ToolCall) -> tuple[ToolResultMessage, str | None, bool]:
-        """执行工具调用并返回结果消息、错误说明与是否终止，同时发送 TOOL 追踪 Span。"""
+        """执行工具调用并返回结果消息、错误说明与是否终止。"""
         args = dict(call.arguments or {})
         if "__malformed_json__" in args:
             detail = str(args.get("__parse_error__") or "JSON syntax error")
@@ -125,22 +124,20 @@ class Agent:
             message = f"未注册工具：{call.name}"
             return ToolResultMessage(call.id, call.name, message, is_error=True), message, False
         if tool is None:
-            with telemetry.node_span(f"tool.{call.name}", "TOOL", {"tool.name": call.name}):
-                try:
-                    content = self.on_unknown_tool(call)
-                except Exception as exc:
-                    return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
-                return ToolResultMessage(call.id, call.name, str(content), is_error=True), f"unknown tool: {call.name}", False
-        with telemetry.node_span(f"tool.{call.name}", "TOOL", {"tool.name": call.name}):
             try:
-                value = tool.execute(call.arguments)
-                return (
-                    ToolResultMessage(call.id, call.name, str(value)),
-                    None,
-                    tool.terminal,
-                )
+                content = self.on_unknown_tool(call)
             except Exception as exc:
                 return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
+            return ToolResultMessage(call.id, call.name, str(content), is_error=True), f"unknown tool: {call.name}", False
+        try:
+            value = tool.execute(call.arguments)
+            return (
+                ToolResultMessage(call.id, call.name, str(value)),
+                None,
+                tool.terminal,
+            )
+        except Exception as exc:
+            return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
 
     @staticmethod
     def _call_signature(call: ToolCall) -> str:

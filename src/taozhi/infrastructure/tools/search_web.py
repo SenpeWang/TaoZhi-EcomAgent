@@ -44,15 +44,18 @@ class _FragmentTextParser(HTMLParser):
         self._skip = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """记录进入忽略标签状态以过滤脚本和样式节点。"""
         del attrs
         if tag.lower() in {"script", "style"}:
             self._skip += 1
 
     def handle_endtag(self, tag: str) -> None:
+        """退出对应忽略标签层级。"""
         if tag.lower() in {"script", "style"} and self._skip > 0:
             self._skip -= 1
 
     def handle_data(self, data: str) -> None:
+        """收集非跳过区域内的纯文本数据。"""
         if self._skip == 0 and data:
             self._parts.append(data)
 
