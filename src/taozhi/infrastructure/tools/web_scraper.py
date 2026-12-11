@@ -1,25 +1,21 @@
-"""网页深度抓取与正文清洗提取器（内置逐跳 SSRF 校验与 DNS 固定）。
-
-过滤 HTML script、style、SVG 等标签噪音，提取纯净正文供智能体研判；
-所有出网请求与重定向跳转目标必须通过领域级 URL 公网合法性检查，
-TCP 连接固定到已校验 IP，避免 DNS 重绑定；仅接受文本响应并限制响应大小。
-"""
+"""网页深度抓取与正文清洗提取器（内置逐跳 SSRF 校验、隐藏节点过滤与流式读取）。"""
 from __future__ import annotations
 
-import html
-import os
+from html.parser import HTMLParser
 import re
-from typing import Any, Dict
+import time
+from typing import Any, Dict, List
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from taozhi.infrastructure.tools.egress import PinnedTransport
-from taozhi.infrastructure.tools.outcome import ToolCancelled, raise_if_cancelled
+from taozhi.config import proxy_configured, resolve_setting
 from taozhi.domain.errors import Denied
-from taozhi.domain.url_guard import resolve_public_http_target
+from taozhi.domain.url_guard import resolve_all_public_ips, resolve_public_http_target
 from taozhi.infrastructure.mcp.remote_search import fetch_page_via_mcp
 from taozhi.infrastructure.observability.tracing import record_diagnostic
+from taozhi.infrastructure.tools.egress import PinnedTransport
+from taozhi.infrastructure.tools.outcome import ToolCancelled, raise_if_cancelled
 
 _MAX_REDIRECTS = 3
 _MAX_BYTES = 2 * 1024 * 1024
@@ -33,6 +29,10 @@ _TEXT_CONTENT_TYPES = frozenset(
         "text/xml",
     }
 )
+_HIDDEN_STYLE_RE = re.compile(
+    r"(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:[;\s]|$)|font-size\s*:\s*0(?:px|em|rem|%)?)",
+    re.IGNORECASE,
+)
 
 
 def _error(
@@ -41,17 +41,7 @@ def _error(
     code: str = "",
     status_code: int | None = None,
 ) -> Dict[str, Any]:
-    """构造统一的抓取错误回执；错误原因不占用正文文本。
-
-    Args:
-        url: 目标网页地址。
-        message: 可展示的中文失败原因。
-        code: 稳定的故障码，用于诊断与统计。
-        status_code: 已读取到的 HTTP 状态码，未发送请求时为 None。
-
-    Returns:
-        字段固定的错误回执，``text`` 恒为空串。
-    """
+    """构造统一的抓取错误回执；错误原因不占用正文文本。"""
     return {
         "url": url,
         "status": "error",
@@ -70,17 +60,7 @@ def _mcp_page_result(
     char_limit: int,
     status_code: int | None,
 ) -> Dict[str, Any]:
-    """把远端 MCP 抓取文本归一为工具回执，并执行 2 MiB 上限校验。
-
-    Args:
-        url: 目标网页地址。
-        text: 远端返回的正文文本。
-        char_limit: 返回给模型的字符上限。
-        status_code: 已读取到的 HTTP 状态码，未读取时为 None。
-
-    Returns:
-        成功回执；文本超过大小上限时返回统一错误回执。
-    """
+    """把远端 MCP 抓取文本归一为工具回执，并执行 2 MiB 上限校验。"""
     if len(text.encode("utf-8")) > _MAX_BYTES:
         record_diagnostic("tool.response_too_large", "failed")
         return _error(url, "响应体超过大小上限", "RESPONSE_TOO_LARGE", status_code=status_code)
@@ -96,74 +76,164 @@ def _mcp_page_result(
     }
 
 
+_PERMANENT_NOT_FOUND = frozenset({404, 410, 451})
+
+
+class _PageTextParser(HTMLParser):
+    """标准库 HTML 正文提取器：过滤脚本、隐藏防注入节点与版头尾噪音。"""
+
+    _SKIP_TAGS = frozenset({"script", "style", "svg", "noscript", "template", "nav", "footer", "header", "aside"})
+    _MAIN_TAGS = frozenset({"main", "article"})
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_stack: List[str] = []
+        self._title_depth = 0
+        self._main_depth = 0
+        self._title_parts: List[str] = []
+        self._body_parts: List[str] = []
+        self._main_parts: List[str] = []
+
+    @staticmethod
+    def _is_hidden_attrs(attrs: list[tuple[str, str | None]]) -> bool:
+        """判定元素是否通过 CSS 或 ARIA 属性被视觉隐藏（常见网页提示词注入载体）。"""
+        for key, value in attrs:
+            low_key = key.lower()
+            val = (value or "").strip().lower()
+            if low_key == "hidden":
+                return True
+            if low_key == "aria-hidden" and val == "true":
+                return True
+            if low_key == "style" and _HIDDEN_STYLE_RE.search(val):
+                return True
+        return False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        low = tag.lower()
+        if self._skip_stack or low in self._SKIP_TAGS or self._is_hidden_attrs(attrs):
+            self._skip_stack.append(low)
+            return
+        if low == "title":
+            self._title_depth += 1
+        elif low in self._MAIN_TAGS:
+            self._main_depth += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        low = tag.lower()
+        if self._skip_stack:
+            if low in self._skip_stack:
+                while self._skip_stack:
+                    popped = self._skip_stack.pop()
+                    if popped == low:
+                        break
+            return
+        if low == "title" and self._title_depth > 0:
+            self._title_depth -= 1
+        elif low in self._MAIN_TAGS and self._main_depth > 0:
+            self._main_depth -= 1
+
+    def handle_data(self, data: str) -> None:
+        if not data or self._skip_stack:
+            return
+        if self._title_depth > 0:
+            self._title_parts.append(data)
+            return
+        self._body_parts.append(data)
+        if self._main_depth > 0:
+            self._main_parts.append(data)
+
+    def extract(self, char_limit: int) -> tuple[str, str, bool]:
+        """返回 (标题, 正文, 是否被截断)。"""
+        title = re.sub(r"\s+", " ", " ".join(self._title_parts)).strip()[:150]
+        main_text = re.sub(r"\s+", " ", " ".join(self._main_parts)).strip()
+        body_text = re.sub(r"\s+", " ", " ".join(self._body_parts)).strip()
+        chosen = main_text if len(main_text) >= 200 else body_text
+        return title, chosen[:char_limit], len(chosen) > char_limit
+
+
+def _parse_html_page(content: str, char_limit: int) -> tuple[str, str, bool]:
+    """解析 HTML 文档并返回清洗后的标题与正文。"""
+    parser = _PageTextParser()
+    parser.feed(content)
+    parser.close()
+    return parser.extract(char_limit)
+
+
 def _content_type_allowed(value: str) -> bool:
     """仅放行文本类响应，缺失 Content-Type 时按文本处理。"""
     media_type = value.split(";", 1)[0].strip().lower()
     return not media_type or media_type in _TEXT_CONTENT_TYPES
 
 
-def _fetch_with_proxy(url: str, headers: dict[str, str], char_limit: int, timeout: float) -> Dict[str, Any] | None:
-    """直连受限时通过受控 HTTP 代理抓取公开网页；仍逐跳校验公网目标。"""
-    if not (os.environ.get("HTTP_PROXY") or os.environ.get("HTTPS_PROXY")):
+def _read_bounded_stream(response: Any, deadline: float) -> bytes | None:
+    """在字节上限与截止时间约束内流式读取响应体；超限时返回 None。"""
+    raw_length = response.headers.get("content-length", "")
+    if raw_length.isdigit() and int(raw_length) > _MAX_BYTES:
+        return None
+    chunks: list[bytes] = []
+    total = 0
+    for chunk in response.iter_bytes():
+        raise_if_cancelled()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("读取响应体超时")
+        total += len(chunk)
+        if total > _MAX_BYTES:
+            return None
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _fetch_with_proxy(url: str, headers: dict[str, str], char_limit: int, deadline: float) -> Dict[str, Any] | None:
+    """直连受限时通过受控 HTTP 代理抓取公开网页；全解析记录均须公网且流式限流。"""
+    if not proxy_configured():
         return None
     current_url = url
     try:
         for _ in range(_MAX_REDIRECTS + 1):
-            current_url, _ = resolve_public_http_target(current_url)
+            raise_if_cancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            current_url, _ = resolve_all_public_ips(current_url)
             with httpx.Client(
                 headers=headers,
-                timeout=timeout,
+                timeout=max(0.5, remaining),
                 follow_redirects=False,
                 trust_env=True,
             ) as client:
-                response = client.get(current_url)
-            if response.status_code in (301, 302, 303, 307, 308):
-                location = response.headers.get("location", "")
-                if not location:
-                    return None
-                current_url = urljoin(current_url, location)
-                continue
-            if response.status_code != 200 or not _content_type_allowed(response.headers.get("content-type", "")):
-                return None
-            if len(response.content) > _MAX_BYTES:
-                return None
-            content = response.content.decode(response.encoding or "utf-8", errors="replace")
-            title_match = re.search(r"<title[^>]*>(.*?)</title>", content, re.IGNORECASE | re.DOTALL)
-            title = re.sub(r"<[^<]+?>", "", title_match.group(1)).strip() if title_match else ""
-            cleaned = re.sub(
-                r"<(script|style|svg|noscript)[^>]*>.*?</\1>",
-                "",
-                content,
-                flags=re.IGNORECASE | re.DOTALL,
-            )
-            text = html.unescape(re.sub(r"<[^<]+?>", " ", cleaned))
-            body = re.sub(r"\s+", " ", text).strip()
-            return {
-                "url": current_url,
-                "status": "ok",
-                "title": title[:150],
-                "text": body[:char_limit],
-                "truncated": len(body) > char_limit,
-                "status_code": response.status_code,
-                "error": None,
-                "error_code": None,
-            }
+                with client.stream("GET", current_url) as response:
+                    if response.status_code in (301, 302, 303, 307, 308):
+                        location = response.headers.get("location", "")
+                        if not location:
+                            return None
+                        current_url = urljoin(current_url, location)
+                        continue
+                    if response.status_code != 200 or not _content_type_allowed(response.headers.get("content-type", "")):
+                        return None
+                    raw_body = _read_bounded_stream(response, deadline)
+                    if raw_body is None:
+                        return None
+                    content = raw_body.decode(response.encoding or "utf-8", errors="replace")
+                    title, body, truncated = _parse_html_page(content, char_limit)
+                    return {
+                        "url": current_url,
+                        "status": "ok",
+                        "title": title,
+                        "text": body,
+                        "truncated": truncated,
+                        "status_code": response.status_code,
+                        "error": None,
+                        "error_code": None,
+                    }
+    except ToolCancelled:
+        raise
     except Exception as exc:
         record_diagnostic("tool.proxy", "failed", exc)
     return None
 
 
 def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Dict[str, Any]:
-    """抓取公网目标网页并清洗提取核心正文文本（禁止 SSRF 访问私网）。
-
-    Args:
-        url: 目标网页 URL（仅允许公网 HTTP/HTTPS）。
-        max_chars: 最多截取的纯文字数。
-        timeout: 单跳请求超时时间（秒）。
-
-    Returns:
-        包含 ``url``、``status``、``text``、``title`` 的字典；被安全拦截或失败时 ``status='error'``。
-    """
+    """抓取公网目标网页并清洗提取核心正文文本（禁止 SSRF 访问私网）。"""
     headers = {
         "User-Agent": (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -172,10 +242,15 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
         "Accept": "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.1",
     }
     char_limit = max(200, min(int(max_chars), 20000))
+    deadline = time.monotonic() + max(0.5, float(timeout))
     current_url = str(url or "").strip()
     try:
         for _ in range(_MAX_REDIRECTS + 1):
             raise_if_cancelled()
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                record_diagnostic("tool.timeout", "failed")
+                return _error(current_url, "抓取超时", "TIMEOUT")
             current_url, target_ip = resolve_public_http_target(current_url)
             host = urlsplit(current_url).hostname or ""
             transport = PinnedTransport(host, target_ip)
@@ -183,7 +258,7 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
                 with httpx.Client(
                     transport=transport,
                     headers=headers,
-                    timeout=timeout,
+                    timeout=max(0.5, remaining),
                     follow_redirects=False,
                     trust_env=False,
                 ) as client:
@@ -202,10 +277,18 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
 
                         if response.status_code != 200:
                             record_diagnostic("tool.http", "failed", http_status=response.status_code)
-                            proxy_result = _fetch_with_proxy(current_url, headers, char_limit, timeout)
+                            if response.status_code in _PERMANENT_NOT_FOUND:
+                                return _error(
+                                    current_url,
+                                    f"目标网页不存在或已下线（HTTP {response.status_code}）",
+                                    "NOT_FOUND",
+                                    status_code=response.status_code,
+                                )
+                            proxy_result = _fetch_with_proxy(current_url, headers, char_limit, deadline)
                             if proxy_result:
                                 return proxy_result
-                            fallback_text = fetch_page_via_mcp(current_url, timeout=max(timeout, 20.0))
+                            rem_mcp = max(1.0, deadline - time.monotonic())
+                            fallback_text = fetch_page_via_mcp(current_url, timeout=rem_mcp)
                             if fallback_text:
                                 return _mcp_page_result(
                                     current_url,
@@ -228,8 +311,8 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
                                 status_code=response.status_code,
                             )
 
-                        raw_length = response.headers.get("content-length", "")
-                        if raw_length.isdigit() and int(raw_length) > _MAX_BYTES:
+                        raw_body = _read_bounded_stream(response, deadline)
+                        if raw_body is None:
                             record_diagnostic("tool.response_too_large", "failed")
                             return _error(
                                 current_url,
@@ -238,42 +321,14 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
                                 status_code=response.status_code,
                             )
 
-                        chunks = []
-                        total = 0
-                        for chunk in response.iter_bytes():
-                            raise_if_cancelled()
-                            total += len(chunk)
-                            if total > _MAX_BYTES:
-                                record_diagnostic("tool.response_too_large", "failed")
-                                return _error(
-                                    current_url,
-                                    "响应体超过大小上限",
-                                    "RESPONSE_TOO_LARGE",
-                                    status_code=response.status_code,
-                                )
-                            chunks.append(chunk)
-
                         encoding = response.encoding or "utf-8"
-                        content = b"".join(chunks).decode(encoding, errors="replace")
-                        title_match = re.search(r"<title[^>]*>(.*?)</title>", content, re.IGNORECASE | re.DOTALL)
-                        title = re.sub(r"<[^<]+?>", "", title_match.group(1)).strip() if title_match else ""
-
-                        cleaned = re.sub(
-                            r"<(script|style|svg|noscript)[^>]*>.*?</\1>",
-                            "",
-                            content,
-                            flags=re.IGNORECASE | re.DOTALL,
-                        )
-                        text = re.sub(r"<[^<]+?>", " ", cleaned)
-                        text = html.unescape(text)
-                        text = re.sub(r"\s+", " ", text).strip()
-
-                        truncated = len(text) > char_limit
+                        content = raw_body.decode(encoding, errors="replace")
+                        title, text, truncated = _parse_html_page(content, char_limit)
                         return {
                             "url": current_url,
                             "status": "ok",
-                            "title": title[:150],
-                            "text": text[:char_limit],
+                            "title": title,
+                            "text": text,
                             "truncated": truncated,
                             "status_code": response.status_code,
                             "error": None,
@@ -290,11 +345,12 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
         record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
         return _error(url, exc.message, exc.code)
     except Exception as exc:
-        record_diagnostic("tool.timeout" if isinstance(exc, httpx.TimeoutException) else "tool.error", "failed", exc)
-        proxy_result = _fetch_with_proxy(url, headers, char_limit, timeout)
+        record_diagnostic("tool.timeout" if isinstance(exc, (TimeoutError, httpx.TimeoutException)) else "tool.error", "failed", exc)
+        proxy_result = _fetch_with_proxy(url, headers, char_limit, deadline)
         if proxy_result:
             return proxy_result
-        fallback_text = fetch_page_via_mcp(url, timeout=max(timeout, 20.0))
+        rem_mcp = max(1.0, deadline - time.monotonic())
+        fallback_text = fetch_page_via_mcp(url, timeout=rem_mcp)
         if fallback_text:
             return _mcp_page_result(url, fallback_text, char_limit, None)
         return _error(url, f"抓取异常: {type(exc).__name__}")

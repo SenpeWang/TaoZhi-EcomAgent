@@ -91,6 +91,7 @@ class Settings(BaseSettings):
     )
     bailian_api_key: str = Field(default="", alias="BAILIAN_API_KEY")
     bailian_model: str = Field(default="deepseek-v4.1-flash", alias="BAILIAN_MODEL")
+    strong_model: str = Field(default="", alias="ECOM_STRONG_MODEL")
 
     research_max_turns: int = Field(default=5, ge=1, le=20)
     research_max_parallel_subagents: int = Field(default=4, ge=1, le=8)
@@ -124,6 +125,18 @@ class Settings(BaseSettings):
     tool_channel_cooldown_seconds: int = Field(default=30, ge=5, le=600)
     tool_channel_failure_threshold: int = Field(default=2, ge=1, le=10)
     tool_channel_backoff_seconds: float = Field(default=0.2, ge=0, le=5)
+    tool_channel_rate_per_second: float = Field(default=5.0, gt=0.0, le=100.0)
+
+    mcp_search_url: str = Field(default="", alias="ECOM_MCP_SEARCH_URL")
+    web_search_url: str = Field(default="", alias="ECOM_WEB_SEARCH_URL")
+    web_search_key: str = Field(default="", alias="ECOM_WEB_SEARCH_KEY")
+    p1688_search_url: str = Field(default="", alias="ECOM_RESEARCH_P1688_URL")
+    p1688_search_key: str = Field(default="", alias="ECOM_RESEARCH_P1688_KEY")
+    p1688_detail_url: str = Field(default="", alias="ECOM_RESEARCH_P1688_DETAIL_URL")
+    amazon_search_url: str = Field(default="", alias="ECOM_AMAZON_SEARCH_URL")
+    amazon_search_key: str = Field(default="", alias="ECOM_AMAZON_SEARCH_KEY")
+    fx_api_url: str = Field(default="", alias="ECOM_FX_API_URL")
+    ocr_enabled: bool = Field(default=True, alias="ECOM_OCR_ENABLED")
 
     business_api_url: str = ""
     business_api_token: str = ""
@@ -148,6 +161,27 @@ class Settings(BaseSettings):
 def get_settings() -> Settings:
     """读取并缓存全局大模型与科研预算配置实例。"""
     return Settings()
+
+
+def resolve_setting(attr: str, env_name: str) -> Any:
+    """优先读取当前进程环境覆盖，再回退至集中管理的 Settings 字段。"""
+    if env_name in os.environ:
+        raw = os.environ[env_name]
+        default = getattr(get_settings(), attr)
+        if isinstance(default, bool):
+            return raw.strip().lower() in ("1", "true", "yes")
+        return raw.strip() if isinstance(default, str) else raw
+    return getattr(get_settings(), attr)
+
+
+def proxy_configured() -> bool:
+    """检查当前运行环境是否显式配置了 HTTP/HTTPS 出口代理。"""
+    return bool(
+        os.environ.get("HTTP_PROXY")
+        or os.environ.get("HTTPS_PROXY")
+        or os.environ.get("http_proxy")
+        or os.environ.get("https_proxy")
+    )
 
 
 settings: Settings = get_settings()

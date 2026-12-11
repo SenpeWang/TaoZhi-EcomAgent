@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from taozhi.domain.errors import Denied
 
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
+_ALLOWED_PORTS = frozenset({None, 80, 443})
 _BLOCKED_HOST_SUFFIXES = (".localhost", ".local", ".internal", ".arpa")
 
 
@@ -25,27 +26,20 @@ def _is_public_ip(ip_str: str) -> bool:
     )
 
 
-def resolve_public_http_target(url: str) -> tuple[str, str]:
-    """校验目标 URL 并返回标准 URL 与用于固定连接的已校验 IP。
-
-    仅放行 ``http://`` 与 ``https://`` 协议，并拦截回环地址、RFC1918 私网段、
-    云主机元数据段（如 ``169.254.169.254``）以及解析不到任何公网 IP 的域名；
-    同一域名同时返回公网与非公网地址时，固定到其中一个公网地址。
-
-    Args:
-        url: 待校验的目标网页链接。
-
-    Returns:
-        ``(标准 URL, 已校验 IP)`` 二元组；调用方应把 TCP 连接固定到该 IP，
-        但请求 URL 仍保留原主机名以维持 TLS SNI 与证书校验。
-
-    Raises:
-        Denied: 当协议非法、主机名为内网标识或解析 IP 非全局公网地址时抛出 ``SSRF_BLOCKED``。
-    """
+def _resolve_ips(url: str) -> tuple[str, list[str]]:
+    """校验 URL 语法、端口与用户凭据并返回规范化 URL 及全部解析 IP。"""
     raw = str(url or "").strip()
     parsed = urlsplit(raw)
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES or not parsed.hostname:
         raise Denied("仅允许访问公网 HTTP/HTTPS 网页链接", "SSRF_BLOCKED", 403)
+    if parsed.username is not None or parsed.password is not None:
+        raise Denied("目标链接被安全策略拦截：禁止携带 URL 凭据片段", "SSRF_BLOCKED", 403)
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise Denied(f"目标链接端口非法：{exc}", "SSRF_BLOCKED", 403) from exc
+    if port not in _ALLOWED_PORTS:
+        raise Denied("目标链接被安全策略拦截：仅允许标准 80/443 端口", "SSRF_BLOCKED", 403)
 
     host = parsed.hostname.rstrip(".").lower()
     if host == "localhost" or any(host.endswith(suffix) for suffix in _BLOCKED_HOST_SUFFIXES):
@@ -59,20 +53,35 @@ def resolve_public_http_target(url: str) -> tuple[str, str]:
     if ip_literal is not None:
         if not _is_public_ip(str(ip_literal)):
             raise Denied("目标链接被安全策略拦截：禁止访问内网或保留 IP", "SSRF_BLOCKED", 403)
-        return raw, str(ip_literal)
+        return raw, [str(ip_literal)]
 
-    port = parsed.port or (443 if parsed.scheme.lower() == "https" else 80)
+    target_port = port or (443 if parsed.scheme.lower() == "https" else 80)
     try:
-        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        infos = socket.getaddrinfo(host, target_port, type=socket.SOCK_STREAM)
     except OSError as exc:
         raise Denied(f"目标域名解析失败：{exc}", "SSRF_DNS_FAILED", 400) from exc
 
     resolved_ips = sorted({item[4][0] for item in infos if item and item[4]})
+    return raw, resolved_ips
+
+
+def resolve_public_http_target(url: str) -> tuple[str, str]:
+    """校验目标 URL 并返回标准 URL 与用于固定连接的已校验 IP。"""
+    raw, resolved_ips = _resolve_ips(url)
     public_ips = [ip_s for ip_s in resolved_ips if _is_public_ip(ip_s)]
     if not public_ips:
         raise Denied("目标链接被安全策略拦截：域名解析未包含公网地址", "SSRF_BLOCKED", 403)
     public_ips.sort(key=lambda item: (":" in item, item))
     return raw, public_ips[0]
+
+
+def resolve_all_public_ips(url: str) -> tuple[str, tuple[str, ...]]:
+    """要求目标域名解析出的全部 IP 均为严格公网地址（用于禁止混合记录走代理重绑定）。"""
+    raw, resolved_ips = _resolve_ips(url)
+    if not resolved_ips or any(not _is_public_ip(ip_s) for ip_s in resolved_ips):
+        raise Denied("目标链接被安全策略拦截：域名包含非公网解析记录，禁止经代理转发", "SSRF_BLOCKED", 403)
+    resolved_ips.sort(key=lambda item: (":" in item, item))
+    return raw, tuple(resolved_ips)
 
 
 def validate_public_http_url(url: str) -> str:

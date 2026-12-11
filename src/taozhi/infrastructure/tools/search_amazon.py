@@ -1,21 +1,18 @@
-"""Amazon 全球站跨境商品搜索与结构化提取工具（零虚假兜底）。
-
-通道降级顺序：外部网关 → Amazon 搜索页 → DuckDuckGo → Bing。
-统一由通道执行器处理预算、重试、熔断与结果融合；所有通道均无真实结果时返回空列表，
-不编造 ASIN 或价格。
-"""
+"""Amazon 全球站跨境商品搜索与结构化提取工具（零虚假兜底）。"""
 from __future__ import annotations
 
 import html
+import inspect
 import re
 from typing import Any, Callable, Dict, List
 from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
+from taozhi.config import resolve_setting
 from .channels import ChannelResult, ChannelSpec, degrade, post_gateway_channel
-from .search_web import search_bing_html, search_duckduckgo_html
 from .outcome import ToolCancelled, ToolInvocationError, dedupe_items, raise_if_cancelled, result_items
+from .search_web import _SerpBlockedError, search_bing_html, search_duckduckgo_html
 
 AMAZON_BASE_URL = "https://www.amazon.com/"
 _HEADERS = {
@@ -30,16 +27,12 @@ _HEADERS = {
 }
 
 
+_CURRENCY_SYMBOLS = {"$": "USD", "£": "GBP", "€": "EUR", "¥": "JPY", "￥": "CNY"}
+_FOOTER_BOUNDARY = re.compile(r'<div[^>]+(?:id="navFooter"|class="[^"]*s-pagination-strip)', re.IGNORECASE)
+
+
 def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
-    """解析 Amazon 搜索页商品卡片，保持属性顺序无关。
-
-    Args:
-        raw_html: 搜索页 HTML。
-        limit: 返回条数上限。
-
-    Returns:
-        结构化商品条目；无法解析的卡片被跳过。
-    """
+    """解析 Amazon 搜索页商品卡片，保持属性顺序无关并隔离尾页导航污染。"""
     openings = list(re.finditer(r'<div[^>]*data-component-type="s-search-result"[^>]*>', raw_html))
     items: List[Dict[str, Any]] = []
     for index, opening in enumerate(openings):
@@ -47,7 +40,11 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
         if asin_match is None:
             continue
         asin = asin_match.group(1)
-        end = openings[index + 1].start() if index + 1 < len(openings) else len(raw_html)
+        if index + 1 < len(openings):
+            end = openings[index + 1].start()
+        else:
+            footer = _FOOTER_BOUNDARY.search(raw_html, opening.end())
+            end = footer.start() if footer else len(raw_html)
         card_html = raw_html[opening.end():end]
         try:
             title_m = re.search(r'<span class="a-size-[^"]*a-text-normal"[^>]*>(.*?)</span>', card_html, re.DOTALL)
@@ -57,7 +54,7 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
                 continue
             title = html.unescape(re.sub(r"<[^<]+?>", "", title_m.group(1)).strip())
 
-            price_m = re.search(r'<span class="a-offscreen"[^>]*>(\$[0-9,.]+)</span>', card_html)
+            price_m = re.search(r'<span class="a-offscreen"[^>]*>([\$£€¥￥][0-9,.]+)</span>', card_html)
             if not price_m:
                 price_m = re.search(
                     r'<span class="a-price-whole">([0-9,]+)</span>.*?<span class="a-price-fraction">([0-9]+)</span>',
@@ -73,11 +70,15 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
             reviews_m = re.search(r'<span class="a-size-base s-underline-text"[^>]*>([0-9,]+)</span>', card_html)
             reviews_cnt = int(reviews_m.group(1).replace(",", "")) if reviews_m else None
             price_val = None
+            currency = None
             if price_str:
+                symbol = price_str[0]
+                currency = _CURRENCY_SYMBOLS.get(symbol, "USD")
                 try:
-                    price_val = float(price_str.replace("$", "").replace(",", ""))
+                    price_val = float(re.sub(r"[^0-9.]", "", price_str))
                 except ValueError:
                     price_val = None
+                    currency = None
             items.append(
                 {
                     "title": title,
@@ -85,7 +86,7 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
                     "asin": asin,
                     "price_text": price_str or None,
                     "price_value": price_val,
-                    "currency": "USD" if price_val is not None else None,
+                    "currency": currency if price_val is not None else None,
                     "rating_value": float(rating.split(" ")[0]) if rating else None,
                     "reviews_count": reviews_cnt,
                     "is_prime": True if "a-icon-prime" in card_html else None,
@@ -101,7 +102,7 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
 
 
 def _gateway_float(value: Any) -> float | None:
-    """将网关数值或带符号价格/评分转为浮点数；区间等无法解析值返回 None。"""
+    """将网关数值或带符号价格/评分转为浮点数。"""
     if isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
@@ -113,7 +114,7 @@ def _gateway_float(value: Any) -> float | None:
 
 
 def _gateway_int(value: Any) -> int | None:
-    """将网关整数值转为非负整数；无法解析时返回 None。"""
+    """将网关整数值转为非负整数。"""
     if isinstance(value, bool):
         return None
     if isinstance(value, int):
@@ -217,9 +218,19 @@ def _serp_channel(
 ) -> ChannelResult:
     """搜索引擎 ``site:amazon.com`` 二手通道。"""
     try:
-        items = _fallback_search_amazon(query, limit=limit, timeout=timeout, engine=engine, source=source)
+        items = _fallback_search_amazon(
+            query,
+            limit=limit,
+            timeout=timeout,
+            engine=engine,
+            source=source,
+            raise_on_block=True,
+        )
     except ToolCancelled:
         raise
+    except _SerpBlockedError as exc:
+        status = "rate_limited" if exc.status_code == 429 else "blocked"
+        return ChannelResult(name, status, error=str(exc))
     except (TimeoutError, httpx.TimeoutException) as exc:
         return ChannelResult(name, "timeout", error=str(exc)[:200])
     except ToolInvocationError as exc:
@@ -234,23 +245,19 @@ def search_amazon(
     limit: int = 10,
     timeout: float = 12.0,
 ) -> List[Dict[str, Any]]:
-    """检索 Amazon 平台跨境真实商品定价、ASIN 编码与市场表现。
-
-    Args:
-        query: 检索关键词（英文或中文，将自动适配搜索）。
-        limit: 返回商品条目上限，默认 10 条。
-        timeout: 单通道请求超时时间（秒）。
-
-    Returns:
-        结构化亚马逊商品列表；未抓到真实商品时返回空列表 ``[]``。
-    """
+    """检索 Amazon 平台跨境真实商品定价、ASIN 编码与市场表现。"""
     clean_query = query.strip()
     if not clean_query:
         return []
     raise_if_cancelled()
-    per_channel = min(10.0, max(3.0, float(timeout)))
-    specs = [
-        ChannelSpec("amazon-gateway", lambda budget: _gateway_channel(clean_query, limit, budget), timeout=per_channel),
+    total_budget = max(1.0, float(timeout))
+    per_channel = min(total_budget, 10.0)
+    specs: List[ChannelSpec] = []
+    if str(resolve_setting("amazon_search_url", "ECOM_AMAZON_SEARCH_URL") or "").strip():
+        specs.append(
+            ChannelSpec("amazon-gateway", lambda budget: _gateway_channel(clean_query, limit, budget), timeout=per_channel)
+        )
+    specs.extend([
         ChannelSpec("amazon-page", lambda budget: _page_channel(clean_query, limit, budget), timeout=per_channel),
         ChannelSpec(
             "amazon-ddg",
@@ -262,25 +269,20 @@ def search_amazon(
             lambda budget: _serp_channel("amazon-bing", search_bing_html, "amazon-bing", clean_query, limit, budget),
             timeout=per_channel,
         ),
-    ]
+    ])
     result = degrade(
         "search_amazon",
         specs,
         limit=limit,
-        budget_seconds=max(8.0, float(timeout) * 2),
+        budget_seconds=total_budget,
     )
+    if result.status == "error":
+        raise ToolInvocationError(result.error_code or "tool.channel_unavailable")
     return result.items
 
 
 def _amazon_product_url(value: object) -> str | None:
-    """只接受 amazon.com 商品详情页链接，拒绝广告跳转与其他站点。
-
-    Args:
-        value: 检索结果中的原始链接。
-
-    Returns:
-        可核对的目标地址；广告、非 amazon.com 或缺少 ASIN 的链接返回 None。
-    """
+    """只接受 amazon.com 商品详情页链接，拒绝广告跳转与其他站点。"""
     url = html.unescape(str(value or "")).strip()
     if not url:
         return None
@@ -302,25 +304,21 @@ def _fallback_search_amazon(
     timeout: float,
     engine: Callable[..., List[Dict[str, Any]]],
     source: str,
+    raise_on_block: bool = False,
 ) -> List[Dict[str, Any]]:
-    """用指定搜索引擎的 site:amazon.com 结果构造二手商品条目。
-
-    Args:
-        query: 检索关键词。
-        limit: 返回条数上限。
-        timeout: 单次检索超时秒数。
-        engine: 接收 query、limit、timeout、source 的搜索函数。
-        source: 结果来源标记。
-
-    Returns:
-        归一化后的商品条目；广告、非商品页或缺少标题的条目被丢弃。
-    """
+    """用指定搜索引擎的 site:amazon.com 结果构造二手商品条目。"""
     raise_if_cancelled()
+    try:
+        params = inspect.signature(engine).parameters
+    except (TypeError, ValueError):
+        params = {}
+    extra = {"raise_on_block": True} if (raise_on_block and "raise_on_block" in params) else {}
     rows = engine(
         f"site:amazon.com {query}",
         limit=max(limit * 2, limit),
         timeout=timeout,
         source=source,
+        **extra,
     )
     fallback_items: List[Dict[str, Any]] = []
     for row in rows:

@@ -2,11 +2,12 @@
 
 将公网检索、网页深抓、1688 货源、Amazon 对标及 MCP 工具统一包装为结构化 ToolOutcome，
 显式区分 ok / empty / error / timeout / cancelled，使用有界共享线程池执行限时调度，
-并对返回给智能体上下文的文本实施行边界安全截断。
+并对返回给智能体上下文的文本实施安全截断与异常隔离。
 """
 from __future__ import annotations
 
 import atexit
+import contextvars
 import inspect
 import json
 import logging
@@ -21,8 +22,8 @@ from typing import Any, Callable, Dict, List, Optional
 import httpx
 from opentelemetry import context as otel_context
 
-from taozhi.domain.trace_diagnostic import CATALOG
 from taozhi.domain.tool_result import ToolOutcome, ToolStatus
+from taozhi.domain.trace_diagnostic import CATALOG
 from .truncate import truncate_text
 
 _LOG = logging.getLogger(__name__)
@@ -39,30 +40,36 @@ def raise_if_cancelled() -> None:
     if event is not None and event.is_set():
         raise ToolCancelled("任务已取消")
 
+
 _POOL_LOCK = threading.Lock()
 _TOOL_POOL: Optional[ThreadPoolExecutor] = None
+_SCRAPE_POOL: Optional[ThreadPoolExecutor] = None
+_HEAVY_TOOLS = frozenset(
+    {
+        "fetch_web_page",
+        "search_1688",
+        "search_amazon",
+        "fetch_amazon_listing",
+        "fetch_1688_offer_detail",
+    }
+)
 
 
 class ToolInvocationError(RuntimeError):
     """采集通道不可用或协议错误，仅携带可展示的内部故障码。"""
 
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, category: str = "upstream", retryable: bool = True):
         self.code = code
-        super().__init__(CATALOG[code][1])
+        self.category = category
+        self.retryable = retryable
+        super().__init__(CATALOG[code][1] if code in CATALOG else code)
 
 
 _INTERNAL_ERROR_TYPES = frozenset({"ToolInvocationError", "_McpToolCallError"})
 
 
 def error_reason_text(exc: BaseException) -> str:
-    """把异常转换为面向模型与报告的稳定错误文案。
-
-    Args:
-        exc: 工具执行期间抛出的异常。
-
-    Returns:
-        不包含内部异常类名的可展示文案；未知异常保留类型名便于排障。
-    """
+    """把异常转换为面向模型与报告的稳定错误文案。"""
     name = type(exc).__name__
     message = str(exc).strip() or name
     if name in _INTERNAL_ERROR_TYPES or name.startswith("_Mcp"):
@@ -104,18 +111,18 @@ def result_items(
     """读取真实采集结果，校验必填字段与 URL 格式，区分空结果和格式异常。"""
     items = payload.get(field) if isinstance(payload, dict) else None
     if not isinstance(items, list) or any(not isinstance(item, dict) for item in items):
-        raise ToolInvocationError("tool.invalid_response")
+        raise ToolInvocationError("tool.invalid_response", category="validation", retryable=False)
     for item in items:
         for key in required:
             if not isinstance(item.get(key), str) or not item[key].strip():
-                raise ToolInvocationError("tool.invalid_response")
+                raise ToolInvocationError("tool.invalid_response", category="validation", retryable=False)
         if url_required and not is_http_url(item.get("url")):
-            raise ToolInvocationError("tool.invalid_response")
+            raise ToolInvocationError("tool.invalid_response", category="validation", retryable=False)
     return items[:limit]
 
 
 def _get_tool_pool() -> ThreadPoolExecutor:
-    """懒加载并复用全局有界工具执行线程池，避免频繁建删线程。"""
+    """懒加载并复用轻量/常规工具线程池，避免频繁建删线程。"""
     global _TOOL_POOL
     with _POOL_LOCK:
         if _TOOL_POOL is None:
@@ -123,30 +130,34 @@ def _get_tool_pool() -> ThreadPoolExecutor:
         return _TOOL_POOL
 
 
+def _get_scrape_pool() -> ThreadPoolExecutor:
+    """懒加载并复用外部抓取/采集专用隔离线程池，防止慢网页阻塞轻量工具。"""
+    global _SCRAPE_POOL
+    with _POOL_LOCK:
+        if _SCRAPE_POOL is None:
+            _SCRAPE_POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="taozhi-scrape")
+        return _SCRAPE_POOL
+
+
 def _shutdown_tool_pool() -> None:
     """进程退出时非阻塞关闭共享工具线程池。"""
-    global _TOOL_POOL
+    global _TOOL_POOL, _SCRAPE_POOL
     with _POOL_LOCK:
-        if _TOOL_POOL is not None:
-            try:
-                _TOOL_POOL.shutdown(wait=False, cancel_futures=True)
-            except Exception as exc:
-                _LOG.debug("关闭共享工具线程池异常: %s", exc)
-            _TOOL_POOL = None
+        for pool_attr in ("_TOOL_POOL", "_SCRAPE_POOL"):
+            pool = globals().get(pool_attr)
+            if pool is not None:
+                try:
+                    pool.shutdown(wait=False, cancel_futures=True)
+                except Exception as exc:
+                    _LOG.debug("关闭共享工具线程池异常: %s", exc)
+                globals()[pool_attr] = None
 
 
 atexit.register(_shutdown_tool_pool)
 
 
 def _accepts_timeout(fn: Callable[..., Any]) -> bool:
-    """判断可调用对象是否声明了 timeout 参数。
-
-    Args:
-        fn: 待检查的可调用对象。
-
-    Returns:
-        签名中显式包含 timeout 时返回 True。
-    """
+    """判断可调用对象是否声明了 timeout 参数。"""
     try:
         sig = inspect.signature(fn)
         return "timeout" in sig.parameters
@@ -160,16 +171,7 @@ def clamp_timeout_args(
     remaining_seconds: Optional[float],
     inject_timeout: bool = True,
 ) -> Dict[str, Any]:
-    """将请求参数中的超时字段裁剪至剩余全局时间预算范围内。
-
-    Args:
-        args: 原始工具入参字典。
-        remaining_seconds: 当前任务剩余全局秒数预算。
-        inject_timeout: 若目标可调用对象接收 timeout 参数则写入裁剪后预算。
-
-    Returns:
-        裁剪后的参数副本字典。
-    """
+    """将请求参数中的超时字段裁剪至剩余全局时间预算范围内。"""
     call_args = dict(args)
     if remaining_seconds is None or not inject_timeout:
         return call_args
@@ -180,6 +182,16 @@ def clamp_timeout_args(
     return call_args
 
 
+def _is_empty_dict_payload(raw: Dict[str, Any]) -> tuple[bool, str]:
+    """判定字典型返回值是否实质为空结果（例如业务未命中或指标无数据行）。"""
+    if raw.get("available") is False:
+        reason = str(raw.get("message") or raw.get("reason") or "未找到匹配的业务记录")
+        return True, reason
+    if isinstance(raw.get("rows"), list) and raw.get("row_count") == 0 and not raw.get("metric_key"):
+        return True, "未匹配到符合条件的经营指标"
+    return False, ""
+
+
 def normalize_tool_result(
     tool_name: str,
     raw: Any,
@@ -187,61 +199,83 @@ def normalize_tool_result(
     *,
     preview_chars: int = 3200,
 ) -> ToolOutcome:
-    """将原始工具返回值归一化为结构化 ToolOutcome。
-
-    Args:
-        tool_name: 工具名称。
-        raw: 工具原始返回对象（list / dict / 标量）。
-        elapsed: 实际执行耗时（秒）。
-        preview_chars: 摘要预览字符上限。
-
-    Returns:
-        归一化后的 ToolOutcome 实例。
-    """
+    """将原始工具返回值归一化为结构化 ToolOutcome。"""
     if isinstance(raw, list):
         items = [x for x in raw if isinstance(x, dict)]
         if not items and raw:
             items = [{"value": str(x)} for x in raw]
         status: ToolStatus = "ok" if items else "empty"
-        serialized = json.dumps(items[:10], ensure_ascii=False)
-        preview = truncate_text(serialized, max_bytes=preview_chars).content
+        serialized = json.dumps(items[:20], ensure_ascii=False, indent=2)
+        trunc = truncate_text(serialized, max_bytes=preview_chars)
         return ToolOutcome(
             tool_name=tool_name,
             status=status,
             dispatched=True,
             items=items,
-            text_preview=preview,
+            text_preview=trunc.content,
             data_count=len(items),
             elapsed=elapsed,
+            truncated=trunc.truncated,
         )
 
     if isinstance(raw, dict):
         if raw.get("error") or raw.get("status") == "error":
             err_msg = str(raw.get("error") or raw.get("text") or "工具返回错误")
+            err_code = str(raw.get("error_code") or "tool.error")
+            trunc = truncate_text(json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars)
             return ToolOutcome(
                 tool_name=tool_name,
                 status="error",
                 dispatched=True,
-                items=[raw],
-                text_preview=truncate_text(json.dumps(raw, ensure_ascii=False), max_bytes=preview_chars).content,
+                items=[],
+                text_preview=trunc.content,
                 data_count=0,
                 elapsed=elapsed,
                 error_reason=err_msg,
+                error_code=err_code,
+                error_category=str(raw.get("error_category") or "upstream"),
+                retryable=bool(raw.get("retryable", False)),
+                truncated=trunc.truncated,
+            )
+        is_empty, empty_reason = _is_empty_dict_payload(raw)
+        if is_empty:
+            trunc = truncate_text(json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars)
+            return ToolOutcome(
+                tool_name=tool_name,
+                status="empty",
+                dispatched=True,
+                items=[],
+                text_preview=trunc.content,
+                data_count=0,
+                elapsed=elapsed,
+                error_reason=empty_reason,
+                truncated=trunc.truncated,
             )
         content = str(raw.get("content") or raw.get("text") or "")
         status = "ok" if (content.strip() or len(raw) > 0) else "empty"
-        preview = truncate_text(json.dumps(raw, ensure_ascii=False), max_bytes=preview_chars).content
+        trunc = truncate_text(json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars)
         return ToolOutcome(
             tool_name=tool_name,
             status=status,
             dispatched=True,
             items=[raw] if status == "ok" else [],
-            text_preview=preview,
+            text_preview=trunc.content,
             data_count=1 if status == "ok" else 0,
             elapsed=elapsed,
+            truncated=trunc.truncated,
         )
 
     return ToolOutcome(tool_name=tool_name, status="empty", dispatched=True, elapsed=elapsed)
+
+
+def _is_heavy_tool(tool_name: str) -> bool:
+    """优先查询 MCP 声明式注册表判定是否为重抓取工具。"""
+    try:
+        from taozhi.infrastructure.mcp.registry import is_heavy_tool
+
+        return is_heavy_tool(tool_name)
+    except Exception:
+        return tool_name in _HEAVY_TOOLS
 
 
 def execute_tool_with_outcome(
@@ -253,24 +287,28 @@ def execute_tool_with_outcome(
     cancel_event: Optional[threading.Event] = None,
     preview_chars: int = 3200,
 ) -> ToolOutcome:
-    """在统一超时预算与取消事件受控下运行工具并返回客观 ToolOutcome。
-
-    Args:
-        tool_name: 工具名称。
-        fn: 待调用工具函数。
-        kwargs: 工具调用关键字参数。
-        remaining_seconds: 剩余可用总秒数；为 None 时不做额外线程池等待截断。
-        cancel_event: 任务级取消事件信号。
-        preview_chars: 输出文本截断字节/字符上限。
-
-    Returns:
-        包含状态、结果摘要与耗时的 ToolOutcome。
-    """
+    """在统一超时预算与取消事件受控下运行工具并返回客观 ToolOutcome。"""
     if cancel_event is not None and cancel_event.is_set():
-        return ToolOutcome(tool_name=tool_name, status="cancelled", dispatched=False, error_reason="任务已被取消，跳过工具执行")
+        return ToolOutcome(
+            tool_name=tool_name,
+            status="cancelled",
+            dispatched=False,
+            error_reason="任务已被取消，跳过工具执行",
+            error_code="tool.cancelled",
+            error_category="cancelled",
+            retryable=False,
+        )
 
     if remaining_seconds is not None and remaining_seconds <= 0:
-        return ToolOutcome(tool_name=tool_name, status="timeout", dispatched=False, error_reason="全局剩余时间预算耗尽，跳过工具执行")
+        return ToolOutcome(
+            tool_name=tool_name,
+            status="timeout",
+            dispatched=False,
+            error_reason="全局剩余时间预算耗尽，跳过工具执行",
+            error_code="tool.timeout",
+            error_category="timeout",
+            retryable=False,
+        )
 
     call_kwargs = clamp_timeout_args(kwargs, remaining_seconds=remaining_seconds, inject_timeout=_accepts_timeout(fn))
     t0 = time.perf_counter()
@@ -279,13 +317,10 @@ def execute_tool_with_outcome(
         if remaining_seconds is not None:
             wait_limit = max(0.5, float(remaining_seconds))
             trace_context = otel_context.get_current()
+            worker_context = contextvars.copy_context()
 
-            def invoke_in_trace():
-                """在工具线程内继承追踪上下文与取消事件后调用工具。
-
-                Returns:
-                    工具函数的原始返回值。
-                """
+            def _run_with_cancel_and_trace():
+                """在复制上下文内绑定取消事件与追踪上下文后再调用目标函数。"""
                 otel_token = otel_context.attach(trace_context)
                 cancel_token = _CANCEL_EVENT.set(cancel_event)
                 try:
@@ -294,7 +329,12 @@ def execute_tool_with_outcome(
                     _CANCEL_EVENT.reset(cancel_token)
                     otel_context.detach(otel_token)
 
-            fut = _get_tool_pool().submit(invoke_in_trace)
+            def invoke_in_trace():
+                """在工具线程池内切入继承上下文并启动受控调用。"""
+                return worker_context.run(_run_with_cancel_and_trace)
+
+            pool = _get_scrape_pool() if _is_heavy_tool(tool_name) else _get_tool_pool()
+            fut = pool.submit(invoke_in_trace)
             try:
                 raw = fut.result(timeout=wait_limit)
             finally:
@@ -315,6 +355,9 @@ def execute_tool_with_outcome(
             dispatched=dispatched,
             elapsed=round(time.perf_counter() - t0, 2),
             error_reason=str(exc) or "任务已取消",
+            error_code="tool.cancelled",
+            error_category="cancelled",
+            retryable=False,
         )
     except (TimeoutError, FuturesTimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException) as exc:
         return ToolOutcome(
@@ -323,14 +366,23 @@ def execute_tool_with_outcome(
             dispatched=dispatched,
             elapsed=round(time.perf_counter() - t0, 2),
             error_reason=f"工具执行超时: {exc}",
+            error_code="tool.timeout",
+            error_category="timeout",
+            retryable=True,
         )
     except Exception as exc:
+        code = str(getattr(exc, "code", "") or getattr(exc, "error_code", "") or "tool.error")
+        category = str(getattr(exc, "category", "") or getattr(exc, "error_category", "") or "internal")
+        retryable = bool(getattr(exc, "retryable", False))
         return ToolOutcome(
             tool_name=tool_name,
             status="error",
             dispatched=dispatched,
             elapsed=round(time.perf_counter() - t0, 2),
             error_reason=error_reason_text(exc),
+            error_code=code,
+            error_category=category,
+            retryable=retryable,
         )
 
     elapsed = round(time.perf_counter() - t0, 2)
@@ -341,6 +393,9 @@ def execute_tool_with_outcome(
             dispatched=dispatched,
             elapsed=elapsed,
             error_reason="工具执行期间收到任务取消请求",
+            error_code="tool.cancelled",
+            error_category="cancelled",
+            retryable=False,
         )
 
     return normalize_tool_result(tool_name, raw, elapsed, preview_chars=preview_chars)

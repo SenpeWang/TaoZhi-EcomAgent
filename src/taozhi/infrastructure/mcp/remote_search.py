@@ -1,14 +1,15 @@
-"""公开 MCP 检索服务客户端：以 Streamable HTTP 调用远端 web_search / web_fetch 工具。"""
+"""公开 MCP 检索服务客户端：以会话复用的 Streamable HTTP 调用远端工具。"""
 from __future__ import annotations
 
 import json
-import os
 import re
+import threading
 from typing import Any, Dict, List
 from urllib.parse import urlsplit
 
 import httpx
 
+from taozhi.config import resolve_setting
 from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 _HEADERS = {
@@ -22,11 +23,25 @@ _RESULT_PATTERN = re.compile(
     re.MULTILINE | re.DOTALL,
 )
 _MAX_SNIPPET = 600
+_REAL_HTTPX_CLIENT = httpx.Client
+_SESSION_LOCK = threading.Lock()
+_SESSIONS: Dict[str, tuple[httpx.Client, str | None]] = {}
+
+
+def reset_remote_mcp_sessions() -> None:
+    """关闭并清空所有缓存的远端 MCP 会话。"""
+    with _SESSION_LOCK:
+        for client, _ in _SESSIONS.values():
+            try:
+                client.close()
+            except Exception:
+                pass
+        _SESSIONS.clear()
 
 
 def endpoint() -> str:
     """读取远端 MCP 检索服务地址（未配置或协议非法时返回空串）。"""
-    raw = os.environ.get("ECOM_MCP_SEARCH_URL", "").strip()
+    raw = str(resolve_setting("mcp_search_url", "ECOM_MCP_SEARCH_URL") or "").strip()
     parsed = urlsplit(raw)
     if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
         return ""
@@ -34,14 +49,7 @@ def endpoint() -> str:
 
 
 def _decode(resp: httpx.Response) -> Dict[str, Any]:
-    """解析 JSON 或 SSE 形式的 JSON-RPC 响应。
-
-    Args:
-        resp: 远端 MCP 服务返回的 HTTP 响应。
-
-    Returns:
-        解析后的 JSON-RPC 报文；无法解析时返回空字典。
-    """
+    """解析 JSON 或 SSE 形式的 JSON-RPC 响应。"""
     content_type = resp.headers.get("content-type", "")
     if "text/event-stream" in content_type:
         payloads = [line[5:].strip() for line in resp.text.splitlines() if line.startswith("data:")]
@@ -55,19 +63,7 @@ def _decode(resp: httpx.Response) -> Dict[str, Any]:
 
 
 def _rpc(client: httpx.Client, url: str, method: str, params: Dict[str, Any], session: str | None, rid: int) -> Dict[str, Any]:
-    """向远端 MCP 服务发送一次 JSON-RPC 请求。
-
-    Args:
-        client: 复用的 HTTP 客户端。
-        url: MCP 服务端点。
-        method: JSON-RPC 方法名。
-        params: 方法参数。
-        session: 会话标识，首次初始化时为空。
-        rid: 请求编号。
-
-    Returns:
-        解析后的 JSON-RPC 响应报文。
-    """
+    """向远端 MCP 服务发送一次 JSON-RPC 请求。"""
     headers = dict(_HEADERS)
     if session:
         headers["Mcp-Session-Id"] = session
@@ -77,15 +73,7 @@ def _rpc(client: httpx.Client, url: str, method: str, params: Dict[str, Any], se
 
 
 def _open(client: httpx.Client, url: str) -> str | None:
-    """完成 MCP 初始化并返回会话标识。
-
-    Args:
-        client: 复用的 HTTP 客户端。
-        url: MCP 服务端点。
-
-    Returns:
-        服务端分配的会话标识，未分配时返回 None。
-    """
+    """完成 MCP 初始化并返回会话标识。"""
     headers = dict(_HEADERS)
     resp = client.post(
         url,
@@ -115,47 +103,52 @@ def _open(client: httpx.Client, url: str) -> str | None:
     return session
 
 
-def _call_tool(url: str, tool: str, arguments: Dict[str, Any], timeout: float) -> List[Dict[str, Any]]:
-    """调用远端 MCP 工具并返回内容块文本。
+def _call_tool(url: str, tool: str, arguments: Dict[str, Any], timeout: float) -> List[str]:
+    """复用持久 HTTP 客户端与 MCP 会话调用远端工具；会话失效时自动重建。"""
+    if httpx.Client is not _REAL_HTTPX_CLIENT:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            session = _open(client, url)
+            body = _rpc(client, url, "tools/call", {"name": tool, "arguments": arguments}, session, 2)
+    else:
+        with _SESSION_LOCK:
+            cached = _SESSIONS.get(url)
+        if cached is not None:
+            client, session = cached
+            try:
+                body = _rpc(client, url, "tools/call", {"name": tool, "arguments": arguments}, session, 2)
+            except Exception:
+                with _SESSION_LOCK:
+                    old = _SESSIONS.pop(url, None)
+                if old is not None:
+                    try:
+                        old[0].close()
+                    except Exception:
+                        pass
+                client = httpx.Client(timeout=timeout, follow_redirects=True)
+                session = _open(client, url)
+                with _SESSION_LOCK:
+                    _SESSIONS[url] = (client, session)
+                body = _rpc(client, url, "tools/call", {"name": tool, "arguments": arguments}, session, 2)
+        else:
+            client = httpx.Client(timeout=timeout, follow_redirects=True)
+            session = _open(client, url)
+            with _SESSION_LOCK:
+                _SESSIONS[url] = (client, session)
+            body = _rpc(client, url, "tools/call", {"name": tool, "arguments": arguments}, session, 2)
 
-    Args:
-        url: MCP 服务端点。
-        tool: 工具名称。
-        arguments: 工具参数。
-        timeout: 请求超时秒数。
-
-    Returns:
-        内容块文本列表；调用失败返回空列表。
-    """
-    with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-        session = _open(client, url)
-        body = _rpc(
-            client,
-            url,
-            "tools/call",
-            {"name": tool, "arguments": arguments},
-            session,
-            2,
-        )
+    if body.get("error"):
+        record_diagnostic("tool.mcp_rpc_error", "fallback", None, publish_now=False)
+        return []
     result = body.get("result") or {}
     if result.get("isError"):
+        record_diagnostic("tool.mcp_tool_error", "fallback", None, publish_now=False)
         return []
     blocks = result.get("content") or []
-    texts = [block.get("text", "") for block in blocks if isinstance(block, dict) and block.get("text")]
-    return texts
+    return [block.get("text", "") for block in blocks if isinstance(block, dict) and block.get("text")]
 
 
 def parse_items(text: str, limit: int, source: str) -> List[Dict[str, Any]]:
-    """把远端检索返回的 markdown 结果解析为结构化条目。
-
-    Args:
-        text: 远端工具返回的文本。
-        limit: 最多返回条数。
-        source: 数据来源标记。
-
-    Returns:
-        含 ``title``、``snippet``、``url``、``source`` 的条目列表。
-    """
+    """把远端检索返回的 markdown 结果解析为结构化条目。"""
     items: List[Dict[str, Any]] = []
     for match in _RESULT_PATTERN.finditer(text or ""):
         title = match.group("title").strip()
@@ -177,16 +170,7 @@ def parse_items(text: str, limit: int, source: str) -> List[Dict[str, Any]]:
 
 
 def search_web_via_mcp(query: str, *, limit: int = 10, timeout: float = 25.0) -> List[Dict[str, Any]]:
-    """通过公开 MCP 服务执行网页检索。
-
-    Args:
-        query: 检索词条。
-        limit: 返回条数上限。
-        timeout: 请求超时秒数。
-
-    Returns:
-        结构化结果列表；未配置服务或调用失败时返回空列表。
-    """
+    """通过公开 MCP 服务执行网页检索。"""
     url = endpoint()
     if not url:
         return []
@@ -202,15 +186,7 @@ def search_web_via_mcp(query: str, *, limit: int = 10, timeout: float = 25.0) ->
 
 
 def fetch_page_via_mcp(url: str, *, timeout: float = 25.0) -> str:
-    """通过公开 MCP 服务抓取网页正文。
-
-    Args:
-        url: 目标网页地址。
-        timeout: 请求超时秒数。
-
-    Returns:
-        正文 Markdown 文本；未配置或失败时返回空串。
-    """
+    """通过公开 MCP 服务抓取网页正文。"""
     service = endpoint()
     if not service:
         return ""

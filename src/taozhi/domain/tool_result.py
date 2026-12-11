@@ -19,3 +19,10 @@ class ToolOutcome:
     data_count: int = 0
     elapsed: float = 0.0
     error_reason: str = ""
+    error_code: str = ""
+    error_category: str = ""
+    retryable: bool = False
+    channel_used: str = ""
+    truncated: bool = False
+    artifact_path: str = ""
+    cache_hit: bool = False

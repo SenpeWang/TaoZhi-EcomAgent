@@ -21,12 +21,19 @@ from taozhi.application.research.subagents import _SubagentReAct
 from taozhi.domain.research import classify_research_scope
 from taozhi.domain.tool_result import ToolOutcome
 from taozhi.infrastructure.tools import (
+    amazon_listing,
+    business_tools,
     current_time,
+    dataset_analytics,
+    exchange_rate,
+    offer_1688,
     search_1688,
     search_amazon,
     search_documents,
     search_web,
+    unit_economics,
     web_scraper,
+    workspace_artifact,
 )
 from taozhi.infrastructure.mcp.adapter import McpClientAdapter
 from taozhi.infrastructure.mcp.protocol import McpToolDefinition
@@ -39,6 +46,18 @@ TOOL_FUNCTIONS = {
     "search_web": search_web.search_web,
     "fetch_web_page": web_scraper.fetch_web_page,
     "search_documents": search_documents.search_documents,
+    "list_documents": search_documents.list_documents,
+    "read_document_section": search_documents.read_document_section,
+    "fetch_amazon_listing": amazon_listing.fetch_amazon_listing,
+    "fetch_1688_offer_detail": offer_1688.fetch_1688_offer_detail,
+    "get_exchange_rate": exchange_rate.get_exchange_rate,
+    "calculate_unit_economics": unit_economics.calculate_unit_economics,
+    "calculate_fba_landed_cost": unit_economics.calculate_fba_landed_cost,
+    "list_business_metrics": business_tools.list_business_metrics,
+    "query_business_metrics": business_tools.query_business_metrics,
+    "query_internal_inventory": business_tools.query_internal_inventory,
+    "read_workspace_artifact": workspace_artifact.read_workspace_artifact,
+    "analyze_dataset": dataset_analytics.analyze_dataset,
     "get_current_time": current_time.get_current_time,
 }
 
