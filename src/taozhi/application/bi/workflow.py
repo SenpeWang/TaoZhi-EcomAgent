@@ -38,19 +38,19 @@ def data_query_node(store: Any, state: BiState) -> dict:
     sources = []
     if di.get("metric_key"):
         with store.connection() as c:
-            m = store.get_published_metric_by_id(c, p.tenant_id, di["metric_id"])
-            if not m or not store.can_read_metric(c, p, m):
+            m = store.bi_repo.get_published_metric_by_id(c, p.tenant_id, di["metric_id"])
+            if not m or not store.access.can_read_metric(c, p, m):
                 result = {"denied": True, "message": "该指标不存在，或您当前的角色与密级无权查看。"}
             else:
                 try:
                     with telemetry.node_span("bi.query_metric", "RETRIEVER") as span:
-                        cols, rows, meta = store.execute_metric(c, p, m, di.get("intent") or {})
+                        cols, rows, meta = store.metric_execution.execute_metric(p, m, di.get("intent") or {})
                         if span is not None:
                             span.set_attribute("retrieval.result_count", len(rows))
                     result = {
                         "denied": False,
                         "columns": cols,
-                        "rows": store.jsonable_rows(rows),
+                        "rows": store.metric_execution.jsonable_rows(rows),
                         "meta": meta,
                         "metric_key": m["metric_key"],
                         "metric_name": m["name"],

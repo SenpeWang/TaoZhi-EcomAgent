@@ -204,7 +204,13 @@ def test_output_schema_matches_real_normalized_fields(monkeypatch):
             }
         ],
     )
-    amazon_items = search_amazon._fallback_duckduckgo_amazon_search("case", limit=5)
+    amazon_items = search_amazon._fallback_search_amazon(
+        "case",
+        limit=5,
+        timeout=12.0,
+        engine=search_amazon.search_duckduckgo_html,
+        source="amazon-ddg",
+    )
     sourcing_items = search_1688._normalize_items(
         {"items": [{"title": "源头厂", "url": "detail.1688.com/offer/1.html", "price": "18.5", "moq": 2}]},
         5,
@@ -370,8 +376,6 @@ def test_subagent_and_quick_answer_forward_output_schema():
         keyword="手机壳",
         query="手机壳价格",
         settings=get_settings(),
-        memory_block="",
-        max_steps=2,
         timeout_seconds=10.0,
         started_at=0.0,
         cancel_event=threading.Event(),

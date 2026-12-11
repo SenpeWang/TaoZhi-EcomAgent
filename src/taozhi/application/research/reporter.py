@@ -13,7 +13,7 @@ from taozhi.application.agent.workspace import AgentWorkspace, ArtifactMetadata
 from taozhi.config import get_settings
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.interfaces.memory import get_conversation_memory
-from taozhi.domain.interfaces.model_runtime import ModelTier, ModelOutputDeliveryError, get_model_runtime
+from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason, report_document_excerpts
 from .evidence import active_evidence, build_transition
 from .hooks import emit_progress, get_hooks
@@ -102,8 +102,6 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             )
             if not final_report:
                 raise ValueError("模型未返回报告正文")
-        except ModelOutputDeliveryError:
-            raise
         except Exception as exc:
             telemetry.record_diagnostic("workflow.report", "fallback", exc)
             parts: List[str] = []

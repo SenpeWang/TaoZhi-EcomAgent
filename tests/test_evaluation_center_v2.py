@@ -5,8 +5,9 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
+from conftest import reset_and_seed_test_db
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
-from taozhi.infrastructure.persistence.evaluation_repo import insert_report
+from taozhi.infrastructure.persistence.eval_run_repo import insert_report
 from taozhi.interface.api import app
 
 
@@ -29,21 +30,10 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
-    import importlib.util
-    from pathlib import Path
     from taozhi.config import load_config
 
     assert load_config().mode == "test" and load_config().dsn.endswith("/ecom_test")
-    spec = importlib.util.spec_from_file_location(
-        "v3_setup", Path(__file__).resolve().parents[1] / "scripts/manage_database.py"
-    )
-    setup = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(setup)
-    with database_connection() as c:
-        c.execute("TRUNCATE tenants CASCADE")
-        c.execute("TRUNCATE login_attempts")
-        c.execute("TRUNCATE eval_audit_logs")
-    setup.seed_test()
+    reset_and_seed_test_db()
 
     admin = _login("admin")
     staff = _login("staff")
@@ -78,7 +68,7 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
             {
                 "run_id": "run_agent_v1_001",
                 "created_at": datetime(2026, 11, 23, 4, 0, tzinfo=timezone.utc),
-                "mode": "synthetic_trace_regrade",
+                "mode": "live",
                 "eval_kind": "agent",
                 "profile_id": profile_id,
                 "git_sha": "abc1234",

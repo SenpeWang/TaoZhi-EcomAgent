@@ -77,6 +77,8 @@ class OpenAICompatibleProvider:
             }
             if context.tools:
                 request["tools"] = [self._tool(tool) for tool in context.tools]
+            if context.max_tokens is not None:
+                request["max_tokens"] = int(context.max_tokens)
             for chunk in client.chat.completions.create(**request):
                 usage = self._usage(chunk) or usage
                 if not getattr(chunk, "choices", None):
@@ -129,6 +131,8 @@ class OpenAICompatibleProvider:
             }
             if context.tools:
                 request["tools"] = [self._tool(tool) for tool in context.tools]
+            if context.max_tokens is not None:
+                request["max_tokens"] = int(context.max_tokens)
             response = httpx.post(
                 self._config.base_url.rstrip("/") + "/chat/completions",
                 headers={"Authorization": f"Bearer {self._config.api_key}"},

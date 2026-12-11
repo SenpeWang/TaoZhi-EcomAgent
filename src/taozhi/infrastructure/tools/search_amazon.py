@@ -7,14 +7,13 @@
 from __future__ import annotations
 
 import html
-import os
 import re
 from typing import Any, Callable, Dict, List
 from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
-from .channels import ChannelResult, ChannelSpec, degrade
+from .channels import ChannelResult, ChannelSpec, degrade, post_gateway_channel
 from .search_web import search_bing_html, search_duckduckgo_html
 from .outcome import ToolCancelled, ToolInvocationError, dedupe_items, raise_if_cancelled, result_items
 
@@ -173,26 +172,17 @@ def _normalize_gateway_items(raw_items: List[Dict[str, Any]], limit: int) -> Lis
 
 def _gateway_channel(query: str, limit: int, timeout: float) -> ChannelResult:
     """外部亚马逊网关通道。"""
-    url = os.environ.get("ECOM_AMAZON_SEARCH_URL", "").strip()
-    if not url:
-        return ChannelResult("amazon-gateway", "unavailable", error="网关未配置")
-    try:
-        headers = {"Content-Type": "application/json"}
-        key = os.environ.get("ECOM_AMAZON_SEARCH_KEY", "").strip()
-        if key:
-            headers["X-API-Key"] = key
-        with httpx.Client(timeout=timeout) as client:
-            resp = client.post(url, json={"query": query, "limit": limit}, headers=headers)
-            resp.raise_for_status()
-            raw_items = result_items(resp.json(), "items", limit, required=("title",))
-            items = _normalize_gateway_items(raw_items, limit)
-    except (TimeoutError, httpx.TimeoutException) as exc:
-        return ChannelResult("amazon-gateway", "timeout", error=str(exc)[:200])
-    except ToolInvocationError as exc:
-        return ChannelResult("amazon-gateway", "invalid", error=exc.code)
-    except Exception as exc:
-        return ChannelResult("amazon-gateway", "unavailable", error=str(exc)[:200])
-    return ChannelResult("amazon-gateway", "ok" if items else "empty", items=items)
+    return post_gateway_channel(
+        "amazon-gateway",
+        url_env="ECOM_AMAZON_SEARCH_URL",
+        key_env="ECOM_AMAZON_SEARCH_KEY",
+        payload={"query": query, "limit": limit},
+        timeout=timeout,
+        parse_items=lambda data: _normalize_gateway_items(
+            result_items(data, "items", limit, required=("title",)),
+            limit,
+        ),
+    )
 
 
 def _page_channel(query: str, limit: int, timeout: float) -> ChannelResult:
@@ -367,29 +357,3 @@ def _fallback_search_amazon(
             }
         )
     return dedupe_items(fallback_items)[:limit]
-
-
-def _fallback_duckduckgo_amazon_search(
-    query: str, limit: int = 10, timeout: float = 12.0
-) -> List[Dict[str, Any]]:
-    """通过 DuckDuckGo ``site:amazon.com`` 提取真实 Amazon 页面，来源标记为二手检索。"""
-    return _fallback_search_amazon(
-        query,
-        limit=limit,
-        timeout=timeout,
-        engine=search_duckduckgo_html,
-        source="amazon-ddg",
-    )
-
-
-def _fallback_bing_amazon_search(
-    query: str, limit: int = 10, timeout: float = 12.0
-) -> List[Dict[str, Any]]:
-    """通过 Bing ``site:amazon.com`` 提取真实 Amazon 页面，来源标记为二手检索。"""
-    return _fallback_search_amazon(
-        query,
-        limit=limit,
-        timeout=timeout,
-        engine=search_bing_html,
-        source="amazon-bing",
-    )

@@ -357,7 +357,7 @@ def _fill_filters(m, intent) -> tuple:
     return (" ".join(clauses), params) if clauses else ("", {})
 
 
-def execute_metric(conn, p, m, intent, max_rows: int = MAX_ROWS):
+def execute_metric(p, m, intent, max_rows: int = MAX_ROWS):
     """受控执行：模板填充 + 只读事务 + 超时 + 行数上限。返回 (columns, rows, meta)。"""
     _validate_template(m)
     if intent.get("metric_key") and intent["metric_key"] != m["metric_key"]:

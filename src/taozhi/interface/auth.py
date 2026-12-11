@@ -14,10 +14,18 @@ from taozhi.domain.errors import Denied
 from taozhi.domain.passwords import WEAK_PASSWORDS, hash_password, verify_password
 from taozhi.domain.interfaces.ports import get_services_store
 
-SESSION_COOKIE = "ecom_session_" + load_config().mode
-CSRF_COOKIE = "ecom_csrf_" + load_config().mode
 _DUMMY_LOCK = threading.Lock()
 _dummy: str | None = None
+
+
+def session_cookie_name() -> str:
+    """按当前运行模式返回会话 Cookie 名称。"""
+    return "ecom_session_" + load_config().mode
+
+
+def csrf_cookie_name() -> str:
+    """按当前运行模式返回 CSRF Cookie 名称。"""
+    return "ecom_csrf_" + load_config().mode
 
 
 def hash_token(s: str) -> str:
@@ -34,36 +42,26 @@ def login(username: str, password: str, ip: str, tenant_code: str):
                 _dummy = hash_password("dummy-password-for-timing", "production")
     keys = ["account:" + hash_token(tenant_code + ":" + username.casefold()), "ip:" + hash_token(ip)]
     now = datetime.now(timezone.utc)
-    with get_services_store().connection() as c:
-        tenant = get_services_store().fetch_one(c, "SELECT * FROM tenants WHERE code=%s AND enabled", (tenant_code,))
+    store = get_services_store()
+    with store.connection() as c:
+        tenant = store.auth_repo.get_enabled_tenant(c, tenant_code)
         for key in keys:
-            r = get_services_store().fetch_one(c, "SELECT * FROM login_attempts WHERE key=%s", (key,))
+            r = store.auth_repo.get_login_attempt(c, key)
             if r and r["locked_until"] and r["locked_until"] > now:
                 raise Denied("尝试次数过多，请 10 分钟后再试", "LOGIN_LOCKED", 429)
         row = (
-            get_services_store().fetch_one(c, "SELECT * FROM users WHERE tenant_id=%s AND username=%s", (tenant["id"], username.strip().casefold()))
+            store.auth_repo.get_user_by_username(c, tenant["id"], username)
             if tenant
             else None
         )
     ok = verify_password(password, row["password_hash"] if row else _dummy)
     if not row or not row["active"] or not ok:
-        with get_services_store().connection() as c:
-            for key in keys:
-                cap = 5 if key.startswith("account:") else 30
-                c.execute(
-                    "INSERT INTO login_attempts(key,count,updated_at) VALUES(%s,1,now()) "
-                    "ON CONFLICT(key) DO UPDATE SET count=CASE WHEN login_attempts.updated_at<now()-interval '10 minutes' "
-                    "THEN 1 ELSE login_attempts.count+1 END,updated_at=now()",
-                    (key,),
-                )
-                c.execute(
-                    "UPDATE login_attempts SET locked_until=CASE WHEN count>=%s THEN now()+interval '10 minutes' ELSE NULL END WHERE key=%s",
-                    (cap, key),
-                )
+        with store.connection() as c:
+            store.auth_repo.record_failed_login_attempts(c, keys)
         raise Denied("账号或密码错误，或账号已停用", "LOGIN_FAILED", 401)
-    with get_services_store().connection() as c:
-        p = get_services_store().access.load_principal(c, row["id"])
-        fresh = get_services_store().fetch_one(c, "SELECT * FROM users WHERE id=%s FOR UPDATE", (p.id,))
+    with store.connection() as c:
+        p = store.access.load_principal(c, row["id"])
+        fresh = store.auth_repo.get_user_for_update(c, p.id)
         if fresh["password_hash"] != row["password_hash"] or fresh["version"] != p.version:
             raise Denied("账号状态已变化，请重试", "LOGIN_FAILED", 401)
         cfg = load_config()
@@ -75,25 +73,31 @@ def login(username: str, password: str, ip: str, tenant_code: str):
             raise Denied("正式环境禁止演示口令，请通过管理员申请重置", "DEMO_PASSWORD_FORBIDDEN", 403)
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = now + timedelta(hours=2)
-        c.execute(
-            "INSERT INTO sessions(id,tenant_id,user_id,user_version,csrf_hash,expires_at) VALUES(%s,%s,%s,%s,%s,%s)",
-            (hash_token(sid), p.tenant_id, p.id, p.version, hash_token(csrf), expires),
+        store.auth_repo.create_session(
+            c,
+            session_hash=hash_token(sid),
+            tenant_id=p.tenant_id,
+            user_id=p.id,
+            user_version=p.version,
+            csrf_hash=hash_token(csrf),
+            expires_at=expires,
+            account_attempt_key=keys[0],
         )
-        c.execute("DELETE FROM login_attempts WHERE key=%s", (keys[0],))
-        get_services_store().access.audit(c, p, "登录", system=True)
+        store.access.audit(c, p, "登录", system=True)
     return p, sid, csrf, expires
 
 
 def identity(request: Request):
     """FastAPI 依赖项：校验登录会话 Cookie、权限代际与 CSRF 头。"""
-    sid = request.cookies.get(SESSION_COOKIE, "")
+    sid = request.cookies.get(session_cookie_name(), "")
     if not sid:
         raise Denied("请先登录", "LOGIN_REQUIRED", 401)
-    with get_services_store().connection() as c:
-        s = get_services_store().fetch_one(c, "SELECT * FROM sessions WHERE id=%s AND NOT revoked AND expires_at>now()", (hash_token(sid),))
+    store = get_services_store()
+    with store.connection() as c:
+        s = store.auth_repo.get_active_session(c, hash_token(sid))
         if not s:
             raise Denied("登录已失效，请重新登录", "SESSION_EXPIRED", 401)
-        p = get_services_store().access.load_principal(c, s["user_id"])
+        p = store.access.load_principal(c, s["user_id"])
         if p.tenant_id != s["tenant_id"] or p.version != s["user_version"]:
             raise Denied("账号权限已变化，请重新登录", "SESSION_CHANGED", 401)
         if request.method not in ("GET", "HEAD", "OPTIONS"):

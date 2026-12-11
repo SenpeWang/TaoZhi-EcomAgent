@@ -1,7 +1,7 @@
 """评测中心持久化适配器：承接评测层的数据集、批次、基线、审计、清理与检索操作。
 
-原评测层内联的 SQL 与对 :mod:`taozhi.infrastructure.persistence.evaluation_repo`
-的调用在此原样落地，语义与事务边界保持不变；评测层只依赖领域端口。
+把评测层对数据库与对象存储的访问集中映射到 ``eval_dataset_repo``、
+``eval_run_repo`` 与 ``eval_profile_repo``，语义与事务边界保持不变。
 """
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any, Iterator
 
 from psycopg.types.json import Jsonb
 
-from taozhi.infrastructure.persistence import evaluation_repo
+from taozhi.infrastructure.persistence import eval_dataset_repo, eval_profile_repo, eval_run_repo
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 
 
@@ -65,23 +65,23 @@ class EvaluationCenterRepository:
 
     def dataset_row(self, tx: Any, dataset_id: str) -> dict | None:
         """按主键读取数据集登记行（不含用例正文）。"""
-        return evaluation_repo.dataset_row(self._conn(tx), dataset_id)
+        return eval_dataset_repo.dataset_row(self._conn(tx), dataset_id)
 
     def dataset_row_lock(self, tx: Any, dataset_id: str) -> None:
         """锁定数据集登记行，串行化同一数据集的运行序号分配。"""
-        evaluation_repo.dataset_row_lock(self._conn(tx), dataset_id)
+        eval_dataset_repo.dataset_row_lock(self._conn(tx), dataset_id)
 
     def dataset_cases(self, tx: Any, dataset_id: str, *, suite: str | None = None) -> list[dict]:
         """按数据集编号读取规范化用例明细。"""
-        return evaluation_repo.dataset_cases(self._conn(tx), dataset_id, suite=suite)
+        return eval_dataset_repo.dataset_cases(self._conn(tx), dataset_id, suite=suite)
 
     def replace_dataset_cases(self, tx: Any, dataset_id: str, suite: str, cases: list[dict]) -> int:
         """替换指定数据集与套件的规范化用例明细。"""
-        return evaluation_repo.replace_dataset_cases(self._conn(tx), dataset_id, suite, cases)
+        return eval_dataset_repo.replace_dataset_cases(self._conn(tx), dataset_id, suite, cases)
 
     def upsert_dataset(self, tx: Any, dataset: dict) -> dict:
         """幂等登记数据集版本并返回登记行。"""
-        return evaluation_repo.upsert_dataset(self._conn(tx), dataset)
+        return eval_dataset_repo.upsert_dataset(self._conn(tx), dataset)
 
     def refresh_dataset_metadata(self, tx: Any, fields: dict) -> None:
         """用仓库原始元数据覆盖已登记数据集的元数据与状态。"""
@@ -93,17 +93,6 @@ class EvaluationCenterRepository:
              fields["content_sha256"], fields.get("source_corpus_sha256") or "",
              fields["suite"], fields.get("status") or "frozen", fields["dataset_id"]),
         )
-
-    def dataset_ids_matching(self, tx: Any,
-                             patterns: tuple[str, ...]) -> list[str]:
-        """返回数据集编号命中 SQL LIKE 模式的登记行编号。"""
-        rows = fetch_all(
-            self._conn(tx),
-            "SELECT dataset_id FROM eval_datasets WHERE dataset_id LIKE %s OR dataset_id LIKE %s "
-            "ORDER BY dataset_id",
-            patterns,
-        )
-        return [row["dataset_id"] for row in rows]
 
     def count_runs_for_dataset(self, tx: Any, dataset_id: str,
                                eval_kind: str, version: str) -> int:
@@ -121,8 +110,6 @@ class EvaluationCenterRepository:
             "datasets": fetch_one(conn, "SELECT count(*) AS n FROM eval_datasets")["n"],
             "datasets_active": fetch_one(
                 conn, "SELECT count(*) AS n FROM eval_datasets WHERE status <> 'archived'")["n"],
-            "legacy_datasets": fetch_one(
-                conn, "SELECT count(*) AS n FROM eval_datasets WHERE status = 'archived'")["n"],
             "runs": fetch_one(conn, "SELECT count(*) AS n FROM eval_runs")["n"],
             "cases": fetch_one(conn, "SELECT count(*) AS n FROM eval_case_results")["n"],
             "reports": fetch_one(conn, "SELECT count(*) AS n FROM eval_run_reports")["n"],
@@ -166,16 +153,16 @@ class EvaluationCenterRepository:
 
     def run_by_id(self, tx: Any, tenant_id: str, run_id: str) -> dict | None:
         """按批次编号读取租户内批次。"""
-        return evaluation_repo.run_by_id(self._conn(tx), tenant_id, run_id)
+        return eval_run_repo.run_by_id(self._conn(tx), tenant_id, run_id)
 
     def run_report(self, tx: Any, tenant_id: str, run_id: str) -> dict | None:
         """读取批次原始报告的对象位置与摘要。"""
-        return evaluation_repo.run_report(self._conn(tx), tenant_id, run_id)
+        return eval_run_repo.run_report(self._conn(tx), tenant_id, run_id)
 
     def insert_report(self, tx: Any, tenant_id: str, owner_id: str,
                       report: dict, rows: list[dict]) -> bool:
         """在事务内导入批次、逐例判定与数据集登记。"""
-        return evaluation_repo.insert_report(self._conn(tx), tenant_id, owner_id, report, rows)
+        return eval_run_repo.insert_report(self._conn(tx), tenant_id, owner_id, report, rows)
 
     def report_objects(self, tx: Any, tenant_id: str,
                        run_ids: list[str]) -> list[dict]:
@@ -208,17 +195,17 @@ class EvaluationCenterRepository:
     def profile_by_id(self, tx: Any, tenant_id: str,
                       profile_id: str) -> dict | None:
         """按主键读取租户内算法版本。"""
-        return evaluation_repo.profile_by_id(self._conn(tx), tenant_id, profile_id)
+        return eval_profile_repo.profile_by_id(self._conn(tx), tenant_id, profile_id)
 
     def insert_profile(self, tx: Any, tenant_id: str, actor_id: str,
                        payload: dict) -> dict:
         """登记或复用算法版本。"""
-        return evaluation_repo.insert_profile(self._conn(tx), tenant_id, actor_id, payload)
+        return eval_profile_repo.insert_profile(self._conn(tx), tenant_id, actor_id, payload)
 
     def set_baseline(self, tx: Any, tenant_id: str, actor_id: str, *,
                      run: dict, note: str) -> dict:
         """把批次设为 active 基线并保留历史基线。"""
-        return evaluation_repo.set_baseline(self._conn(tx), tenant_id, actor_id, run=run, note=note)
+        return eval_profile_repo.set_baseline(self._conn(tx), tenant_id, actor_id, run=run, note=note)
 
     def baseline_for_run(self, tx: Any, tenant_id: str,
                          run_id: str) -> dict | None:
@@ -235,7 +222,7 @@ class EvaluationCenterRepository:
                          action: str, target_id: str, summary: dict, *,
                          git_sha: str | None = None) -> str:
         """写入受控写入操作的审计留痕。"""
-        return evaluation_repo.insert_audit_log(
+        return eval_profile_repo.insert_audit_log(
             self._conn(tx), tenant_id, actor_id, action, target_id, summary, git_sha=git_sha)
 
     def audit_log_count(self, tx: Any, tenant_id: str) -> int:
@@ -319,82 +306,6 @@ class EvaluationCenterRepository:
         """删除指定数据集登记行。"""
         self._conn(tx).execute("DELETE FROM eval_datasets WHERE dataset_id=ANY(%s)", (dataset_ids,))
 
-    def reset_center_tables(self, tx: Any) -> None:
-        """清空评测中心写入表（数据集、用例、批次、逐例、报告、基线与审计）。"""
-        self._conn(tx).execute(
-            "TRUNCATE TABLE eval_case_results, eval_run_reports, eval_baselines, "
-            "eval_runs, eval_dataset_cases, eval_datasets, eval_audit_logs"
-        )
-
-    def retire_dataset(self, tx: Any, dataset_id: str) -> None:
-        """把数据集标记为归档。"""
-        evaluation_repo.retire_dataset(self._conn(tx), dataset_id)
-
-    def move_runs_to_dataset(self, tx: Any, old_dataset_id: str,
-                             new_dataset_id: str, dataset_version: str) -> int:
-        """把旧数据集下的批次迁移到新数据集并返回迁移数量。"""
-        return evaluation_repo.move_runs_to_dataset(
-            self._conn(tx), old_dataset_id, new_dataset_id, dataset_version)
-
-    def migration_old_datasets(self, tx: Any) -> list[dict]:
-        """列出缺少 rag_/agent_ 版本前缀的存量数据集行。"""
-        return fetch_all(self._conn(tx), """
-            SELECT * FROM eval_datasets
-            WHERE LEFT(version, 4) <> 'rag_' AND LEFT(version, 6) <> 'agent_'
-            ORDER BY eval_kind, version, suite
-        """)
-
-    def dataset_reference_counts(self, tx: Any, dataset_id: str) -> dict:
-        """统计数据集下的批次与基线引用数。"""
-        conn = self._conn(tx)
-        runs = fetch_one(conn, "SELECT count(*) AS n FROM eval_runs WHERE dataset_id=%s", (dataset_id,))
-        baselines = fetch_one(conn, "SELECT count(*) AS n FROM eval_baselines WHERE dataset_id=%s",
-                              (dataset_id,))
-        return {"runs": int(runs["n"]) if runs else 0,
-                "baselines": int(baselines["n"]) if baselines else 0}
-
-    def update_baseline_dataset(self, tx: Any, old_dataset_id: str,
-                                new_dataset_id: str, dataset_version: str) -> int:
-        """重挂基线到新数据集并返回受影响行数。"""
-        cursor = self._conn(tx).execute(
-            "UPDATE eval_baselines SET dataset_id=%s, dataset_version=%s WHERE dataset_id=%s",
-            (new_dataset_id, dataset_version, old_dataset_id),
-        )
-        return cursor.rowcount
-
-    def delete_dataset(self, tx: Any, dataset_id: str) -> None:
-        """删除数据集登记行。"""
-        self._conn(tx).execute("DELETE FROM eval_datasets WHERE dataset_id=%s", (dataset_id,))
-
-    def dataset_run_owners(self, tx: Any, dataset_id: str) -> list[dict]:
-        """读取数据集下批次的去重租户与发起人。"""
-        return fetch_all(
-            self._conn(tx),
-            "SELECT DISTINCT tenant_id, owner_id FROM eval_runs WHERE dataset_id=%s",
-            (dataset_id,),
-        )
-
-    def migration_old_profiles(self, tx: Any) -> list[dict]:
-        """按类型与版本统计缺少版本前缀的算法版本。"""
-        return fetch_all(self._conn(tx), """
-            SELECT eval_kind, dataset_version, count(*) AS n
-            FROM eval_profiles
-            WHERE LEFT(dataset_version, 4) <> 'rag_' AND LEFT(dataset_version, 6) <> 'agent_'
-            GROUP BY eval_kind, dataset_version ORDER BY eval_kind, dataset_version
-        """)
-
-    def prefix_profile_dataset_versions(self, tx: Any) -> int:
-        """为算法版本的数据集版本补体系前缀并返回受影响行数。"""
-        cursor = self._conn(tx).execute("""
-            UPDATE eval_profiles
-            SET dataset_version = CASE eval_kind
-                WHEN 'rag' THEN 'rag_' || dataset_version
-                WHEN 'agent' THEN 'agent_' || dataset_version
-                ELSE dataset_version END
-            WHERE LEFT(dataset_version, 4) <> 'rag_' AND LEFT(dataset_version, 6) <> 'agent_'
-        """)
-        return cursor.rowcount
-
     def snapshot_integrity_rows(self, tx: Any, tenant_id: str) -> list[dict]:
         """读取批次与数据集内容快照的关联校验行。"""
         return fetch_all(self._conn(tx), """
@@ -439,23 +350,23 @@ class EvaluationCenterRepository:
     def dataset_snapshot_row(self, tx: Any, tenant_id: str,
                              snapshot_id: str) -> dict | None:
         """按主键读取租户内数据集内容快照元信息。"""
-        return evaluation_repo.dataset_snapshot_row(self._conn(tx), tenant_id, snapshot_id)
+        return eval_dataset_repo.dataset_snapshot_row(self._conn(tx), tenant_id, snapshot_id)
 
     def dataset_snapshot_cases(self, tx: Any, tenant_id: str,
                                snapshot_id: str) -> list[dict]:
         """读取快照下全部原始用例。"""
-        return evaluation_repo.dataset_snapshot_cases(self._conn(tx), tenant_id, snapshot_id)
+        return eval_dataset_repo.dataset_snapshot_cases(self._conn(tx), tenant_id, snapshot_id)
 
     def dataset_version_rows(self, tx: Any, eval_kind: str,
                              dataset_version: str) -> list[dict]:
         """读取某类型与版本下全部已登记数据集套件行。"""
-        return evaluation_repo.dataset_version_rows(self._conn(tx), eval_kind, dataset_version)
+        return eval_dataset_repo.dataset_version_rows(self._conn(tx), eval_kind, dataset_version)
 
     def dataset_snapshot_by_bundle(self, tx: Any, tenant_id: str,
                                    eval_kind: str, dataset_version: str,
                                    bundle_sha256: str) -> dict | None:
         """按内容摘要读取已存在的快照。"""
-        return evaluation_repo.dataset_snapshot_by_bundle(
+        return eval_dataset_repo.dataset_snapshot_by_bundle(
             self._conn(tx), tenant_id, eval_kind, dataset_version, bundle_sha256)
 
     def insert_dataset_snapshot(self, tx: Any, *, snapshot_id: str,
@@ -463,7 +374,7 @@ class EvaluationCenterRepository:
                                 primary_dataset_id: str, bundle_sha256: str, case_count: int,
                                 files: dict, metadata: dict, actor_id: str) -> None:
         """写入数据集内容快照元信息。"""
-        evaluation_repo.insert_dataset_snapshot(
+        eval_dataset_repo.insert_dataset_snapshot(
             self._conn(tx), snapshot_id=snapshot_id, tenant_id=tenant_id, eval_kind=eval_kind,
             dataset_version=dataset_version, primary_dataset_id=primary_dataset_id,
             bundle_sha256=bundle_sha256, case_count=case_count, files=files, metadata=metadata,
@@ -471,21 +382,21 @@ class EvaluationCenterRepository:
 
     def insert_dataset_snapshot_cases(self, tx: Any, items: list[dict]) -> None:
         """批量写入快照用例明细。"""
-        evaluation_repo.insert_dataset_snapshot_cases(self._conn(tx), items)
+        eval_dataset_repo.insert_dataset_snapshot_cases(self._conn(tx), items)
 
     def runs_missing_snapshot(self, tx: Any, tenant_id: str) -> list[dict]:
         """读取尚未关联数据集内容快照的存量批次。"""
-        return evaluation_repo.runs_missing_snapshot(self._conn(tx), tenant_id)
+        return eval_run_repo.runs_missing_snapshot(self._conn(tx), tenant_id)
 
     def set_run_snapshot(self, tx: Any, tenant_id: str, run_id: str,
                          snapshot_id: str, run_seq: int) -> None:
         """把批次关联到数据集内容快照并写入运行序号。"""
-        evaluation_repo.set_run_snapshot(self._conn(tx), tenant_id, run_id, snapshot_id, run_seq)
+        eval_run_repo.set_run_snapshot(self._conn(tx), tenant_id, run_id, snapshot_id, run_seq)
 
     def next_run_seq(self, tx: Any, tenant_id: str, dataset_id: str,
                      eval_kind: str, scope: str, mode: str) -> int:
         """读取同一分组内的下一个运行序号。"""
-        return evaluation_repo.next_run_seq(
+        return eval_run_repo.next_run_seq(
             self._conn(tx), tenant_id, dataset_id, eval_kind, scope, mode)
 
     def active_worker_heartbeat_count(self, tx: Any) -> int:

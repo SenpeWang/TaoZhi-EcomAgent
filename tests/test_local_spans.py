@@ -278,6 +278,7 @@ def test_batch_retry_and_graceful_flush(monkeypatch):
     """
     from taozhi.infrastructure.persistence import span_repo
 
+    span_writer.flush_spans(5)
     write = Mock(side_effect=[OSError("temporary"), None])
     monkeypatch.setattr(span_repo, "write_spans", write)
     row = {"name": "task.ask", "parent_span_id": None}

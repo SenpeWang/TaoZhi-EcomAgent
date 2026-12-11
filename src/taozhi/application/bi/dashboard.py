@@ -15,9 +15,9 @@ def get_dashboard_summary(bi_store: Any, store: Any, p: Principal) -> dict[str, 
     """汇总工作台文档、问答任务与模型/业务系统就绪度统计。"""
     docs = list_documents(store, p)
     with bi_store.connection() as c:
-        jobs = bi_store.list_ask_jobs(c, p.tenant_id)
+        jobs = bi_store.job_repo.list_ask_jobs(c, p.tenant_id)
         permitted = [r for r in jobs if can_task(p, r)]
-        validity = bi_store.batch_sources_validity(c, p, permitted)
+        validity = bi_store.access.batch_sources_validity(c, p, permitted)
         visible = [r for r in permitted if validity.get(r["id"], False)]
     settings = get_settings()
     return dict(
@@ -26,7 +26,7 @@ def get_dashboard_summary(bi_store: Any, store: Any, p: Principal) -> dict[str, 
         review=sum(r["state"] == "review" for r in visible),
         completed=sum(r["state"] == "completed" for r in visible),
         teams=[p.nodes[m["node_id"]]["name"] for m in p.memberships if m["role"] != "boss"],
-        model_ready=bool(settings.api_key),
+        model_ready=settings.has_llm,
         business_ready=bool(settings.business_api_url and settings.business_api_token),
         mode=load_config().mode,
     )
@@ -46,14 +46,14 @@ def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
             含列、行、指标元信息与展示字段的卡片数据；无权限或查询失败时返回 None。
         """
         with bi_store.connection() as c:
-            m = bi_store.get_published_metric_by_key(c, p.tenant_id, key)
-            if not m or not bi_store.can_read_metric(c, p, m):
+            m = bi_store.bi_repo.get_published_metric_by_key(c, p.tenant_id, key)
+            if not m or not bi_store.access.can_read_metric(c, p, m):
                 return None
             try:
-                cols, rows, meta = bi_store.execute_metric(c, p, m, intent or {})
+                cols, rows, meta = bi_store.metric_execution.execute_metric(p, m, intent or {})
                 return dict(
                     columns=cols,
-                    rows=bi_store.jsonable_rows(rows),
+                    rows=bi_store.metric_execution.jsonable_rows(rows),
                     meta=meta,
                     name=m["name"],
                     unit=m["unit"],
@@ -86,7 +86,7 @@ def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
     trend = run("biz.gsv_daily", window)
 
     with bi_store.connection() as c:
-        latest_order_at = bi_store.get_latest_order_at(c, p.tenant_id)
+        latest_order_at = bi_store.bi_repo.get_latest_order_at(c, p.tenant_id)
 
     cards: dict[str, Any] = dict(
         gsv_30d=total(gsv),

@@ -14,11 +14,9 @@ import subprocess
 import time
 from typing import Any, Dict, List
 
-import httpx
-
 from taozhi.config import resolve_runtime_dir
 from taozhi.infrastructure.observability.tracing import record_diagnostic
-from .channels import ChannelResult, ChannelSpec, degrade
+from .channels import ChannelResult, ChannelSpec, degrade, post_gateway_channel
 from .outcome import ToolCancelled, ToolInvocationError, is_http_url, raise_if_cancelled
 
 _LOG = logging.getLogger(__name__)
@@ -180,30 +178,14 @@ def _parse_local_output(output: str, limit: int) -> List[Dict[str, Any]]:
 
 def _gateway_channel(keyword: str, limit: int, timeout: float) -> ChannelResult:
     """外部 1688 网关通道。"""
-    url = os.environ.get("ECOM_RESEARCH_P1688_URL", "").strip()
-    if not url:
-        return ChannelResult("1688-gateway", "unavailable", error="网关未配置")
-    try:
-        headers = {"Content-Type": "application/json"}
-        key = os.environ.get("ECOM_RESEARCH_P1688_KEY", "").strip()
-        if key:
-            headers["X-API-Key"] = key
-        with httpx.Client(timeout=min(90.0, timeout)) as client:
-            resp = client.post(url, json={"query": keyword, "limit": limit}, headers=headers)
-            resp.raise_for_status()
-            items = _normalize_items(resp.json(), limit, source="1688-gateway")
-    except ToolCancelled:
-        raise
-    except httpx.HTTPStatusError as exc:
-        record_diagnostic("tool.gateway", "fallback", exc, http_status=exc.response.status_code)
-        return ChannelResult("1688-gateway", "unavailable", error=f"HTTP {exc.response.status_code}")
-    except (TimeoutError, httpx.TimeoutException) as exc:
-        return ChannelResult("1688-gateway", "timeout", error=str(exc)[:200])
-    except ToolInvocationError as exc:
-        return ChannelResult("1688-gateway", "invalid", error=exc.code, error_code=exc.code)
-    except Exception as exc:
-        return ChannelResult("1688-gateway", "unavailable", error=str(exc)[:200])
-    return ChannelResult("1688-gateway", "ok" if items else "empty", items=items)
+    return post_gateway_channel(
+        "1688-gateway",
+        url_env="ECOM_RESEARCH_P1688_URL",
+        key_env="ECOM_RESEARCH_P1688_KEY",
+        payload={"query": keyword, "limit": limit},
+        timeout=min(90.0, timeout),
+        parse_items=lambda data: _normalize_items(data, limit, source="1688-gateway"),
+    )
 
 
 def _local_channel(keyword: str, limit: int, timeout: float) -> ChannelResult:

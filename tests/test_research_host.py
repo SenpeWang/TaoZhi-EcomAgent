@@ -1,11 +1,11 @@
 """调研 Host 领域与端到端契约测试（PostgreSQL + 假模型/假图执行）。"""
 from __future__ import annotations
 
-import importlib.util
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+
+from conftest import reset_and_seed_test_db
 
 from taozhi.application.research.host import service as host_service
 from taozhi.application.research.host import worker as host_worker
@@ -24,19 +24,10 @@ from taozhi.domain.research_host import (
 from taozhi.infrastructure.persistence.access_repo import load_principal
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
 
-PROJECT = Path(__file__).resolve().parents[1]
-
-
 @pytest.fixture(autouse=True)
 def reset_database(monkeypatch):
     """清空租户数据并写入测试账号夹具。"""
-    spec = importlib.util.spec_from_file_location("host_setup", PROJECT / "scripts/manage_database.py")
-    setup = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(setup)
-    with database_connection() as conn:
-        conn.execute("TRUNCATE tenants CASCADE")
-        conn.execute("TRUNCATE login_attempts")
-    setup.seed_test()
+    reset_and_seed_test_db(include_eval_tables=False)
     yield
 
 

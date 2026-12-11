@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -74,38 +75,22 @@ class Settings(BaseSettings):
     api_key: str = Field(default="", alias="API_KEY")
     model: str = Field(default="sensenova-6.8-flash", alias="MODEL")
 
-    llm_fast_model: str = ""
-    llm_strong_model: str = ""
-    llm_vision_model: str = ""
-    llm_temperature: float = 0.2
     llm_max_tokens: int = 8192
     llm_timeout: int = 180
     llm_call_budget_seconds: float = Field(default=150.0, gt=0.0, le=600.0)
-    llm_max_retries: int = 0
-    llm_empty_retries: int = Field(default=1, ge=0, le=2)
-    llm_output_cap: int = Field(default=8192, ge=2048, le=32000)
-    llm_max_concurrency: int = 6
-    llm_direct_connection: bool = True
 
     sensenova_cn_secondary_api_key: str = Field(default="", alias="SENSENOVA_CN_SECONDARY_API_KEY")
     sensenova_overseas_base_url: str = Field(default="https://token.sensenova.ai/v1", alias="SENSENOVA_OVERSEAS_BASE_URL")
     sensenova_overseas_api_key: str = Field(default="", alias="SENSENOVA_OVERSEAS_API_KEY")
     sensenova_overseas_model: str = Field(default="sensenova-6.8-flash", alias="SENSENOVA_OVERSEAS_MODEL")
-    sensenova_overseas_direct_connection: bool = Field(default=False, alias="SENSENOVA_OVERSEAS_DIRECT_CONNECTION")
     dots_base_url: str = Field(default="https://note3-prev-api.askdiandian.com/v1", alias="DOTS_BASE_URL")
     dots_api_key: str = Field(default="", alias="DOTS_API_KEY")
     dots_model: str = Field(default="dots3-note-prev", alias="DOTS_MODEL")
-    dots_direct_connection: bool = Field(default=True, alias="DOTS_DIRECT_CONNECTION")
     bailian_base_url: str = Field(
         default="https://dashscope.aliyuncs.com/compatible-mode/v1", alias="BAILIAN_BASE_URL"
     )
     bailian_api_key: str = Field(default="", alias="BAILIAN_API_KEY")
     bailian_model: str = Field(default="deepseek-v4.1-flash", alias="BAILIAN_MODEL")
-    bailian_direct_connection: bool = Field(default=True, alias="BAILIAN_DIRECT_CONNECTION")
-
-    llm_circuit_cooldown_rate_limit: int = Field(default=45, ge=5, le=600, alias="LLM_CIRCUIT_COOLDOWN_RATE_LIMIT")
-    llm_circuit_cooldown_transient: int = Field(default=25, ge=5, le=600, alias="LLM_CIRCUIT_COOLDOWN_TRANSIENT")
-    llm_circuit_cooldown_auth: int = Field(default=600, ge=30, le=3600, alias="LLM_CIRCUIT_COOLDOWN_AUTH")
 
     research_max_turns: int = Field(default=5, ge=1, le=20)
     research_max_parallel_subagents: int = Field(default=4, ge=1, le=8)
@@ -128,7 +113,6 @@ class Settings(BaseSettings):
     context_compact_threshold: float = Field(default=0.75, gt=0.0, le=1.0)
     context_keep_recent_items: int = Field(default=2, ge=0, le=20)
     context_observation_preview_chars: int = Field(default=1500, ge=100, le=8000)
-    context_observation_budget_tokens: int = Field(default=1800, ge=200, le=32000)
     context_evidence_budget_tokens: int = Field(default=2500, ge=200, le=32000)
     context_conversation_digest_tokens: int = Field(default=600, ge=100, le=8000)
     context_summary_max_tokens: int = Field(default=400, ge=64, le=2048)
@@ -145,10 +129,7 @@ class Settings(BaseSettings):
     business_api_token: str = ""
 
     def model_post_init(self, __context) -> None:
-        """将未显式指定的分级模型回落至主模型。"""
-        self.llm_fast_model = self.llm_fast_model or self.model
-        self.llm_strong_model = self.llm_strong_model or self.model
-        self.llm_vision_model = self.llm_vision_model or self.model
+        """将未显式指定的海外模型回落至主模型。"""
         self.sensenova_overseas_model = self.sensenova_overseas_model or self.model
 
     @property
@@ -171,10 +152,6 @@ def get_settings() -> Settings:
 
 settings: Settings = get_settings()
 
-
-from dataclasses import dataclass
-
-ROOT = PROJECT_ROOT
 DEFAULT_TENANT_CODE = "mofa"
 DEFAULT_OWNER_USERNAME = "owner"
 @dataclass(frozen=True)
@@ -203,7 +180,6 @@ class Config:
     minio_secure: bool = True
     minio_public_endpoint: str = ""
     presign_ttl: int = 600
-    blob_dual_write: bool = False
     runtime_dir: Path = Path.home() / ".local" / "share" / "ecom-agent"
     kafka_enabled: bool = False
     kafka_brokers: str = "127.0.0.1:9092"
@@ -236,8 +212,6 @@ class Config:
     semantic_cache_threshold: float = 0.96
     semantic_cache_ttl: int = 3600
     semantic_cache_max_entries: int = 10000
-    specialist_timeout: int = 45
-    specialist_max_tokens: int = 4096
     specialist_concurrency: int = 2
     api_base_url: str = "http://127.0.0.1:18080"
     quick_login: bool = False
@@ -267,7 +241,7 @@ def resolve_db_password(mode: str) -> str:
         return ""
     password = os.environ.get("PGPASSWORD", "")
     if not password:
-        local = ROOT / ".env"
+        local = PROJECT_ROOT / ".env"
         password = str(dotenv_values(local).get("PGPASSWORD") or "") if local.is_file() else ""
     if password:
         os.environ["PGPASSWORD"] = password
@@ -296,7 +270,7 @@ def load_config() -> Config:
         if urlsplit(dsn).password:
             raise RuntimeError("测试库连接串不得内嵌口令，请改用 PGPASSWORD 注入")
         resolve_db_password(mode)
-    private = Path(values.get("ECOM_PRIVATE_DIR", ROOT / "data/private" / mode / "private"))
+    private = Path(values.get("ECOM_PRIVATE_DIR", PROJECT_ROOT / "data/private" / mode / "private"))
     private.mkdir(parents=True, exist_ok=True, mode=0o700)
     minio_ep = values.get("ECOM_MINIO_ENDPOINT", "127.0.0.1:19000")
     minio_secure_raw = values.get("ECOM_MINIO_SECURE")
@@ -312,7 +286,12 @@ def load_config() -> Config:
         private,
         values.get("ECOM_TENANT_CODE", DEFAULT_TENANT_CODE),
         values.get("ECOM_COOKIE_SECURE", "false") == "true",
+        task_timeout=int(values.get("ECOM_TASK_TIMEOUT", "600")),
         review_timeout=int(values.get("ECOM_REVIEW_TIMEOUT", "86400")),
+        lease_seconds=int(values.get("ECOM_LEASE_SECONDS", "45")),
+        max_attempts=int(values.get("ECOM_MAX_ATTEMPTS", "3")),
+        max_model_calls=int(values.get("ECOM_MAX_MODEL_CALLS", "6")),
+        max_pending=int(values.get("ECOM_MAX_PENDING", "50")),
         embed_service_url=values.get("ECOM_EMBED_SERVICE_URL", "http://127.0.0.1:18555"),
         hyde_enabled=values.get("ECOM_HYDE_ENABLED", "true") == "true",
         minio_enabled=values.get("ECOM_MINIO_ENABLED", "false") == "true",
@@ -323,7 +302,6 @@ def load_config() -> Config:
         minio_secure=minio_secure,
         minio_public_endpoint=values.get("ECOM_MINIO_PUBLIC_ENDPOINT", "").strip(),
         presign_ttl=int(values.get("ECOM_PRESIGN_TTL", "600")),
-        blob_dual_write=values.get("ECOM_BLOB_DUAL_WRITE", "false") == "true",
         runtime_dir=runtime_dir,
         env_file=source,
         kafka_enabled=values.get("ECOM_KAFKA_ENABLED", "false") == "true",
@@ -357,8 +335,6 @@ def load_config() -> Config:
         semantic_cache_threshold=float(values.get("ECOM_SEMANTIC_CACHE_THRESHOLD", "0.96")),
         semantic_cache_ttl=int(values.get("ECOM_SEMANTIC_CACHE_TTL", "3600")),
         semantic_cache_max_entries=int(values.get("ECOM_SEMANTIC_CACHE_MAX_ENTRIES", "10000")),
-        specialist_timeout=int(values.get("ECOM_SPECIALIST_TIMEOUT", "45")),
-        specialist_max_tokens=int(values.get("ECOM_SPECIALIST_MAX_TOKENS", "4096")),
         specialist_concurrency=int(values.get("ECOM_SPECIALIST_CONCURRENCY", "2")),
         api_base_url=values.get("ECOM_API_BASE_URL", "http://127.0.0.1:18080"),
         quick_login=values.get("ECOM_QUICK_LOGIN", "false") == "true",

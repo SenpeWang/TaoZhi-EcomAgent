@@ -6,15 +6,15 @@ from pydantic import BaseModel, Field
 
 
 EvaluationKind = Literal["agent", "rag"]
-EvaluationMode = Literal["live", "synthetic_trace_regrade"]
+EvaluationMode = Literal["live"]
 EvaluationScope = Literal["full", "quick", "retrieval", "adversarial", "behavior"]
 EvaluationStatus = Literal["passed", "failed", "unassessable"]
 DatasetStatus = Literal["draft", "frozen", "archived"]
 EvaluationAuditAction = Literal[
     "register_dataset", "register_profile", "trigger_run", "publish_run",
-    "set_baseline", "purge_data", "migrate_dataset_versions", "update_dataset_status",
+    "set_baseline", "purge_data", "update_dataset_status",
 ]
-EvaluationJobState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected", "legacy"]
+EvaluationJobState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected"]
 
 
 class EvaluationJudgeSummary(BaseModel):

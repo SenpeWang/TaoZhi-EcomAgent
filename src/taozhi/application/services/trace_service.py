@@ -126,10 +126,10 @@ def list_traces(store: Any,
                 before=before, limit=batch_size, include_sources=not is_system_admin(p.role_level),
             )
             validity = {} if is_system_admin(p.role_level) else store.access.batch_sources_validity(
-                conn, p, [row for row in batch if row["state"] != "legacy"]
+                conn, p, batch
             )
             for row in batch:
-                question_visible = is_system_admin(p.role_level) or (row["state"] != "legacy" and validity[row["id"]])
+                question_visible = is_system_admin(p.role_level) or validity[row["id"]]
                 if question_visible or row["matches_metadata"]:
                     rows.append(_display_trace(row, question_visible))
             if len(batch) < batch_size:
@@ -151,7 +151,7 @@ def get_trace(store: Any,
         row = store.trace_repo.get_trace(conn, p.tenant_id, task_id, owner_id=visible_owner_id(p))
         if row is None:
             raise Denied("轨迹不存在", "NOT_FOUND", 404)
-        question_visible = is_system_admin(p.role_level) or (row["state"] != "legacy" and store.access.sources_valid(conn, p, row["sources"]))
+        question_visible = is_system_admin(p.role_level) or store.access.sources_valid(conn, p, row["sources"])
         events = store.trace_repo.list_events(conn, p.tenant_id, task_id, after_event_id, event_limit + 1)
     return {
         "trace": _display_trace(row, question_visible),

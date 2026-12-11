@@ -5,7 +5,6 @@ from typing import Any
 
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.domain.access import RESTRICTED_QUESTION
 from taozhi.domain.research_host import (
     MessageEnvelope,
     MessagePurpose,
@@ -135,9 +134,7 @@ def _cancel_runs(conn: Any, store: Any, mission_id: str) -> None:
             continue
         store.research_host.transition_run(conn, run["id"], phase=RunPhase.CANCELLED.value)
         if run["job_id"]:
-            conn.execute(
-                "UPDATE jobs SET cancel_requested=true WHERE id=%s AND state IN ('queued','running')",
-                (run["job_id"],))
+            store.job_repo.mark_job_cancelled(conn, run["job_id"])
 
 
 def _apply_stop(conn: Any, store: Any, *, mission: dict, thread_id: str, run_id: str) -> None:
@@ -192,7 +189,7 @@ def _apply_assign(conn: Any, store: Any, p: Principal, *, decision: Any,
             "run_id": run["id"]}
 
 
-def _apply_send(conn: Any, store: Any, p: Principal, *, decision: Any,
+def _apply_send(conn: Any, store: Any, p: Principal, *,
                 mission: dict, run_id: str, source_message: dict) -> dict:
     """把追问/干预路由到原 Worker；completed 由用户重开，stopped 拒绝。"""
     if mission["status"] == MissionStatus.STOPPED.value:
@@ -280,7 +277,7 @@ def run_router_run(store: Any, job: dict, payload: dict) -> None:
                         raise Denied("目标调研任务不存在", "NOT_FOUND", 404)
                     if target["owner_id"] != user_id and not p.superuser:
                         raise Denied("无权访问该调研任务", "FORBIDDEN", 403)
-                    _apply_send(conn, store, p, decision=decision, mission=target,
+                    _apply_send(conn, store, p, mission=target,
                                 run_id=run_id, source_message=source_message)
                 else:
                     _apply_assign(conn, store, p, decision=decision, conversation=conversation,
@@ -327,36 +324,9 @@ def stop_mission(store: Any, p: Principal, mission_id: str) -> dict:
     return {"mission_id": mission_id, "status": MissionStatus.STOPPED.value}
 
 
-def _mission_visible(store: Any, conn: Any, p: Principal, mission: dict) -> bool:
-    """判断 Mission 是否对当前主体可见：旧 job 的来源失效时整单脱敏。"""
-    authorization = mission.get("authorization_refs") or {}
-    legacy_job_id = str(authorization.get("legacy_job_id") or "")
-    if not legacy_job_id:
-        return True
-    job = store.job_repo.get_job_by_id(conn, legacy_job_id)
-    if job is None:
-        return True
-    sources = job.get("sources") or []
-    if not sources:
-        return True
-    try:
-        return bool(store.access.sources_valid(conn, p, sources))
-    except Exception:
-        return False
-
-
-def _redact_mission(mission: dict) -> dict:
-    """返回脱敏后的 Mission 投影：隐藏标题、原始诉求与授权引用。"""
-    redacted = dict(mission)
-    redacted.update({"title": RESTRICTED_QUESTION, "original_request": "",
-                     "authorization_refs": {}, "mandate_scope": ""})
-    return redacted
-
-
-def _mission_view(store: Any, mission: dict, p: Principal) -> dict:
-    """组装 Mission 卡：Runs、消息、交付、检查、验收与账本摘要；来源失效时脱敏。"""
+def _mission_view(store: Any, mission: dict) -> dict:
+    """组装 Mission 卡：Runs、消息、交付、检查、验收与账本摘要。"""
     with store.connection() as conn:
-        visible = _mission_visible(store, conn, p, mission)
         runs = store.research_host.list_runs(conn, mission_id=mission["id"], limit=20)
         messages = store.research_host.list_messages(conn, target_mission_id=mission["id"])
         delivery = store.research_host.latest_delivery(conn, mission["id"])
@@ -375,18 +345,6 @@ def _mission_view(store: Any, mission: dict, p: Principal) -> dict:
                 break
         acceptance = (store.research_host.latest_acceptance(conn, delivery["id"])
                       if delivery else None)
-        if not visible:
-            return {
-                "mission": _redact_mission(mission),
-                "runs": [],
-                "messages": [],
-                "delivery": None,
-                "checks": [],
-                "acceptance": None,
-                "operations": [],
-                "evidence": [],
-                "subtasks": [],
-            }
         return {
             "mission": mission,
             "runs": runs,
@@ -405,11 +363,9 @@ def list_conversations(store: Any, p: Principal) -> list[dict]:
     with store.connection() as conn:
         missions = store.research_host.list_missions(conn, tenant_id=p.tenant_id,
                                                      owner_id=p.id)
-        visibility = {mission["id"]: _mission_visible(store, conn, p, mission)
-                      for mission in missions}
     grouped: dict[str, dict] = {}
     for mission in missions:
-        title = mission["title"] if visibility[mission["id"]] else RESTRICTED_QUESTION
+        title = mission["title"]
         item = grouped.setdefault(mission["conversation_id"], {
             "conversation_id": mission["conversation_id"],
             "title": title, "missions": 0,
@@ -430,13 +386,9 @@ def get_conversation(store: Any, p: Principal, conversation_id: str) -> dict:
             conn, tenant_id=p.tenant_id, owner_id=p.id, conversation_id=conversation_id)
     if not missions:
         raise Denied("会话不存在", "NOT_FOUND", 404)
-    with store.connection() as conn:
-        visible = {mission["id"]: _mission_visible(store, conn, p, mission)
-                   for mission in missions}
     return {"conversation_id": conversation_id,
-            "missions": [_redact_mission(mission) if not visible[mission["id"]] else mission
-                         for mission in missions],
-            "missions_view": [_mission_view(store, mission, p) for mission in missions]}
+            "missions": missions,
+            "missions_view": [_mission_view(store, mission) for mission in missions]}
 
 
 def get_mission(store: Any, p: Principal, mission_id: str) -> dict:
@@ -447,7 +399,7 @@ def get_mission(store: Any, p: Principal, mission_id: str) -> dict:
         raise Denied("调研任务不存在", "NOT_FOUND", 404)
     if mission["owner_id"] != p.id and not p.superuser:
         raise Denied("无权查看该调研任务", "FORBIDDEN", 403)
-    return _mission_view(store, mission, p)
+    return _mission_view(store, mission)
 
 
 def thread_events(store: Any, p: Principal, thread_id: str, after_id: int = 0) -> list[dict]:

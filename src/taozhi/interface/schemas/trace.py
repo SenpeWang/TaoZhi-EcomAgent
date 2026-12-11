@@ -9,7 +9,7 @@ from taozhi.domain.trace_activity import ActivityCategory, SpanKind
 
 
 TraceKind = Literal["ask", "research"]
-TraceState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected", "legacy"]
+TraceState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected"]
 
 
 class Trace(BaseModel):

@@ -58,7 +58,7 @@ def rag(monkeypatch):
     ports = SimpleNamespace(data=data, tasks=tasks)
     monkeypatch.setattr(retrieval, "get_rag_ports", lambda: ports)
     monkeypatch.setattr(specialists, "get_rag_ports", lambda: ports)
-    monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: SimpleNamespace(api_key=""))
+    monkeypatch.setattr(specialists.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False))
     monkeypatch.setattr(retrieval, "build_hyde_vector", hyde)
     monkeypatch.setattr(retrieval, "get_conversation_memory", lambda: SimpleNamespace(get_followup_context=lambda *_, **kw: ([], [])))
     monkeypatch.setattr(retrieval, "extract_search_keyword", lambda query: query)

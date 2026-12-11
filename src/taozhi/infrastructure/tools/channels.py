@@ -6,14 +6,17 @@
 """
 from __future__ import annotations
 
+import os
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
+
+import httpx
 
 from taozhi.config import get_settings
 from taozhi.infrastructure.observability.tracing import record_diagnostic
-from .outcome import ToolCancelled
+from .outcome import ToolCancelled, ToolInvocationError
 
 ChannelStatus = Literal["ok", "empty", "blocked", "rate_limited", "timeout", "invalid", "unavailable"]
 ToolStatus = Literal["ok", "empty", "error"]
@@ -63,34 +66,28 @@ class DegradeResult:
 
 
 class _Circuit:
-    """单通道熔断状态（closed / open / half-open）。"""
+    """单通道熔断状态（closed / open）。"""
 
     def __init__(self) -> None:
         self.failures = 0
         self.opened_at = 0.0
-        self.half_open = False
 
-    def allow(self, now: float, cooldown: float, threshold: int) -> bool:
+    def allow(self, now: float, cooldown: float) -> bool:
         """判断当前是否允许发起调用。"""
         if not self.opened_at:
             return True
-        if now - self.opened_at < cooldown:
-            return False
-        self.half_open = True
-        return True
+        return (now - self.opened_at) >= cooldown
 
     def record_success(self) -> None:
         """成功或空结果都视为通道健康。"""
         self.failures = 0
         self.opened_at = 0.0
-        self.half_open = False
 
     def record_failure(self, now: float, threshold: int) -> None:
         """累计失败，达到阈值后打开熔断。"""
         self.failures += 1
         if self.failures >= threshold:
             self.opened_at = now
-            self.half_open = False
 
 
 _CIRCUITS: Dict[str, _Circuit] = {}
@@ -170,7 +167,7 @@ def degrade(
         key = f"{tool_name}:{spec.name}"
         circuit = _circuit(key)
         now = time.monotonic()
-        if not circuit.allow(now, cooldown, threshold):
+        if not circuit.allow(now, cooldown):
             record_diagnostic("tool.channel_open", "skipped", None, publish_now=False)
             failures.append((spec.name, "tool.channel_open"))
             continue
@@ -246,3 +243,39 @@ def degrade(
             channels=tuple(tried),
         )
     return DegradeResult(items=[], status="empty", channels=tuple(tried))
+
+
+def post_gateway_channel(
+    channel: str,
+    *,
+    url_env: str,
+    key_env: str,
+    payload: Dict[str, Any],
+    timeout: float,
+    parse_items: Callable[[Any], List[dict]],
+) -> ChannelResult:
+    """向外部采集网关发起 POST 请求并统一映射异常与空结果状态。"""
+    url = os.environ.get(url_env, "").strip()
+    if not url:
+        return ChannelResult(channel, "unavailable", error="网关未配置")
+    try:
+        headers = {"Content-Type": "application/json"}
+        key = os.environ.get(key_env, "").strip()
+        if key:
+            headers["X-API-Key"] = key
+        with httpx.Client(timeout=timeout) as client:
+            resp = client.post(url, json=payload, headers=headers)
+            resp.raise_for_status()
+            items = parse_items(resp.json())
+    except ToolCancelled:
+        raise
+    except httpx.HTTPStatusError as exc:
+        record_diagnostic("tool.gateway", "fallback", exc, http_status=exc.response.status_code)
+        return ChannelResult(channel, "unavailable", error=f"HTTP {exc.response.status_code}")
+    except (TimeoutError, httpx.TimeoutException) as exc:
+        return ChannelResult(channel, "timeout", error=str(exc)[:200])
+    except ToolInvocationError as exc:
+        return ChannelResult(channel, "invalid", error=exc.code, error_code=exc.code)
+    except Exception as exc:
+        return ChannelResult(channel, "unavailable", error=str(exc)[:200])
+    return ChannelResult(channel, "ok" if items else "empty", items=items)

@@ -41,7 +41,7 @@ def test_prompt_catalog_checksums_are_frozen():
     assert RESEARCH_PROMPTS.catalog_checksum() == "70dc617b6cba18676f6ba56b1d48234a42d71c2536bef2abba9255bba0905bfb"
     assert RAG_PROMPTS.catalog_checksum() == "75abb176ab7f3d75c33348bd944d14836d09afa8b25c3d4ad30dc894c02aeec7"
     assert ORCHESTRATION_PROMPTS.catalog_checksum() == "c9a555dc7ca299a2235dca797ff5083018567c40c985693f6192be699594b77b"
-    assert EVAL_PROMPTS.catalog_checksum() == "fdf7fc2d8bc03a46efd7ca6d7a3209b1d7b22f8679736164078479d06b78b3c6"
+    assert EVAL_PROMPTS.catalog_checksum() == "185061a70ed0c0728c066c43f1e8f61effb6a77b8679565f613aee9cfd01aa61"
 
 
 def test_prompt_render_rejects_missing_variables():

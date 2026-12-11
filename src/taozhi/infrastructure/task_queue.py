@@ -131,12 +131,6 @@ def relay_loop(stop_event: threading.Event | None = None) -> None:
             _LOG.debug("停机关闭 KafkaProducer 异常: %s", exc)
 
 
-def claim_job_by_id(job_id: str, worker_id: str | None = None) -> dict[str, Any] | None:
-    """按任务编号幂等抢占排队或租约过期任务。"""
-    wid = worker_id or f"worker_{secrets.token_hex(8)}"
-    return job_repo.claim_job_by_id(job_id, wid)
-
-
 def consume_forever(
     run_job: Callable[[dict[str, Any]], None],
     sweep: Callable[[], None],
@@ -184,7 +178,7 @@ def consume_forever(
                         last_sweep = time.time()
                     continue
                 job_id = (msg.value or {}).get("job_id", "")
-                job = claim_job_by_id(job_id, worker_id=wid) if job_id else None
+                job = job_repo.claim_job_by_id(job_id, worker_id=wid) if job_id else None
                 consumer.commit()
                 if job:
                     run_job(job)

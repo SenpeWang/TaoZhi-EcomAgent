@@ -16,10 +16,6 @@ class ModelTier(str, Enum):
     VISION = "vision"
 
 
-class ModelOutputDeliveryError(RuntimeError):
-    """正文流式事件交付失败。"""
-
-
 @runtime_checkable
 class ModelClient(Protocol):
     """模型客户端契约。"""
@@ -31,7 +27,7 @@ class ModelClient(Protocol):
         ...
     def chat_json(self, prompt: str, *, schema: Any = None, schema_hint: str = "",
                   tier: ModelTier | str = ModelTier.FAST, system: str = "", retries: int = 3,
-                  default: Any = None, expect: str = "object", max_tokens: int | None = None,
+                  default: Any = None, max_tokens: int | None = None,
                   allow_overseas: bool | None = None) -> Any:
         """调用结构化模型。"""
         ...

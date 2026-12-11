@@ -26,13 +26,13 @@ def generate_id(prefix: str) -> str:
 
 def get_job(conn: Any, tenant_id: str, job_id: str, *, for_update: bool = False) -> dict | None:
     """按租户与任务编号读取任务记录。"""
-    suffix = " FOR UPDATE" if for_update else ""
+    suffix = " FOR NO KEY UPDATE" if for_update else ""
     return fetch_one(conn, f"SELECT * FROM jobs WHERE tenant_id=%s AND id=%s{suffix}", (tenant_id, job_id))
 
 
 def get_job_by_id(conn: Any, job_id: str, *, for_update: bool = False) -> dict | None:
     """按任务编号读取任务记录。"""
-    suffix = " FOR UPDATE" if for_update else ""
+    suffix = " FOR NO KEY UPDATE" if for_update else ""
     return fetch_one(conn, f"SELECT * FROM jobs WHERE id=%s{suffix}", (job_id,))
 
 
@@ -192,7 +192,7 @@ def write_running_output(conn: Any, job_id: str, run_version: int, text: str | N
         JOIN users u ON u.id=j.owner_id AND u.tenant_id=j.tenant_id AND u.active AND u.version=j.owner_version
         JOIN tenants t ON t.id=j.tenant_id AND t.enabled
         WHERE j.id=%s AND j.run_version=%s AND j.state='running' AND j.lease_until>clock_timestamp() AND NOT j.cancel_requested
-          AND (j.payload->'require_review') IS DISTINCT FROM 'true'::jsonb FOR UPDATE OF j
+          AND (j.payload->'require_review') IS DISTINCT FROM 'true'::jsonb FOR NO KEY UPDATE OF j
     """, (job_id, run_version))
     if not job:
         return
@@ -503,7 +503,8 @@ def mark_job_cancelled(conn: Any, job_id: str) -> None:
         "stage=CASE WHEN state='running' THEN '已请求取消' ELSE '已取消' END,"
         "progress=CASE WHEN state='running' THEN progress ELSE 100 END,"
         "finished_at=CASE WHEN state='running' THEN finished_at ELSE now() END "
-        "WHERE id=%s AND NOT cancel_requested RETURNING tenant_id,id,run_version,stage,progress,state",
+        "WHERE id=%s AND state IN ('queued','running','review') AND NOT cancel_requested "
+        "RETURNING tenant_id,id,run_version,stage,progress,state",
         (job_id,),
     )
     if changed:
@@ -570,7 +571,7 @@ def present_job(
     if not can_task(p, job):
         raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
     source_ok = valid_override if valid_override is not None else sources_valid(conn, p, job["sources"])
-    valid = job["state"] != "legacy" and source_ok
+    valid = source_ok
     result = job["result"] if valid and (job["state"] == "completed" or (job["state"] == "review" and can_review(p, job))) else None
     if full and result:
         result = dict(result)

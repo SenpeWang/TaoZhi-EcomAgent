@@ -11,9 +11,8 @@ from taozhi.domain import telemetry
 from taozhi.application.agent.contracts import AgentStop, AgentTool
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.application.agent.interfaces import get_agent_session_factory
-from taozhi.application.research.mcp_client import MCPClient
 from taozhi.domain.ai.types import Tool, ToolCall
-from taozhi.domain.interfaces.mcp import get_mcp_client
+from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_result import ToolOutcome
@@ -62,8 +61,6 @@ class _SubagentReAct:
         keyword: str,
         query: str,
         settings: Any,
-        memory_block: str,
-        max_steps: int,
         timeout_seconds: float,
         started_at: float,
         cancel_event: Any,
@@ -80,8 +77,6 @@ class _SubagentReAct:
         self.keyword = keyword
         self.query = query
         self.settings = settings
-        self.memory_block = memory_block
-        self.max_steps = max(1, max_steps)
         self.timeout_seconds = timeout_seconds
         self.started_at = started_at
         self.cancel_event = cancel_event
@@ -268,7 +263,7 @@ class _SubagentReAct:
         )
 
 
-def _evidence_status(executions: list, relevant: list) -> str:
+def _evidence_status(relevant: list) -> str:
     """按真实工具回执判定证据状态。"""
     has_ok = any(record.status == "ok" and record.data_count > 0 for record in relevant)
     has_err = any(record.failed for record in relevant)
@@ -323,8 +318,6 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
         keyword=keyword,
         query=query,
         settings=settings,
-        memory_block=memory_block,
-        max_steps=max_steps,
         timeout_seconds=timeout_seconds,
         started_at=started_at,
         cancel_event=state.get("cancel_event"),
@@ -382,7 +375,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
 
         elapsed = round(time.perf_counter() - t0, 2)
         channel = "clock" if clock_only else _channel(task, executions)
-        status = _evidence_status(executions, source_records or executions)
+        status = _evidence_status(source_records or executions)
         agent_finished(hooks, react.role, status, elapsed)
 
         evidence = build_evidence(

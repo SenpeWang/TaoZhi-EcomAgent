@@ -3,7 +3,8 @@ import time
 import pytest
 from taozhi.config import load_config
 from taozhi.infrastructure.persistence.database import database_connection, fetch_one
-from taozhi.infrastructure.task_queue import ensure_topic, publish_pending, claim_job_by_id
+from taozhi.infrastructure.persistence.job_repo import claim_job_by_id
+from taozhi.infrastructure.task_queue import ensure_topic, publish_pending
 
 
 def test_kafka_topic_and_outbox_relay():

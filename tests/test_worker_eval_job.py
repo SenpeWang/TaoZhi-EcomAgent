@@ -1,7 +1,6 @@
 """评测任务执行：运行器进度回报、入库终态、超时与取消。"""
 from __future__ import annotations
 
-import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,13 +12,13 @@ import time
 
 from fastapi.testclient import TestClient
 
+from conftest import reset_and_seed_test_db
 from taozhi.application.evaluation import execution
 from taozhi.domain.interfaces.ports import get_evaluation_store
-from taozhi.infrastructure.persistence import evaluation_repo, job_repo
+from taozhi.infrastructure.persistence import eval_dataset_repo, job_repo
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.interface.api import app
 
-PROJECT = Path(__file__).resolve().parents[1]
 DATASET_ID = "agent_research-v1_20261123"
 
 
@@ -32,14 +31,9 @@ def _truncate_eval() -> None:
         )
 
 
-def _truncate_all() -> None:
-    """清空租户与评测中心写入，供本文件用例重新初始化夹具。"""
-    with database_connection() as conn:
-        conn.execute(
-            "TRUNCATE eval_audit_logs, eval_baselines, eval_run_reports, eval_case_results, "
-            "eval_runs, eval_datasets, eval_profiles, tenants CASCADE"
-        )
-        conn.execute("TRUNCATE login_attempts")
+def _setup() -> None:
+    """清空共享测试数据库并写入测试账号夹具。"""
+    reset_and_seed_test_db()
 
 
 @pytest.fixture(autouse=True)
@@ -49,19 +43,10 @@ def _clean_eval_center():
     _truncate_eval()
 
 
-def _setup() -> None:
-    """动态加载数据库初始化脚本模块。"""
-    spec = importlib.util.spec_from_file_location("worker_setup", PROJECT / "scripts/manage_database.py")
-    setup = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(setup)
-    _truncate_all()
-    setup.seed_test()
-
-
 def _register_dataset() -> None:
     """向评测中心登记测试数据集。"""
     with database_connection() as conn:
-        evaluation_repo.upsert_dataset(conn, {
+        eval_dataset_repo.upsert_dataset(conn, {
             "dataset_id": DATASET_ID, "name": "agent_research", "eval_kind": "agent",
             "version": "v1_20261123", "description": "Agent 调研基准 V1",
             "source": "live", "suite": "agent_research",
@@ -99,7 +84,7 @@ def _fake_materialize_cases(repo, conn, job, work_dir):
 
 def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
     """没有数据集快照时直接失败，不退回运行器默认数据集。"""
-    store = SimpleNamespace(dataset_snapshot_row=lambda *args: None)
+    store = SimpleNamespace(eval_dataset_repo=SimpleNamespace(dataset_snapshot_row=lambda *args: None))
     job = {"tenant_id": "tenant", "payload": {"dataset_snapshot_id": "", "dataset_version": "v1"}}
     with pytest.raises(execution.EvaluationFailed, match="缺少数据集快照"):
         execution._materialize_cases(store, object(), job, tmp_path)
@@ -112,17 +97,19 @@ def test_validate_report_binding_rejects_other_dataset(tmp_path) -> None:
                                   "dataset_sha256": "b" * 64}), encoding="utf-8")
     job = {"payload": {"dataset_version": "agent_v3"}}
     with pytest.raises(execution.EvaluationFailed, match="错误的数据集版本"):
-        execution._validate_report_binding(object(), report, job, {"content_sha256": "a" * 64})
+        execution._validate_report_binding(report, job, {"content_sha256": "a" * 64})
 
 
 def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> None:
     """任务快照用例被完整写入运行器 cases 文件。"""
     store = SimpleNamespace(
-        dataset_snapshot_row=lambda *args: {"dataset_version": "agent_v3"},
-        dataset_snapshot_cases=lambda *args: [
-            {"case_payload": {"id": "A", "execution_mode": "live"}},
-            {"case_payload": {"id": "B", "execution_mode": "live"}},
-        ],
+        eval_dataset_repo=SimpleNamespace(
+            dataset_snapshot_row=lambda *args: {"dataset_version": "agent_v3"},
+            dataset_snapshot_cases=lambda *args: [
+                {"case_payload": {"id": "A", "execution_mode": "live"}},
+                {"case_payload": {"id": "B", "execution_mode": "live"}},
+            ],
+        )
     )
     job = {"tenant_id": "tenant",
            "payload": {"dataset_snapshot_id": "snap_1", "dataset_version": "agent_v3"}}
@@ -135,9 +122,8 @@ def test_runner_command_binds_cases_file_and_dataset_version(tmp_path) -> None:
     """Agent 运行器命令显式携带快照用例与数据集版本。"""
     job = {"payload": {"eval_kind": "agent", "mode": "live", "scope": "full",
                        "dataset_version": "agent_v3"}}
-    dataset = {"version": "agent_v3", "metadata": {"files": {}}}
     cases_file = tmp_path / "cases.json"
-    command = execution._runner_command(object(), job, dataset, tmp_path / "report",
+    command = execution._runner_command(job, tmp_path / "report",
                                         tmp_path / "progress.jsonl", cases_file)
     assert "--cases-file" in command
     assert str(cases_file) in command
@@ -154,7 +140,7 @@ def test_publish_failure_reason_skips_json_summary() -> None:
         stdout='失败 report.json（报告内嵌数据集摘要与登记版本不一致）\n{"total":1,"failed":1}',
         stderr="",
     )
-    assert "报告内嵌数据集摘要与登记版本不一致" in execution._publish_failure_reason(object(), publish)
+    assert "报告内嵌数据集摘要与登记版本不一致" in execution._publish_failure_reason(publish)
 
 
 def _queue_job(client: TestClient) -> dict:
@@ -187,19 +173,18 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
     _register_dataset()
     job = _queue_job(_admin())
 
-    def fake_runner(repo, job, dataset, report_dir, progress_file, cases_file):
+    def fake_runner(job, report_dir, progress_file, cases_file):
         """替身评测执行器，写出包含数据集归属的报告与进度文件。
 
         Args:
             job: 任务记录。
-            dataset: 数据集描述。
             report_dir: 报告输出目录。
             progress_file: 进度文件路径。
             cases_file: 任务快照物化用例文件。
         """
         report = {
-            "dataset": {"version": dataset["version"], "content_sha256": dataset["content_sha256"]},
-            "dataset_sha256": dataset["content_sha256"],
+            "dataset": {"version": job["payload"]["dataset_version"], "content_sha256": "c" * 64},
+            "dataset_sha256": "c" * 64,
             "gate": {"passed": True},
         }
         script = (
@@ -212,7 +197,7 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
         )
         return [sys.executable, "-c", script, str(report_dir), str(progress_file), json.dumps(report)]
 
-    def fake_publish(repo, job, report_path):
+    def fake_publish(job, report_path):
         """替身报告归档入口，返回固定回执。
 
         Args:
@@ -285,7 +270,7 @@ def _repeat_job(eval_kind: str, repeat: int, mode: str = "live") -> dict:
 def _repeat_command(tmp_path: Path, eval_kind: str, repeat: int, mode: str = "live") -> list[str]:
     """调用命令组装函数并返回命令参数列表。"""
     return execution._runner_command(
-        object(), _repeat_job(eval_kind, repeat, mode), {"version": "v1"}, tmp_path,
+        _repeat_job(eval_kind, repeat, mode), tmp_path,
         tmp_path / "progress.jsonl", tmp_path / "cases.json")
 
 

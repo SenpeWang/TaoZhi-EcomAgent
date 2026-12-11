@@ -69,9 +69,13 @@ class LongTermMemoryStore:
         self.tenant_id = str(tenant_id).strip() or "default"
         if self.tenant_id in {".", ".."} or Path(self.tenant_id).name != self.tenant_id:
             raise ValueError("租户标识必须为单个目录名")
-        base_dir = Path(storage_dir) if storage_dir is not None else Path(
-            os.environ.get("ECOM_MEMORY_DIR") or Path(__file__).resolve().parents[4] / "data/runtime/memory"
-        )
+        if base_dir_override := os.environ.get("ECOM_MEMORY_DIR"):
+            default_base = Path(base_dir_override)
+        else:
+            from taozhi.config import PROJECT_ROOT
+
+            default_base = PROJECT_ROOT / "data/runtime/memory"
+        base_dir = Path(storage_dir) if storage_dir is not None else default_base
         self.storage_dir = base_dir / self.tenant_id
         self.storage_dir.mkdir(parents=True, exist_ok=True)
 

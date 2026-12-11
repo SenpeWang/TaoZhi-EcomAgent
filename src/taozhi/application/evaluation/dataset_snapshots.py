@@ -3,7 +3,7 @@
 快照按「评测类型 + 数据集版本」聚合该版本下全部已登记套件（RAG 全量因此同时覆盖
 ``rag_core`` 与 ``rag_adversarial``）。同一内容摘要复用同一快照；快照用例只读，
 供入库校验、结果详情与历史追溯使用。本模块只做快照语义编排，SQL 全部委托
-:mod:`taozhi.infrastructure.persistence.evaluation_repo`。
+:mod:`taozhi.infrastructure.persistence.eval_dataset_repo`。
 """
 from __future__ import annotations
 
@@ -43,16 +43,6 @@ def case_id_of(case: dict, suite: str) -> str:
     if not isinstance(value, str) or not value:
         raise ValueError(f"套件 {suite} 的用例缺少标识字段 {field}")
     return value
-
-
-def snapshot_row(repo: Any, conn: Any, tenant_id: str, snapshot_id: str) -> dict | None:
-    """按主键读取快照元信息（委托评测仓储）。"""
-    return repo.dataset_snapshot_row(conn, tenant_id, snapshot_id)
-
-
-def snapshot_cases(repo: Any, conn: Any, tenant_id: str, snapshot_id: str) -> list[dict]:
-    """读取快照下的全部原始用例（委托评测仓储，按套件与序号排序）。"""
-    return repo.dataset_snapshot_cases(conn, tenant_id, snapshot_id)
 
 
 def ensure_snapshot(repo: Any, conn: Any, tenant_id: str, eval_kind: str, dataset_version: str,
@@ -131,7 +121,7 @@ def ensure_snapshot(repo: Any, conn: Any, tenant_id: str, eval_kind: str, datase
         for item in pending:
             item["snapshot_id"] = winning_id
     repo.insert_dataset_snapshot_cases(conn, pending)
-    return snapshot_row(repo, conn, tenant_id, winning_id) or {}
+    return repo.dataset_snapshot_row(conn, tenant_id, winning_id) or {}
 
 
 _LAYER_PREFIXES = ("retrieval:", "behavior:", "adversarial:")
@@ -152,12 +142,6 @@ def lookup_case(cases: list[dict], case_id: str) -> dict | None:
         if row["case_id"] == key:
             return row
     return None
-
-
-def next_run_seq(repo: Any, conn: Any, tenant_id: str, dataset_id: str, eval_kind: str, scope: str,
-                 mode: str) -> int:
-    """读取同一分组内下一个运行序号（委托评测仓储，调用方保证事务与并发约束）。"""
-    return repo.next_run_seq(conn, tenant_id, dataset_id, eval_kind, scope, mode)
 
 
 def validate_report_cases(rows: list[dict], cases: list[dict], eval_kind: str,

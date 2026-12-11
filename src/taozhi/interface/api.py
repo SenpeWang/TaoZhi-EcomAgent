@@ -11,7 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from taozhi.config import ROOT
+from taozhi.config import PROJECT_ROOT
 from taozhi.domain.errors import Denied
 from taozhi.interface.routers import admin, auth, documents, evaluations, research, system, tasks, traces
 
@@ -93,7 +93,7 @@ app.include_router(evaluations.catalog)
 app.include_router(evaluations.jobs)
 app.include_router(evaluations.metrics)
 
-dist = ROOT / "web/dist"
+dist = PROJECT_ROOT / "web/dist"
 if (dist / "assets").exists():
     app.mount("/assets", StaticFiles(directory=dist / "assets"), name="assets")
 

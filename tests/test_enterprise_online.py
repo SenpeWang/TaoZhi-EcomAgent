@@ -20,9 +20,8 @@ from taozhi.application.common.task_guard import validate_task_execution
 from taozhi.application.rag.execution import process_question_job
 from taozhi.infrastructure.persistence.job_repo import claim_next_job, create_job
 from taozhi.infrastructure.persistence.span_repo import write_spans
-import importlib.util
-spec=importlib.util.spec_from_file_location("v3_setup",Path(__file__).resolve().parents[1]/"scripts/manage_database.py")
-setup=importlib.util.module_from_spec(spec);spec.loader.exec_module(setup)
+from conftest import load_manage_database, reset_and_seed_test_db
+setup = load_manage_database()
 @pytest.fixture(autouse=True)
 def reset(monkeypatch):
     """自动应用的测试库重置夹具：校验测试模式、清库、清缓存并写入合成语料。
@@ -31,7 +30,7 @@ def reset(monkeypatch):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
     assert load_config().mode=="test" and load_config().dsn.endswith("/ecom_test")
-    with database_connection() as c:c.execute("TRUNCATE tenants CASCADE");c.execute("TRUNCATE login_attempts")
+    setup=reset_and_seed_test_db(include_eval_tables=False,seed=False)
     from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache
     get_semantic_cache().clear()
     monkeypatch.setattr(setup,"corpus",lambda:{"synthetic_product":[{
@@ -956,9 +955,10 @@ def test_personal_trace_search_pages_past_restricted_questions(clients):
     second = task_id(staff, keyword + "二")
     with database_connection() as conn:
         conn.execute(
-            "INSERT INTO jobs (id, tenant_id, owner_id, owner_version, node_id, kind, question, state, fingerprint) "
+            "INSERT INTO jobs (id, tenant_id, owner_id, owner_version, node_id, kind, question, state, sources, fingerprint) "
             "SELECT 'archived_' || n, j.tenant_id, j.owner_id, j.owner_version, j.node_id, j.kind, "
-            "j.question, 'legacy', j.fingerprint FROM jobs j CROSS JOIN generate_series(1,51) AS n WHERE j.id=%s",
+            "j.question, 'completed', '[{\"document_id\":\"revoked\"}]'::jsonb, j.fingerprint "
+            "FROM jobs j CROSS JOIN generate_series(1,51) AS n WHERE j.id=%s",
             (second,),
         )
     path = "/api/admin/traces"
@@ -1010,6 +1010,7 @@ def test_worker_lease_fence_and_recovery(monkeypatch,clients):
     fake_model(monkeypatch);tid=task_id(clients["staff"])
     old=claim_next_job();assert old["id"]==tid
     with database_connection() as c:c.execute("UPDATE jobs SET lease_until=now()-interval '1 second' WHERE id=%s",(tid,))
+    monkeypatch.setenv("ECOM_LEASE_SECONDS", "300")
     new=claim_next_job();assert new["run_version"]==old["run_version"]+1
     with pytest.raises(Denied), use_guard_store(guard_store()):validate_task_execution({"job_id":tid,"run_version":old["run_version"]},"旧进程",10)
     with use_guard_store(guard_store()):
@@ -1669,7 +1670,7 @@ def test_metric_results_follow_current_grants(monkeypatch, clients):
             VALUES('tenant_test','sales_metric',%s,'allow',%s)
         """, (users["staff"], users["boss"]))
     from taozhi.domain.interfaces.ports import get_bi_store
-    monkeypatch.setattr(get_bi_store(), "execute_metric",
+    monkeypatch.setattr(get_bi_store().metric_execution, "execute_metric",
                         lambda *args: (["金额"], [[123]], {"unit": "元"}))
     monkeypatch.setattr(execution.get_rag_ports().execution, "semantic_cache",
                         lambda: pytest.fail("实时指标访问了问答缓存"))
@@ -1759,25 +1760,53 @@ def test_pipeline_quote_and_arithmetic_derivation_guards():
 
 def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_path):
     """报告导入、同租户发起人权限、两个批次的授权和跨租户隔离由真实入口验证。"""
-    from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
-    from evals.agent_eval.publish import publish_report
+    from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
+    from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION, expectation_notes
     from evals.agent_eval.reporting import fingerprint, group_metrics
+    from evals.center.datasets import dataset_fields, register
+    from evals.center.publish import publish_report
+    from taozhi.domain.interfaces.ports import get_evaluation_store
 
     tenant = "tenant_test"
     users, _ = ids()
+    with database_connection() as conn:
+        conn.execute(
+            "TRUNCATE eval_audit_logs, eval_baselines, eval_run_reports, eval_case_results, "
+            "eval_runs, eval_dataset_snapshot_cases, eval_dataset_snapshots, "
+            "eval_dataset_cases, eval_datasets, eval_profiles CASCADE"
+        )
+    with get_evaluation_store().evaluation_center.transaction() as tx:
+        register(tx, {"agent": "agent_v1_20261203"}, tenant, users["boss"])
+    fields = dataset_fields("agent_v1_20261203", "agent_research")
+    case_a, case_b = AGENT_BENCHMARK_CASES[0], AGENT_BENCHMARK_CASES[1]
+    dataset_block = {
+        "suite": "agent_research",
+        "version": "agent_v1_20261203",
+        "content_sha256": fields["content_sha256"],
+    }
+
     url = "/api/evaluations/runs"
-    sample = {
-        "expectation_notes": [], "expected_tools": [], "forbidden_tools": [], "expected_parameters": [],
-        "steps": None, "steps_complete": None,
-        "case_id": "SYN-A", "case_sha256": "a" * 64, "suite": "regression", "status": "passed",
+    sample_a = {
+        "expectation_notes": expectation_notes(case_a), "expected_tools": [], "forbidden_tools": [],
+        "expected_parameters": [], "steps": None, "steps_complete": None,
+        "case_id": case_a["id"], "case_sha256": fingerprint(case_a),
+        "suite": case_a.get("suite", "benchmark"), "status": "passed",
+        "score": 1.0, "hard_failure": False, "verdicts": [],
+    }
+    sample_b = {
+        "expectation_notes": expectation_notes(case_b), "expected_tools": [], "forbidden_tools": [],
+        "expected_parameters": [], "steps": None, "steps_complete": None,
+        "case_id": case_b["id"], "case_sha256": fingerprint(case_b),
+        "suite": case_b.get("suite", "benchmark"), "status": "passed",
         "score": 1.0, "hard_failure": False, "verdicts": [],
     }
     baseline = {
         "schema_version": REPORT_SCHEMA_VERSION, "run_id": "baseline", "timestamp": "20261120_120000_000001",
-        "mode": "live", "dataset_sha256": "a" * 64, "judges_sha256": "b" * 64,
+        "mode": "live", "scope": "quick", "dataset": dataset_block,
+        "dataset_sha256": fields["content_sha256"], "judges_sha256": "b" * 64,
         "gate": {"passed": True}, "transcript_sha256": None, "counterexamples_sha256": None,
         "metrics": {**group_metrics([]), "selected": 2, "passed": 2},
-        "case_results": [sample, {**sample, "case_id": "SYN-B"}],
+        "case_results": [sample_a, sample_b],
     }
 
     def publish(report, tenant_id, owner_id):
@@ -1790,7 +1819,7 @@ def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_pat
         """
         path = tmp_path / "run.json"
         path.write_text(json.dumps(report), encoding="utf-8")
-        return publish_report(path, tenant_id, owner_id)
+        return publish_report(path, tenant_id=tenant_id, owner_id=owner_id, kind="agent", scope="quick")["created"]
 
     assert publish(baseline, tenant, users["boss"])
     assert not publish(baseline, tenant, users["boss"])
@@ -1809,7 +1838,7 @@ def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_pat
         **baseline, "run_id": "candidate", "gate": {"passed": False},
         "metrics": {**baseline["metrics"], "passed": 1, "failed": 1},
         "transcript_sha256": None, "counterexamples_sha256": None, "model_config_sha256": "3" * 64,
-        "case_results": [{**sample, "status": "failed", "score": 0}, baseline["case_results"][1]],
+        "case_results": [{**sample_a, "status": "failed", "score": 0}, sample_b],
         "comparison": {"baseline_sha256": fingerprint(baseline)},
     }
     assert publish(current, tenant, users["staff"])
@@ -1819,14 +1848,14 @@ def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_pat
     assert listing[0]["transcript_sha256"] is None and listing[0]["counterexamples_sha256"] is None
     assert listing[0]["model_config_sha256"] == current["model_config_sha256"]
     assert listing[0]["dataset_name"] == "agent_research"
-    assert listing[0]["dataset_id"] == "agent_research-v0_legacy"
-    assert listing[0]["dataset_version"] == "v0_legacy"
+    assert listing[0]["dataset_id"] == fields["dataset_id"]
+    assert listing[0]["dataset_version"] == "agent_v1_20261203"
     assert listing[0]["pass_rate"] == 0.5 and listing[0]["mean_score"] == 0.5
     assert listing[0]["total_tokens"] is None and listing[0]["judges"] == []
-    assert listing[0]["comparable"] is False
+    assert listing[0]["comparable"] is True
     catalog = admin.get("/api/evaluations/datasets", params={"include_archived": "true"}).json()["items"]
     entry = next(item for item in catalog if item["dataset_id"] == listing[0]["dataset_id"])
-    assert entry["batch_count"] == 2 and entry["case_count"] == 2 and entry["passed_batches"] == 1
+    assert entry["batch_count"] == 2 and entry["case_count"] == fields["case_count"] and entry["passed_batches"] == 1
     assert entry["source"] == "live"
     assert staff.get("/api/evaluations/runs", params={"dataset_id": listing[0]["dataset_id"]}).status_code == 200
     catalog_ids = {item["dataset_id"] for item in staff.get(
@@ -1837,8 +1866,8 @@ def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_pat
     assert not publish(current, tenant, users["staff"])
     detail = staff.get(f"{url}/candidate").json()
     assert detail["run"]["counterexamples_sha256"] == current["counterexamples_sha256"]
-    assert detail["metrics"]["provenance"]["comparable"] is False
-    assert detail["run"]["comparable"] is False
+    assert detail["metrics"]["provenance"]["comparable"] is True
+    assert detail["run"]["comparable"] is True
     assert staff.get(url, params={"owner_id": "all"}).status_code == 403
     assert staff.get(url, params={"owner_id": users["boss"]}).status_code == 403
     assert [item["run_id"] for item in admin.get(url, params={"owner_id": users["boss"]}).json()["items"]] == ["baseline"]
@@ -1847,12 +1876,12 @@ def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_pat
     assert {page["items"][0]["run_id"], following["items"][0]["run_id"]} == {"baseline", "candidate"}
     assert following["next_cursor"] is None
     assert admin.get(f"{url}/foreign_report").status_code == 404
-    assert staff.get(f"{url}/baseline/cases/SYN-A").status_code == 404
+    assert staff.get(f"{url}/baseline/cases/{case_a['id']}").status_code == 404
     assert staff.get(f"{url}/candidate").json()["comparison"] is None
     assert staff.get(f"{url}/candidate/comparison", params={"baseline_id": "baseline"}).status_code == 404
     assert admin.get(f"{url}/candidate/comparison", params={"baseline_id": "foreign_report"}).status_code == 404
     compared = admin.get(f"{url}/candidate").json()["comparison"]
-    assert compared["changes"]["standard"]["regressed"] == ["SYN-A"]
+    assert compared["changes"]["standard"]["regressed"] == [case_a["id"]]
     assert admin.get(f"{url}/candidate/comparison", params={"baseline_id": "baseline"}).json() == compared
     assert admin.get(f"{url}/candidate/comparison", params={"baseline_id": "candidate"}).status_code == 422
     assert publish({**baseline, "run_id": "other_mode", "mode": "live", "transcript_sha256": None,
@@ -1860,19 +1889,32 @@ def test_evaluation_import_permissions_baselines_and_pagination(clients, tmp_pat
                     "comparison": {"baseline_sha256": fingerprint(current)}}, tenant, users["staff"])
     assert staff.get(f"{url}/other_mode").json()["comparison"] is None
     assert staff.get(f"{url}/candidate/comparison", params={"baseline_id": "other_mode"}).status_code == 422
-    assert [item["case_id"] for item in staff.get(f"{url}/candidate/cases", params={"status": "failed"}).json()["items"]] == ["SYN-A"]
-    assert staff.get(f"{url}/candidate/cases/SYN-A").json()["observed"] is None
+    assert [item["case_id"] for item in staff.get(f"{url}/candidate/cases", params={"status": "failed"}).json()["items"]] == [case_a["id"]]
+    assert staff.get(f"{url}/candidate/cases/{case_a['id']}").json()["observed"] is None
     assert admin.get(url, params={"cursor": "invalid"}).status_code == 422
     assert staff.post(url, json={"run_id": "untrusted"}).status_code == 405
 
 
 def test_live_evaluation_links_require_visible_business_task(clients, tmp_path):
     """批次归属与业务轨迹归属各自鉴权。"""
-    from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
-    from evals.agent_eval.publish import publish_report
-    from evals.agent_eval.reporting import group_metrics
+    from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
+    from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION, expectation_notes
+    from evals.agent_eval.reporting import fingerprint, group_metrics
+    from evals.center.datasets import dataset_fields, register
+    from evals.center.publish import publish_report
+    from taozhi.domain.interfaces.ports import get_evaluation_store
 
     users, _ = ids()
+    with database_connection() as conn:
+        conn.execute(
+            "TRUNCATE eval_audit_logs, eval_baselines, eval_run_reports, eval_case_results, "
+            "eval_runs, eval_dataset_snapshot_cases, eval_dataset_snapshots, "
+            "eval_dataset_cases, eval_datasets, eval_profiles CASCADE"
+        )
+    with get_evaluation_store().evaluation_center.transaction() as tx:
+        register(tx, {"agent": "agent_v1_20261203"}, "tenant_test", users["boss"])
+    fields = dataset_fields("agent_v1_20261203", "agent_research")
+    case_a = AGENT_BENCHMARK_CASES[0]
     task = task_id(clients["boss"], "合成业务问答")
     trace = "d" * 32
     with database_connection() as conn:
@@ -1880,15 +1922,25 @@ def test_live_evaluation_links_require_visible_business_task(clients, tmp_path):
                      "VALUES('tenant_test',%s,1,%s,%s,'task.ask','CHAIN','ok',now())", (task, trace, "a" * 16))
     raw = {
         "schema_version": REPORT_SCHEMA_VERSION, "run_id": "live_report", "timestamp": "20261120_120000_000001",
-        "mode": "live", "dataset_sha256": "a" * 64, "judges_sha256": "b" * 64,
+        "mode": "live", "scope": "quick",
+        "dataset": {
+            "suite": "agent_research",
+            "version": "agent_v1_20261203",
+            "content_sha256": fields["content_sha256"],
+        },
+        "dataset_sha256": fields["content_sha256"], "judges_sha256": "b" * 64,
         "gate": {"passed": True}, "metrics": {**group_metrics([]), "selected": 1, "passed": 1},
-        "case_results": [{"case_id": "SYN-A", "case_sha256": "c" * 64, "suite": "benchmark", "status": "passed",
-                          "score": 1, "trace_id": trace, "hard_failure": False, "verdicts": [], "expectation_notes": [], "expected_tools": [],
-                          "forbidden_tools": [], "expected_parameters": [], "steps": [], "steps_complete": True}],
+        "case_results": [{
+            "case_id": case_a["id"], "case_sha256": fingerprint(case_a),
+            "suite": case_a.get("suite", "benchmark"), "status": "passed",
+            "score": 1, "trace_id": trace, "hard_failure": False, "verdicts": [],
+            "expectation_notes": expectation_notes(case_a), "expected_tools": [],
+            "forbidden_tools": [], "expected_parameters": [], "steps": [], "steps_complete": True,
+        }],
     }
     path = tmp_path / "report.json"
     path.write_text(json.dumps(raw), encoding="utf-8")
-    assert publish_report(path, "tenant_test", users["staff"])
-    url = "/api/evaluations/runs/live_report/cases/SYN-A"
+    assert publish_report(path, tenant_id="tenant_test", owner_id=users["staff"], kind="agent", scope="quick")["created"]
+    url = f"/api/evaluations/runs/live_report/cases/{case_a['id']}"
     assert clients["staff"].get(url).json()["trace_link"] is None
     assert clients["admin"].get(url).json()["trace_link"] == {"task_id": task, "trace_id": trace}

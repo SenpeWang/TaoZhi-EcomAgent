@@ -1,6 +1,7 @@
 """Provider 通道回落：首选通道首事件失败时切换到下一通道。"""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Iterator
 
 from taozhi.domain.ai.types import AssistantMessage, Context, Model, StreamEvent, ToolCall, Usage
@@ -71,10 +72,15 @@ class FallbackProvider:
         """按通道顺序非流式完成，首个非 error 结果返回，全程受墙钟预算约束。"""
         last_error = "all providers failed"
         deadline = self._deadline()
+        attempt_idx = 0
         for provider, actual_model in self._entries:
+            if context.allow_overseas is False and getattr(provider, "id", "") == "sensenova_overseas":
+                continue
             if _expired(deadline):
                 last_error = self._budget_error()
                 break
+            failed_before = attempt_idx > 0
+            attempt_idx += 1
             try:
                 if hasattr(provider, "complete"):
                     result = provider.complete(actual_model, context)
@@ -84,7 +90,7 @@ class FallbackProvider:
                 last_error = f"{type(exc).__name__}: {exc}"
                 continue
             if result.stop_reason != "error":
-                return result
+                return replace(result, failover=True) if failed_before else result
             last_error = result.error or last_error
         return AssistantMessage(stop_reason="error", error=last_error)
 
@@ -131,10 +137,15 @@ class FallbackProvider:
         """依次尝试通道；全部失败或超出墙钟预算时返回 error/done。"""
         last_error = "all providers failed"
         deadline = self._deadline()
+        attempt_idx = 0
         for provider, actual_model in self._entries:
+            if context.allow_overseas is False and getattr(provider, "id", "") == "sensenova_overseas":
+                continue
             if _expired(deadline):
                 last_error = self._budget_error()
                 break
+            failed_before = attempt_idx > 0
+            attempt_idx += 1
             try:
                 iterator = provider.stream(actual_model, context)
                 first = next(iterator, None)
@@ -146,14 +157,14 @@ class FallbackProvider:
             if first.type == "error":
                 last_error = first.error or last_error
                 continue
-            yield first
+            yield replace(first, failover=True) if (failed_before and first.type == "done") else first
             try:
                 for event in iterator:
                     if _expired(deadline):
                         yield StreamEvent(type="error", error=self._budget_error())
                         yield StreamEvent(type="done", error=self._budget_error())
                         return
-                    yield event
+                    yield replace(event, failover=True) if (failed_before and event.type == "done") else event
             finally:
                 _close_stream(iterator)
             return

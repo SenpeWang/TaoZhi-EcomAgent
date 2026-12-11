@@ -50,8 +50,8 @@ def test_detect_data_intent_skips_non_bi_and_flags_denied_metric():
         "description": "毛利率指标",
     }
     store = SimpleNamespace(
-        list_published_metrics=lambda *args, **kwargs: [restricted_metric],
-        list_metrics=lambda *args, **kwargs: [],
+        bi_repo=SimpleNamespace(list_published_metrics=lambda *args, **kwargs: [restricted_metric]),
+        metric_execution=SimpleNamespace(list_metrics=lambda *args, **kwargs: []),
     )
     denied = detect_data_intent(store, conn, principal, "近7天毛利率是多少？")
     assert denied is not None
@@ -77,18 +77,21 @@ def test_bi_workflow_executes_independently_end_to_end():
 
     store = SimpleNamespace(
         connection=lambda: dummy_conn,
-        get_published_metric_by_id=lambda *args, **kwargs: metric,
-        can_read_metric=lambda *args, **kwargs: True,
-        execute_metric=lambda *args, **kwargs: (
-            ["日期", "销售额"], [["2026-11-19", 12800]],
-            {"unit": "元", "elapsed_ms": 12, "level": 1},
+        access=SimpleNamespace(can_read_metric=lambda *args, **kwargs: True),
+        bi_repo=SimpleNamespace(
+            get_published_metric_by_id=lambda *args, **kwargs: metric,
+            list_published_metrics=lambda *args, **kwargs: [],
+            load_bi_dimensions=lambda *args, **kwargs: [],
+            get_latest_order_at=lambda *args, **kwargs: None,
         ),
-        jsonable_rows=lambda rows: rows,
-        list_metrics=lambda *args, **kwargs: [],
-        list_published_metrics=lambda *args, **kwargs: [],
-        load_bi_dimensions=lambda *args, **kwargs: [],
-        batch_sources_validity=lambda *args, **kwargs: {},
-        get_latest_order_at=lambda *args, **kwargs: None,
+        metric_execution=SimpleNamespace(
+            execute_metric=lambda *args, **kwargs: (
+                ["日期", "销售额"], [["2026-11-19", 12800]],
+                {"unit": "元", "elapsed_ms": 12, "level": 1},
+            ),
+            jsonable_rows=lambda rows: rows,
+            list_metrics=lambda *args, **kwargs: [],
+        ),
     )
     flow = build_bi_workflow(MemorySaver(), store)
     with (

@@ -14,7 +14,6 @@
 | `lead_agent.py` | 实现调研 Lead Agent 原生工具调用循环（`lead_agent_node`、`_LeadLoop`） |
 | `lead_board.py` | 管理 Lead 黑板状态 `LeadBoard`、证据、Team 任务与在跑子智能体预算 |
 | `lead_context.py` | 准备 Lead 每轮决策上下文 `LeadTurn`：干预收集、证据压缩、工作记忆与提示渲染 |
-| `mcp_client.py` | 定义调研 MCP 工具客户端应用契约 `MCPClient` |
 | `orchestration.py` | 提供 Lead 编排辅助：任务规约序列化、兜底任务与提示词渲染 |
 | `progress.py` | 统一调研 Agent 启动、结束与工具调用进度信标文案 |
 | `prompts.py` | 定义调研智能体运行期 Prompt 模板目录 |

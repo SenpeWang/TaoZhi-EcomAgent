@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pymupdf
 
-ROOT = Path(__file__).resolve().parents[4]
+from taozhi.config import PROJECT_ROOT
+
+ROOT = PROJECT_ROOT
 DOCUMENTS = ROOT / "data" / "documents"
 MANIFEST = DOCUMENTS / "manifest.json"
 _CACHE: dict[str, str] = {}

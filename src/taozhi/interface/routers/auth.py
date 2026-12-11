@@ -7,7 +7,7 @@ from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.application.services import admin_service
 from taozhi.config import load_config
 from taozhi.interface.schemas.auth import Login, Password
-from taozhi.interface.auth import CSRF_COOKIE, SESSION_COOKIE, hash_token, identity, login
+from taozhi.interface.auth import csrf_cookie_name, hash_token, identity, login, session_cookie_name
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -22,8 +22,8 @@ def signin(payload: Login, request: Request, response: Response):
         payload.tenant_code or load_config().tenant_code,
     )
     cookie_secure = load_config().cookie_secure
-    response.set_cookie(SESSION_COOKIE, sid, httponly=True, secure=cookie_secure, samesite="strict", max_age=7200, path="/")
-    response.set_cookie(CSRF_COOKIE, csrf, httponly=False, secure=cookie_secure, samesite="strict", max_age=7200, path="/")
+    response.set_cookie(session_cookie_name(), sid, httponly=True, secure=cookie_secure, samesite="strict", max_age=7200, path="/")
+    response.set_cookie(csrf_cookie_name(), csrf, httponly=False, secure=cookie_secure, samesite="strict", max_age=7200, path="/")
     return dict(user=p.public(), csrf_token=csrf, expires_at=expires, message="登录成功")
 
 
@@ -36,9 +36,10 @@ def me(p=Depends(identity), store=Depends(get_services_store)):
 @router.post("/logout")
 def logout(request: Request, response: Response, p=Depends(identity), store=Depends(get_services_store)):
     """吊销服务端会话并清除客户端 Cookie。"""
-    result = admin_service.revoke_user_session(store, p, hash_token(request.cookies.get(SESSION_COOKIE, "")))
-    response.delete_cookie(SESSION_COOKIE)
-    response.delete_cookie(CSRF_COOKIE)
+    session_cookie = session_cookie_name()
+    result = admin_service.revoke_user_session(store, p, hash_token(request.cookies.get(session_cookie, "")))
+    response.delete_cookie(session_cookie)
+    response.delete_cookie(csrf_cookie_name())
     return result
 
 

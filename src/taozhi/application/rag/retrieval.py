@@ -15,7 +15,7 @@ from taozhi.domain.question_context import (
 from taozhi.domain.ranking import fuse_evidence_rounds
 from taozhi.domain.rag_verification import RetrievalDecision, fact_subjects, is_finance_evidence
 from taozhi.domain.text_guard import detect_injection
-from taozhi.application.orchestration.controller import DeterministicController
+from taozhi.application.orchestration.controller import detect_rewrite_deadlock
 from .phases import RagPhase
 from .query_expansion import build_hyde_vector
 from taozhi.domain.interfaces.memory import get_conversation_memory
@@ -184,7 +184,7 @@ def retrieve(state: State) -> dict:
                     vector = build_hyde_vector(query, ports=get_rag_ports(), allowed=_hyde_allowed(job), trace_out=hyde)
                 candidate = extract_search_keyword(query)
                 rewrite = query
-                if candidate and not DeterministicController().detect_rewrite_deadlock(candidate, [state["question"]]):
+                if candidate and not detect_rewrite_deadlock(candidate, [state["question"]]):
                     rewrite = candidate
                 if rewrite != query or vector is not None:
                     supplement = _collect_documents(conn, principal, rewrite, vector, search)

@@ -11,7 +11,7 @@ from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
 
 _PAGE_SIZE = 48
-_TERMINAL_STATES = {"completed", "review", "cancelled", "failed", "rejected", "legacy"}
+_TERMINAL_STATES = {"completed", "review", "cancelled", "failed", "rejected"}
 
 
 def _publish(store: Any, job_id: str, run_version: int, text: str | None, sources: list[dict]) -> None:

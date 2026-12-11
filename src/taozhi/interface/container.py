@@ -45,10 +45,13 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     from taozhi.infrastructure.persistence import (
         access_repo,
         admin_repo,
+        auth_repo,
         bi_repo,
         database,
         document_repo,
-        evaluation_repo,
+        eval_dataset_repo,
+        eval_profile_repo,
+        eval_run_repo,
         job_repo,
         metric_execution,
         research_task_repo,
@@ -57,37 +60,9 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
     from taozhi.infrastructure.persistence.evaluation_center_repo import EvaluationCenterRepository
 
     if not _bootstrapped:
-        _FLAT = {
-            "connection": database.database_connection,
-            "fetch_one": database.fetch_one,
-            "complete_job": job_repo.complete_job,
-            "get_job": job_repo.get_job,
-            "get_job_by_id": job_repo.get_job_by_id,
-            "lock_running_job": job_repo.lock_running_job,
-            "present_job": job_repo.present_job,
-            "update_job_stage": job_repo.update_job_stage,
-            "audit": access_repo.audit,
-            "sources_valid": access_repo.sources_valid,
-            "batch_sources_validity": access_repo.batch_sources_validity,
-            "can_read_metric": access_repo.can_read_metric,
-            "load_principal": access_repo.load_principal,
-            "execute_metric": metric_execution.execute_metric,
-            "jsonable_rows": metric_execution.jsonable_rows,
-            "list_metrics": metric_execution.list_metrics,
-            "list_published_metrics": bi_repo.list_published_metrics,
-            "get_published_metric_by_id": bi_repo.get_published_metric_by_id,
-            "load_bi_dimensions": bi_repo.load_bi_dimensions,
-            "get_latest_order_at": bi_repo.get_latest_order_at,
-            "get_published_metric_by_key": bi_repo.get_published_metric_by_key,
-            "list_ask_jobs": job_repo.list_ask_jobs,
-            "dataset_row": evaluation_repo.dataset_row,
-            "dataset_snapshot_row": evaluation_repo.dataset_snapshot_row,
-            "dataset_snapshot_cases": evaluation_repo.dataset_snapshot_cases,
-        }
-
         def _namespace(**attributes: Any) -> SimpleNamespace:
-            """构造显式 store 命名空间，不再反射扫描模块成员。"""
-            return SimpleNamespace(**_FLAT, **attributes)
+            """构造显式 store 命名空间，只暴露各域声明的仓储与端口。"""
+            return SimpleNamespace(connection=database.database_connection, **attributes)
 
         def _research_checkpointer() -> Any:
             """延迟加载 Postgres 检查点，避免接口进程引入执行依赖。"""
@@ -97,8 +72,8 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         def _configure_default_services_store() -> None:
             """配置默认服务层数据端口。"""
             configure_services_store(_namespace(
-                access=access_repo, admin_repo=admin_repo, document_repo=document_repo,
-                evaluation_repo=evaluation_repo, job_repo=job_repo,
+                access=access_repo, admin_repo=admin_repo, auth_repo=auth_repo,
+                document_repo=document_repo, job_repo=job_repo,
                 research_task_repo=research_task_repo, trace_repo=trace_repo,
                 es_index=es_index, semantic_cache=get_semantic_cache,
                 embedding=SimpleNamespace(available=embedding_available), blob_store=get_blob_store(),
@@ -129,7 +104,12 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         def _configure_default_evaluation_store() -> None:
             """配置默认评测数据端口。"""
             configure_evaluation_store(_namespace(
-                access=access_repo, evaluation_repo=evaluation_repo, job_repo=job_repo,
+                access=access_repo,
+                eval_dataset_repo=eval_dataset_repo,
+                eval_run_repo=eval_run_repo,
+                eval_profile_repo=eval_profile_repo,
+                job_repo=job_repo,
+                blob_store=get_blob_store(),
                 evaluation_center=EvaluationCenterRepository(),
             ))
 
@@ -143,7 +123,12 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
 
         telemetry.configure_telemetry(tracing, diagnostics, span_attributes)
         from taozhi.application.common.guard import configure_guard_store
-        configure_guard_store(_namespace(access=access_repo, job_repo=job_repo))
+        configure_guard_store(_namespace(
+            get_job_by_id=job_repo.get_job_by_id,
+            update_job_stage=job_repo.update_job_stage,
+            load_principal=access_repo.load_principal,
+            sources_valid=access_repo.sources_valid,
+        ))
         _configure_default_bi_store()
         _configure_default_document_store()
         _configure_default_evaluation_store()

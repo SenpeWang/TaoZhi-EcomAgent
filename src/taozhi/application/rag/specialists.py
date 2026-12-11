@@ -47,7 +47,7 @@ def run_specialists(state: State) -> dict:
     validate_task_execution(state, "专业智能体多角色协同核验", 45)
     evidence = state["evidence"]
     settings = taozhi_config.get_settings()
-    if not settings.api_key:
+    if not settings.has_llm:
         return {"findings": [], "missing": ["专业核验模型尚未配置。"], "verification_issue": "model_unconfigured",
                 "phase": RagPhase.CLAIMS_EXTRACTED.value}
 

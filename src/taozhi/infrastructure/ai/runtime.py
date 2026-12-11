@@ -6,21 +6,35 @@ import json
 import time
 from typing import Any, Iterator
 
-from taozhi.domain.ai.provider import AgentModelSession
-from taozhi.domain.ai.types import Context, Model, StreamEvent, UserMessage
-from taozhi.domain.observability import record_llm_call
-from taozhi.domain.interfaces.model_runtime import ModelClient, ModelRuntime
-from taozhi.infrastructure.ai.catalog import build_default_models
-from taozhi.infrastructure.observability.tracing import node_span
 from openinference.semconv.trace import SpanAttributes
+from opentelemetry.trace import StatusCode
 
 from taozhi import config as taozhi_config
+from taozhi.domain.ai.provider import AgentModelSession
+from taozhi.domain.ai.types import Context, Model, UserMessage
+from taozhi.domain.interfaces.model_runtime import ModelClient, ModelRuntime
+from taozhi.domain.observability import get_active_usage, record_llm_call, record_llm_error
+from taozhi.infrastructure.ai.catalog import build_default_models
+from taozhi.infrastructure.observability.tracing import node_span
 
 _JSON_RULES = """【输出格式要求】只输出一个严格 JSON 对象，不要解释、围栏或注释。"""
 
 
-def _parse_json(raw: str, schema: Any) -> Any:
-    """清洗并解析模型 JSON。"""
+def tier_name(tier: Any) -> str:
+    """把 ModelTier 枚举或字符串归一化为小写计费档位名。"""
+    return str(tier.value if hasattr(tier, "value") else tier)
+
+
+def resolve_default_model(settings: Any, *, allow_overseas: bool = True) -> tuple[Any, Model]:
+    """按运行配置构建默认模型注册表并选出主模型。"""
+    models = build_default_models(settings, allow_overseas=allow_overseas)
+    candidates = models.list_models()
+    model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
+    return models, model
+
+
+def parse_model_json(raw: str, schema: Any) -> Any:
+    """清洗围栏并解析模型 JSON，传入 Pydantic 模型时同步校验。"""
     text = raw.strip()
     if text.startswith("```"):
         text = text.split("\n", 1)[-1]
@@ -32,62 +46,149 @@ def _parse_json(raw: str, schema: Any) -> Any:
     return data
 
 
+def record_llm_span(
+    span: Any,
+    *,
+    tier: str,
+    elapsed_seconds: float,
+    usage: Any,
+    failed: bool,
+    failover: bool = False,
+) -> None:
+    """回填 LLM span 属性与观测计数器。"""
+    if usage is not None and span is not None:
+        span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT, usage.input_tokens)
+        span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION, usage.output_tokens)
+        span.set_attribute(
+            SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
+            usage.total_tokens or usage.input_tokens + usage.output_tokens,
+        )
+    if failed:
+        if span is not None:
+            span.set_status(StatusCode.ERROR)
+        record_llm_error(tier)
+        return
+    prompt_tokens = usage.input_tokens if usage is not None else 0
+    completion_tokens = usage.output_tokens if usage is not None else 0
+    record_llm_call(tier, elapsed_seconds, prompt_tokens, completion_tokens, failover=failover)
+
+
 class AiModelClient(ModelClient):
     """基于 AI Models 的 ModelClient 适配器。"""
 
-    def __init__(self, models: Any, model: Model, *, on_attempt: Any = None) -> None:
-        """保存 Models、默认模型与回调。"""
+    def __init__(
+        self,
+        models: Any,
+        model: Model,
+        *,
+        on_attempt: Any = None,
+        settings: Any = None,
+        allow_overseas: bool = True,
+    ) -> None:
+        """保存 Models、默认模型、运行配置与尝试回调。"""
         self._models = models
         self._model = model
         self._on_attempt = on_attempt
+        self._settings = settings
+        self._allow_overseas = allow_overseas
+
+    def _select_models(self, allow_overseas: bool | None) -> tuple[Any, Model]:
+        """按调用方覆写决定是否启用海外回落通道。"""
+        if allow_overseas is True and not self._allow_overseas and self._settings is not None:
+            return resolve_default_model(self._settings, allow_overseas=True)
+        return self._models, self._model
 
     def chat(self, prompt: str, *, tier: Any = "fast", system: str = "",
              max_tokens: int | None = None, allow_overseas: bool | None = None,
              on_delta: Any = None, on_reset: Any = None) -> str:
-        """调用模型并返回正文；支持文本流回调。"""
+        """调用模型并返回正文；支持文本流回调与失败撤回。"""
+        started_at = time.time()
         started = time.monotonic()
-        context = Context(system_prompt=system, messages=(UserMessage(content=str(prompt)),))
+        tier_label = tier_name(tier)
+        models, model = self._select_models(allow_overseas)
+        context = Context(
+            system_prompt=system,
+            messages=(UserMessage(content=str(prompt)),),
+            max_tokens=max_tokens,
+            allow_overseas=allow_overseas,
+        )
         usage = None
-        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
-            if on_delta is not None:
-                parts: list[str] = []
-                for event in self._models.stream(self._model, context):
-                    if event.type == "text_delta":
-                        parts.append(event.delta)
-                        on_delta(event.delta)
-                    elif event.type == "error":
-                        raise RuntimeError(event.error or "模型调用失败")
-                    elif event.type == "done" and event.usage is not None:
-                        usage = event.usage
-                text = "".join(parts)
-            else:
-                result = self._models.complete(self._model, context)
-                if result.stop_reason == "error":
-                    raise RuntimeError(result.error or "模型调用失败")
-                text = result.content
-                usage = result.usage
-            if usage is not None:
-                if span is not None:
-                    span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT, usage.input_tokens)
-                    span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION, usage.output_tokens)
-                    span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
-                                       usage.total_tokens or usage.input_tokens + usage.output_tokens)
-                record_llm_call(str(tier), time.monotonic() - started, usage.input_tokens, usage.output_tokens)
-            return text
+        failover = False
+        failed = False
+        emitted = False
+        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: model.id}) as span:
+            try:
+                if on_delta is not None:
+                    parts: list[str] = []
+                    for event in models.stream(model, context):
+                        if event.type == "text_delta":
+                            emitted = True
+                            parts.append(event.delta)
+                            on_delta(event.delta)
+                        elif event.type == "error":
+                            raise RuntimeError(event.error or "模型调用失败")
+                        elif event.type == "done":
+                            if event.usage is not None:
+                                usage = event.usage
+                            failover = bool(getattr(event, "failover", False))
+                    text = "".join(parts)
+                else:
+                    result = models.complete(model, context)
+                    usage = result.usage
+                    failover = bool(getattr(result, "failover", False))
+                    if result.stop_reason == "error":
+                        raise RuntimeError(result.error or "模型调用失败")
+                    text = result.content
+                return text
+            except Exception:
+                failed = True
+                if emitted and on_reset is not None:
+                    try:
+                        on_reset()
+                    except Exception:
+                        pass
+                raise
+            finally:
+                elapsed_s = time.monotonic() - started
+                record_llm_span(
+                    span,
+                    tier=tier_label,
+                    elapsed_seconds=elapsed_s,
+                    usage=usage,
+                    failed=failed,
+                    failover=failover,
+                )
+                if self._on_attempt is not None:
+                    self._on_attempt({
+                        "latency_ms": int(elapsed_s * 1000),
+                        "prompt_tokens": usage.input_tokens if usage is not None else 0,
+                        "completion_tokens": usage.output_tokens if usage is not None else 0,
+                        "outcome": "failed" if failed else "ok",
+                        "started_at": started_at,
+                    })
 
     def chat_json(self, prompt: str, *, schema: Any = None, schema_hint: str = "",
                   tier: Any = "fast", system: str = "", retries: int = 3,
-                  default: Any = None, expect: str = "object", max_tokens: int | None = None,
+                  default: Any = None, max_tokens: int | None = None,
                   allow_overseas: bool | None = None) -> Any:
         """调用模型并解析结构化 JSON。"""
         hint = schema_hint or (json.dumps(schema.model_json_schema(), ensure_ascii=False)
                               if schema is not None and hasattr(schema, "model_json_schema") else "")
         guidance = f"{system}\n\n{_JSON_RULES}\n字段结构：{hint}" if hint else f"{system}\n\n{_JSON_RULES}"
         last_error: Exception | None = None
-        for _ in range(max(1, int(retries))):
-            raw = self.chat(prompt, tier=tier, system=guidance, max_tokens=max_tokens)
+        for attempt in range(max(1, int(retries))):
+            raw = self.chat(
+                prompt,
+                tier=tier,
+                system=guidance,
+                max_tokens=max_tokens,
+                allow_overseas=allow_overseas,
+            )
+            acc = get_active_usage()
+            if acc is not None:
+                acc.add_json_attempt(is_retry=attempt > 0)
             try:
-                return _parse_json(raw, schema)
+                return parse_model_json(raw, schema)
             except Exception as exc:
                 last_error = exc
         if default is not None:
@@ -110,40 +211,48 @@ class AiModelClient(ModelClient):
 class AiAgentModelSession(AgentModelSession):
     """基于 AI Models 的原生工具调用会话。"""
 
-    def __init__(self, models: Any, model: Model) -> None:
-        """保存 Models 与默认模型。"""
+    def __init__(self, models: Any, model: Model, *, tier: str = "fast") -> None:
+        """保存 Models、默认模型与计费档位。"""
         self._models = models
         self._model = model
+        self._tier = tier_name(tier)
 
     @property
     def model(self) -> Model:
         """返回本次运行使用的默认模型。"""
         return self._model
 
-    def stream(self, context: Context) -> Iterator[StreamEvent]:
+    def stream(self, context: Context) -> Iterator[Any]:
         """返回归一化事件流，并记录 LLM span 与 token 用量。"""
         started = time.monotonic()
         usage: Any = None
+        failover = False
+        failed = False
         with node_span("llm.chat", "LLM",
                        {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
             try:
                 for event in self._models.stream(self._model, context):
-                    if event.type == "done" and event.usage is not None:
-                        usage = event.usage
+                    if event.type == "error":
+                        failed = True
+                    elif event.type == "done":
+                        if event.usage is not None:
+                            usage = event.usage
+                        if event.error:
+                            failed = True
+                        failover = bool(getattr(event, "failover", False))
                     yield event
+            except Exception:
+                failed = True
+                raise
             finally:
-                if usage is not None:
-                    if span is not None:
-                        span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_PROMPT,
-                                           usage.input_tokens)
-                        span.set_attribute(SpanAttributes.LLM_TOKEN_COUNT_COMPLETION,
-                                           usage.output_tokens)
-                        span.set_attribute(
-                            SpanAttributes.LLM_TOKEN_COUNT_TOTAL,
-                            usage.total_tokens or usage.input_tokens + usage.output_tokens,
-                        )
-                    record_llm_call("fast", time.monotonic() - started,
-                                    usage.input_tokens, usage.output_tokens)
+                record_llm_span(
+                    span,
+                    tier=self._tier,
+                    elapsed_seconds=time.monotonic() - started,
+                    usage=usage,
+                    failed=failed,
+                    failover=failover,
+                )
 
 
 class AiModelRuntime(ModelRuntime):
@@ -154,19 +263,21 @@ class AiModelRuntime(ModelRuntime):
                allow_overseas: bool = True) -> Iterator[ModelClient]:
         """打开模型客户端。"""
         current = settings or taozhi_config.get_settings()
-        models = build_default_models(current, allow_overseas=allow_overseas)
-        candidates = models.list_models()
-        model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
-        yield AiModelClient(models, model, on_attempt=on_attempt)
+        models, model = resolve_default_model(current, allow_overseas=allow_overseas)
+        yield AiModelClient(
+            models,
+            model,
+            on_attempt=on_attempt,
+            settings=current,
+            allow_overseas=allow_overseas,
+        )
 
     @contextmanager
     def agent_client(self, *, settings: Any = None,
                      allow_overseas: bool = True) -> Iterator[AgentModelSession]:
         """打开原生工具调用模型会话。"""
         current = settings or taozhi_config.get_settings()
-        models = build_default_models(current, allow_overseas=allow_overseas)
-        candidates = models.list_models()
-        model = next((item for item in candidates if item.provider == "taozhi"), candidates[0])
+        models, model = resolve_default_model(current, allow_overseas=allow_overseas)
         yield AiAgentModelSession(models, model)
 
 

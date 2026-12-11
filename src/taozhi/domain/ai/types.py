@@ -94,6 +94,7 @@ class AssistantMessage:
     stop_reason: Literal["stop", "length", "tool_calls", "error", "aborted"] = "stop"
     usage: Usage | None = None
     error: str | None = None
+    failover: bool = False
 
 
 Message = SystemMessage | UserMessage | AssistantMessage | ToolResultMessage
@@ -106,6 +107,8 @@ class Context:
     system_prompt: str
     messages: tuple[Message, ...] = ()
     tools: tuple[Tool, ...] = ()
+    max_tokens: int | None = None
+    allow_overseas: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -117,3 +120,4 @@ class StreamEvent:
     tool_call: ToolCall | None = None
     usage: Usage | None = None
     error: str | None = None
+    failover: bool = False

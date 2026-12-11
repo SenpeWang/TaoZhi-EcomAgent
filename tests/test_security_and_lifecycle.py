@@ -141,7 +141,13 @@ def test_search_amazon_returns_empty_without_fabrication_when_blocked():
         "search_duckduckgo_html",
         return_value=[{"title": "Case - Amazon.com", "snippet": "Protective cover", "url": "https://www.amazon.com/dp/B0REAL1234"}],
     ):
-        ddg_items = search_amazon._fallback_duckduckgo_amazon_search("case", limit=5)
+        ddg_items = search_amazon._fallback_search_amazon(
+            "case",
+            limit=5,
+            timeout=12.0,
+            engine=search_amazon.search_duckduckgo_html,
+            source="amazon-ddg",
+        )
     assert len(ddg_items) == 1
     assert ddg_items[0]["asin"] == "B0REAL1234"
     assert ddg_items[0]["price_value"] is None

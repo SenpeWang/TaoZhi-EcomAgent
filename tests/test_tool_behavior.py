@@ -95,7 +95,13 @@ def test_amazon_fallback_marks_duckduckgo_source(monkeypatch):
             }
         ],
     )
-    items = search_amazon._fallback_duckduckgo_amazon_search("case", limit=5)
+    items = search_amazon._fallback_search_amazon(
+        "case",
+        limit=5,
+        timeout=12.0,
+        engine=search_amazon.search_duckduckgo_html,
+        source="amazon-ddg",
+    )
     assert items and items[0]["source"] == "amazon-ddg"
     assert items[0]["asin"] == "B0REAL1234"
 
@@ -379,7 +385,13 @@ def test_amazon_fallback_marks_search_snippet_price_and_unknown_fields(monkeypat
             }
         ],
     )
-    item = search_amazon._fallback_duckduckgo_amazon_search("case", limit=5)[0]
+    item = search_amazon._fallback_search_amazon(
+        "case",
+        limit=5,
+        timeout=12.0,
+        engine=search_amazon.search_duckduckgo_html,
+        source="amazon-ddg",
+    )[0]
     assert item["price_source"] == "search_snippet"
     assert item["price_text"] == "$9.99"
     assert item["price_value"] == 9.99
@@ -435,7 +447,13 @@ def test_amazon_bing_fallback_marks_source(monkeypatch):
         }
     ]
     monkeypatch.setattr(search_amazon, "search_bing_html", lambda *_args, **_kwargs: rows)
-    items = search_amazon._fallback_bing_amazon_search("mug", limit=3)
+    items = search_amazon._fallback_search_amazon(
+        "mug",
+        limit=3,
+        timeout=12.0,
+        engine=search_amazon.search_bing_html,
+        source="amazon-bing",
+    )
     assert len(items) == 1
     assert items[0]["source"] == "amazon-bing"
     assert items[0]["price_source"] == "search_snippet"
@@ -535,7 +553,13 @@ def test_amazon_fallback_rejects_ads_and_requires_product_page(monkeypatch):
         },
     ]
     monkeypatch.setattr(search_amazon, "search_duckduckgo_html", lambda *_args, **_kwargs: rows)
-    items = search_amazon._fallback_duckduckgo_amazon_search("case", limit=5)
+    items = search_amazon._fallback_search_amazon(
+        "case",
+        limit=5,
+        timeout=12.0,
+        engine=search_amazon.search_duckduckgo_html,
+        source="amazon-ddg",
+    )
     assert len(items) == 1
     assert items[0]["url"] == "https://www.amazon.com/dp/B0REAL1234?th=1&psc=1"
     assert items[0]["asin"] == "B0REAL1234"
