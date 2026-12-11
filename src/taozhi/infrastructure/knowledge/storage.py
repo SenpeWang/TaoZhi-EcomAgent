@@ -149,73 +149,12 @@ class MinioBlobStore:
         from datetime import timedelta
         return self.client.presigned_get_object(self.cfg.minio_bucket, self._key(tenant_id, name), expires=timedelta(seconds=ttl or self.cfg.presign_ttl))
 
-class DualBlobStore:
-    """双写实现：MinIO 为主写、本地私有目录为镜像写，读优先 MinIO 并回落本地。
-
-    用于迁移期（ECOM_BLOB_DUAL_WRITE="true"）：两侧同时落盘并在核验一致后关闭镜像写。
-    """
-    def __init__(self, primary, mirror):
-        self.primary = primary
-        self.mirror = mirror
-    def put_blob(self, tenant_id, name, data: bytes):
-        """主写与镜像写同时落盘，保证迁移期两侧一致。
-
-        Args:
-            tenant_id: 租户编号。
-            name: 附件相对路径。
-            data: 附件字节内容。
-        """
-        self.primary.put_blob(tenant_id, name, data)
-        self.mirror.put_blob(tenant_id, name, data)
-    def remove_blob(self, tenant_id, name):
-        """同时删除主写与镜像对象。
-
-        Args:
-            tenant_id: 租户编号。
-            name: 附件相对路径。
-        """
-        self.primary.remove_blob(tenant_id, name)
-        self.mirror.remove_blob(tenant_id, name)
-    def open_blob(self, tenant_id, name) -> bytes:
-        """优先读取主写对象，失败时回退本地镜像。
-
-        Args:
-            tenant_id: 租户编号。
-            name: 附件相对路径。
-
-        Returns:
-            附件字节内容。
-        """
-        try:
-            return self.primary.open_blob(tenant_id, name)
-        except Exception as exc:
-            _LOG.warning("MinIO 读取失败，回退本地镜像（%s）", type(exc).__name__)
-            return self.mirror.open_blob(tenant_id, name)
-    def presign_url(self, tenant_id, name, ttl=None):
-        """使用主写存储签发下载直链。
-
-        Args:
-            tenant_id: 租户编号。
-            name: 附件相对路径。
-            ttl: 有效期秒数。
-
-        Returns:
-            预签名 GET URL。
-        """
-        return self.primary.presign_url(tenant_id, name, ttl)
-
 def get_blob_store():
-    """按配置返回存储实现；MinIO 连接失败自动回落本地目录并告警。
-
-    开启 ECOM_BLOB_DUAL_WRITE 时返回双写实现，迁移期内两侧保持一致。
-    """
+    """按配置返回存储实现；MinIO 连接失败自动回落本地目录并告警。"""
     cfg = load_config()
     if cfg.minio_enabled:
         try:
-            store = MinioBlobStore(cfg)
-            if cfg.blob_dual_write:
-                return DualBlobStore(store, LocalBlobStore(cfg))
-            return store
+            return MinioBlobStore(cfg)
         except Exception as exc:
             _LOG.warning("MinIO 不可用，附件回退本地目录（异常类型=%s）", type(exc).__name__)
     return LocalBlobStore(cfg)
