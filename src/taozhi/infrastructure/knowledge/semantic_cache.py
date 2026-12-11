@@ -3,19 +3,25 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import re
 import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from uuid import uuid4
 
 import numpy as np
 
 from taozhi.config import Config, load_config
-from taozhi.infrastructure.knowledge.embedding import available as embedding_available, encode_query
+from taozhi.infrastructure.knowledge.embedding import (
+    available as embedding_available,
+    encode_query,
+    model_signature,
+    to_vector,
+)
 from taozhi.domain.entity_extraction import extract_entities
 from taozhi.domain.privacy import redact
 from taozhi.infrastructure.observability.tracing import record_diagnostic
@@ -37,6 +43,8 @@ class CacheEntry:
     redacted: bool = False
     entities: Tuple[str, ...] = field(default_factory=tuple)
     fact_question: bytes = b""
+    acl_scope_hash: str = ""
+    model_tag: str = ""
 
 
 _BUSINESS_FACT = re.compile(
@@ -63,13 +71,14 @@ def _norm_entities(query: str) -> Tuple[str, ...]:
 
 
 class SemanticCache:
-    """高性能线程安全语义缓存。"""
+    """高性能线程安全、多副本可选持久化的语义缓存。"""
 
     def __init__(
         self,
         similarity_threshold: Optional[float] = None,
         ttl_seconds: Optional[int] = None,
         max_entries_per_tenant: Optional[int] = None,
+        pg_sync: bool = False,
     ) -> None:
         try:
             cfg = load_config()
@@ -89,14 +98,35 @@ class SemanticCache:
             if max_entries_per_tenant is not None
             else getattr(cfg, "semantic_cache_max_entries", Config.semantic_cache_max_entries)
         )
+        self._pg_sync = bool(pg_sync)
 
         self._lock = threading.Lock()
         self._entries: Dict[str, List[CacheEntry]] = {}
         self._matrices: Dict[str, np.ndarray] = {}
         self._tenant_epochs: Dict[str, int] = {}
+        self._inflight: Dict[str, threading.Event] = {}
 
         self._hits = 0
         self._misses = 0
+
+    def acquire_inflight(self, tenant_id: str, acl_scope_hash: str, query: str) -> Tuple[str, threading.Event, bool]:
+        """同一租户权限域与归一化问句的进程内 single-flight 并发合并。"""
+        norm_q = unicodedata.normalize("NFKC", query).strip().rstrip("?。!").strip()
+        key = hashlib.sha256(f"{tenant_id}|{acl_scope_hash}|{norm_q}".encode("utf-8")).hexdigest()
+        with self._lock:
+            existing = self._inflight.get(key)
+            if existing is not None:
+                return key, existing, False
+            evt = threading.Event()
+            self._inflight[key] = evt
+            return key, evt, True
+
+    def release_inflight(self, key: str, evt: threading.Event) -> None:
+        """唤醒等待同问句的并发请求并清理 single-flight 槽位。"""
+        with self._lock:
+            if self._inflight.get(key) is evt:
+                self._inflight.pop(key, None)
+        evt.set()
 
     def _sync_epoch_unlocked(self, tenant_id: str, epoch: Optional[int]) -> None:
         """在持有锁的前提下比对租户代际版本；若发生跨进程撤权或删改则清空旧缓存。"""
@@ -116,6 +146,92 @@ class SemanticCache:
         else:
             self._matrices[tenant_id] = np.vstack([e.embedding for e in entries])
 
+    def _pg_lookup(
+        self,
+        tenant_id: str,
+        q_vec: np.ndarray,
+        acl_scope_hash: str,
+        effective_tag: str,
+    ) -> Optional[CacheEntry]:
+        """跨副本回源查询 PostgreSQL semantic_cache_entries 表（失败或无配置时静默跳过）。"""
+        if not self._pg_sync or len(q_vec) != 512:
+            return None
+        try:
+            from taozhi.infrastructure.persistence.database import database_connection, fetch_all
+
+            with database_connection() as conn:
+                with conn.transaction():
+                    rows = fetch_all(
+                        conn,
+                        "SELECT entry_id,embedding,response_payload,doc_ids "
+                        "FROM semantic_cache_entries "
+                        "WHERE tenant_id=%s AND acl_scope_hash=%s AND model_tag=%s AND expires_at>now() "
+                        "ORDER BY embedding <=> %s::vector LIMIT 5",
+                        (tenant_id, acl_scope_hash, effective_tag, q_vec),
+                    )
+            for row in rows:
+                emb = to_vector(row.get("embedding"))
+                if emb is None or len(emb) != len(q_vec):
+                    continue
+                if float(np.dot(emb, q_vec)) < self.similarity_threshold:
+                    continue
+                payload = row.get("response_payload") or {}
+                return CacheEntry(
+                    id=str(row["entry_id"]),
+                    embedding=emb,
+                    answer=str(payload.get("answer") or ""),
+                    citations=list(payload.get("citations") or []),
+                    sources=list(payload.get("sources") or []),
+                    input_level=int(payload.get("input_level") or 1),
+                    created_at=time.monotonic(),
+                    redacted=bool(payload.get("redacted", False)),
+                    entities=tuple(payload.get("entities") or ()),
+                    fact_question=bytes.fromhex(payload["fact_question_hex"]) if payload.get("fact_question_hex") else b"",
+                    acl_scope_hash=acl_scope_hash,
+                    model_tag=effective_tag,
+                )
+        except Exception as exc:
+            record_diagnostic("storage.semantic_cache", "fallback", exc)
+        return None
+
+    def _pg_store(self, tenant_id: str, query: str, entry: CacheEntry) -> None:
+        """尽最大努力将新缓存条目同步至 PostgreSQL semantic_cache_entries（失败不影响内存缓存）。"""
+        if not self._pg_sync or len(entry.embedding) != 512:
+            return
+        try:
+            from taozhi.infrastructure.persistence.database import as_jsonb, database_connection
+
+            payload = {
+                "answer": entry.answer,
+                "citations": entry.citations,
+                "sources": entry.sources,
+                "input_level": entry.input_level,
+                "redacted": entry.redacted,
+                "entities": list(entry.entities),
+                "fact_question_hex": entry.fact_question.hex(),
+            }
+            doc_ids = [str(s.get("document_id") or "") for s in entry.sources if s.get("document_id")]
+            with database_connection() as conn, conn.transaction():
+                conn.execute(
+                    "INSERT INTO semantic_cache_entries("
+                    "entry_id,tenant_id,acl_scope_hash,model_tag,question_text,embedding,response_payload,doc_ids,expires_at"
+                    ") VALUES(%s,%s,%s,%s,%s,%s,%s,%s,now() + make_interval(secs => %s)) "
+                    "ON CONFLICT (entry_id) DO NOTHING",
+                    (
+                        entry.id,
+                        tenant_id,
+                        entry.acl_scope_hash,
+                        entry.model_tag,
+                        query,
+                        entry.embedding,
+                        as_jsonb(payload),
+                        json.dumps(doc_ids, ensure_ascii=False),
+                        self.ttl_seconds,
+                    ),
+                )
+        except Exception as exc:
+            record_diagnostic("storage.semantic_cache", "skipped", exc)
+
     def get(
         self,
         tenant_id: str,
@@ -123,26 +239,19 @@ class SemanticCache:
         input_level: int = 1,
         boss: bool = False,
         epoch: Optional[int] = None,
+        *,
+        acl_scope_hash: str = "",
+        model_tag: str = "",
+        exclude_ids: Optional[Set[str]] = None,
     ) -> Optional[Dict[str, Any]]:
-        """检索语义缓存。
-
-        Args:
-            tenant_id: 租户 ID。
-            query: 用户提问。
-            input_level: 当前用户密级上限（缓存内容不能高于此密级）。
-            boss: 命中者是否老板。决定要不要对未脱敏的缓存内容重新脱敏；
-                默认 False，即缺省按最严格口径处理。
-            epoch: 可选租户权限代际号（``tenants.epoch``），跨进程变化时自动淘汰旧条目。
-
-        Returns:
-            若命中则返回包含 answer, citations, sources, similarity 的字典，未命中返回 None。
-        """
+        """检索语义缓存并严格校验租户、ACL 权限域、模型标签与密级范围。"""
         if not embedding_available():
             with self._lock:
                 self._misses += 1
             return None
 
         t0 = time.monotonic()
+        effective_tag = model_tag or model_signature()
         try:
             q_vec = encode_query(query)[0]
         except Exception as exc:
@@ -153,24 +262,28 @@ class SemanticCache:
 
         with self._lock:
             self._sync_epoch_unlocked(tenant_id, epoch)
-            entries = self._entries.get(tenant_id, [])
+            entries_ref = self._entries.get(tenant_id, [])
             matrix = self._matrices.get(tenant_id)
-            if not entries or matrix is None or matrix.shape[1] != len(q_vec):
-                self._misses += 1
-                return None
+            snapshot_entries = list(entries_ref) if (entries_ref and matrix is not None and matrix.shape[1] == len(q_vec)) else []
 
-            now = time.monotonic()
-            q_entities = _norm_entities(query)
-            fact_question = _fact_question(query)
-            sims = np.dot(matrix, q_vec)
+        q_entities = _norm_entities(query)
+        fact_question = _fact_question(query)
+        matched_entry: Optional[CacheEntry] = None
+        best_sim = 0.0
+        expired_ids: Set[str] = set()
+
+        if snapshot_entries and matrix is not None:
+            sims = np.dot(matrix[:len(snapshot_entries)], q_vec)
             candidates = [int(i) for i in np.argsort(-sims) if float(sims[i]) >= self.similarity_threshold]
-
-            expired_indices = []
-            matched_payload: Optional[Dict[str, Any]] = None
+            now = time.monotonic()
             for idx in candidates:
-                entry = entries[idx]
+                entry = snapshot_entries[idx]
                 if now - entry.created_at > self.ttl_seconds:
-                    expired_indices.append(idx)
+                    expired_ids.add(entry.id)
+                    continue
+                if exclude_ids and entry.id in exclude_ids:
+                    continue
+                if entry.acl_scope_hash != acl_scope_hash or entry.model_tag != effective_tag:
                     continue
                 if entry.input_level > input_level:
                     continue
@@ -178,44 +291,56 @@ class SemanticCache:
                     continue
                 if boss and entry.redacted:
                     continue
-                answer = entry.answer
-                citations = entry.citations
-                if not boss and not entry.redacted:
-                    answer = redact(answer)
-                    citations = [
-                        dict(c, quote=redact(c["quote"])) if c.get("quote") else c
-                        for c in citations
-                    ]
-                entry.hits += 1
-                self._hits += 1
-                elapsed = (time.monotonic() - t0) * 1000
+                matched_entry = entry
                 best_sim = float(sims[idx])
-                logger.info(
-                    "语义缓存命中（相似度 %.4f，耗时 %.2f 毫秒）",
-                    best_sim,
-                    elapsed,
-                )
-                matched_payload = {
-                    "entry_id": entry.id,
-                    "cache_hit": True,
-                    "similarity": round(best_sim, 4),
-                    "answer": answer,
-                    "citations": citations,
-                    "sources": entry.sources,
-                    "latency_ms": round(elapsed, 2),
-                }
                 break
 
-            if expired_indices:
-                for idx in sorted(expired_indices, reverse=True):
-                    entries.pop(idx)
-                self._rebuild_matrix(tenant_id)
+        if matched_entry is None and self._pg_sync:
+            pg_entry = self._pg_lookup(tenant_id, q_vec, acl_scope_hash, effective_tag)
+            if (
+                pg_entry is not None
+                and (not exclude_ids or pg_entry.id not in exclude_ids)
+                and pg_entry.input_level <= input_level
+                and pg_entry.entities == q_entities
+                and pg_entry.fact_question == fact_question
+                and not (boss and pg_entry.redacted)
+            ):
+                matched_entry = pg_entry
+                best_sim = float(np.dot(pg_entry.embedding, q_vec))
 
-            if matched_payload is not None:
-                return matched_payload
+        if expired_ids or matched_entry is not None:
+            with self._lock:
+                if expired_ids and tenant_id in self._entries:
+                    kept = [e for e in self._entries[tenant_id] if e.id not in expired_ids]
+                    if len(kept) != len(self._entries[tenant_id]):
+                        self._entries[tenant_id] = kept
+                        self._rebuild_matrix(tenant_id)
+                if matched_entry is not None:
+                    matched_entry.hits += 1
+                    self._hits += 1
+                    answer = matched_entry.answer
+                    citations = matched_entry.citations
+                    if not boss and not matched_entry.redacted:
+                        answer = redact(answer)
+                        citations = [
+                            dict(c, quote=redact(c["quote"])) if c.get("quote") else c
+                            for c in citations
+                        ]
+                    elapsed = (time.monotonic() - t0) * 1000
+                    logger.info("语义缓存命中（相似度 %.4f，耗时 %.2f 毫秒）", best_sim, elapsed)
+                    return {
+                        "entry_id": matched_entry.id,
+                        "cache_hit": True,
+                        "similarity": round(best_sim, 4),
+                        "answer": answer,
+                        "citations": citations,
+                        "sources": matched_entry.sources,
+                        "latency_ms": round(elapsed, 2),
+                    }
 
+        with self._lock:
             self._misses += 1
-            return None
+        return None
 
     def put(
         self,
@@ -227,47 +352,57 @@ class SemanticCache:
         input_level: int = 1,
         redacted: bool = False,
         epoch: Optional[int] = None,
+        *,
+        acl_scope_hash: str = "",
+        model_tag: str = "",
     ) -> bool:
-        """将高质量权威答案与证据写入语义缓存。
-
-        redacted 记的是这批内容有没有脱敏过（boss 的答案没有），命中时据此对齐；
-        可选传入 epoch（``tenants.epoch``）以支持 API↔Worker 跨进程权限失效感知。
-        """
+        """将高质量权威答案与证据写入语义缓存（带权限域、模型标签与可选 PG 多副本同步）。"""
         if not sources or any(s.get("kind") != "document" for s in sources):
             return False
         if self.max_entries_per_tenant <= 0 or not answer.strip() or not embedding_available():
             return False
 
+        effective_tag = model_tag or model_signature()
         try:
             q_vec = encode_query(query)[0]
         except Exception as exc:
             record_diagnostic("retrieval.embedding", "skipped", exc)
             return False
 
+        entry = CacheEntry(
+            id=f"sc_{uuid4().hex}",
+            embedding=q_vec,
+            answer=answer,
+            citations=citations,
+            sources=sources,
+            input_level=input_level,
+            created_at=time.monotonic(),
+            redacted=redacted,
+            entities=_norm_entities(query),
+            fact_question=_fact_question(query),
+            acl_scope_hash=acl_scope_hash,
+            model_tag=effective_tag,
+        )
+
         with self._lock:
             self._sync_epoch_unlocked(tenant_id, epoch)
             entries = self._entries.setdefault(tenant_id, [])
             if entries and len(entries[0].embedding) != len(q_vec):
                 entries.clear()
+                self._matrices.pop(tenant_id, None)
             if len(entries) >= self.max_entries_per_tenant:
                 entries.sort(key=lambda x: (x.hits, x.created_at))
                 entries.pop(0)
+                entries.append(entry)
+                self._rebuild_matrix(tenant_id)
+            else:
+                entries.append(entry)
+                existing = self._matrices.get(tenant_id)
+                row = q_vec.reshape(1, -1)
+                self._matrices[tenant_id] = row if existing is None else np.vstack([existing, row])
 
-            entry = CacheEntry(
-                id=f"sc_{uuid4().hex}",
-                embedding=q_vec,
-                answer=answer,
-                citations=citations,
-                sources=sources,
-                input_level=input_level,
-                created_at=time.monotonic(),
-                redacted=redacted,
-                entities=_norm_entities(query),
-                fact_question=_fact_question(query),
-            )
-            entries.append(entry)
-            self._rebuild_matrix(tenant_id)
-            return True
+        self._pg_store(tenant_id, query, entry)
+        return True
 
     def invalidate(
         self,
@@ -326,10 +461,10 @@ _cache_init_lock = threading.Lock()
 
 
 def get_semantic_cache() -> SemanticCache:
-    """获取语义缓存全局单例。"""
+    """获取语义缓存全局单例（启用 PG 多副本后台同步，写失败自动忽略）。"""
     global _global_semantic_cache
     if _global_semantic_cache is None:
         with _cache_init_lock:
             if _global_semantic_cache is None:
-                _global_semantic_cache = SemanticCache()
+                _global_semantic_cache = SemanticCache(pg_sync=True)
     return _global_semantic_cache

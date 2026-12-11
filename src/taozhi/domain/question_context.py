@@ -23,8 +23,11 @@ _BUSINESS_DEFINITION = re.compile(
 
 
 def refers_to_previous_question(question: str) -> bool:
-    """短指代问句需要用上一问补全检索词。"""
-    return len(question) <= 12 and bool(re.search(r"^那|它|这个|里面|该|此", question))
+    """识别短指代或显式追问代词以用上一问补全检索词。"""
+    stripped = question.strip()
+    if len(stripped) <= 12 and re.search(r"^(?:那|它|这个|里面|该|此)", stripped):
+        return True
+    return bool(re.search(r"那[它个这]?|它[的们]?|这个|上述|刚才|前面提到|继续|另外(?:这个|它|一款)", stripped))
 
 
 def recalls_previous_evidence(question: str, conversation_id: str) -> bool:
@@ -57,7 +60,7 @@ def requested_business_resources(question: str, payload: dict) -> dict[str, str]
     live = business_field_requests(question)
     for kind, field in (("stock", "sku_id"), ("orders", "order_id")):
         identifier = payload.get(field) or ""
-        if identifier or kind in live:
+        if kind in live or (identifier and requests_record_overview(question, kind)):
             resources[kind] = identifier
     return resources
 

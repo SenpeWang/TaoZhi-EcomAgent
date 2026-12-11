@@ -35,8 +35,10 @@ def build_hyde_vector(
     ports: RagPorts,
     allowed: bool,
     trace_out: dict[str, Any] | None = None,
-) -> np.ndarray | None:
+) -> list[float] | None:
     """脱敏后生成假设性答案并编码为检索向量。"""
+    from taozhi.domain.observability import usage_scope
+
     trace: dict[str, Any] = {
         "used": False,
         "elapsed_ms": 0,
@@ -45,6 +47,7 @@ def build_hyde_vector(
         "total_tokens": 0,
         "cost_usd": 0.0,
         "llm_attempts": 0,
+        "llm_errors": 0,
         "failovers": 0,
         "outcome": "skipped",
     }
@@ -57,24 +60,39 @@ def build_hyde_vector(
 
         started = time.perf_counter()
         system, _ = RAG_PROMPTS.render("rag.hyde", {})
-        raw_text = ports.model.chat(
-            [{"role": "user", "content": redact(query)}],
-            tier="fast", system=system or "", max_tokens=ports.hyde.max_tokens,
+        with usage_scope() as hyde_usage:
+            raw_text = ports.model.chat(
+                [{"role": "user", "content": redact(query)}],
+                tier="fast", system=system or "", max_tokens=ports.hyde.max_tokens,
+            )
+            usage = hyde_usage.to_dict()
+        trace.update(
+            prompt_tokens=usage["prompt_tokens"],
+            completion_tokens=usage["completion_tokens"],
+            total_tokens=usage["total_tokens"],
+            cost_usd=usage["cost_usd"],
+            llm_attempts=max(1, usage["llm_attempts"]),
+            llm_errors=usage["llm_errors"],
+            failovers=usage["failovers"],
         )
         try:
             passage = HydePassage(text=raw_text)
         except ValidationError:
             trace.update(used=False, elapsed_ms=int((time.perf_counter() - started) * 1000),
-                         llm_attempts=1, outcome="short_or_empty")
+                         outcome="short_or_empty")
             return None
         trace.update(used=True, elapsed_ms=int((time.perf_counter() - started) * 1000),
-                     llm_attempts=1, outcome="ok")
+                     outcome="ok")
         return ports.embeddings.encode([passage.text[:ports.hyde.passage_chars]])[0]
     except ModelError as exc:
         trace["outcome"] = "failed"
+        trace["llm_attempts"] = max(1, trace["llm_attempts"])
+        trace["llm_errors"] = max(1, trace["llm_errors"])
         ports.trace.event("retrieval.hyde", "skipped", exc)
         return None
     except Exception as exc:
+        trace["outcome"] = "failed"
+        trace["llm_errors"] = max(1, trace["llm_errors"])
         ports.trace.event("retrieval.hyde", "skipped", exc)
         return None
     finally:

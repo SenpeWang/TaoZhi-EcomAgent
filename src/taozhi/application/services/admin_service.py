@@ -314,13 +314,18 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                     if d["state"] != "review" or not store.document_repo.has_version_chunks(c, d["id"], d["current_version"]):
                         raise Denied("资料尚未完成解析", "NOT_READY", 409)
                     store.document_repo.publish_document_state(c, d["id"])
+                    enqueue_fn = getattr(store.document_repo, "enqueue_es_outbox", None)
+                    es_ok = False
                     try:
                         if store.es_index.available():
                             rows = store.document_repo.list_version_chunks_for_index(c, d["id"], d["current_version"])
-                            store.es_index.delete_chunks(d["id"])
+                            store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
                             store.es_index.index_chunks(rows)
+                            es_ok = True
                     except Exception as exc:
                         _LOG.warning("ES 发布索引同步失败 (%s): %s", type(exc).__name__, exc)
+                    if not es_ok and callable(enqueue_fn):
+                        enqueue_fn(c, p.tenant_id, d["id"], int(d["current_version"]), "upsert")
                 elif kind == "grant":
                     if not p.superuser:
                         raise Denied()

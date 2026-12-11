@@ -2,10 +2,14 @@
 from __future__ import annotations
 
 
+from datetime import date
 import re
 from typing import Any
 
 from taozhi.domain.ranking import tokenize_zh
+
+_FUTURE_PERIOD_RE = re.compile(r"明年|下个月|下月|下季度|下个季度|未来\s*\d+\s*[天周月年]")
+_YEAR_RE = re.compile(r"(20\d{2})\s*年")
 
 _DATA_KEYWORDS = re.compile(
     "销售额|销量|GMV|营业额|成交|订单量|单量|退货率|退款率|售后率|售后工单|退换货数量"
@@ -14,8 +18,18 @@ _DATA_KEYWORDS = re.compile(
 )
 
 
-def _parse_time_range(q: str) -> dict:
-    """从自然语言问句中解析受控查询时间窗口。"""
+def has_future_period(q: str) -> bool:
+    """判断问句是否包含明确未来年份或未来时间窗，避免误走历史经营指标口径。"""
+    if _FUTURE_PERIOD_RE.search(q):
+        return True
+    current_year = date.today().year
+    return any(int(match) > current_year for match in _YEAR_RE.findall(q))
+
+
+def _parse_time_range(q: str) -> dict | None:
+    """从自然语言问句中解析受控查询时间窗口；明确未来时段返回 None。"""
+    if has_future_period(q):
+        return None
     m = re.search(r"近\s*(\d+)\s*天", q)
     if m:
         return {"days": min(int(m.group(1)), 365)}
@@ -32,8 +46,11 @@ def _parse_time_range(q: str) -> dict:
     return {"days": 30}
 
 
-def _intent_of(store: Any, conn: Any, p: Any, m: dict, q: str) -> dict:
+def _intent_of(store: Any, conn: Any, p: Any, m: dict, q: str) -> dict | None:
     """由命中指标构造受控执行意图（维度过滤从 DB 动态识别 + 时间范围）。"""
+    time_range = _parse_time_range(q)
+    if time_range is None:
+        return None
     dims = set(m["dimensions"])
     filters = {}
     channels, categories = store.bi_repo.load_bi_dimensions(conn, p.tenant_id)
@@ -47,7 +64,7 @@ def _intent_of(store: Any, conn: Any, p: Any, m: dict, q: str) -> dict:
             break
     return {
         "metric_key": m["metric_key"],
-        "intent": {"metric_key": m["metric_key"], "filters": filters, "time_range": _parse_time_range(q)},
+        "intent": {"metric_key": m["metric_key"], "filters": filters, "time_range": time_range},
         "metric_id": m["id"],
         "metric_name": m["name"],
         "metric_level": m["level"],
@@ -61,7 +78,7 @@ def may_request_metric(question: str) -> bool:
 
 def detect_data_intent(store: Any, conn: Any, p: Any, q: str) -> dict | None:
     """识别问数意图：别名强匹配（含越权检测）→ 词重叠弱匹配（阈值门控）。"""
-    if not may_request_metric(q):
+    if has_future_period(q) or not may_request_metric(q):
         return None
     all_m = store.bi_repo.list_published_metrics(conn, p.tenant_id)
     if not all_m:

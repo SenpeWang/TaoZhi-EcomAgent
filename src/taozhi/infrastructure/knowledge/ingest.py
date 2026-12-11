@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import importlib.util
 import io
-import os
+import re
+import threading
 import zipfile
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
+from taozhi.config import resolve_setting
 from taozhi.domain.errors import Denied
 from taozhi.domain.ranking import split_document_chunks
 
@@ -43,6 +45,8 @@ def validate_upload(name: str, data: bytes) -> str:
 
 OCR_PAGE_MIN_CHARS = 20
 OCR_DPI = 150
+_OCR_LOCK = threading.Lock()
+_OCR_ENGINE: Any = None
 
 
 def _ocr_available() -> bool:
@@ -51,9 +55,20 @@ def _ocr_available() -> bool:
     Returns:
         OCR 开关打开且识别库可导入时返回 True。
     """
-    if os.environ.get("ECOM_OCR_ENABLED", "true").lower() not in ("1", "true", "yes"):
+    if not resolve_setting("ocr_enabled", "ECOM_OCR_ENABLED"):
         return False
     return importlib.util.find_spec("rapidocr_onnxruntime") is not None
+
+
+def _get_ocr_engine() -> Any:
+    """线程安全惰性初始化并复用全局 RapidOCR 单例。"""
+    global _OCR_ENGINE
+    with _OCR_LOCK:
+        if _OCR_ENGINE is None:
+            from rapidocr_onnxruntime import RapidOCR
+
+            _OCR_ENGINE = RapidOCR()
+        return _OCR_ENGINE
 
 
 def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]]:
@@ -67,23 +82,48 @@ def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]
         按页的识别文本；识别库不可用时返回空列表。
     """
     import fitz
-    from rapidocr_onnxruntime import RapidOCR
 
-    engine = RapidOCR()
+    engine = _get_ocr_engine()
     results: List[Tuple[int, str]] = []
     with fitz.open(stream=data, filetype="pdf") as pdf:
         for number in page_numbers:
             if number < 1 or number > len(pdf):
                 continue
             pixmap = pdf[number - 1].get_pixmap(dpi=OCR_DPI)
-            outcome, _ = engine(pixmap.tobytes("png"))
+            with _OCR_LOCK:
+                outcome, _ = engine(pixmap.tobytes("png"))
             text = "\n".join(item[1] for item in (outcome or []))
             results.append((number, text))
     return results
 
 
+_PDF_TERMINAL_RE = re.compile(r"[。！？!?；;：:\n\]\)）”\"'》]\s*$")
+
+
+def _stitch_cross_page_lines(pages: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+    """把跨页硬折断的残缺末行拼合到前一页并保留原始页码，避免段落被翻页截断。"""
+    if len(pages) < 2:
+        return pages
+    stitched: List[Tuple[int, str]] = list(pages)
+    for idx in range(len(stitched) - 1):
+        p_num, curr = stitched[idx]
+        next_num, nxt = stitched[idx + 1]
+        curr_s = curr.rstrip()
+        nxt_l = nxt.lstrip()
+        if not curr_s or not nxt_l or _PDF_TERMINAL_RE.search(curr_s):
+            continue
+        if nxt_l.startswith(("#", "|", "-", "*", "```")):
+            continue
+        first_line, *rest = nxt_l.split("\n", 1)
+        first_line = first_line.strip()
+        if first_line and len(first_line) <= 120:
+            stitched[idx] = (p_num, f"{curr_s}{first_line}")
+            stitched[idx + 1] = (next_num, rest[0] if rest else "")
+    return [(p, t) for p, t in stitched if t.strip()] or pages
+
+
 def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tuple[int, str]]:
-    """按页提取 PDF 文本；文本层不足时回退到 OCR 识别。
+    """按页提取 PDF 文本；文本层不足时回退到 OCR 识别，并修补跨页断句。
 
     Args:
         data: PDF 字节流。
@@ -100,32 +140,64 @@ def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tu
         pages = [(i + 1, pdf[i].get_text("text")) for i in range(len(pdf))]
     empty_pages = [number for number, text in pages if len(text.strip()) < OCR_PAGE_MIN_CHARS]
     if not empty_pages or not _ocr_available():
-        return pages
+        return _stitch_cross_page_lines(pages)
     ocr_pages = {number: text for number, text in _ocr_pdf_pages(data, empty_pages)}
     merged = [(number, ocr_pages.get(number, text) if number in empty_pages else text)
               for number, text in pages]
     if not any(text.strip() for _, text in merged):
-        return pages
-    return merged
+        return _stitch_cross_page_lines(pages)
+    return _stitch_cross_page_lines(merged)
+
+
+def _format_docx_table_markdown(table: Any) -> str:
+    """将 DOCX 表格按首行表头序列化为 Markdown 表格，并对水平合并单元格去重。"""
+    rows: list[list[str]] = []
+    for row in table.rows:
+        seen_tc: set[int] = set()
+        cells: list[str] = []
+        for cell in row.cells:
+            tc_id = id(cell._tc)
+            if tc_id in seen_tc:
+                continue
+            seen_tc.add(tc_id)
+            cells.append(" ".join(cell.text.split()).replace("|", "\\|"))
+        if any(cells):
+            rows.append(cells)
+    if not rows:
+        return ""
+    width = max(len(r) for r in rows)
+    padded = [r + [""] * (width - len(r)) for r in rows]
+    lines = ["| " + " | ".join(padded[0]) + " |", "| " + " | ".join("---" for _ in range(width)) + " |"]
+    for data_row in padded[1:]:
+        lines.append("| " + " | ".join(data_row) + " |")
+    return "\n".join(lines)
 
 
 def extract_docx_text_bytes(data: bytes, table_sep: str = " | ") -> str:
-    """提取 DOCX 正文、页眉/页脚与表格文本。
-
-    页眉/页脚常携带制度版本号、备案号与生效日期；与语料读取共用本实现，
-    消除生产上传漏读页眉与评测测试走不同路径产生的假绿差异。
-    """
+    """按 XML 正文自然顺序提取 DOCX 段落、页眉/页脚与 Markdown 表格。"""
     from docx import Document
+    from docx.oxml.table import CT_Tbl
+    from docx.oxml.text.paragraph import CT_P
+    from docx.table import Table
+    from docx.text.paragraph import Paragraph
 
+    _ = table_sep
     doc = Document(io.BytesIO(data))
-    parts = [p.text for p in doc.paragraphs]
+    parts: list[str] = []
     for section in doc.sections:
-        parts.extend(p.text for p in section.header.paragraphs)
-        parts.extend(p.text for p in section.footer.paragraphs)
-    for table in doc.tables:
-        for row in table.rows:
-            parts.append(table_sep.join(cell.text.strip() for cell in row.cells))
-    return "\n".join(x for x in parts if x.strip())
+        parts.extend(p.text.strip() for p in section.header.paragraphs if p.text.strip())
+    for child in doc.element.body.iterchildren():
+        if isinstance(child, CT_P):
+            text = Paragraph(child, doc).text.strip()
+            if text:
+                parts.append(text)
+        elif isinstance(child, CT_Tbl):
+            md_table = _format_docx_table_markdown(Table(child, doc))
+            if md_table:
+                parts.append(md_table)
+    for section in doc.sections:
+        parts.extend(p.text.strip() for p in section.footer.paragraphs if p.text.strip())
+    return "\n\n".join(x for x in parts if x.strip())
 
 
 def parse(data: bytes, mime: str) -> Tuple[str, List[Tuple[int, str]]]:

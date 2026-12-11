@@ -14,7 +14,7 @@ from opentelemetry import context as otel_context
 from taozhi.application.documents.ingestion import process_ingestion_job
 from taozhi.domain.interfaces.ports import get_document_store
 from taozhi.application.evaluation.execution import process_evaluation_job
-from taozhi.application.rag.execution import process_question_job
+from taozhi.application.services.ask_service import process_question_job
 from taozhi.application.research.host import service as research_host_service
 from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.application.common.guard import guard_store
@@ -63,7 +63,7 @@ def run_job(job: dict) -> None:
     """在独立租约保护下路由执行资料解析、自主调研或问答任务。"""
     done = threading.Event()
     runtime = get_worker_runtime()
-    scope = nullcontext() if job["kind"] == "ingest" else runtime.job_trace(
+    scope = runtime.job_trace(
         job["tenant_id"], job["id"], job["run_version"], f"task.{job['kind']}",
     )
     try:
@@ -99,10 +99,37 @@ def process_next_job() -> bool:
     return True
 
 
+def _reconcile_es_outbox() -> None:
+    """对账并重试失败的 ES 发布/删除 Outbox 同步任务。"""
+    doc_store = get_document_store()
+    if not doc_store.es_index.available():
+        return
+    with doc_store.connection() as conn:
+        pending = doc_store.document_repo.claim_es_outbox(conn, limit=20)
+        for item in pending:
+            try:
+                if item["op"] == "delete":
+                    doc_store.es_index.delete_chunks(item["document_id"], tenant_id=item["tenant_id"])
+                else:
+                    rows = doc_store.document_repo.list_version_chunks_for_index(
+                        conn, item["document_id"], item["version"]
+                    )
+                    doc_store.es_index.delete_chunks(item["document_id"], tenant_id=item["tenant_id"])
+                    if rows:
+                        doc_store.es_index.index_chunks(rows)
+                doc_store.document_repo.mark_es_outbox_done(conn, item["id"])
+            except Exception as exc:
+                doc_store.document_repo.mark_es_outbox_retry(conn, item["id"], f"{type(exc).__name__}: {exc}")
+
+
 def sweep() -> None:
-    """Kafka 消费空窗对账回调：续报心跳、超时复核、补齐调研 Run 后补认领任务。"""
+    """Kafka 消费空窗对账回调：续报心跳、超时复核、ES Outbox 补偿与调研对账。"""
     heartbeat()
     get_worker_runtime().expire_stale_reviews()
+    try:
+        _reconcile_es_outbox()
+    except Exception:
+        pass
     try:
         research_host_service.dispatch_pending_runs(get_research_store())
     except Exception:

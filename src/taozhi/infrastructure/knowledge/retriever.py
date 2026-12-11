@@ -10,6 +10,8 @@
 """
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -47,22 +49,34 @@ GATE_MARGIN = 0.06
 
 
 def _ranks(scores):
-    """把分值数组转换为从 1 起的排名数组（分值越高排名越靠前）。
+    """把分值数组转换为从 1 起的平均并列排名数组（同分等权，不受 SQL 行序偏置）。
 
     Args:
         scores: 各候选的分值数组。
 
     Returns:
-        与输入等长、从 1 起的排名数组。
+        与输入等长、从 1 起的浮点平均排名数组。
     """
-    order = np.argsort(-scores)
-    ranks = np.empty(len(scores), dtype=np.int64)
-    ranks[order] = np.arange(1, len(scores) + 1)
+    arr = np.asarray(scores, dtype=np.float64)
+    n = len(arr)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    order = np.argsort(-arr, kind="mergesort")
+    sorted_vals = arr[order]
+    ranks = np.empty(n, dtype=np.float64)
+    i = 0
+    while i < n:
+        j = i + 1
+        while j < n and sorted_vals[j] == sorted_vals[i]:
+            j += 1
+        avg_rank = 0.5 * ((i + 1) + j)
+        ranks[order[i:j]] = avg_rank
+        i = j
     return ranks
 
 
 def _semantic_matrix(conn, tenant_id, chunks, dim):
-    """返回与 chunks 对齐的向量矩阵及存在标记；缺失向量补算并写缓存，失败返回 None。"""
+    """返回与 chunks 对齐的向量矩阵及存在标记；缺失向量仅在内存补算，不在热检索路径同步写库。"""
     try:
         mats = [to_vector(c.get("embedding")) for c in chunks]
         mats = [v if (v is not None and len(v) == dim) else None for v in mats]
@@ -78,11 +92,6 @@ def _semantic_matrix(conn, tenant_id, chunks, dim):
                 return None
             for i, v in zip(picked, vecs):
                 mats[i] = np.asarray(v, dtype="float32")
-                try:
-                    with database_connection() as bc:
-                        bc.execute("UPDATE chunks SET embedding=%s WHERE id=%s", (mats[i], chunks[i]["id"]))
-                except Exception as exc:
-                    record_diagnostic("storage.write", "skipped", exc)
         rows = [m for m in mats if m is not None]
         if not rows:
             return None
@@ -92,13 +101,15 @@ def _semantic_matrix(conn, tenant_id, chunks, dim):
         return None
 
 
-def _es_rank_signal(rank_map, chunks, extra_rank=None):
-    """把排名表转成与 chunks 对齐的 RRF 信号分；未上榜的排在末尾。"""
-    n = extra_rank if extra_rank is not None else len(chunks) + 1
-    out = np.full(len(chunks), 1.0 / (RRF_K + min(n, len(chunks) + 1)))
+def _rrf_from_ranks(rank_map: dict, chunks: list) -> np.ndarray:
+    """把稀疏召回名次表直接转换为单次 RRF 分值；未上榜切片贡献为 0。"""
+    out = np.zeros(len(chunks), dtype=np.float64)
+    if not rank_map:
+        return out
     for i, c in enumerate(chunks):
-        if c["id"] in rank_map:
-            out[i] = 1.0 / (RRF_K + rank_map[c["id"]])
+        rank = rank_map.get(c["id"])
+        if rank is not None:
+            out[i] = 1.0 / (RRF_K + rank)
     return out
 
 
@@ -113,12 +124,12 @@ def _rerank_text(title: str, text: str, max_chars: int) -> str:
     return f"{text[: max_chars - len(suffix)]}{suffix}"
 
 
-def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[str, Any]] = None):
+def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[str, Any]] = None, *, cfg: Config | None = None):
     """RRF 融合后的候选精排，返回 [(下标, 精排分或 None)]，输入附带文档标题以消除盲区。"""
-    cfg = load_config()
-    fused_order = [int(i) for i in np.argsort(-fused) if fused[i] >= RRF_FLOOR]
+    cfg = cfg or load_config()
+    fused_order = [int(i) for i in np.argsort(-fused, kind="mergesort") if fused[i] >= RRF_FLOOR]
     if not fused_order:
-        fused_order = [int(i) for i in np.argsort(-fused)]
+        fused_order = [int(i) for i in np.argsort(-fused, kind="mergesort")]
     if not cfg.rerank_enabled or len(fused_order) < 2:
         if trace_out is not None:
             trace_out.update(rerank_ms=0, rerank_used=False, rerank_fallback=False)
@@ -135,7 +146,7 @@ def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[s
         scores = np.asarray(rerank_client(query, rerank_texts), dtype="float32")
         if trace_out is not None:
             trace_out.update(rerank_ms=int((time.perf_counter() - t0) * 1000), rerank_used=True, rerank_fallback=False)
-        return [(cand[j], float(scores[j])) for j in np.argsort(-scores)]
+        return [(cand[j], float(scores[j])) for j in np.argsort(-scores, kind="mergesort")]
     except Exception as exc:
         record_diagnostic("retrieval.rerank", "fallback", exc)
         if trace_out is not None:
@@ -143,10 +154,69 @@ def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[s
         return [(i, None) for i in cand]
 
 
-def _finalize(query, chunks, fused, limit, allowed, p, trace_out: Optional[Dict[str, Any]] = None):
-    """结果装配：带标题精排 → 低分过滤 → 版本/多实体排序校正 → 同文档限流 → 超长截断。"""
-    cfg = load_config()
-    ranked = _rerank_order(query, chunks, fused, allowed=allowed, trace_out=trace_out)
+def _neighbor_context_map(conn: Any, tenant_id: str, selected_chunks: list[dict]) -> dict[str, tuple[str, str]]:
+    """为高分命中切片读取同文档同版本相邻序号（ordinal ± 1）片段，用于上下文补全。"""
+    if conn is None or not selected_chunks:
+        return {}
+    targets: dict[tuple[str, int], set[int]] = {}
+    for c in selected_chunks:
+        ordinal = c.get("ordinal")
+        doc_id = c.get("document_id")
+        version = c.get("version")
+        if doc_id is None or version is None or not isinstance(ordinal, int):
+            continue
+        bucket = targets.setdefault((str(doc_id), int(version)), set())
+        if ordinal > 0:
+            bucket.add(ordinal - 1)
+        bucket.add(ordinal + 1)
+    if not targets:
+        return {}
+    by_coord: dict[tuple[str, int, int], str] = {}
+    doc_ids = list({doc_id for doc_id, _ in targets})
+    ordinals = sorted({ord_val for s in targets.values() for ord_val in s})
+    try:
+        rows = fetch_all(
+            conn,
+            "SELECT document_id,version,ordinal,text FROM chunks "
+            "WHERE tenant_id=%s AND document_id=ANY(%s) AND ordinal=ANY(%s)",
+            (tenant_id, doc_ids, ordinals),
+        )
+        for row in rows:
+            coord = (str(row.get("document_id")), int(row.get("version") or 0), int(row.get("ordinal") or -1))
+            if coord in by_coord or not row.get("text"):
+                continue
+            by_coord[coord] = str(row["text"])
+    except Exception:
+        return {}
+    out: dict[str, tuple[str, str]] = {}
+    for c in selected_chunks:
+        ordinal = c.get("ordinal")
+        if not isinstance(ordinal, int):
+            continue
+        doc_id = str(c["document_id"])
+        version = int(c["version"])
+        prev_txt = by_coord.get((doc_id, version, ordinal - 1), "") if ordinal > 0 else ""
+        next_txt = by_coord.get((doc_id, version, ordinal + 1), "")
+        if prev_txt or next_txt:
+            out[str(c["id"])] = (prev_txt, next_txt)
+    return out
+
+
+def _finalize(
+    query,
+    chunks,
+    fused,
+    limit,
+    allowed,
+    p,
+    trace_out: Optional[Dict[str, Any]] = None,
+    *,
+    cfg: Config | None = None,
+    conn: Any = None,
+):
+    """结果装配：带标题精排 → 低分过滤 → 版本/多实体排序校正 → 同文档限流 → 文本去重 → 相邻上下文扩展。"""
+    cfg = cfg or load_config()
+    ranked = _rerank_order(query, chunks, fused, allowed=allowed, trace_out=trace_out, cfg=cfg)
     top = next((s for _, s in ranked if s is not None), None)
     if top is not None:
         floor = max(cfg.rerank_min_score, top * cfg.rerank_relative)
@@ -158,10 +228,16 @@ def _finalize(query, chunks, fused, limit, allowed, p, trace_out: Optional[Dict[
         query, ranked, chunks, allowed, limit, cfg.max_chunks_per_doc, int(getattr(cfg, "entity_quota", 2))
     )
 
+    ordered_chunks = [chunks[int(i)] for i, _ in ranked]
+    deduped_ids = {c["id"] for c in dedup_chunks_by_text(ordered_chunks)}
+    ranked = [(i, score) for i, score in ranked if chunks[int(i)]["id"] in deduped_ids]
+    if trace_out is not None:
+        trace_out["rerank_count"] = len(ranked)
+
     per_doc: Dict[str, int] = {}
-    result = []
+    picked: list[tuple[dict, float | None, float]] = []
     for i, score in ranked:
-        if len(result) >= limit:
+        if len(picked) >= limit:
             break
         c = chunks[int(i)]
         d = allowed.get(c["document_id"])
@@ -170,7 +246,29 @@ def _finalize(query, chunks, fused, limit, allowed, p, trace_out: Optional[Dict[
         if per_doc.get(d["id"], 0) >= cfg.max_chunks_per_doc:
             continue
         per_doc[d["id"]] = per_doc.get(d["id"], 0) + 1
-        text = c["text"] if p.superuser else redact(c["text"])
+        picked.append((c, score, float(fused[i])))
+
+    neighbor_map = _neighbor_context_map(conn, p.tenant_id, [c for c, _, _ in picked])
+    result = []
+    for c, score, fused_score in picked:
+        d = allowed[c["document_id"]]
+        raw_text = c["text"]
+        prev_txt, next_txt = neighbor_map.get(str(c["id"]), ("", ""))
+        if prev_txt or next_txt:
+            budget_left = max(0, cfg.quote_max_chars - len(raw_text) - 8)
+            snippet_parts = []
+            if prev_txt and budget_left >= 60 and prev_txt.strip() not in raw_text:
+                tail = prev_txt[-min(len(prev_txt), budget_left // 2):].strip()
+                if tail:
+                    snippet_parts.append(tail)
+                    budget_left -= len(tail)
+            snippet_parts.append(raw_text)
+            if next_txt and budget_left >= 60 and next_txt.strip() not in raw_text:
+                head = next_txt[:min(len(next_txt), budget_left)].strip()
+                if head:
+                    snippet_parts.append(head)
+            raw_text = "\n".join(snippet_parts)
+        text = raw_text if p.superuser else redact(raw_text)
         truncated = len(text) > cfg.quote_max_chars
         if truncated:
             text = text[: cfg.quote_max_chars] + "…（正文过长已截断）"
@@ -188,31 +286,34 @@ def _finalize(query, chunks, fused, limit, allowed, p, trace_out: Optional[Dict[
                 node_id=d["node_id"],
                 tenant_id=p.tenant_id,
                 ai_allowed=d["ai_allowed"],
-                score=round(float(fused[i]), 4),
+                score=round(fused_score, 4),
                 kind="document",
                 rerank_score=None if score is None else round(score, 4),
                 truncated=truncated,
             )
         )
+    if trace_out is not None:
+        trace_out["final_count"] = len(result)
     return result
 
 
-def _ann_gate(chunks, vecs, qv, max_dist):
-    """ANN 距离闸门（两级判定）：先判有没有相关证据，再裁偏离过远的尾部。"""
-    if qv is None:
+def _ann_gate(chunks, vecs, qv, max_dist, hyde_vec=None):
+    """ANN 距离闸门（两级判定）：启用 HyDE 时按 query/HyDE 最小余弦距离判别相关性。"""
+    if qv is None and hyde_vec is None:
         return chunks, vecs
-    q = np.asarray(qv, dtype="float32").reshape(-1)
+    q = np.asarray(qv, dtype="float32").reshape(-1) if qv is not None else None
+    hq = np.asarray(hyde_vec, dtype="float32").reshape(-1) if hyde_vec is not None else None
 
     def _d(v):
-        """计算候选向量与查询向量的余弦距离。
-
-        Args:
-            v: 候选向量。
-
-        Returns:
-            余弦距离；向量缺失或维度不符时返回 None。
-        """
-        return None if (v is None or len(v) != SEMANTIC_DIM) else 1.0 - float(v @ q)
+        """计算候选向量到 query / HyDE 向量的最小余弦距离。"""
+        if v is None or len(v) != SEMANTIC_DIM:
+            return None
+        dists = []
+        if q is not None and len(q) == SEMANTIC_DIM:
+            dists.append(1.0 - float(v @ q))
+        if hq is not None and len(hq) == SEMANTIC_DIM:
+            dists.append(1.0 - float(v @ hq))
+        return min(dists) if dists else None
 
     dists = [_d(v) for v in vecs]
     known = [d for d in dists if d is not None]
@@ -226,11 +327,20 @@ def _ann_gate(chunks, vecs, qv, max_dist):
 
 
 def _pg_ann(conn, tenant_id, allowed_ids, qv, size=200):
-    """PG pgvector ANN（HNSW 近似近邻）：授权文档当前版本内按余弦距离取前 size。"""
+    """PG pgvector ANN（HNSW 近似近邻）：调高 ef_search 并在支持时开启迭代扫描。"""
     with conn.transaction():
+        try:
+            conn.execute("SET LOCAL hnsw.ef_search = 100")
+        except Exception:
+            pass
+        try:
+            with conn.transaction():
+                conn.execute("SET LOCAL hnsw.iterative_scan = relaxed_order")
+        except Exception:
+            pass
         rows = fetch_all(
             conn,
-            """SELECT c.id FROM chunks c JOIN documents d ON d.id=c.document_id AND d.current_version=c.version
+            """SELECT c.id FROM chunks c JOIN documents d ON d.id=c.document_id AND COALESCE(d.published_version, d.current_version)=c.version
             WHERE c.tenant_id=%s AND c.document_id=ANY(%s) AND c.embedding IS NOT NULL
             ORDER BY c.embedding <=> %s::vector LIMIT %s""",
             (tenant_id, list(allowed_ids), qv, size),
@@ -247,7 +357,7 @@ def _mention_chunk_ids(conn, tenant_id: str, allowed_ids: list, entities: List[s
         rows = fetch_all(
             conn,
             "SELECT f.chunk_id FROM knowledge_mentions f "
-            "JOIN documents d ON d.id=f.document_id AND d.current_version=f.version "
+            "JOIN documents d ON d.id=f.document_id AND COALESCE(d.published_version, d.current_version)=f.version "
             "WHERE f.tenant_id=%s AND f.document_id=ANY(%s) AND UPPER(f.entity)=%s LIMIT %s",
             (tenant_id, allowed_ids, ent.upper(), quota),
         )
@@ -306,29 +416,20 @@ def search_documents(
     doc_id_prefix: Optional[str] = None,
 ):
     """授权文档集内执行混合检索（ES BM25 + PG pgvector + 词重叠 + 字符 TF-IDF + HyDE）并精排返回。"""
+    local_trace: Dict[str, Any] = trace_out if trace_out is not None else {}
     with node_span("knowledge.search", "RETRIEVER") as span:
-        documents = _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, doc_id_prefix)
+        documents = _search_authorized_documents(conn, p, query, limit, hyde_vector, local_trace, doc_id_prefix)
         record_retrieval(len(documents))
         if span is not None:
             span.set_attribute("retrieval.result_count", len(documents))
+            for key in ("bm25_count", "ann_count", "hyde_count", "fused_count", "rerank_count", "final_count"):
+                if key in local_trace:
+                    span.set_attribute(f"retrieval.{key}", int(local_trace[key]))
         return documents
 
 
 def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, doc_id_prefix):
-    """在授权文档集内执行混合召回、融合排序并回填追踪耗时。
-
-    Args:
-        conn: 数据库连接。
-        p: 当前主体。
-        query: 检索问题。
-        limit: 返回条数上限。
-        hyde_vector: HyDE 查询向量；None 表示不做语义扩展。
-        trace_out: 检索追踪字典，用于回填耗时与降级标记。
-        doc_id_prefix: 文档编号前缀过滤。
-
-    Returns:
-        精排后的授权证据列表。
-    """
+    """在授权文档集内执行并发混合召回、融合排序并回填完整漏斗追踪。"""
     t_total = time.perf_counter()
     tr: Dict[str, Any] = {
         "embed_ms": 0,
@@ -342,46 +443,66 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
         "rerank_used": False,
         "rerank_fallback": False,
         "ann_blocked": False,
+        "bm25_count": 0,
+        "ann_count": 0,
+        "hyde_count": 0,
+        "fused_count": 0,
+        "rerank_count": 0,
+        "final_count": 0,
     }
     try:
+        cfg = load_config()
         allowed = readable_published_documents(conn, p, doc_id_prefix)
         if not allowed:
             return []
         explicit_ids = _explicit_title_document_ids(query, allowed)
         if explicit_ids:
             allowed = {key: value for key, value in allowed.items() if str(key) in explicit_ids}
-        qv = None
-        bm25_rank = None
+
+        def _fetch_query_vec() -> tuple[Any, int]:
+            """执行查询向量编码并返回 (向量, 耗时毫秒)。"""
+            t_start = time.perf_counter()
+            vec = None
+            try:
+                from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_query
+
+                if embed_available():
+                    vec = encode_query(query)
+                else:
+                    record_diagnostic("retrieval.embedding_unavailable", "fallback")
+            except Exception as exc:
+                record_diagnostic("retrieval.embedding", "fallback", exc)
+                vec = None
+            return vec, int((time.perf_counter() - t_start) * 1000)
+
+        def _fetch_es_bm25() -> tuple[dict | None, bool, bool, int]:
+            """执行 Elasticsearch BM25 检索并返回 (名次映射, es_used, es_fallback, 耗时毫秒)。"""
+            t_start = time.perf_counter()
+            rank_map = None
+            used = False
+            fallback = False
+            try:
+                from taozhi.infrastructure.knowledge import es_index
+
+                if cfg.es_enabled:
+                    rank_map = es_index.search_bm25(p.tenant_id, list(allowed), query)
+                    used = True
+                else:
+                    fallback = True
+            except Exception as exc:
+                record_diagnostic("retrieval.lexical", "fallback", exc)
+                rank_map = None
+                fallback = True
+            return rank_map, used, fallback, int((time.perf_counter() - t_start) * 1000)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            emb_future = pool.submit(copy_context().run, _fetch_query_vec)
+            es_future = pool.submit(copy_context().run, _fetch_es_bm25)
+            qv, tr["embed_ms"] = emb_future.result()
+            bm25_rank, tr["es_used"], tr["es_fallback"], tr["es_ms"] = es_future.result()
+
         ann_rank = None
         hyde_rank = None
-        t_emb = time.perf_counter()
-        try:
-            from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_query
-
-            if embed_available():
-                qv = encode_query(query)
-            else:
-                record_diagnostic("retrieval.embedding_unavailable", "fallback")
-        except Exception as exc:
-            record_diagnostic("retrieval.embedding", "fallback", exc)
-            qv = None
-        tr["embed_ms"] = int((time.perf_counter() - t_emb) * 1000)
-
-        t_es = time.perf_counter()
-        try:
-            from taozhi.infrastructure.knowledge import es_index
-
-            if load_config().es_enabled:
-                bm25_rank = es_index.search_bm25(p.tenant_id, list(allowed), query)
-                tr["es_used"] = True
-            else:
-                tr["es_fallback"] = True
-        except Exception as exc:
-            record_diagnostic("retrieval.lexical", "fallback", exc)
-            bm25_rank = None
-            tr["es_fallback"] = True
-        tr["es_ms"] = int((time.perf_counter() - t_es) * 1000)
-
         if qv is not None:
             t_ann = time.perf_counter()
             try:
@@ -400,34 +521,42 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
                 hyde_rank = None
             tr["hyde_ann_ms"] = int((time.perf_counter() - t_hy) * 1000)
 
+        tr["bm25_count"] = len(bm25_rank or {})
+        tr["ann_count"] = len(ann_rank or {})
+        tr["hyde_count"] = len(hyde_rank or {})
+
         if bm25_rank or ann_rank or hyde_rank:
             entities = extract_entities(query)
             mention_ids = _mention_chunk_ids(
-                conn, p.tenant_id, list(allowed), entities, int(getattr(load_config(), "entity_quota", 2))
+                conn, p.tenant_id, list(allowed), entities, int(getattr(cfg, "entity_quota", 2))
             )
             ids = list(dict.fromkeys(list(bm25_rank or {}) + list(ann_rank or {}) + list(hyde_rank or {}) + mention_ids))
             chunks = fetch_all(
                 conn,
                 "SELECT c.*, d.title AS doc_title FROM chunks c "
-                "JOIN documents d ON d.id=c.document_id AND d.current_version=c.version "
+                "JOIN documents d ON d.id=c.document_id AND COALESCE(d.published_version, d.current_version)=c.version "
                 "WHERE c.tenant_id=%s AND c.document_id=ANY(%s) AND c.id=ANY(%s) "
                 "ORDER BY c.document_id, c.ordinal",
                 (p.tenant_id, list(allowed), ids),
             )
             if not chunks:
                 return []
-            chunks = dedup_chunks_by_text(chunks)
             vecs = [to_vector(c.get("embedding")) for c in chunks]
             pre_gate_n = len(chunks)
-            chunks, vecs = _ann_gate(chunks, vecs, qv, load_config().ann_max_distance)
+            chunks, vecs = _ann_gate(chunks, vecs, qv, cfg.ann_max_distance, hyde_vec=hyde_vector)
             if pre_gate_n > 0 and not chunks:
                 tr["ann_blocked"] = True
                 return []
-            tfidf_cap = int(getattr(load_config(), "tfidf_max_features", Config.tfidf_max_features))
+            tr["fused_count"] = len(chunks)
+            tfidf_cap = int(getattr(cfg, "tfidf_max_features", Config.tfidf_max_features))
             _, _, overlap, dense = _lexical_signals(query, chunks, tfidf_cap)
-            signals = [_es_rank_signal(bm25_rank or {}, chunks), _es_rank_signal(ann_rank or {}, chunks), overlap, dense]
+            fused = (
+                _rrf_from_ranks(bm25_rank or {}, chunks)
+                + _rrf_from_ranks(ann_rank or {}, chunks)
+            )
+            signals = [overlap, dense]
             if hyde_rank:
-                signals.append(_es_rank_signal(hyde_rank, chunks))
+                fused += _rrf_from_ranks(hyde_rank, chunks)
             else:
                 present = [v is not None and len(v) == SEMANTIC_DIM for v in vecs]
                 if any(present) and hyde_vector is not None:
@@ -436,30 +565,29 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
                     hy = np.zeros(len(chunks))
                     hy[idx] = cosine_similarity(matrix, np.asarray(hyde_vector, dtype="float32").reshape(1, -1)).reshape(-1)
                     signals.append(hy)
-            fused = np.zeros(len(chunks))
             for s in signals:
                 if np.max(s) > np.min(s):
                     fused += 1.0 / (RRF_K + _ranks(s))
-            return _finalize(query, chunks, fused, limit, allowed, p, trace_out=tr)
+            return _finalize(query, chunks, fused, limit, allowed, p, trace_out=tr, cfg=cfg, conn=conn)
 
         chunks = fetch_all(
             conn,
             "SELECT c.*, d.title AS doc_title FROM chunks c "
-            "JOIN documents d ON d.id=c.document_id AND d.current_version=c.version "
+            "JOIN documents d ON d.id=c.document_id AND COALESCE(d.published_version, d.current_version)=c.version "
             "WHERE c.tenant_id=%s AND c.document_id=ANY(%s) ORDER BY c.document_id, c.ordinal LIMIT 20000",
             (p.tenant_id, list(allowed)),
         )
         if not chunks:
             return []
-        chunks = dedup_chunks_by_text(chunks)
         if qv is not None:
             vecs = [to_vector(c.get("embedding")) for c in chunks]
             pre_gate_n = len(chunks)
-            chunks, vecs = _ann_gate(chunks, vecs, qv, load_config().ann_max_distance)
+            chunks, vecs = _ann_gate(chunks, vecs, qv, cfg.ann_max_distance, hyde_vec=hyde_vector)
             if pre_gate_n > 0 and not chunks:
                 tr["ann_blocked"] = True
                 return []
-        tfidf_cap = int(getattr(load_config(), "tfidf_max_features", Config.tfidf_max_features))
+        tr["fused_count"] = len(chunks)
+        tfidf_cap = int(getattr(cfg, "tfidf_max_features", Config.tfidf_max_features))
         tokens, terms, overlap, dense = _lexical_signals(query, chunks, tfidf_cap)
         scores = np.maximum(np.asarray(BM25Okapi(tokens).get_scores(terms)), 0)
         signals = [scores, dense, overlap]
@@ -482,7 +610,7 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
         for s in signals:
             if np.max(s) > np.min(s):
                 fused += 1.0 / (RRF_K + _ranks(s))
-        return _finalize(query, chunks, fused, limit, allowed, p, trace_out=tr)
+        return _finalize(query, chunks, fused, limit, allowed, p, trace_out=tr, cfg=cfg, conn=conn)
     finally:
         tr["total_ms"] = int((time.perf_counter() - t_total) * 1000)
         if trace_out is not None:

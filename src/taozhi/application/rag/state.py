@@ -12,7 +12,7 @@ class State(TypedDict, total=False):
     """企业知识问答 LangGraph 状态契约。
 
     ``phase`` 记录当前已完成节点写入的阶段，各阶段新增字段如下：
-    ``question_routed`` 写 ``route``、``selected_agents`` 与 ``live_fields``；
+    ``question_routed`` 写 ``selected_agents``、``live_fields`` 与 ``conversation_id``；
     ``live_data_loaded`` 写 ``business`` 与业务来源；
     ``context_ready`` 写 ``evidence``、``sources``、``business`` 与 ``retrieval_decision``；
     ``claims_extracted`` 写 ``findings`` 与 ``missing``；
@@ -21,8 +21,8 @@ class State(TypedDict, total=False):
 
     job_id: str
     run_version: int
+    conversation_id: str
     phase: RagPhase
-    route: Literal["realtime", "knowledge"]
     question: str
     selected_agents: list
     live_fields: dict[str, dict[str, str]]
@@ -32,7 +32,6 @@ class State(TypedDict, total=False):
     prior_question_id: str | None
     retrieval_decision: RetrievalDecision
     retrieval_search_count: int
-    retrieval_attempts: int
     retrieval_retry_reason: str
     findings: list
     verification_issue: VerificationIssue

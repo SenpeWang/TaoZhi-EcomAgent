@@ -16,9 +16,18 @@ _SPECIALIST_SYSTEM = (
     "请逐条回答职责范围内的子问，核对相关表格数值、前提和例外条件。"
     "每条 quote 选择能回答子问的完整原句，保留型号、适用条件、否定及例外。普通事实的 claim 原样填写 quote。"
     "需要验算时，quote 给出计算依据，claim 只填四则算式，如 299 - 39 - 12 = 248；操作数必须来自该引用或用户明确给出的输入。"
-    '返回 JSON：{"findings":[{"claim":"原句或算式","evidence_index":0,"quote":"逐字原文"}],"missing":["未覆盖的子问"]}。'
-    "资料无法回答时，将该子问记入 missing。"
+    '返回 JSON：{"findings":[{"claim":"原句或算式","evidence_index":0,"quote":"逐字原文"}],"missing":["未覆盖的子问"],"abstain":false}。'
+    "资料无法回答时，将该子问记入 missing 或设置 abstain=true，禁止编造引用。"
     "会话摘要不是证据，不得作为 quote 或 claim 的来源。"
+)
+
+_SYNTHESIS_SYSTEM = (
+    "你是电商企业知识问答排版助手。请严格根据给定「已核验结论」与对应编号 [1]、[2]...，组织简洁、清晰、自然的中文答复。\n"
+    "铁律：\n"
+    "1. 只能使用给定已核验结论中的事实、数字、条件与例外，严禁补充任何外部知识或自行推断的数字。\n"
+    "2. 每条结论结尾或关键事实后保留对应来源标号（如 [1]、[2]），不得引用超出列表范围的编号。\n"
+    "3. 若存在缺失要点（missing），如实简洁提示哪些部分缺少依据，不得编造或兜底承诺。\n"
+    "4. 直接输出答复正文，不要输出 JSON 或多余寒暄。"
 )
 
 _GENERAL_FALLBACK_SYSTEM = (
@@ -26,17 +35,6 @@ _GENERAL_FALLBACK_SYSTEM = (
     "请基于通用常识客观、简洁地回答用户问题。\n"
     "注意：你没有访问任何企业内部资料，严禁冒充企业官方政策、商品价格、售后承诺或经营数据。"
 )
-
-_DIGEST_COMPACT_SYSTEM = (
-    "你是会话摘要压缩器。只压缩已核验结论，不新增结论、不改写数字与文档编号。"
-)
-
-_DIGEST_COMPACT_USER = """请把下面的会话结论压成不超过 {{max_tokens}} token 的要点清单：
-1. 保留结论中的数字、条件与文档编号，不得合并或改写；
-2. 删除重复结论，保留未解决问题；
-3. 只输出要点正文。
-原文：
-{{payload}}"""
 
 RAG_PROMPTS = PromptCatalog(
     [
@@ -59,13 +57,12 @@ RAG_PROMPTS = PromptCatalog(
             output_schema="json:specialist_output",
         ),
         PromptSpec(
-            id="rag.context.compact",
+            id="rag.synthesis",
             owner="runtime",
             version=RAG_PROMPT_VERSION,
-            purpose="会话摘要压缩（预留：后续开启模型摘要时使用）",
+            purpose="基于已核验事实流式合成自然语言答复",
             model_tier="fast",
-            system_template=_DIGEST_COMPACT_SYSTEM,
-            user_template=_DIGEST_COMPACT_USER,
+            system_template=_SYNTHESIS_SYSTEM,
             output_schema="text",
         ),
         PromptSpec(

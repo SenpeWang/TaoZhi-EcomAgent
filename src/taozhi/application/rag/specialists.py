@@ -18,11 +18,13 @@ from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.privacy import redact
 from taozhi.domain.rag_verification import SPECIALIST_AGENTS, cited_paragraphs, conflicting_findings, fact_subjects, is_finance_evidence, missing_models, norm_text, supported_finding_text
 from taozhi.domain.text_guard import detect_injection
+from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.application.common.task_guard import authorized_running_task, empty_token_usage, merge_token_usage, validate_task_execution
 from taozhi.application.memory.context import token_profile
 from taozhi.application.memory.recall import render_digest
 from taozhi.application.services.task_output import publish_answer_delta
+from taozhi.domain.context_budget import estimate_tokens
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
@@ -39,6 +41,7 @@ class SpecialistOutput(BaseModel):
 
     findings: list[_SpecialistFinding] = Field(default_factory=list, description="经原文逐字引用支撑的核验结论列表")
     missing: list[str] = Field(default_factory=list, description="给定资料中缺失且无法核验的要点")
+    abstain: bool = Field(default=False, description="给定资料不足以回答职责子问时显式拒答标记")
 
 
 def run_specialists(state: State) -> dict:
@@ -80,14 +83,30 @@ def run_specialists(state: State) -> dict:
 
         quote_cap = config.quote_max_chars
         profile = token_profile(settings)
+        evidence_budget = int(settings.context_evidence_budget_tokens)
+        packed_evidence: list[dict] = []
+        used_evidence_tokens = 0
+        for i, e in enumerate(evidence):
+            if i not in indices:
+                continue
+            item = {"index": i, "quote": redact(e["quote"][:quote_cap]), "title": redact(e["title"])}
+            item_tokens = estimate_tokens(item["title"] + item["quote"], profile=profile)
+            if packed_evidence and used_evidence_tokens + item_tokens > evidence_budget:
+                break
+            packed_evidence.append(item)
+            used_evidence_tokens += item_tokens
         digest_text = render_digest(
             state.get("conversation_digest"),
             max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
         )
-        with telemetry.node_span("context.prepare_specialist", "CHAIN", {"context.evidence_count": len(indices)}) as span:
+        with telemetry.node_span(
+            "context.prepare_specialist",
+            "CHAIN",
+            {"context.evidence_count": len(packed_evidence), "context.evidence_tokens": used_evidence_tokens},
+        ) as span:
             payload: dict = {
                 "问题": redact(state["question"]),
-                "授权资料": [{"index": i, "quote": redact(e["quote"][:quote_cap]), "title": redact(e["title"])} for i, e in enumerate(evidence) if i in indices],
+                "授权资料": packed_evidence,
             }
             if digest_text:
                 payload["会话摘要（非证据，不得引用）"] = digest_text
@@ -111,6 +130,8 @@ def run_specialists(state: State) -> dict:
 
         started = time.monotonic()
         outcome = "ok"
+        abstained = False
+        has_output = False
         with usage_scope() as specialist_usage:
             try:
                 data = get_rag_ports().model.chat_json(
@@ -123,14 +144,20 @@ def run_specialists(state: State) -> dict:
                     data = data.model_dump()
                 if not isinstance(data, dict):
                     raise ValueError()
-                for f in (data.get("findings") or [])[:8]:
+                raw_findings = data.get("findings") or []
+                raw_missing = data.get("missing") or []
+                abstained = bool(data.get("abstain"))
+                has_output = bool(raw_findings or raw_missing or abstained)
+                for f in raw_findings[:8]:
                     i = f.get("evidence_index")
                     if type(i) is int and i in indices:
                         agent_findings.append(dict(role=specialist_id, claim=f.get("claim"), evidence_index=i, quote=f.get("quote")))
                     else:
                         agent_missing.append(f"{specialist_name}未找到对应的授权引用。")
-                if data.get("missing"):
+                if raw_missing:
                     agent_missing.append(f"{specialist_name}所获资料未覆盖该角色的全部子问。")
+                elif abstained:
+                    agent_missing.append(f"{specialist_name}确认当前资料不足以回答该角色子问。")
             except Exception as exc:
                 telemetry.record_diagnostic("workflow.summary", "fallback", exc)
                 agent_missing.append(specialist_name + "模型暂时不可用。")
@@ -147,6 +174,8 @@ def run_specialists(state: State) -> dict:
         return {
             "findings": agent_findings,
             "missing": agent_missing,
+            "abstained": abstained,
+            "has_output": has_output,
             "usage": {
                 "role": specialist_id,
                 "elapsed_ms": elapsed,
@@ -183,6 +212,7 @@ def run_specialists(state: State) -> dict:
 
     all_findings, all_missing, all_usage = [], [], []
     actual_calls = 0
+    ok_outputs: list[bool] = []
     token_usage = state.get("token_usage") or empty_token_usage()
     with ThreadPoolExecutor(max_workers=min(len(selected_agents), max(1, config.specialist_concurrency))) as pool:
         futures = [pool.submit(copy_context().run, run_specialist, role) for role in selected_agents]
@@ -192,6 +222,8 @@ def run_specialists(state: State) -> dict:
             all_missing.extend(res["missing"])
             usage_record = res["usage"]
             all_usage.append(usage_record)
+            if usage_record.get("outcome") == "ok":
+                ok_outputs.append(bool(res.get("has_output")))
             if usage_record.get("outcome") in ("ok", "failed"):
                 actual_calls += 1
                 token_usage = merge_token_usage(token_usage, usage_record["role"], usage_record)
@@ -209,12 +241,12 @@ def run_specialists(state: State) -> dict:
         result["verification_issue"] = "model_unavailable"
     elif "budget_exhausted" in outcomes:
         result["verification_issue"] = "budget_exhausted"
-    elif not all_findings and state.get("evidence"):
+    elif not all_findings and state.get("evidence") and (not ok_outputs or not any(ok_outputs)):
         result["verification_issue"] = "model_empty_output"
     return result
 
 
-def ground_findings(state: State) -> dict:
+def ground_findings(state: State, *, stream_verbatim: bool | None = None) -> dict:
     """逐条核验事实与引文，发布允许预览的结论并保留通过核验的事实。"""
     _, job = validate_task_execution(state, "事实、数字与引用核验", 82)
     review = job["payload"].get("require_review", False)
@@ -246,10 +278,11 @@ def ground_findings(state: State) -> dict:
         if claim_key not in seen:
             findings.append(finding)
             seen.add(claim_key)
-    can_stream = not (review or hard or state["external_blocked"])
+    effective_stream = bool(state.get("stream_verbatim", True)) if stream_verbatim is None else bool(stream_verbatim)
+    can_stream = effective_stream and not (review or hard or state["external_blocked"])
     if can_stream:
         for paragraph in cited_paragraphs(state["question"], state["evidence"], findings):
-            publish_answer_delta(get_rag_ports().services, state["job_id"], state["run_version"], paragraph, state["sources"])
+            publish_answer_delta(get_services_store(), state["job_id"], state["run_version"], paragraph, state["sources"])
     subjects = fact_subjects(state["question"])
     if len(subjects) > 1:
         covered = fact_subjects("\n".join(f["claim"] for f in findings))

@@ -17,7 +17,7 @@ from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence.access_repo import load_principal, can_read
 from taozhi.interface.worker import process_next_job
 from taozhi.application.common.task_guard import validate_task_execution
-from taozhi.application.rag.execution import process_question_job
+from taozhi.application.services.ask_service import process_question_job
 from taozhi.infrastructure.persistence.job_repo import claim_next_job, create_job
 from taozhi.infrastructure.persistence.span_repo import write_spans
 from conftest import load_manage_database, reset_and_seed_test_db

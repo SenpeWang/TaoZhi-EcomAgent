@@ -58,15 +58,18 @@ def _lookup(conn, tenant_id: str, tag: str, digests: Sequence[str],
 
 
 def _store(conn, tenant_id: str, tag: str, dim: int, items) -> None:
-    """写回本次新算出的向量；写失败只丢缓存，不影响已算出的结果。"""
+    """批量写回本次新算出的向量；写失败只丢缓存，不影响已算出的结果。"""
+    rows = [(tenant_id, tag, d, dim, v) for d, v in items]
+    if not rows:
+        return
+    sql = (
+        "INSERT INTO embedding_cache(tenant_id,model_tag,digest,dim,embedding) "
+        "VALUES(%s,%s,%s,%s,%s) ON CONFLICT (tenant_id,model_tag,digest) "
+        "DO UPDATE SET embedding=EXCLUDED.embedding, last_used_at=now()"
+    )
     try:
-        with conn.transaction():
-            for d, v in items:
-                conn.execute(
-                    "INSERT INTO embedding_cache(tenant_id,model_tag,digest,dim,embedding) "
-                    "VALUES(%s,%s,%s,%s,%s) ON CONFLICT (tenant_id,model_tag,digest) "
-                    "DO UPDATE SET embedding=EXCLUDED.embedding, last_used_at=now()",
-                    (tenant_id, tag, d, dim, v))
+        with conn.transaction(), conn.cursor() as cursor:
+            cursor.executemany(sql, rows)
     except Exception as exc:
         record_diagnostic("storage.write", "skipped", exc)
 

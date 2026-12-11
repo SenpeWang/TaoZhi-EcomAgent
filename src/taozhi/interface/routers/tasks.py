@@ -92,12 +92,14 @@ async def events(
         return f"{event_id}{name}data: {json.dumps(data, ensure_ascii=False)}\n\n"
 
     async def stream():
-        """持续读取并推送任务事件，处理断线重连、草稿撤回与终态回执。"""
+        """持续读取并推送任务事件，支持自适应轮询、15s 断线心跳、草稿撤回与终态回执。"""
         page = initial
         displayed = start > 0
         resuming = last_event_id is not None and start > 0
         previous_version = page.run_version
         checked_at = time.monotonic()
+        last_heartbeat = time.monotonic()
+        poll_sleep = 0.1
         while True:
             if await request.is_disconnected():
                 return
@@ -111,6 +113,9 @@ async def events(
                 elif event == "result_reset":
                     displayed = False
                 yield frame(event, record)
+            if page.events:
+                poll_sleep = 0.1
+                last_heartbeat = time.monotonic()
             if page.terminal is not None:
                 yield frame("done", page.terminal)
                 return
@@ -119,8 +124,13 @@ async def events(
                     if page.output_allowed:
                         yield frame("result_resume", {"run_version": page.run_version})
                     resuming = False
-                yield ": heartbeat\n\n"
-                await asyncio.sleep(0.5)
+                now = time.monotonic()
+                if now - last_heartbeat >= 15.0:
+                    yield ": heartbeat\n\n"
+                    last_heartbeat = now
+                await asyncio.sleep(poll_sleep)
+                if not page.events:
+                    poll_sleep = min(0.5, poll_sleep * 1.5)
             try:
                 current = await asyncio.to_thread(identity, request)
                 check_idle = time.monotonic() - checked_at >= 5

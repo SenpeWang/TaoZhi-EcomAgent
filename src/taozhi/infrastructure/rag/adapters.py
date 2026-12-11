@@ -2,16 +2,16 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
-from typing import Any
+from typing import Any, Iterator
 
 from openinference.semconv.trace import SpanAttributes
 
 from taozhi import config as taozhi_config
-from taozhi.domain.ai.types import Context, UserMessage
+from taozhi.domain.ai.types import AssistantMessage, Context, SystemMessage, UserMessage
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable
-from taozhi.domain.interfaces.ports import get_bi_store, get_services_store
 from taozhi.domain.interfaces.rag import (
     HydeSettings,
     RagDataStore,
@@ -141,10 +141,11 @@ class DiagnosticTraceSink(TraceSink):
 
 
 class LLMModelGateway(ModelGateway):
-    """通过 AI 层 Models 实现模型网关。"""
+    """通过 AI 层 Models 实现线程安全的流式/结构化模型网关。"""
 
     def __init__(self, models: Any | None = None, *, settings: Any | None = None) -> None:
         """保存注入依赖；未注入时在首次调用按当前设置构建。"""
+        self._lock = threading.Lock()
         self._models = models
         self._model = None
         self._settings = settings
@@ -155,30 +156,50 @@ class LLMModelGateway(ModelGateway):
                 candidates = models.list_models()
                 self._model = candidates[0] if candidates else None
 
-    def _resolve(self) -> None:
-        """在不注入 Models 时按当前运行设置构建回退链。"""
-        if self._models is not None:
-            return
-        settings = self._settings or taozhi_config.get_settings()
-        if self._settings is settings and self._model is not None:
-            return
-        self._models, self._model = resolve_default_model(settings, allow_overseas=False)
-        self._settings = settings
+    def _resolve(self, tier: str = "fast") -> tuple[Any, Any]:
+        """线程安全解析当前模型注册表与档位对应的模型。"""
+        with self._lock:
+            if self._models is not None:
+                return self._models, self._model
+            settings = self._settings or taozhi_config.get_settings()
+            models, model = resolve_default_model(settings, allow_overseas=False, tier=tier)
+            if tier == "fast":
+                self._models = models
+                self._model = model
+                self._settings = settings
+            return models, model
+
+    @staticmethod
+    def _to_messages(messages: list[dict[str, str]]) -> tuple[Any, ...]:
+        """保留对话消息角色（system / assistant / user）。"""
+        converted = []
+        for item in messages:
+            role = str(item.get("role") or "user").lower()
+            content = str(item.get("content") or "")
+            if role == "system":
+                converted.append(SystemMessage(content=content))
+            elif role == "assistant":
+                converted.append(AssistantMessage(content=content))
+            else:
+                converted.append(UserMessage(content=content))
+        return tuple(converted)
 
     def chat(self, messages: list[dict[str, str]], *, tier: str = "fast",
-             system: str = "", max_tokens: int | None = None) -> str:
+             system: str = "", max_tokens: int | None = None,
+             response_format: dict[str, Any] | None = None) -> str:
         """调用模型并返回正文。"""
-        self._resolve()
+        models, model = self._resolve(tier=tier)
         context = Context(
             system_prompt=system,
-            messages=tuple(UserMessage(content=str(item.get("content") or "")) for item in messages),
+            messages=self._to_messages(messages),
             max_tokens=max_tokens,
             allow_overseas=False,
+            response_format=response_format,
         )
         started = time.monotonic()
         tier_label = tier_name(tier)
-        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
-            result = self._models.complete(self._model, context)
+        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: model.id}) as span:
+            result = models.complete(model, context)
             failed = result.stop_reason == "error"
             record_llm_span(
                 span,
@@ -192,16 +213,68 @@ class LLMModelGateway(ModelGateway):
             raise ModelUnavailable(result.error or "模型调用失败")
         return result.content
 
+    def chat_stream(self, messages: list[dict[str, str]], *, tier: str = "fast",
+                    system: str = "", max_tokens: int | None = None) -> Iterator[str]:
+        """以流式增量产出模型文本片段，供真流式答案合成使用。"""
+        models, model = self._resolve(tier=tier)
+        context = Context(
+            system_prompt=system,
+            messages=self._to_messages(messages),
+            max_tokens=max_tokens,
+            allow_overseas=False,
+        )
+        started = time.monotonic()
+        tier_label = tier_name(tier)
+        usage = None
+        failover = False
+        failed = False
+        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: model.id}) as span:
+            try:
+                for event in models.stream(model, context):
+                    if event.type == "text_delta" and event.delta:
+                        yield event.delta
+                    elif event.type == "error":
+                        failed = True
+                        raise ModelUnavailable(event.error or "模型流调用失败")
+                    elif event.type == "done":
+                        usage = event.usage or usage
+                        failover = bool(getattr(event, "failover", False))
+                        if event.error:
+                            failed = True
+                            raise ModelUnavailable(event.error)
+            except Exception:
+                failed = True
+                raise
+            finally:
+                record_llm_span(
+                    span,
+                    tier=tier_label,
+                    elapsed_seconds=time.monotonic() - started,
+                    usage=usage,
+                    failed=failed,
+                    failover=failover,
+                )
+
     def chat_json(self, messages: list[dict[str, str]], *, schema: Any,
-                  tier: str = "fast", system: str = "") -> dict[str, Any]:
-        """调用模型并解析为结构化 JSON。"""
+                  tier: str = "fast", system: str = "", max_tokens: int = 2048) -> dict[str, Any]:
+        """启用 JSON Mode 并带校验错误自纠重试的结构化输出调用。"""
         schema_text = ""
         if schema is not None and hasattr(schema, "model_json_schema"):
             schema_text = json.dumps(schema.model_json_schema(), ensure_ascii=False)
         guidance = f"{system}\n\n只输出严格 JSON，字段结构：{schema_text}" if schema_text else system
+        history = list(messages)
         last_error: Exception | None = None
         for attempt in range(2):
-            raw = self.chat(messages, tier=tier, system=guidance)
+            try:
+                raw = self.chat(
+                    history,
+                    tier=tier,
+                    system=guidance,
+                    max_tokens=max_tokens,
+                    response_format={"type": "json_object"},
+                )
+            except TypeError:
+                raw = self.chat(history, tier=tier, system=guidance, max_tokens=max_tokens)
             acc = get_active_usage()
             if acc is not None:
                 acc.add_json_attempt(is_retry=attempt > 0)
@@ -210,6 +283,15 @@ class LLMModelGateway(ModelGateway):
                     return parse_model_json(raw, schema)
                 except Exception as exc:
                     last_error = exc
+                    if attempt == 0:
+                        history = [
+                            *history,
+                            {"role": "assistant", "content": str(raw or "")[:1000]},
+                            {
+                                "role": "user",
+                                "content": f"上一次输出未通过 JSON/Schema 校验（{type(exc).__name__}: {str(exc)[:200]}），请修正并仅输出合法 JSON。",
+                            },
+                        ]
         raise ModelUnavailable(f"模型返回非法 JSON：{type(last_error).__name__}") from last_error
 
 
@@ -219,14 +301,12 @@ def build_rag_ports() -> RagPorts:
     return RagPorts(
         hyde=HydeSettings(
             enabled=bool(cfg.hyde_enabled),
-            max_tokens=int(getattr(cfg, "hyde_max_tokens", getattr(taozhi_config.Config, "hyde_max_tokens", 256))),
-            passage_chars=int(getattr(cfg, "hyde_passage_chars", getattr(taozhi_config.Config, "hyde_passage_chars", 600))),
+            max_tokens=int(getattr(cfg, "hyde_max_tokens", getattr(taozhi_config.Config, "hyde_max_tokens", 220))),
+            passage_chars=int(getattr(cfg, "hyde_passage_chars", getattr(taozhi_config.Config, "hyde_passage_chars", 800))),
         ),
         model=LLMModelGateway(),
         embeddings=EmbeddingPassageEncoder(),
         trace=DiagnosticTraceSink(),
-        bi=get_bi_store(),
-        services=get_services_store(),
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),
         execution=RagExecutionStoreAdapter(),

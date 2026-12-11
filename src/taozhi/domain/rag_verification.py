@@ -30,7 +30,7 @@ _NUM_RE = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
 _RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)")
 _VOLT_AMP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[Vv]\s*(\d+(?:\.\d+)?)\s*[Aa]")
 _ARITH_UNIT_RE = re.compile(r"(?:个工作日|工作日|小时|元|块|折|成|天|台|件|%|W|w|g)")
-_FINANCE_TERMS = re.compile("财务|经营|成本|毛利|利润|收入|结算|分摊|账期|补贴|对账")
+_FINANCE_TERMS = re.compile("财务|经营|成本|毛利|利润|收入|结算|分摊|账期|补贴|对账|底价")
 _PHONE_MODEL = re.compile(r"(?:iphone|ipad|galaxy\s*[as]?|pixel|mate|pura|redmi|小米)\s*\d+(?:\s*(?:pro\s*max|pro\+?|plus|ultra|max|mini|se))?(?![a-z0-9])", re.I)
 _FACT_SUBJECTS = {
     "退换与退款": r"退货|退款|换货|换新|退换|应退|无理由",
@@ -160,7 +160,10 @@ def _relevant_quote(question: str, quote: str, document: str, title: str) -> boo
         return False
     subjects = fact_subjects(question)
     if subjects:
-        return bool(subjects & fact_subjects(quote))
+        quote_subjects = fact_subjects(quote)
+        if "价格" in subjects and re.search(r"(?:[¥￥]\s*\d+|\d+(?:\.\d+)?\s*(?:元|美元|USD))", quote, re.I):
+            quote_subjects = quote_subjects | {"价格"}
+        return bool(subjects & quote_subjects)
     words = _QUESTION_FILLER.sub(" ", question.casefold())
     words = _PHONE_MODEL.sub(" ", words)
     for code in extract_entities(words.upper()):
@@ -286,10 +289,29 @@ def _whole_excerpt(excerpt: str, source: str) -> bool:
         return False
     line_start = compact.rfind("\n", 0, match.start()) + 1
     line_end = compact.find("\n", match.end())
-    remainder = compact[line_start:match.start()] + compact[match.end():line_end if line_end >= 0 else len(compact)]
+    end_pos = line_end if line_end >= 0 else len(compact)
+    sent_start = line_start
+    for sep in _CLAUSE_BOUNDARY:
+        idx = compact.rfind(sep, line_start, match.start())
+        if idx >= 0 and idx + 1 > sent_start:
+            sent_start = idx + 1
+    sent_end = end_pos
+    for sep in _CLAUSE_BOUNDARY:
+        idx = compact.find(sep, match.end(), end_pos)
+        if idx >= 0 and idx < sent_end:
+            sent_end = idx
+    same_sentence_rest = compact[sent_start:match.start()] + compact[match.end():sent_end]
+    before_same_line = compact[line_start:sent_start].lstrip(_CLAUSE_BOUNDARY + " \t")
+    after_same_line = compact[sent_end:end_pos].lstrip(_CLAUSE_BOUNDARY + " \t")
     previous_line = compact[:line_start].rstrip().split("\n")[-1]
     next_line = compact[line_end:].lstrip().split("\n", 1)[0] if line_end >= 0 else ""
-    return not (_CONDITION.search(remainder) or _SCOPE_NOTE.match(previous_line) or _SCOPE_NOTE.match(next_line))
+    if _CONDITION.search(same_sentence_rest):
+        return False
+    if _SCOPE_NOTE.match(previous_line) or _SCOPE_NOTE.match(next_line) or _SCOPE_NOTE.match(after_same_line):
+        return False
+    if before_same_line and (_SCOPE_NOTE.match(before_same_line) or before_same_line.endswith((":", "："))):
+        return False
+    return True
 
 
 def is_finance_evidence(item: dict) -> bool:

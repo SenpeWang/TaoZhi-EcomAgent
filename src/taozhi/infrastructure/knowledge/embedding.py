@@ -128,15 +128,23 @@ def embedding_input(title: str, text: str) -> str:
     return f"{title}\n{text}" if title else text
 
 
-def encode_passages(texts: list[str]) -> np.ndarray:
-    """对资料切片编码，返回 (n, dim) 的 L2 归一化 float32 矩阵。
+_MAX_PASSAGE_BATCH = 128
+_MAX_PASSAGE_CHARS = 8000
+_MAX_RERANK_BATCH = 64
 
-    不缓存：调用方（入库/回填/惰性补算）统一走 index_cache.encode_index，
-    那里按指纹复用；这里只负责"算"。
-    """
+
+def encode_passages(texts: list[str]) -> np.ndarray:
+    """对资料切片按服务批大小上限自动分批编码，返回 (n, dim) 的 L2 归一化 float32 矩阵。"""
     if not texts:
         return np.zeros((0, 1), dtype="float32")
-    return _post(list(texts), instruct=False)
+    clipped = [str(item)[:_MAX_PASSAGE_CHARS] for item in texts]
+    if len(clipped) <= _MAX_PASSAGE_BATCH:
+        return _post(clipped, instruct=False)
+    batches = [
+        _post(clipped[start:start + _MAX_PASSAGE_BATCH], instruct=False)
+        for start in range(0, len(clipped), _MAX_PASSAGE_BATCH)
+    ]
+    return np.vstack(batches).astype("float32", copy=False)
 
 
 def encode_query(query: str) -> np.ndarray:
@@ -163,16 +171,25 @@ def encode_query(query: str) -> np.ndarray:
 
 
 def rerank(query: str, texts: list[str]) -> list[float]:
-    """交叉编码器精排打分：返回与 texts 输入顺序对齐的相关性概率（0-1）。
-
-    服务不可用或精排模型缺失（503）时抛异常，由调用方回落融合序。
-    """
-    with node_span("reranker.rerank", "RERANKER") as span:
-        response = httpx.post(load_config().embed_service_url.rstrip("/") + "/rerank",
-                              json={"query": query, "texts": list(texts)},
-                              timeout=load_config().rerank_timeout, trust_env=False)
-        response.raise_for_status()
-        payload = response.json()
-        if span is not None and payload.get("model"):
-            span.set_attribute(RerankerAttributes.RERANKER_MODEL_NAME, payload["model"])
-        return [float(score) for score in payload["scores"]]
+    """交叉编码器精排打分：超批上限自动分片请求并保持原序返回相关性概率（0-1）。"""
+    if not texts:
+        return []
+    clipped = [str(item)[:_MAX_PASSAGE_CHARS] for item in texts]
+    url = load_config().embed_service_url.rstrip("/") + "/rerank"
+    timeout = load_config().rerank_timeout
+    scores: list[float] = []
+    with node_span("reranker.rerank", "RERANKER", {"rerank.total_candidates": len(clipped)}) as span:
+        for start in range(0, len(clipped), _MAX_RERANK_BATCH):
+            batch = clipped[start:start + _MAX_RERANK_BATCH]
+            response = httpx.post(
+                url,
+                json={"query": query, "texts": batch},
+                timeout=timeout,
+                trust_env=False,
+            )
+            response.raise_for_status()
+            payload = response.json()
+            if span is not None and payload.get("model"):
+                span.set_attribute(RerankerAttributes.RERANKER_MODEL_NAME, payload["model"])
+            scores.extend(float(score) for score in payload["scores"])
+    return scores

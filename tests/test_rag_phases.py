@@ -63,7 +63,8 @@ def test_route_and_finalize_nodes_return_their_phase(monkeypatch):
     )
     routed = intent.route_question({})
     assert routed["phase"] == RagPhase.QUESTION_ROUTED.value
-    assert routed["route"] == "knowledge"
+    assert not routed["live_fields"]
+    assert routed["selected_agents"]
 
     monkeypatch.setattr(publication, "validate_task_execution", lambda *_: (None, job))
     monkeypatch.setattr(publication, "ground_findings", lambda state: {})

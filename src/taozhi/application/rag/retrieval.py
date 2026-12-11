@@ -98,7 +98,7 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
         if recalled:
             seen = {doc["chunk_id"] for doc in evidence}
             extra = [doc for doc in recalled if doc["chunk_id"] not in seen and not detect_injection(doc["quote"])[0]]
-            evidence = (extra + evidence)[:_EVIDENCE_LIMIT]
+            evidence = (evidence + extra)[:_EVIDENCE_LIMIT]
 
         business = [
             _business_record(principal, kind, identifier, _OVERVIEW_FIELDS[kind])
@@ -159,7 +159,7 @@ def retrieve(state: State) -> dict:
             vector = build_hyde_vector(query, ports=get_rag_ports(), allowed=_hyde_allowed(job), trace_out=hyde)
         evidence = _collect_documents(conn, principal, query, vector, search)
 
-    sufficient = any(doc.get("score", 0) >= 0.05 or len(doc["quote"]) > 40 for doc in evidence)
+    sufficient = any(doc.get("score", 0) >= 0.05 for doc in evidence)
     top_score = max((doc["rerank_score"] for doc in evidence if doc.get("rerank_score") is not None), default=None)
     decision: RetrievalDecision = "sufficient_evidence"
     if not sufficient:
@@ -170,6 +170,7 @@ def retrieve(state: State) -> dict:
     metrics = _retrieval_metrics(state, search, hyde, retry=False)
     search_count = 1
     retry_reason = ""
+    did_retry = False
     if decision in {"retry_weak_evidence", "retry_low_confidence"}:
         retry_reason = decision
         principal, job = validate_task_execution(state, "补充检索授权资料", 32)
@@ -184,13 +185,14 @@ def retrieve(state: State) -> dict:
                     vector = build_hyde_vector(query, ports=get_rag_ports(), allowed=_hyde_allowed(job), trace_out=hyde)
                 candidate = extract_search_keyword(query)
                 rewrite = query
-                if candidate and not detect_rewrite_deadlock(candidate, [state["question"]]):
+                if candidate and not detect_rewrite_deadlock(candidate, [query, state["question"]]):
                     rewrite = candidate
                 if rewrite != query or vector is not None:
+                    did_retry = True
                     supplement = _collect_documents(conn, principal, rewrite, vector, search)
                     search_count += 1
                     evidence = fuse_evidence_rounds(evidence, supplement, _EVIDENCE_LIMIT)
-        metrics = {**metrics, **_retrieval_metrics({**state, **metrics}, search, hyde, retry=True)}
+        metrics = {**metrics, **_retrieval_metrics({**state, **metrics}, search, hyde, retry=did_retry)}
 
     gate = _gate_context({**state, **metrics}, principal, job, evidence)
     return {
@@ -198,7 +200,6 @@ def retrieve(state: State) -> dict:
         **gate,
         "prior_question_id": prior_id,
         "retrieval_search_count": search_count,
-        "retrieval_attempts": search_count,
         "retrieval_retry_reason": retry_reason,
         "phase": RagPhase.CONTEXT_READY.value,
     }

@@ -159,10 +159,51 @@ def mark_document_ingest_failed(conn: Any, doc_id: str, version: int, message: s
 
 
 def publish_document_state(conn: Any, doc_id: str) -> None:
-    """将待审文档更新为已发布并递增 ACL 版本。"""
+    """将待审文档更新为已发布、锁定发布版本号并递增 ACL 版本。"""
     conn.execute(
-        "UPDATE documents SET state='published',acl_version=acl_version+1,updated_at=now() WHERE id=%s",
+        "UPDATE documents SET state='published',published_version=current_version,acl_version=acl_version+1,updated_at=now() WHERE id=%s",
         (doc_id,),
+    )
+
+
+def enqueue_es_outbox(conn: Any, tenant_id: str, doc_id: str, version: int, op: str) -> None:
+    """写入 ES 增量同步 Outbox 记录，保证发布或删除后的索引最终一致性。"""
+    try:
+        with conn.transaction():
+            conn.execute(
+                "INSERT INTO es_sync_outbox(document_id,tenant_id,version,op,status) VALUES(%s,%s,%s,%s,'pending')",
+                (doc_id, tenant_id, int(version), op),
+            )
+    except Exception:
+        pass
+
+
+def claim_es_outbox(conn: Any, limit: int = 20) -> list[dict]:
+    """批量认领待重试的 ES Outbox 同步任务。"""
+    return fetch_all(
+        conn,
+        "SELECT id,document_id,tenant_id,version,op,attempts FROM es_sync_outbox "
+        "WHERE status='pending' AND next_retry_at<=now() ORDER BY id LIMIT %s FOR UPDATE SKIP LOCKED",
+        (limit,),
+    )
+
+
+def mark_es_outbox_done(conn: Any, outbox_id: int) -> None:
+    """标记单条 ES Outbox 同步记录已完成。"""
+    conn.execute(
+        "UPDATE es_sync_outbox SET status='done',updated_at=now() WHERE id=%s",
+        (outbox_id,),
+    )
+
+
+def mark_es_outbox_retry(conn: Any, outbox_id: int, error: str) -> None:
+    """记录 ES Outbox 同步失败并按退避窗口延后重试。"""
+    conn.execute(
+        "UPDATE es_sync_outbox SET attempts=attempts+1,last_error=%s,"
+        "next_retry_at=now() + make_interval(secs => LEAST(300, 15 * (attempts + 1))),"
+        "status=CASE WHEN attempts + 1 >= 10 THEN 'failed' ELSE 'pending' END,updated_at=now() "
+        "WHERE id=%s",
+        (error[:400], outbox_id),
     )
 
 
@@ -250,8 +291,8 @@ def iter_published_chunks(conn: Any, batch_size: int = 2000) -> Iterator[list[di
     with conn.cursor(name="published_chunks") as cur:
         cur.execute(
             "SELECT c.id,c.tenant_id,c.document_id,c.version,c.ordinal,c.page,c.text,d.title "
-            "FROM chunks c JOIN documents d ON d.id=c.document_id AND d.current_version=c.version "
-            "WHERE d.state='published' ORDER BY c.document_id,c.ordinal"
+            "FROM chunks c JOIN documents d ON d.id=c.document_id AND COALESCE(d.published_version, d.current_version)=c.version "
+            "WHERE (d.state='published' OR d.published_version IS NOT NULL) AND d.state<>'deleted' ORDER BY c.document_id,c.ordinal"
         )
         while True:
             rows = cur.fetchmany(batch_size)

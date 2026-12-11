@@ -1,18 +1,21 @@
-"""运行企业问答任务，调度知识问答或经营指标工作流并校验结果发布权限。"""
+"""运行企业知识库问答工作流并校验语义缓存、会话摘要与发布权限。"""
 from __future__ import annotations
 
 from taozhi.domain import telemetry
 
 from collections import Counter
 from datetime import datetime, timezone
+import hashlib
 from typing import Any
 
-from taozhi.application.bi.intent import detect_data_intent, may_request_metric
-from taozhi.application.bi.workflow import build_bi_result, build_bi_workflow
-from taozhi.application.common.task_guard import empty_token_usage, validate_task_execution
+from taozhi.application.common.task_guard import (
+    authorized_running_task,
+    empty_token_usage,
+    validate_task_execution,
+)
 from taozhi.application.rag.phases import RAG_GRAPH_VERSION
+from taozhi.application.rag.workflow import build_rag_workflow
 from taozhi.domain.errors import Denied
-from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question, requested_business_resources
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.config import get_settings
 from taozhi.domain.interfaces.memory import get_conversation_memory
@@ -29,8 +32,7 @@ def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> in
     return max(0, int((end_dt - start_dt).total_seconds() * 1000))
 
 
-def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict[str, Any],
-                     *, is_bi: bool) -> None:
+def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict[str, Any]) -> None:
     """把本轮已核验结论合并进会话摘要；失败只记诊断，不影响作答结果。
 
     Args:
@@ -38,9 +40,8 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
         principal: 当前提问主体。
         job: 已完成任务行。
         state: RAG 图终态。
-        is_bi: 是否走 ChatBI 分支（该分支不写入问答摘要）。
     """
-    if is_bi or not job.get("conversation_id"):
+    if not job.get("conversation_id"):
         return
     try:
         settings = get_settings()
@@ -71,12 +72,31 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
         telemetry.record_diagnostic("storage.memory", "skipped", exc)
 
 
-def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_ms: int) -> bool:
-    """检索语义缓存并在来源权限实时有效时直接回填问答终态（同步租户跨进程代际水位）。"""
+def _principal_scope_hash(principal: Any) -> str:
+    """为主体生成稳定的权限域签名（租户、老板权限、职级与节点角色），防止跨权限域共享缓存。"""
+    nodes_raw = getattr(principal, "nodes", None) or {}
+    node_items = sorted((str(k), str((v or {}).get("role") if isinstance(v, dict) else v)) for k, v in nodes_raw.items())
+    raw = (
+        f"{getattr(principal, 'tenant_id', '')}|"
+        f"{bool(getattr(principal, 'superuser', False))}|"
+        f"{getattr(principal, 'role_level', '')}|"
+        f"{node_items}"
+    )
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _try_answer_from_semantic_cache(
+    job: dict[str, Any],
+    cache: Any,
+    queue_wait_ms: int,
+    acl_scope_hash: str,
+) -> bool:
+    """检索语义缓存并在来源权限实时有效时直接回填问答终态（禁止单用户越权驱动整租户驱逐）。"""
     with telemetry.node_span("knowledge.cache_lookup", "CHAIN"), get_rag_ports().execution.connection() as c:
         p = get_rag_ports().execution.load_principal(c, job["owner_id"])
         epoch = get_rag_ports().execution.tenant_epoch(c, job["tenant_id"])
         cached = None
+        excluded: set[str] = set()
         for _ in range(5):
             cand = cache.get(
                 job["tenant_id"],
@@ -84,6 +104,8 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
                 input_level=job["input_level"],
                 boss=p.superuser,
                 epoch=epoch,
+                acl_scope_hash=acl_scope_hash,
+                exclude_ids=excluded,
             )
             if not cand:
                 break
@@ -91,15 +113,16 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
                 cached = cand
                 break
             if cand.get("entry_id"):
-                cache.invalidate(job["tenant_id"], entry_id=cand["entry_id"])
+                excluded.add(str(cand["entry_id"]))
     if not cached:
         return False
 
     with telemetry.node_span("worker.semantic_cache_hit", "CHAIN"), get_rag_ports().execution.connection() as c:
-        row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
-        p = get_rag_ports().execution.load_principal(c, row["owner_id"])
-        if p.version != row["owner_version"]:
-            raise Denied("人员权限已变化，请重新提交", "PERMISSION_CHANGED", 409)
+        p, row = authorized_running_task(
+            c,
+            {"job_id": job["id"], "run_version": job["run_version"], "sources": cached["sources"]},
+            external=False,
+        )
         if get_rag_ports().execution.tenant_epoch(c, p.tenant_id) != epoch or not get_rag_ports().execution.sources_valid(c, p, cached["sources"]):
             return False
         e2e_ms = _elapsed_ms(job.get("created_at"))
@@ -135,6 +158,26 @@ def _try_answer_from_semantic_cache(job: dict[str, Any], cache: Any, queue_wait_
             sources=cached["sources"],
             input_level=job["input_level"],
         )
+        if job.get("conversation_id") and not row["payload"].get("require_review"):
+            hit_findings = [
+                {
+                    "evidence_index": idx,
+                    "claim": str(cit.get("quote") or cached["answer"])[:200],
+                }
+                for idx, cit in enumerate(cached.get("citations") or [])
+                if cit.get("cited")
+            ]
+            _remember_digest(
+                c,
+                p,
+                job,
+                {
+                    "question": job["question"],
+                    "findings": hit_findings,
+                    "evidence": cached.get("citations") or [],
+                    "sources": cached["sources"],
+                },
+            )
         return True
 
 
@@ -167,101 +210,92 @@ def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def process_question_job(job: dict[str, Any]) -> None:
-    """按意图分发至独立工作流：ChatBI 受控问数（application/bi）或知识库 RAG（application/rag）。"""
-    question = job["question"]
-    payload = job["payload"]
-    business = requested_business_resources(question, payload)
-    cache_allowed = payload.get("allow_external", True) and not (
-        business
-        or recalls_previous_evidence(question, job.get("conversation_id") or "")
-        or refers_to_previous_question(question)
-    )
-    data_intent: dict[str, Any] | None = None
-    if not business and may_request_metric(question):
-        try:
-            with get_rag_ports().execution.connection() as c:
-                p_init = get_rag_ports().execution.load_principal(c, job["owner_id"])
-                data_intent = detect_data_intent(get_rag_ports().bi, c, p_init, question)
-        except Exception as exc:
-            cache_allowed = False
-            telemetry.record_diagnostic("workflow.intent", "fallback", exc)
+def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_ms: int) -> None:
+    """执行知识库 RAG 受控问答工作流，启用 single-flight 合并与权限隔离语义缓存。"""
+    cache = get_rag_ports().execution.semantic_cache() if allow_cache else None
+    acl_scope_hash = ""
+    inflight_key = ""
+    inflight_evt = None
+    is_leader = True
+    if cache is not None:
+        with get_rag_ports().execution.connection() as scope_conn:
+            acl_scope_hash = _principal_scope_hash(get_rag_ports().execution.load_principal(scope_conn, job["owner_id"]))
+        if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
+            return
+        acquire_fn = getattr(cache, "acquire_inflight", None)
+        if callable(acquire_fn):
+            inflight_key, inflight_evt, is_leader = acquire_fn(job["tenant_id"], acl_scope_hash, job["question"])
+            if not is_leader:
+                inflight_evt.wait(timeout=30.0)
+                if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
+                    return
+                inflight_key, inflight_evt, is_leader = acquire_fn(job["tenant_id"], acl_scope_hash, job["question"])
 
-    is_bi = bool(data_intent)
-    cache = get_rag_ports().execution.semantic_cache() if cache_allowed and not is_bi else None
-    queue_wait_ms = _elapsed_ms(job.get("created_at"), job.get("started_at"))
-    if cache is not None and _try_answer_from_semantic_cache(job, cache, queue_wait_ms):
-        return
-
-    thread_id = f"{job['id']}:{job['run_version']}"
-    initial_state = {"job_id": job["id"], "run_version": job["run_version"]}
-    with get_rag_ports().execution.checkpointer() as saver:
-        if is_bi:
-            flow = build_bi_workflow(saver, get_rag_ports().bi)
-            initial_state["data_intent"] = data_intent
-        else:
-            from taozhi.application.rag.workflow import build_rag_workflow
-
-            thread_id = f"{thread_id}:{RAG_GRAPH_VERSION}"
+    try:
+        thread_id = f"{job['id']}:{job['run_version']}:{RAG_GRAPH_VERSION}"
+        initial_state = {"job_id": job["id"], "run_version": job["run_version"]}
+        with get_rag_ports().execution.checkpointer() as saver:
             flow = build_rag_workflow(saver)
-        with telemetry.node_span("worker.bi" if is_bi else "worker.question", "CHAIN"):
-            state = flow.invoke(initial_state, {"configurable": {"thread_id": thread_id}})
-            trace_id = telemetry.current_trace_id()
-    validate_task_execution(state, "最终权限核验", 98)
-    with get_rag_ports().execution.connection() as c:
-        row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
-        p = get_rag_ports().execution.load_principal(c, row["owner_id"])
-        sources = state["sources"]
-        if p.version != row["owner_version"] or not get_rag_ports().execution.sources_valid(c, p, sources):
-            raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
-        if is_bi:
-            result = build_bi_result(state)
-            requires_review = row["payload"].get("require_review")
-        else:
+            with telemetry.node_span("worker.question", "CHAIN"):
+                state = flow.invoke(initial_state, {"configurable": {"thread_id": thread_id}})
+                trace_id = telemetry.current_trace_id()
+        validate_task_execution(state, "最终权限核验", 98)
+        with get_rag_ports().execution.connection() as c:
+            row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
+            p = get_rag_ports().execution.load_principal(c, row["owner_id"])
+            sources = state["sources"]
+            if p.version != row["owner_version"] or not get_rag_ports().execution.sources_valid(c, p, sources):
+                raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
             result = _build_question_result(state)
             requires_review = state["review"]
-        result["timing"] = {
-            **(state.get("timing") or {}),
-            "queue_wait_ms": queue_wait_ms,
-            "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
-        }
-        if trace_id:
-            result["trace_id"] = trace_id
-        status = "review" if requires_review else "completed"
-        get_rag_ports().execution.complete_job(
-            c,
-            tenant_id=p.tenant_id,
-            job_id=job["id"],
-            run_version=job["run_version"],
-            state=status,
-            stage="等待业务负责人审核" if requires_review else "已完成",
-            result=result,
-            sources=sources,
-            input_level=state["input_level"],
-        )
-        if cache is not None:
-            epoch = get_rag_ports().execution.tenant_epoch(c, p.tenant_id)
-        if status == "completed":
-            get_rag_ports().execution.delete_checkpoint_threads(c, [thread_id])
-
-    if status == "completed" and not is_bi and job.get("conversation_id"):
-        try:
-            with get_rag_ports().execution.connection() as digest_conn:
-                _remember_digest(digest_conn, p, job, state, is_bi=is_bi)
-        except Exception as exc:
-            telemetry.record_diagnostic("storage.memory", "skipped", exc)
-
-    if cache is not None and status == "completed" and state["findings"] and not state["missing"]:
-        try:
-            cache.put(
-                job["tenant_id"],
-                job["question"],
-                state["answer"],
-                result["citations"],
-                sources,
-                state.get("input_level", job["input_level"]),
-                redacted=not p.superuser,
-                epoch=epoch,
+            result["timing"] = {
+                **(state.get("timing") or {}),
+                "queue_wait_ms": queue_wait_ms,
+                "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
+            }
+            if trace_id:
+                result["trace_id"] = trace_id
+            status = "review" if requires_review else "completed"
+            get_rag_ports().execution.complete_job(
+                c,
+                tenant_id=p.tenant_id,
+                job_id=job["id"],
+                run_version=job["run_version"],
+                state=status,
+                stage="等待业务负责人审核" if requires_review else "已完成",
+                result=result,
+                sources=sources,
+                input_level=state["input_level"],
             )
-        except Exception as exc:
-            telemetry.record_diagnostic("storage.write", "skipped", exc)
+            if cache is not None:
+                epoch = get_rag_ports().execution.tenant_epoch(c, p.tenant_id)
+            if status == "completed":
+                get_rag_ports().execution.delete_checkpoint_threads(c, [thread_id])
+
+        if status == "completed" and job.get("conversation_id"):
+            try:
+                with get_rag_ports().execution.connection() as digest_conn:
+                    _remember_digest(digest_conn, p, job, state)
+            except Exception as exc:
+                telemetry.record_diagnostic("storage.memory", "skipped", exc)
+
+        if cache is not None and status == "completed" and state["findings"] and not state["missing"]:
+            try:
+                cache.put(
+                    job["tenant_id"],
+                    job["question"],
+                    state["answer"],
+                    result["citations"],
+                    sources,
+                    state.get("input_level", job["input_level"]),
+                    redacted=not p.superuser,
+                    epoch=epoch,
+                    acl_scope_hash=acl_scope_hash,
+                )
+            except Exception as exc:
+                telemetry.record_diagnostic("storage.write", "skipped", exc)
+    finally:
+        if cache is not None and inflight_evt is not None and is_leader:
+            release_fn = getattr(cache, "release_inflight", None)
+            if callable(release_fn):
+                release_fn(inflight_key, inflight_evt)

@@ -46,7 +46,7 @@ def route_question(state: State) -> dict:
     live_fields = business_field_requests(question)
     return dict(
         question=question,
-        route="realtime" if live_fields else "knowledge",
+        conversation_id=str(job.get("conversation_id") or ""),
         live_fields=live_fields,
         selected_agents=[] if live_fields else _select_specialists(question),
         model_calls=0,

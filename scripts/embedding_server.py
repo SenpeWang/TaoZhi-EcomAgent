@@ -128,6 +128,18 @@ _dim = 0
 _rerank_tokenizer = None
 _rerank_model = None
 _rerank_failed = False
+_MODEL_LOCK = threading.Lock()
+_INFER_LOCK = threading.Lock()
+
+
+def _autocast_context():
+    """CUDA 设备上启用 fp16/bf16 自动混合精度以提升吞吐。"""
+    if DEVICE.startswith("cuda") and torch.cuda.is_available():
+        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+        return torch.amp.autocast("cuda", dtype=dtype)
+    from contextlib import nullcontext
+
+    return nullcontext()
 
 
 def load_model():
@@ -137,36 +149,30 @@ def load_model():
         RuntimeError: 嵌入模型权重缺失时抛出。
     """
     global _tokenizer, _model, _dim
-    if _model is not None:
-        return
-    if not (MODEL_PATH / "config.json").is_file():
-        raise RuntimeError(f"嵌入模型权重不存在：{MODEL_PATH}")
-    _tokenizer = AutoTokenizer.from_pretrained(str(MODEL_PATH))
-    _model = AutoModel.from_pretrained(str(MODEL_PATH)).to(DEVICE).eval()
-    _dim = _model.config.hidden_size
+    with _MODEL_LOCK:
+        if _model is not None:
+            return
+        if not (MODEL_PATH / "config.json").is_file():
+            raise RuntimeError(f"嵌入模型权重不存在：{MODEL_PATH}")
+        _tokenizer = AutoTokenizer.from_pretrained(str(MODEL_PATH))
+        _model = AutoModel.from_pretrained(str(MODEL_PATH)).to(DEVICE).eval()
+        _dim = _model.config.hidden_size
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def encode(texts: list[str], instruct: bool) -> list[list[float]]:
-    """分批编码文本并返回 L2 归一化向量。
-
-    Args:
-        texts: 待编码文本列表。
-        instruct: 是否为查询侧拼接检索指令前缀。
-
-    Returns:
-        与输入顺序一致的归一化向量列表。
-    """
+    """分批编码文本并返回 L2 归一化向量。"""
     prepared = [(QUERY_INSTRUCTION + t) if instruct else t for t in texts]
     out = []
-    for start in range(0, len(prepared), 32):
-        batch = prepared[start:start + 32]
-        enc = _tokenizer(batch, padding=True, truncation=True, max_length=512, return_tensors="pt").to(DEVICE)
-        hidden = _model(**enc).last_hidden_state
-        mask = enc["attention_mask"].unsqueeze(-1).to(hidden.dtype)
-        pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
-        pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
-        out.extend(pooled.cpu().float().tolist())
+    with _INFER_LOCK, _autocast_context():
+        for start in range(0, len(prepared), 32):
+            batch = prepared[start:start + 32]
+            enc = _tokenizer(batch, padding=True, truncation=True, max_length=512, return_tensors="pt").to(DEVICE)
+            hidden = _model(**enc).last_hidden_state
+            mask = enc["attention_mask"].unsqueeze(-1).to(hidden.dtype)
+            pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
+            pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
+            out.extend(pooled.cpu().float().tolist())
     return out
 
 
@@ -189,31 +195,33 @@ def health():
 
 
 def load_reranker():
-    """惰性加载精排模型；权重缺失或加载失败时置失败标记，后续请求返回 503。"""
+    """线程安全惰性加载精排模型；权重缺失或加载失败时置失败标记，后续请求返回 503。"""
     global _rerank_tokenizer, _rerank_model, _rerank_failed
-    if _rerank_model is not None or _rerank_failed:
-        return
-    try:
-        if not (RERANK_MODEL_PATH / "config.json").is_file():
-            raise RuntimeError(f"精排模型权重不存在：{RERANK_MODEL_PATH}")
-        _rerank_tokenizer = AutoTokenizer.from_pretrained(str(RERANK_MODEL_PATH))
-        _rerank_model = AutoModelForSequenceClassification.from_pretrained(str(RERANK_MODEL_PATH)).to(DEVICE).eval()
-    except Exception as exc:
-        print(f"[embed] 精排模型不可用（{type(exc).__name__}: {exc}）", flush=True)
-        _rerank_failed = True
-        _rerank_tokenizer = None
+    with _MODEL_LOCK:
+        if _rerank_model is not None or _rerank_failed:
+            return
+        try:
+            if not (RERANK_MODEL_PATH / "config.json").is_file():
+                raise RuntimeError(f"精排模型权重不存在：{RERANK_MODEL_PATH}")
+            _rerank_tokenizer = AutoTokenizer.from_pretrained(str(RERANK_MODEL_PATH))
+            _rerank_model = AutoModelForSequenceClassification.from_pretrained(str(RERANK_MODEL_PATH)).to(DEVICE).eval()
+        except Exception as exc:
+            print(f"[embed] 精排模型不可用（{type(exc).__name__}: {exc}）", flush=True)
+            _rerank_failed = True
+            _rerank_tokenizer = None
 
 
-@torch.no_grad()
+@torch.inference_mode()
 def rerank_scores(query: str, texts: list[str]) -> list[float]:
-    """交叉编码器打分：sigmoid(单 logit) 相关性概率，输入顺序对齐返回。"""
+    """交叉编码器打分：sigmoid(单 logit) 相关性概率，支持 1024 上下文长度与 CUDA 推理锁保护。"""
     out = []
-    for start in range(0, len(texts), 16):
-        batch = texts[start:start + 16]
-        enc = _rerank_tokenizer([query] * len(batch), batch, padding=True, truncation=True,
-                                max_length=512, return_tensors="pt").to(DEVICE)
-        logits = _rerank_model(**enc).logits.reshape(-1)
-        out.extend(torch.sigmoid(logits.float()).cpu().tolist())
+    with _INFER_LOCK, _autocast_context():
+        for start in range(0, len(texts), 16):
+            batch = texts[start:start + 16]
+            enc = _rerank_tokenizer([query] * len(batch), batch, padding=True, truncation=True,
+                                    max_length=1024, return_tensors="pt").to(DEVICE)
+            logits = _rerank_model(**enc).logits.reshape(-1)
+            out.extend(torch.sigmoid(logits.float()).cpu().tolist())
     return out
 
 
