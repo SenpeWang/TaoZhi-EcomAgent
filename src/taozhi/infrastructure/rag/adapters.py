@@ -13,7 +13,7 @@ from taozhi.domain.ai.json_parse import parse_model_json
 from taozhi.domain.ai.types import AssistantMessage, Context, SystemMessage, UserMessage
 from taozhi.domain.interfaces.common import TraceSink
 from taozhi.domain.interfaces.model import ModelGateway, ModelUnavailable
-from taozhi.domain.interfaces.ports import get_bi_store, get_services_store
+from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.interfaces.rag import (
     HydeSettings,
     RagDataStore,
@@ -28,9 +28,8 @@ from taozhi.infrastructure.ai.runtime import (
     resolve_default_model,
     tier_name,
 )
-from taozhi.infrastructure.business_gateway import lookup
 from taozhi.infrastructure.knowledge.import_adapters import EmbeddingPassageEncoder
-from taozhi.infrastructure.knowledge.retriever import search_documents
+from taozhi.infrastructure.knowledge.retriever import search_documents, search_documents_multi
 from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache
 from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 from taozhi.infrastructure.persistence import job_repo
@@ -95,17 +94,36 @@ class RagDataStoreAdapter(RagDataStore):
         )
 
     def search_documents(self, conn: Any, principal: Any, query: str, limit: int,
-                         hyde_vector: Any = None, trace_out: dict | None = None) -> list[dict]:
+                         hyde_vector: Any = None, trace_out: dict | None = None,
+                         preferred_titles: list[str] | None = None) -> list[dict]:
         """执行混合检索。"""
-        return search_documents(conn, principal, query, limit, hyde_vector=hyde_vector, trace_out=trace_out)
+        return search_documents(
+            conn,
+            principal,
+            query,
+            limit,
+            hyde_vector=hyde_vector,
+            trace_out=trace_out,
+            preferred_titles=preferred_titles,
+        )
+
+    def search_documents_multi(self, conn: Any, principal: Any, queries: list[str], limit: int,
+                               preferred_titles: list[str] | None = None,
+                               hyde_vector: Any = None, trace_out: dict | None = None) -> list[dict]:
+        """对多子查询执行检索与跨查询融合排序。"""
+        return search_documents_multi(
+            conn,
+            principal,
+            queries,
+            limit,
+            preferred_titles=preferred_titles,
+            hyde_vector=hyde_vector,
+            trace_out=trace_out,
+        )
 
     def sources_valid(self, conn: Any, principal: Any, sources: list[dict], external: bool) -> bool:
         """校验来源可见性。"""
         return bool(sources_valid(conn, principal, sources, external=external))
-
-    def lookup(self, principal: Any, kind: str, identifier: str) -> dict:
-        """读取业务记录。"""
-        return lookup(principal, kind, identifier)
 
 
 class JobTaskExecutionStore(TaskExecutionStore):
@@ -312,7 +330,6 @@ def build_rag_ports() -> RagPorts:
         model=LLMModelGateway(),
         embeddings=EmbeddingPassageEncoder(),
         trace=DiagnosticTraceSink(),
-        bi=get_bi_store(),
         services=get_services_store(),
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),

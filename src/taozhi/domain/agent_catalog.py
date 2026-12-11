@@ -1,9 +1,9 @@
 """将业务角色编号转换为界面使用的中文名称。"""
-from taozhi.domain.rag_verification import SPECIALIST_AGENTS
-
 
 _AGENT_NAMES = {
-    **{role_id: name for role_id, (name, _) in SPECIALIST_AGENTS.items()},
+    "rag.planner": "查询规划器",
+    "rag.generator": "知识问答生成器",
+    "bi.semantic_layer": "指标语义层（受控 SQL）",
     "research.orchestrator": "调研协调员",
     "research.generalist": "综合调研员",
     "research.synthesizer": "调研报告分析师",
@@ -13,6 +13,7 @@ _AGENT_NAMES = {
     "research.amazon_benchmark": "亚马逊竞品分析师",
     "semantic_cache": "已核验答案缓存",
 }
+
 
 def agent_display_name(role: str) -> str:
     """为注册的角色编号提供展示名称；未登记的角色原样返回。"""

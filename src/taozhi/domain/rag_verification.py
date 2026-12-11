@@ -12,19 +12,15 @@ from typing import Dict, Literal, Tuple
 from taozhi.domain.entity_extraction import extract_entities
 
 RetrievalDecision = Literal[
-    "retry_weak_evidence", "retry_low_confidence", "sufficient_evidence",
-    "run_specialists", "no_authorized_evidence", "external_processing_blocked", "no_finance_evidence",
+    "retry_weak_evidence",
+    "retry_low_confidence",
+    "retry_missing_entity",
+    "sufficient_evidence",
+    "generate_answer",
+    "no_authorized_evidence",
+    "external_processing_blocked",
+    "no_finance_evidence",
 ]
-
-SPECIALIST_AGENTS: Dict[str, Tuple[str, str]] = {
-    "product": ("商品规格分析师", "核对型号、尺寸、材料、批次和参数，不混用不同型号。"),
-    "compatibility": ("产品兼容性分析师", "死磕手机完整机型、屏幕形态、微缝公差与互斥死角，不推测兼容。"),
-    "after_sales": ("售后政策顾问", "核对渠道、凭证、时间及售后条件，不承诺退款、赔付。"),
-    "coach": ("产品培训顾问", "负责员工商品知识研习导学、设备操作规程带教与疑难排障教学。"),
-    "operations": ("商品运营分析师", "核对商品卖点和选品依据，不捏造销量、转化率、排名。"),
-    "supply": ("库存与供应分析师", "依据供应链资料核对起订条件和约定交期，不推测当前库存或预计到货时间。"),
-    "finance": ("经营财务分析师", "核对财务依据，不推测利润、采购价或客户经营信息。"),
-}
 
 _NUM_RE = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
 _RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)")
@@ -458,3 +454,99 @@ def supported_finding_text(question: str, claim: str, quote: str, document: str,
     if not numbers_supported(formula, quote, question=question):
         return None
     return f"{quote}\n按题设验算：{formula}"
+
+
+_CITATION_MARKER_RE = re.compile(r"\[(\d+)\]")
+_ABSTAIN_RE = re.compile(
+    r"资料不足|未提及|未记录|未记载|未包含|无法确认|无法核实|无法判断|无法确定|缺少可核验|没有足够"
+)
+
+
+def extract_citation_indices(text: str) -> list[int]:
+    """按出现顺序提取文本内所有 1-based 引文标记对应的 0-based 证据下标（去重）。"""
+    seen: list[int] = []
+    for raw in _CITATION_MARKER_RE.findall(text or ""):
+        idx = int(raw) - 1
+        if idx not in seen:
+            seen.append(idx)
+    return seen
+
+
+def verify_grounded_answer(question: str, answer: str, evidence: list[dict]) -> dict:
+    """对受控流式生成的知识答复执行确定性四重防幻觉与冲突护栏核验。
+
+    Args:
+        question: 用户问题。
+        answer: 模型生成的答复文本。
+        evidence: 授权证据片段列表。
+
+    Returns:
+        含 ok、used_indices、safe_indices、issues、conflicts、missing、abstained 与 conflict_indices 的核验结果。
+    """
+    cleaned = (answer or "").strip()
+    if not cleaned:
+        return {
+            "ok": False,
+            "used_indices": [],
+            "safe_indices": [],
+            "conflict_indices": [],
+            "issues": ["模型返回空答复"],
+            "conflicts": [],
+            "missing": [],
+            "abstained": False,
+        }
+
+    raw_indices = extract_citation_indices(cleaned)
+    out_of_bounds = [idx + 1 for idx in raw_indices if idx < 0 or idx >= len(evidence)]
+    used_indices = [idx for idx in raw_indices if 0 <= idx < len(evidence)]
+    abstained = not used_indices and bool(_ABSTAIN_RE.search(cleaned))
+    issues: list[str] = []
+    if out_of_bounds:
+        issues.append(f"引用标号越界：{out_of_bounds}")
+    if not used_indices and not abstained:
+        issues.append("答复未标注有效来源引用编号")
+
+    if used_indices:
+        allowed_text = "\n".join(
+            f"{evidence[idx].get('title', '')}\n{evidence[idx].get('quote', '')}"
+            for idx in used_indices
+        )
+    else:
+        allowed_text = "\n".join(
+            f"{item.get('title', '')}\n{item.get('quote', '')}"
+            for item in evidence
+        )
+    prose_for_numbers = _CITATION_MARKER_RE.sub(" ", cleaned)
+    if not numbers_supported(prose_for_numbers, allowed_text, question=question):
+        issues.append("答复中存在未由已引用原文支撑的数字或算式")
+
+    synthetic = [
+        {"evidence_index": idx, "claim": evidence[idx].get("quote", ""), "quote": evidence[idx].get("quote", "")}
+        for idx in used_indices
+    ]
+    kept, conflicts = conflicting_findings(enumerate(evidence), synthetic)
+    safe_indices = [item["evidence_index"] for item in kept]
+    conflict_indices = [idx for idx in used_indices if idx not in safe_indices]
+
+    missing: list[str] = list(conflicts)
+    kept_findings = [
+        {"evidence_index": idx, "claim": evidence[idx].get("quote", "")}
+        for idx in safe_indices
+    ]
+    if kept_findings:
+        subjects = fact_subjects(question)
+        if len(subjects) > 1:
+            covered = fact_subjects(cleaned + "\n" + "\n".join(item["claim"] for item in kept_findings))
+            missing.extend(f"缺少可核验的{label}资料。" for label in sorted(subjects - covered))
+        missing.extend(f"缺少机型 {model} 的对应依据。" for model in missing_models(question, evidence, kept_findings))
+
+    return {
+        "ok": not issues,
+        "used_indices": used_indices,
+        "safe_indices": safe_indices,
+        "conflict_indices": conflict_indices,
+        "issues": issues,
+        "conflicts": conflicts,
+        "missing": list(dict.fromkeys(missing)),
+        "abstained": abstained,
+    }

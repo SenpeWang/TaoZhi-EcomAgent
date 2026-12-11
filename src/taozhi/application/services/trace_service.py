@@ -21,18 +21,18 @@ from taozhi.domain.trace_activity import CHAIN_CATEGORY_BY_NAME, CHAIN_OPERATION
 _SPAN_FLUSH_GRACE = timedelta(seconds=10)
 _TRACE_OPERATIONS = {
     "task.ask": "问答任务",
+    "task.bi": "经营问数任务",
     "task.research": "选品调研任务",
     "worker.question": "知识问答流程",
     "worker.bi": "经营问数流程",
     "worker.research": "选品调研流程",
     "worker.semantic_cache_hit": "复用已核验答案",
-    "pipeline.route_question": "识别问题与分派角色",
-    "pipeline.fetch_live_data": "读取授权业务快照",
-    "pipeline.retrieve": "检索授权文档",
+    "pipeline.plan_query": "理解问题与规划检索",
+    "pipeline.retrieve_evidence": "检索与精排授权文档",
     "knowledge.search": "检索授权资料",
     "knowledge.cache_lookup": "查询问答缓存",
-    "pipeline.specialists": "专业核验",
-    "pipeline.finalize_answer": "核验并生成答复",
+    "pipeline.generate_answer": "受控流式生成答复",
+    "pipeline.verify_and_finalize": "核验事实并定稿",
     "bi.bi_intent": "识别经营指标",
     "bi.data_query": "查询经营数据",
     "bi.query_metric": "检索经营指标",
@@ -48,8 +48,8 @@ _TRACE_OPERATIONS = {
     **CHAIN_OPERATIONS["GUARDRAIL"],
 }
 _KEY_ACTIVITY_STEPS = (
-    "worker.semantic_cache_hit", "pipeline.route_question", "pipeline.fetch_live_data", "pipeline.retrieve",
-    "pipeline.specialists", "pipeline.finalize_answer",
+    "worker.semantic_cache_hit", "pipeline.plan_query", "pipeline.retrieve_evidence",
+    "pipeline.generate_answer", "pipeline.verify_and_finalize",
     "bi.bi_intent", "bi.bi_publish", "research.archive_research", "research.quick_answer_worker", "research.coordinator_tool", *CHAIN_CATEGORY_BY_NAME,
 )
 _TOOL_OUTCOMES = {

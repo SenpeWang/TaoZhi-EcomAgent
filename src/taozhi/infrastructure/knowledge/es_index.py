@@ -150,13 +150,29 @@ def delete_chunks(document_id: str, version=None, *, tenant_id: str | None = Non
     )
 
 
-def search_bm25(tenant_id: str, allowed_doc_ids: list, query: str, size: int = 200) -> dict:
-    """返回 {chunk_id: rank}（BM25 命中，rank 从 1 起）；权限过滤前置。ANN 语义向量检索走 PG pgvector。"""
+def search_bm25(
+    tenant_id: str,
+    allowed_doc_ids: list,
+    query: str,
+    size: int = 200,
+    preferred_titles: list[str] | None = None,
+) -> dict:
+    """返回 {chunk_id: rank}（BM25 命中，rank 从 1 起）；权限过滤前置，支持指定标题加权。"""
     es, index = _client()
     acl = {"bool": {"filter": [
         {"term": {"tenant_id": tenant_id}},
         {"terms": {"document_id": list(allowed_doc_ids)}},
     ]}}
-    q = {"bool": {"must": [{"multi_match": {"query": query, "fields": ["text", "title^1.5"]}}], "filter": acl["bool"]["filter"]}} if query else acl
+    if query:
+        should = [{"match_phrase": {"title": {"query": title, "boost": 3.0}}} for title in (preferred_titles or ()) if title]
+        bool_query: dict = {
+            "must": [{"multi_match": {"query": query, "fields": ["text", "title^1.5"]}}],
+            "filter": acl["bool"]["filter"],
+        }
+        if should:
+            bool_query["should"] = should
+        q = {"bool": bool_query}
+    else:
+        q = acl
     r = es.search(index=index, size=size, query=q, _source=False)
     return {hit["_id"]: rank for rank, hit in enumerate(r["hits"]["hits"], 1)}

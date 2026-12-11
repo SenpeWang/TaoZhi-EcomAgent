@@ -1,0 +1,201 @@
+"""知识问答查询规划节点：上下文指代消解、复合子查询拆解与快路径判断。"""
+from __future__ import annotations
+
+import json
+import re
+import time
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from taozhi import config as taozhi_config
+from taozhi.application.common.task_guard import (
+    authorized_running_task,
+    empty_token_usage,
+    merge_token_usage,
+    validate_task_execution,
+)
+from taozhi.application.memory.context import token_profile
+from taozhi.application.memory.recall import render_digest
+from taozhi.domain import telemetry
+from taozhi.domain.entity_extraction import extract_entities
+from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.rag import get_rag_ports
+from taozhi.domain.observability import usage_scope
+from taozhi.domain.privacy import redact
+from taozhi.domain.question_context import extract_explicit_titles, refers_to_previous_question
+from taozhi.domain.rag_verification import fact_subjects
+from .phases import RagPhase
+from .prompts import RAG_PROMPTS
+from .state import State
+
+_COMPARISON_RE = re.compile(r"对比|比较|区别|差异|各自|分别")
+_PROCEDURAL_RE = re.compile(r"步骤|流程|如何操作|怎么操作|故障排查|排障|带教")
+_POLICY_RE = re.compile(r"退货|退款|保修|质保|制度|政策|违规|违禁|赔偿|条款")
+_DEFINITION_RE = re.compile(r"什么是|什么叫|的定义|的含义|是什么意思")
+_FINANCE_RE = re.compile(r"财务|毛利|利润|成本|底价|结算|对账|分摊|账期")
+_NON_FINANCE_RE = re.compile(r"切幅|尺寸|规格|参数|型号|兼容|适配|保修|质保|退货|退款|发货|交期|操作")
+
+
+class QueryPlanOutput(BaseModel):
+    """查询规划器结构化输出契约。"""
+
+    standalone_query: str = Field(min_length=1, max_length=1000)
+    sub_queries: list[str] = Field(min_length=1, max_length=3)
+    query_type: Literal["factoid", "comparison", "procedural", "policy", "definition"] = "factoid"
+    needs_multi_hop: bool = False
+
+
+def _infer_query_type(question: str, entities: list[str]) -> tuple[str, bool]:
+    """根据问题语义与实体数判定查询类别与多跳复杂度。"""
+    multi_subject = len(fact_subjects(question)) >= 2
+    if _COMPARISON_RE.search(question) or len(entities) >= 2:
+        return "comparison", True
+    if _DEFINITION_RE.search(question):
+        return "definition", False
+    if _PROCEDURAL_RE.search(question):
+        return "procedural", multi_subject
+    if _POLICY_RE.search(question):
+        return "policy", multi_subject
+    return "factoid", multi_subject
+
+
+def _is_finance_only(question: str) -> bool:
+    """识别纯粹财务经营类提问，供检索阶段执行财务证据门禁。"""
+    return bool(_FINANCE_RE.search(question)) and not _NON_FINANCE_RE.search(question)
+
+
+def _needs_llm_plan(question: str, entities: list[str], needs_multi_hop: bool) -> bool:
+    """判定是否需要调用轻量模型进行指代补全或复合子查询拆解。"""
+    return bool(refers_to_previous_question(question) or len(entities) >= 2 or needs_multi_hop)
+
+
+def plan_query(state: State) -> dict:
+    """解析查询意图、按需通过轻量规划生成检索子查询，涉密/禁外发零外部调用。"""
+    principal, job = validate_task_execution(state, "理解问题与规划检索", 10)
+    question = job["question"]
+    conversation_id = str(job.get("conversation_id") or "")
+    entities = extract_entities(question)
+    explicit_titles = extract_explicit_titles(question)
+    query_type, needs_multi_hop = _infer_query_type(question, entities)
+    finance_only = _is_finance_only(question)
+
+    plan: dict = {
+        "standalone_query": question,
+        "sub_queries": [question],
+        "query_type": query_type,
+        "needs_multi_hop": needs_multi_hop,
+        "entities": entities,
+        "explicit_titles": explicit_titles,
+        "finance_only": finance_only,
+        "planner_mode": "deterministic",
+    }
+    token_usage = empty_token_usage()
+    model_calls = 0
+    usage_records: list[dict] = []
+
+    settings = taozhi_config.get_settings()
+    cfg = taozhi_config.load_config()
+    external_allowed = bool((job.get("payload") or {}).get("allow_external", True)) and int(job.get("input_level", 1)) < 3
+
+    if settings.has_llm and external_allowed and _needs_llm_plan(question, entities, needs_multi_hop):
+        tasks = get_rag_ports().tasks
+        data = get_rag_ports().data
+        prior_text = ""
+        digest_text = ""
+        try:
+            with data.connection() as conn:
+                if conversation_id and refers_to_previous_question(question):
+                    prev = data.conversation_question_reference(
+                        conn,
+                        principal.tenant_id,
+                        principal.id,
+                        conversation_id,
+                        (job["created_at"], job["id"]),
+                        None,
+                    )
+                    if prev and prev.get("question") and (prev.get("allow_external") is True) and int(prev.get("input_level", 1)) < 3:
+                        prior_text = str(prev["question"])
+                if conversation_id:
+                    digest = get_conversation_memory().load_digest(conn, principal, conversation_id)
+                    if digest:
+                        profile = token_profile(settings)
+                        digest_text = render_digest(
+                            digest,
+                            max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
+                        )
+        except Exception as exc:
+            telemetry.record_diagnostic("context.plan_query", "skipped", exc)
+
+        call_id = None
+        can_call = False
+        try:
+            with tasks.connection() as c:
+                authorized_running_task(c, state, external=True)
+                current = tasks.lock_running_job(c, state["job_id"], state["run_version"])
+                if tasks.count_model_calls(c, state["job_id"]) < int(cfg.max_model_calls):
+                    call_id = tasks.insert_model_call(c, current["tenant_id"], state["job_id"], "rag.planner")
+                    can_call = True
+        except Exception as exc:
+            telemetry.record_diagnostic("rag.planner", "skipped", exc)
+            can_call = False
+
+        if can_call:
+            prompt_payload: dict = {"当前问题": redact(question)}
+            if prior_text:
+                prompt_payload["上一轮提问（仅用于指代消解）"] = redact(prior_text)
+            if digest_text:
+                prompt_payload["会话背景摘要"] = digest_text
+            system, _ = RAG_PROMPTS.render("rag.query.plan", {})
+            started = time.monotonic()
+            outcome = "ok"
+            with usage_scope() as planner_usage:
+                try:
+                    raw = get_rag_ports().model.chat_json(
+                        [{"role": "user", "content": json.dumps(prompt_payload, ensure_ascii=False)}],
+                        schema=QueryPlanOutput,
+                        tier="fast",
+                        system=system or "",
+                        max_tokens=512,
+                    )
+                    parsed = raw.model_dump() if isinstance(raw, QueryPlanOutput) else QueryPlanOutput(**raw).model_dump()
+                    sub_queries = [q.strip() for q in parsed["sub_queries"] if q and q.strip()][:3]
+                    if sub_queries:
+                        plan.update(
+                            standalone_query=parsed["standalone_query"].strip() or question,
+                            sub_queries=sub_queries,
+                            query_type=parsed["query_type"],
+                            needs_multi_hop=bool(parsed["needs_multi_hop"] or len(sub_queries) > 1),
+                            planner_mode="llm",
+                        )
+                except Exception as exc:
+                    outcome = "failed"
+                    telemetry.record_diagnostic("rag.planner", "fallback", exc)
+            elapsed = int((time.monotonic() - started) * 1000)
+            usage_totals = planner_usage.to_dict()
+            model_calls = 1
+            token_usage = merge_token_usage(token_usage, "rag.planner", usage_totals)
+            usage_records.append({"role": "rag.planner", "elapsed_ms": elapsed, "outcome": outcome, **usage_totals})
+            if call_id:
+                try:
+                    with tasks.connection() as c:
+                        tasks.update_model_call(
+                            c, call_id, elapsed, usage_totals["prompt_tokens"], usage_totals["completion_tokens"], outcome,
+                        )
+                except Exception as exc:
+                    telemetry.record_diagnostic("storage.write", "skipped", exc)
+
+    return dict(
+        question=question,
+        conversation_id=conversation_id,
+        query_plan=plan,
+        model_calls=model_calls,
+        missing=[],
+        sources=[],
+        usage=usage_records,
+        input_level=job["input_level"],
+        timing={},
+        degraded={},
+        token_usage=token_usage,
+        phase=RagPhase.QUERY_PLANNED.value,
+    )

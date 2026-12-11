@@ -1,17 +1,17 @@
 # 企业知识库问答 (`application/rag`)
 
-编排企业知识库的受控检索、HyDE 查询扩展、多专职专家并发核验与权限合规答复发布。
+编排企业知识库的查询规划、多子查询混合检索与章节父段聚合、CRAG 自适应补查、单次受控流式生成与四重防幻觉定稿（与智能问数 `/api/bi/queries` 物理隔离）。
 
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 标识企业知识库问答工作流应用包 |
-| `execution.py` | 问答任务总入口 `process_question_job`，调度 RAG 或 ChatBI 并检查语义缓存与发布权限 |
-| `intent.py` | 实现问题意图路由与专职专家选择节点 `route_question` |
-| `phases.py` | 定义知识问答节点 `RagNode`、阶段 `RagPhase` 及合法状态转移规则 |
-| `prompts.py` | 定义 RAG 运行期使用的 Prompt 模板目录 |
-| `publication.py` | 按授权原文、已核验结论或公开参考生成并定稿答复（`draft_answer`、`finalize_answer`） |
+| `execution.py` | RAG 问答总入口 `execute_rag_question`，负责权限隔离语义缓存、`single-flight` 合并、会话摘要沉淀与发布复核 |
+| `planner.py` | 查询规划节点 `plan_query`，承担指代消解、复合子查询拆解（快路径 0 LLM / 复杂路径轻量规划）与《书名号》标题识别 |
+| `phases.py` | 定义 v4 四节点 `RagNode`、阶段 `RagPhase` 及合法状态转移规则 |
+| `prompts.py` | 定义 RAG v4 运行期 Prompt 模板（`rag.query.plan`、`rag.hyde`、`rag.answer.grounded`、`rag.answer.repair`、`rag.general.fallback`） |
 | `query_expansion.py` | 按外发许可与预算生成 HyDE 检索向量（`build_hyde_vector`、`HydePassage`） |
-| `retrieval.py` | 实现授权前置检索、单次补查、证据门禁与实时业务数据拉取（`retrieve`、`fetch_live_data`） |
-| `specialists.py` | 实现多专家并发推理与事实/数字/引文核验（`run_specialists`、`ground_findings`） |
-| `state.py` | 定义知识问答工作流状态契约 `State` |
-| `workflow.py` | 组装 LangGraph 知识问答状态机 `build_rag_workflow` |
+| `retrieval.py` | 多子查询混合检索、自适应缺口补查（弱证据/实体漏检/低精排分）与权限/外发/财务门禁节点 `retrieve_evidence` |
+| `generator.py` | 基于编号授权证据与 Token 预算的单次受控流式生成节点 `generate_answer` |
+| `publication.py` | 确定性数字/算式/引文/冲突护栏核验、草稿撤回纠错自愈与分层依据定稿节点 `verify_and_finalize` |
+| `state.py` | 定义知识问答 v4 工作流状态契约 `State` |
+| `workflow.py` | 组装 LangGraph 知识问答四节点状态机 `build_rag_workflow` |

@@ -18,15 +18,16 @@ _IDENTIFIER = re.compile(r"[\w.,/-]{1,120}")
 _TEXT = {
     SpanAttributes.LLM_MODEL_NAME, SpanAttributes.AGENT_NAME, SpanAttributes.TOOL_NAME,
     SpanAttributes.EMBEDDING_MODEL_NAME, RerankerAttributes.RERANKER_MODEL_NAME,
-    "llm.endpoint_id", "tool.status", "agent_id", "state.selected_agents", "error.type", "rag.phase",
+    "llm.endpoint_id", "tool.status", "agent_id", "rag.query_type", "error.type", "rag.phase",
 }
 _NUMERIC = {
     SpanAttributes.LLM_TOKEN_COUNT_PROMPT, SpanAttributes.LLM_TOKEN_COUNT_COMPLETION,
     SpanAttributes.LLM_TOKEN_COUNT_TOTAL, "retrieval.result_count", "tool.result_count",
-    "state.evidence", "state.findings", "state.missing", "state.business",
+    "state.evidence", "state.missing",
     "context.evidence_count", "context.observation_count", "context.tool_count",
     "context.input_chars", "context.output_chars",
-    "state.answer_chars", "state.model_calls", "research.dispatched_count", "rag.retrieval_search_count",
+    "state.answer_chars", "state.model_calls", "research.dispatched_count",
+    "rag.retrieval_search_count", "rag.sub_query_count", "rag.ttft_ms",
 }
 
 

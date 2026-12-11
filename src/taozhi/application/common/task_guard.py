@@ -129,9 +129,13 @@ def traced_node(name: str, func: Callable[[Any], Any], span_prefix: str = "pipel
                         span.set_attribute("rag.retrieval_decision", r["retrieval_decision"])
                     if "retrieval_search_count" in r:
                         span.set_attribute("rag.retrieval_search_count", r["retrieval_search_count"])
-                    if r.get("selected_agents") is not None:
-                        span.set_attribute("state.selected_agents", ",".join(map(str, r["selected_agents"])))
-                    for key in ("evidence", "findings", "missing", "business"):
+                    if isinstance(r.get("query_plan"), dict):
+                        qp = r["query_plan"]
+                        if qp.get("query_type"):
+                            span.set_attribute("rag.query_type", str(qp["query_type"]))
+                        if qp.get("sub_queries") is not None:
+                            span.set_attribute("rag.sub_query_count", len(qp["sub_queries"]))
+                    for key in ("evidence", "missing"):
                         if key in r:
                             span.set_attribute("state." + key, len(r[key] or []))
                     if "answer" in r:

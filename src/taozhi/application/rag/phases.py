@@ -1,15 +1,9 @@
-"""知识问答工作流的节点、阶段与合法转移契约。
-
-命名约定：
-- 节点是动作，使用“动词 + 宾语”；
-- 阶段是动作完成后的状态，使用过去分词；
-- 合法转移只在本模块定义，图装配、路由、轨迹与测试共用同一份口径。
+"""企业知识问答工作流的节点、阶段与合法转移契约（v4 四节点受控架构）。
 
 状态轮转：
 
-    question_routed ──fetch_live_data──▶ live_data_loaded ──finalize_answer──▶ answer_finalized
-    question_routed ──retrieve──▶ context_ready ──specialists──▶ claims_extracted ──finalize_answer──▶ answer_finalized
-    context_ready ──finalize_answer──▶ answer_finalized
+    query_planned ──retrieve_evidence──▶ evidence_ready ──generate_answer──▶ answer_generated ──verify_and_finalize──▶ answer_finalized
+    evidence_ready ──verify_and_finalize──▶ answer_finalized
 """
 from __future__ import annotations
 
@@ -20,40 +14,36 @@ from typing import Any, Mapping
 class RagNode(str, Enum):
     """知识问答工作流的节点标识。"""
 
-    ROUTE_QUESTION = "route_question"
-    FETCH_LIVE_DATA = "fetch_live_data"
-    RETRIEVE = "retrieve"
-    SPECIALISTS = "specialists"
-    FINALIZE_ANSWER = "finalize_answer"
+    PLAN_QUERY = "plan_query"
+    RETRIEVE_EVIDENCE = "retrieve_evidence"
+    GENERATE_ANSWER = "generate_answer"
+    VERIFY_AND_FINALIZE = "verify_and_finalize"
 
 
 class RagPhase(str, Enum):
     """节点完成后写入 ``State.phase`` 的阶段值。"""
 
-    QUESTION_ROUTED = "question_routed"
-    LIVE_DATA_LOADED = "live_data_loaded"
-    CONTEXT_READY = "context_ready"
-    CLAIMS_EXTRACTED = "claims_extracted"
+    QUERY_PLANNED = "query_planned"
+    EVIDENCE_READY = "evidence_ready"
+    ANSWER_GENERATED = "answer_generated"
     ANSWER_FINALIZED = "answer_finalized"
 
 
 NODE_PHASE: dict[RagNode, RagPhase] = {
-    RagNode.ROUTE_QUESTION: RagPhase.QUESTION_ROUTED,
-    RagNode.FETCH_LIVE_DATA: RagPhase.LIVE_DATA_LOADED,
-    RagNode.RETRIEVE: RagPhase.CONTEXT_READY,
-    RagNode.SPECIALISTS: RagPhase.CLAIMS_EXTRACTED,
-    RagNode.FINALIZE_ANSWER: RagPhase.ANSWER_FINALIZED,
+    RagNode.PLAN_QUERY: RagPhase.QUERY_PLANNED,
+    RagNode.RETRIEVE_EVIDENCE: RagPhase.EVIDENCE_READY,
+    RagNode.GENERATE_ANSWER: RagPhase.ANSWER_GENERATED,
+    RagNode.VERIFY_AND_FINALIZE: RagPhase.ANSWER_FINALIZED,
 }
 
 TRANSITIONS: dict[RagNode, frozenset[RagNode]] = {
-    RagNode.ROUTE_QUESTION: frozenset({RagNode.FETCH_LIVE_DATA, RagNode.RETRIEVE}),
-    RagNode.FETCH_LIVE_DATA: frozenset({RagNode.FINALIZE_ANSWER}),
-    RagNode.RETRIEVE: frozenset({RagNode.SPECIALISTS, RagNode.FINALIZE_ANSWER}),
-    RagNode.SPECIALISTS: frozenset({RagNode.FINALIZE_ANSWER}),
-    RagNode.FINALIZE_ANSWER: frozenset(),
+    RagNode.PLAN_QUERY: frozenset({RagNode.RETRIEVE_EVIDENCE}),
+    RagNode.RETRIEVE_EVIDENCE: frozenset({RagNode.GENERATE_ANSWER, RagNode.VERIFY_AND_FINALIZE}),
+    RagNode.GENERATE_ANSWER: frozenset({RagNode.VERIFY_AND_FINALIZE}),
+    RagNode.VERIFY_AND_FINALIZE: frozenset(),
 }
 
-RAG_GRAPH_VERSION = "v3"
+RAG_GRAPH_VERSION = "v4"
 
 
 def _route(current: RagNode, target: RagNode) -> str:
@@ -63,17 +53,11 @@ def _route(current: RagNode, target: RagNode) -> str:
     return target.value
 
 
-def route_after_question(state: Mapping[str, Any]) -> str:
-    """问题路由后：存在实时业务字段时读取业务数据，否则检索授权资料。"""
-    target = RagNode.FETCH_LIVE_DATA if state.get("live_fields") else RagNode.RETRIEVE
-    return _route(RagNode.ROUTE_QUESTION, target)
-
-
 def route_after_retrieve(state: Mapping[str, Any]) -> str:
-    """检索与权限门禁后：可核验时进入专家，否则直接定稿。"""
+    """检索与权限门禁后：外发允许且有授权证据时进入流式生成，否则直接定稿降级。"""
     target = (
-        RagNode.SPECIALISTS
-        if state.get("retrieval_decision") == "run_specialists"
-        else RagNode.FINALIZE_ANSWER
+        RagNode.GENERATE_ANSWER
+        if state.get("retrieval_decision") == "generate_answer"
+        else RagNode.VERIFY_AND_FINALIZE
     )
-    return _route(RagNode.RETRIEVE, target)
+    return _route(RagNode.RETRIEVE_EVIDENCE, target)

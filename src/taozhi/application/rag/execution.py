@@ -1,9 +1,6 @@
 """运行企业知识库问答工作流并校验语义缓存、会话摘要与发布权限。"""
 from __future__ import annotations
 
-from taozhi.domain import telemetry
-
-from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 from typing import Any
@@ -13,15 +10,16 @@ from taozhi.application.common.task_guard import (
     empty_token_usage,
     validate_task_execution,
 )
-from taozhi.application.rag.phases import RAG_GRAPH_VERSION
-from taozhi.application.rag.workflow import build_rag_workflow
-from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.rag import get_rag_ports
-from taozhi.config import get_settings
-from taozhi.domain.interfaces.memory import get_conversation_memory
-from taozhi.domain.memory import merge_digest
 from taozhi.application.memory.context import token_profile
 from taozhi.application.memory.recall import digest_claims
+from taozhi.application.rag.phases import RAG_GRAPH_VERSION
+from taozhi.application.rag.workflow import build_rag_workflow
+from taozhi.config import get_settings
+from taozhi.domain import telemetry
+from taozhi.domain.errors import Denied
+from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.rag import get_rag_ports
+from taozhi.domain.memory import merge_digest
 
 
 def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
@@ -33,14 +31,7 @@ def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> in
 
 
 def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict[str, Any]) -> None:
-    """把本轮已核验结论合并进会话摘要；失败只记诊断，不影响作答结果。
-
-    Args:
-        conn: 数据库连接。
-        principal: 当前提问主体。
-        job: 已完成任务行。
-        state: RAG 图终态。
-    """
+    """把本轮已核验引用要点合并进会话摘要；失败只记诊断，不影响作答结果。"""
     if not job.get("conversation_id"):
         return
     try:
@@ -48,7 +39,14 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
         memory = get_conversation_memory()
         conversation_id = str(job["conversation_id"])
         existing = memory.load_digest(conn, principal, conversation_id) or {}
-        claims = digest_claims(state.get("findings") or [], state.get("evidence") or [])
+        evidence = state.get("evidence") or []
+        used = state.get("used_indices") or []
+        raw_claims = [
+            {"evidence_index": idx, "claim": str((evidence[idx] or {}).get("quote") or "")[:200]}
+            for idx in used
+            if isinstance(idx, int) and 0 <= idx < len(evidence)
+        ]
+        claims = digest_claims(raw_claims, evidence)
         if not claims:
             return
         profile = token_profile(settings)
@@ -61,7 +59,7 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
                 for item in (state.get("sources") or [])
                 if item.get("document_id")
             ],
-            max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
+            max_chars=goal_cap,
         )
         if not digest.get("goal"):
             digest["goal"] = str(state.get("question") or "")[:goal_cap]
@@ -91,7 +89,7 @@ def _try_answer_from_semantic_cache(
     queue_wait_ms: int,
     acl_scope_hash: str,
 ) -> bool:
-    """检索语义缓存并在来源权限实时有效时直接回填问答终态（禁止单用户越权驱动整租户驱逐）。"""
+    """检索语义缓存并在来源权限实时有效时直接回填问答终态（按条精准驱逐脏缓存）。"""
     with telemetry.node_span("knowledge.cache_lookup", "CHAIN"), get_rag_ports().execution.connection() as c:
         p = get_rag_ports().execution.load_principal(c, job["owner_id"])
         epoch = get_rag_ports().execution.tenant_epoch(c, job["tenant_id"])
@@ -161,13 +159,8 @@ def _try_answer_from_semantic_cache(
             input_level=job["input_level"],
         )
         if job.get("conversation_id") and not row["payload"].get("require_review"):
-            hit_findings = [
-                {
-                    "evidence_index": idx,
-                    "claim": str(cit.get("quote") or cached["answer"])[:200],
-                }
-                for idx, cit in enumerate(cached.get("citations") or [])
-                if cit.get("cited")
+            cited_indices = [
+                idx for idx, cit in enumerate(cached.get("citations") or []) if cit.get("cited")
             ]
             _remember_digest(
                 c,
@@ -175,7 +168,7 @@ def _try_answer_from_semantic_cache(
                 job,
                 {
                     "question": job["question"],
-                    "findings": hit_findings,
+                    "used_indices": cited_indices,
                     "evidence": cached.get("citations") or [],
                     "sources": cached["sources"],
                 },
@@ -184,28 +177,26 @@ def _try_answer_from_semantic_cache(
 
 
 def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
-    """将 RAG 问答工作流终态裁剪组装为前端与报告可消费的结果负载。"""
+    """将 RAG v4 工作流终态裁剪组装为前端与报告可消费的结果负载。"""
     citation_fields = ("document_id", "version", "title", "quote", "page", "chunk_id", "mime_type")
-    finding_counts = Counter(finding["role"] for finding in state["findings"])
-    used = {finding["evidence_index"] for finding in state["findings"]}
-    used.update(state.get("excerpt_indices", ()))
+    used = set(state.get("used_indices") or ())
+    used.update(state.get("excerpt_indices") or ())
+    generator_summary = [{"name": "rag.generator", "count": len(used)}] if used and state.get("answer_basis") == "internal_evidence" else []
     return dict(
         answer=state["answer"],
         answer_basis=state["answer_basis"],
-        public_sources=state["public_sources"],
-        guidance=state["guidance"],
-        citations=[{**{field: item.get(field, "") for field in citation_fields}, "cited": index in used}
-                   for index, item in enumerate(state["evidence"])],
-        specialists=[
-            {"name": role, "count": finding_counts[role]}
-            for role in state["selected_agents"]
-            if finding_counts[role] > 0
+        public_sources=state.get("public_sources") or [],
+        guidance=state.get("guidance") or "",
+        citations=[
+            {**{field: item.get(field, "") for field in citation_fields}, "cited": index in used}
+            for index, item in enumerate(state.get("evidence") or [])
         ],
-        missing=state["missing"],
-        hard_block=state["hard_block"],
-        external_blocked=state["external_blocked"],
-        model_calls=state["model_calls"],
-        usage=state["usage"],
+        specialists=generator_summary,
+        missing=state.get("missing") or [],
+        hard_block=bool(state.get("hard_block")),
+        external_blocked=bool(state.get("external_blocked")),
+        model_calls=int(state.get("model_calls") or 0),
+        usage=state.get("usage") or [],
         cache_hit=False,
         token_usage=state.get("token_usage") or empty_token_usage(),
         degraded=state.get("degraded") or {},
@@ -213,7 +204,7 @@ def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
 
 
 def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_ms: int) -> None:
-    """执行知识库 RAG 受控问答工作流，启用 single-flight 合并与权限隔离语义缓存。"""
+    """执行知识库 RAG v4 受控问答工作流，启用 single-flight 合并与权限隔离语义缓存。"""
     cache = get_rag_ports().execution.semantic_cache() if allow_cache else None
     acl_scope_hash = ""
     inflight_key = ""
@@ -281,7 +272,13 @@ def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_m
             except Exception as exc:
                 telemetry.record_diagnostic("storage.memory", "skipped", exc)
 
-        if cache is not None and status == "completed" and state["findings"] and not state["missing"]:
+        if (
+            cache is not None
+            and status == "completed"
+            and state.get("answer_basis") == "internal_evidence"
+            and state.get("used_indices")
+            and not state.get("missing")
+        ):
             try:
                 cache.put(
                     job["tenant_id"],

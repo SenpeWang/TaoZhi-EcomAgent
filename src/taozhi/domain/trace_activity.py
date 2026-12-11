@@ -7,11 +7,11 @@ ActivityCategory = SpanKind | Literal["CONTEXT", "GUARDRAIL"]
 
 CHAIN_OPERATIONS = {
     "CONTEXT": {
-        "pipeline.fetch_live_data": "核对实时业务记录",
-        "pipeline.retrieve": "检索授权资料并汇集答复上下文",
+        "pipeline.plan_query": "理解问题与规划检索",
+        "pipeline.retrieve_evidence": "检索授权资料并汇集答复上下文",
         "context.recall_conversation": "读取会话历史证据",
         "rag.retrieve.gate": "校验来源与证据门禁",
-        "context.prepare_specialist": "组装问答专家上下文",
+        "context.prepare_generation": "组装受控生成上下文",
         "context.prepare_coordinator": "组装协调员决策上下文",
         "context.prepare_subagent": "组装子智能体观测上下文",
         "context.prepare_report": "组装报告证据上下文",
@@ -19,7 +19,7 @@ CHAIN_OPERATIONS = {
     },
     "GUARDRAIL": {
         "research.authorize_tool": "检查工具调用权限",
-        "pipeline.finalize_answer": "校验事实并生成答复",
+        "pipeline.verify_and_finalize": "核验事实、数字与引文并定稿",
     },
 }
 CHAIN_CATEGORY_BY_NAME = {

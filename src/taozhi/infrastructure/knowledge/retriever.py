@@ -154,6 +154,55 @@ def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[s
         return [(i, None) for i in cand]
 
 
+_SECTION_PREFIX_RE = re.compile(r"^\[([^\n\]]+)\]\n")
+
+
+def _split_section_prefix(text: str) -> tuple[str, str]:
+    """拆分切片开头的章节面包屑标签与正文。"""
+    matched = _SECTION_PREFIX_RE.match(text)
+    if not matched:
+        return "", text
+    return matched.group(1).strip(), text[matched.end():]
+
+
+def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_chars: int) -> str:
+    """按同章节边界拼合相邻切片上下文，去除重叠段落/重叠句并控制总长度。"""
+    curr_sec, curr_body = _split_section_prefix(raw_text)
+    curr_first = curr_body.strip().splitlines()[0].strip() if curr_body.strip() else ""
+    curr_last = curr_body.strip().splitlines()[-1].strip() if curr_body.strip() else ""
+    budget_left = max(0, max_chars - len(raw_text) - 8)
+    if budget_left < 40:
+        return raw_text
+    parts: list[str] = []
+    if prev_txt:
+        prev_sec, prev_body = _split_section_prefix(prev_txt)
+        same_section = not curr_sec or not prev_sec or curr_sec == prev_sec
+        if same_section and prev_body.strip() and prev_body.strip() not in raw_text:
+            lines = [ln for ln in prev_body.splitlines() if ln.strip() and ln.strip() not in raw_text]
+            tail_source = "\n".join(lines).strip()
+            if curr_first and tail_source.endswith(curr_first):
+                tail_source = tail_source[: -len(curr_first)].strip()
+            if len(tail_source) >= 8:
+                tail = tail_source[-min(len(tail_source), budget_left // 2):].strip()
+                if tail:
+                    parts.append(tail)
+                    budget_left -= len(tail)
+    parts.append(raw_text)
+    if next_txt and budget_left >= 40:
+        next_sec, next_body = _split_section_prefix(next_txt)
+        same_section = not curr_sec or not next_sec or curr_sec == next_sec
+        if same_section and next_body.strip() and next_body.strip() not in raw_text:
+            lines = [ln for ln in next_body.splitlines() if ln.strip() and ln.strip() not in raw_text]
+            head_source = "\n".join(lines).strip()
+            if curr_last and head_source.startswith(curr_last):
+                head_source = head_source[len(curr_last):].strip()
+            if len(head_source) >= 8:
+                head = head_source[:min(len(head_source), budget_left)].strip()
+                if head:
+                    parts.append(head)
+    return "\n".join(parts)
+
+
 def _neighbor_context_map(conn: Any, tenant_id: str, selected_chunks: list[dict]) -> dict[str, tuple[str, str]]:
     """为高分命中切片读取同文档同版本相邻序号（ordinal ± 1）片段，用于上下文补全。"""
     if conn is None or not selected_chunks:
@@ -255,19 +304,7 @@ def _finalize(
         raw_text = c["text"]
         prev_txt, next_txt = neighbor_map.get(str(c["id"]), ("", ""))
         if prev_txt or next_txt:
-            budget_left = max(0, cfg.quote_max_chars - len(raw_text) - 8)
-            snippet_parts = []
-            if prev_txt and budget_left >= 60 and prev_txt.strip() not in raw_text:
-                tail = prev_txt[-min(len(prev_txt), budget_left // 2):].strip()
-                if tail:
-                    snippet_parts.append(tail)
-                    budget_left -= len(tail)
-            snippet_parts.append(raw_text)
-            if next_txt and budget_left >= 60 and next_txt.strip() not in raw_text:
-                head = next_txt[:min(len(next_txt), budget_left)].strip()
-                if head:
-                    snippet_parts.append(head)
-            raw_text = "\n".join(snippet_parts)
+            raw_text = _merge_neighbor_context(raw_text, prev_txt, next_txt, cfg.quote_max_chars)
         text = raw_text if p.superuser else redact(raw_text)
         truncated = len(text) > cfg.quote_max_chars
         if truncated:
@@ -385,17 +422,23 @@ def _lexical_signals(query: str, chunks: list, tfidf_features: int) -> tuple:
 _QUOTED_TITLE = re.compile(r"《([^》]{2,100})》")
 
 
-def _explicit_title_document_ids(query: str, allowed: dict[str, dict]) -> list[str]:
-    """从问题中的书名号提取明确文档标题，命中授权文档时返回其编号。
+def _explicit_title_document_ids(
+    query: str,
+    allowed: dict[str, dict],
+    preferred_titles: list[str] | None = None,
+) -> list[str]:
+    """从问题中的书名号或规划标题提取明确文档标题，命中授权文档时返回其编号。
 
     Args:
         query: 用户问题。
         allowed: 当前主体可读的已发布文档映射。
+        preferred_titles: 查询规划器提取的目标文档标题。
 
     Returns:
         标题明确命中的文档编号列表；无命中时返回空列表。
     """
-    titles = [re.sub(r"\s+", "", value) for value in _QUOTED_TITLE.findall(query)]
+    candidates = [*(_QUOTED_TITLE.findall(query)), *(preferred_titles or ())]
+    titles = [re.sub(r"\s+", "", value) for value in candidates if value and value.strip()]
     if not titles:
         return []
     matched = []
@@ -414,11 +457,21 @@ def search_documents(
     hyde_vector=None,
     trace_out: Optional[Dict[str, Any]] = None,
     doc_id_prefix: Optional[str] = None,
+    preferred_titles: Optional[List[str]] = None,
 ):
     """授权文档集内执行混合检索（ES BM25 + PG pgvector + 词重叠 + 字符 TF-IDF + HyDE）并精排返回。"""
     local_trace: Dict[str, Any] = trace_out if trace_out is not None else {}
     with node_span("knowledge.search", "RETRIEVER") as span:
-        documents = _search_authorized_documents(conn, p, query, limit, hyde_vector, local_trace, doc_id_prefix)
+        documents = _search_authorized_documents(
+            conn,
+            p,
+            query,
+            limit,
+            hyde_vector,
+            local_trace,
+            doc_id_prefix,
+            preferred_titles,
+        )
         record_retrieval(len(documents))
         if span is not None:
             span.set_attribute("retrieval.result_count", len(documents))
@@ -428,7 +481,114 @@ def search_documents(
         return documents
 
 
-def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, doc_id_prefix):
+def search_documents_multi(
+    conn,
+    p,
+    queries: List[str],
+    limit: int = 8,
+    *,
+    preferred_titles: Optional[List[str]] = None,
+    hyde_vector=None,
+    trace_out: Optional[Dict[str, Any]] = None,
+) -> list[dict]:
+    """对拆解后的多子查询分别检索并以 RRF 融合排序，保持同一事务连接安全执行。"""
+    cleaned: list[str] = []
+    for q in queries:
+        item = str(q or "").strip()
+        if item and item not in cleaned:
+            cleaned.append(item)
+    if not cleaned:
+        return []
+    if len(cleaned) == 1:
+        return search_documents(
+            conn,
+            p,
+            cleaned[0],
+            limit,
+            hyde_vector=hyde_vector,
+            trace_out=trace_out,
+            preferred_titles=preferred_titles,
+        )
+    sub_results: list[list[dict]] = []
+    agg: Dict[str, Any] = {
+        "embed_ms": 0,
+        "es_ms": 0,
+        "pg_ann_ms": 0,
+        "hyde_ann_ms": 0,
+        "rerank_ms": 0,
+        "total_ms": 0,
+        "es_used": False,
+        "es_fallback": False,
+        "rerank_used": False,
+        "rerank_fallback": False,
+        "ann_blocked": True,
+        "bm25_count": 0,
+        "ann_count": 0,
+        "hyde_count": 0,
+        "fused_count": 0,
+        "rerank_count": 0,
+        "final_count": 0,
+    }
+    for sub_q in cleaned[:3]:
+        sub_tr: Dict[str, Any] = {}
+        rows = search_documents(
+            conn,
+            p,
+            sub_q,
+            limit,
+            hyde_vector=hyde_vector,
+            trace_out=sub_tr,
+            preferred_titles=preferred_titles,
+        )
+        sub_results.append(rows)
+        for ms_key in ("embed_ms", "es_ms", "pg_ann_ms", "hyde_ann_ms", "rerank_ms", "total_ms"):
+            agg[ms_key] += int(sub_tr.get(ms_key, 0))
+        for cnt_key in ("bm25_count", "ann_count", "hyde_count", "fused_count", "rerank_count"):
+            agg[cnt_key] += int(sub_tr.get(cnt_key, 0))
+        agg["es_used"] = agg["es_used"] or bool(sub_tr.get("es_used"))
+        agg["es_fallback"] = agg["es_fallback"] or bool(sub_tr.get("es_fallback"))
+        agg["rerank_used"] = agg["rerank_used"] or bool(sub_tr.get("rerank_used"))
+        agg["rerank_fallback"] = agg["rerank_fallback"] or bool(sub_tr.get("rerank_fallback"))
+        agg["ann_blocked"] = agg["ann_blocked"] and bool(sub_tr.get("ann_blocked"))
+
+    rrf_scores: Dict[str, float] = {}
+    best_rerank: Dict[str, float | None] = {}
+    best_doc: Dict[str, dict] = {}
+    for round_docs in sub_results:
+        seen_chunk: set[str] = set()
+        for rank, doc in enumerate(round_docs, start=1):
+            cid = str(doc["chunk_id"])
+            if cid in seen_chunk:
+                continue
+            seen_chunk.add(cid)
+            rrf_scores[cid] = rrf_scores.get(cid, 0.0) + 1.0 / (RRF_K + rank)
+            r_score = doc.get("rerank_score")
+            if r_score is not None:
+                prev_r = best_rerank.get(cid)
+                best_rerank[cid] = float(r_score) if prev_r is None else max(prev_r, float(r_score))
+            if cid not in best_doc or float(doc.get("score") or 0.0) > float(best_doc[cid].get("score") or 0.0):
+                best_doc[cid] = doc
+
+    ordered = sorted(
+        rrf_scores,
+        key=lambda cid: (round(rrf_scores[cid], 8), best_rerank.get(cid) if best_rerank.get(cid) is not None else -1.0),
+        reverse=True,
+    )[:limit]
+    merged = [
+        {
+            **best_doc[cid],
+            "score": round(rrf_scores[cid], 4),
+            "rerank_score": best_rerank[cid] if best_rerank.get(cid) is not None else best_doc[cid].get("rerank_score"),
+        }
+        for cid in ordered
+    ]
+    agg["final_count"] = len(merged)
+    if trace_out is not None:
+        trace_out.update(agg)
+    return merged
+
+
+def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, doc_id_prefix, preferred_titles=None):
     """在授权文档集内执行并发混合召回、融合排序并回填完整漏斗追踪。"""
     t_total = time.perf_counter()
     tr: Dict[str, Any] = {
@@ -455,7 +615,7 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
         allowed = readable_published_documents(conn, p, doc_id_prefix)
         if not allowed:
             return []
-        explicit_ids = _explicit_title_document_ids(query, allowed)
+        explicit_ids = _explicit_title_document_ids(query, allowed, preferred_titles)
         if explicit_ids:
             allowed = {key: value for key, value in allowed.items() if str(key) in explicit_ids}
 
@@ -485,7 +645,12 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
                 from taozhi.infrastructure.knowledge import es_index
 
                 if cfg.es_enabled:
-                    rank_map = es_index.search_bm25(p.tenant_id, list(allowed), query)
+                    rank_map = es_index.search_bm25(
+                        p.tenant_id,
+                        list(allowed),
+                        query,
+                        preferred_titles=preferred_titles,
+                    )
                     used = True
                 else:
                     fallback = True

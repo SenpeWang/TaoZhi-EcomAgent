@@ -1,46 +1,35 @@
-"""企业知识问答受控检索、多专家核验与答复发布状态机。"""
+"""企业知识问答四节点受控检索、单次流式生成与防幻觉定稿状态机（v4）。"""
 from __future__ import annotations
 
 from taozhi.application.common.task_guard import traced_node
-from .intent import route_question
-from .phases import (
-    TRANSITIONS,
-    RagNode,
-    route_after_question,
-    route_after_retrieve,
-)
-from .publication import finalize_answer
-from .retrieval import fetch_live_data, retrieve
-from .specialists import run_specialists
+from .generator import generate_answer
+from .phases import TRANSITIONS, RagNode, route_after_retrieve
+from .planner import plan_query
+from .publication import verify_and_finalize
+from .retrieval import retrieve_evidence
 from .state import State
 
 
 def build_rag_workflow(checkpointer):
-    """编译“路由 → 取数或检索 → 专家核验 → 定稿”的有向无环图。"""
+    """编译“查询规划 → 多路检索与补查 → 受控流式生成 → 核验定稿”的 DAG 状态机。"""
     from langgraph.graph import END, START, StateGraph
 
     builder = StateGraph(State)
     for node, func in (
-        (RagNode.ROUTE_QUESTION, route_question),
-        (RagNode.FETCH_LIVE_DATA, fetch_live_data),
-        (RagNode.RETRIEVE, retrieve),
-        (RagNode.SPECIALISTS, run_specialists),
-        (RagNode.FINALIZE_ANSWER, finalize_answer),
+        (RagNode.PLAN_QUERY, plan_query),
+        (RagNode.RETRIEVE_EVIDENCE, retrieve_evidence),
+        (RagNode.GENERATE_ANSWER, generate_answer),
+        (RagNode.VERIFY_AND_FINALIZE, verify_and_finalize),
     ):
         builder.add_node(node.value, traced_node(node.value, func))
 
-    builder.add_edge(START, RagNode.ROUTE_QUESTION.value)
+    builder.add_edge(START, RagNode.PLAN_QUERY.value)
+    builder.add_edge(RagNode.PLAN_QUERY.value, RagNode.RETRIEVE_EVIDENCE.value)
     builder.add_conditional_edges(
-        RagNode.ROUTE_QUESTION.value,
-        route_after_question,
-        [node.value for node in TRANSITIONS[RagNode.ROUTE_QUESTION]],
-    )
-    builder.add_edge(RagNode.FETCH_LIVE_DATA.value, RagNode.FINALIZE_ANSWER.value)
-    builder.add_conditional_edges(
-        RagNode.RETRIEVE.value,
+        RagNode.RETRIEVE_EVIDENCE.value,
         route_after_retrieve,
-        [node.value for node in TRANSITIONS[RagNode.RETRIEVE]],
+        [node.value for node in TRANSITIONS[RagNode.RETRIEVE_EVIDENCE]],
     )
-    builder.add_edge(RagNode.SPECIALISTS.value, RagNode.FINALIZE_ANSWER.value)
-    builder.add_edge(RagNode.FINALIZE_ANSWER.value, END)
+    builder.add_edge(RagNode.GENERATE_ANSWER.value, RagNode.VERIFY_AND_FINALIZE.value)
+    builder.add_edge(RagNode.VERIFY_AND_FINALIZE.value, END)
     return builder.compile(checkpointer=checkpointer)
