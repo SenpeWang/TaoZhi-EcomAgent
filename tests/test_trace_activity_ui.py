@@ -44,23 +44,24 @@ const context = { ...base, category: 'CONTEXT', kind: 'CHAIN', name: 'context.pr
 assert.equal(activityAction(context).title, '组装报告证据上下文')
 assert.equal(activityResult(context), '0 份证据 · 320 字符')
 assert.equal(activityResult({...context, attributes:{'context.input_chars':2000,'context.output_chars':1500}}), '2000 → 1500 字符')
-const retrieval = {...context, name:'pipeline.retrieve', category:'CHAIN',
+const retrieval = {...context, name:'pipeline.retrieve_evidence', category:'CHAIN',
   attributes:{'rag.retrieval_decision':'retry_weak_evidence'}}
 assert.equal(activityResult(retrieval), '首轮证据不足，进入补查')
-assert.equal(activityResult({...retrieval, name:'pipeline.specialists',
+assert.equal(activityResult({...retrieval, name:'pipeline.generate_answer',
   attributes:{'rag.verification_issue':'model_unavailable'}}), '核验模型暂时不可用')
 for (const [count, expected] of [[1,'未执行第二次检索'], [2,'已执行第二次检索']]) {
-  const retry = {...retrieval, name:'pipeline.retrieve', attributes:{'rag.retrieval_search_count':count}}
+  const retry = {...retrieval, name:'pipeline.retrieve_evidence', attributes:{'rag.retrieval_search_count':count}}
   assert.equal(activityResult(retry), expected)
   assert.equal(spanFields(retry).find(item => item.key === 'rag.retrieval_search_count').value,count)
 }
 for (const [reason, expected] of [
-  ['external_processing_blocked','未获外发许可，跳过专家核验'],
-  ['no_finance_evidence','缺少授权财务依据，跳过专家核验'],
-  ['no_authorized_evidence','缺少可用授权证据，跳过专家核验'],
-  ['run_specialists','转入专家核验'], ['unknown',''],
+  ['external_processing_blocked','未获外发许可，仅摘录原文'],
+  ['no_finance_evidence','缺少授权财务依据，跳过生成'],
+  ['no_authorized_evidence','缺少可用授权证据，跳过生成'],
+  ['retry_missing_entity','多实体覆盖不足，定向补查'],
+  ['generate_answer','进入受控流式生成'], ['unknown',''],
 ]) {
-  const assembled = {...context, name:'pipeline.retrieve', attributes:{'rag.retrieval_decision':reason}}
+  const assembled = {...context, name:'pipeline.retrieve_evidence', attributes:{'rag.retrieval_decision':reason}}
   assert.equal(activityResult(assembled), expected)
 }
 const coordinator = {...base, kind:'AGENT', name:'research.orchestrator', attributes:{}}

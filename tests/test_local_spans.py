@@ -101,24 +101,24 @@ def test_retrieval_routes_export_only_declared_decisions_and_counts(monkeypatch)
     monkeypatch.setenv("TAOZHI_TRACING", "1")
     monkeypatch.setattr(tracing, "submit_span", rows.append)
     with tracing.job_trace("tenant", "job", 1, "task.ask"):
-        traced_node("retrieve", dict.copy)(
+        traced_node("retrieve_evidence", dict.copy)(
             {"retrieval_decision": "retry_low_confidence", "retrieval_search_count": 2}
         )
-        traced_node("specialists", dict.copy)({"verification_issue": "model_unavailable"})
-        traced_node("finalize_answer", dict.copy)(
+        traced_node("generate_answer", dict.copy)({"verification_issue": "model_unavailable"})
+        traced_node("verify_and_finalize", dict.copy)(
             {"answer_basis": "source_excerpt", "verification_issue": "private-query", "phase": "answer_finalized"}
         )
 
     ended = {r["name"]: r["attributes"] for r in rows if r["status"] == "ok"}
-    assert ended["pipeline.retrieve"]["rag.retrieval_decision"] == "retry_low_confidence"
-    assert ended["pipeline.retrieve"]["rag.retrieval_search_count"] == 2
-    assert ended["pipeline.specialists"]["rag.verification_issue"] == "model_unavailable"
-    assert ended["pipeline.finalize_answer"]["rag.answer_basis"] == "source_excerpt"
-    assert ended["pipeline.finalize_answer"]["rag.phase"] == "answer_finalized"
+    assert ended["pipeline.retrieve_evidence"]["rag.retrieval_decision"] == "retry_low_confidence"
+    assert ended["pipeline.retrieve_evidence"]["rag.retrieval_search_count"] == 2
+    assert ended["pipeline.generate_answer"]["rag.verification_issue"] == "model_unavailable"
+    assert ended["pipeline.verify_and_finalize"]["rag.answer_basis"] == "source_excerpt"
+    assert ended["pipeline.verify_and_finalize"]["rag.phase"] == "answer_finalized"
     assert "private-query" not in str(rows)
     assert set(ended) - {"task.ask"} <= set(_KEY_ACTIVITY_STEPS)
-    assert _span_display_name("CHAIN", "pipeline.retrieve", {}) == "检索授权资料并汇集答复上下文"
-    assert activity_category("CHAIN", "pipeline.retrieve") == "CONTEXT"
+    assert _span_display_name("CHAIN", "pipeline.retrieve_evidence", {}) == "检索授权资料并汇集答复上下文"
+    assert activity_category("CHAIN", "pipeline.retrieve_evidence") == "CONTEXT"
 
 
 def test_running_and_failed_snapshots_only_store_operational_attributes(monkeypatch):

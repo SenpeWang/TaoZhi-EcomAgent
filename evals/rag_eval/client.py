@@ -224,19 +224,27 @@ def submit_and_poll(
     conv_id: str = "",
     input_level: int = 1,
     extra_payload: dict | None = None,
+    endpoint: str = "/api/tasks",
     poll_iters: int = 70,
     poll_interval: float = 3.0,
 ) -> tuple[bool, int, dict, str, float]:
-    """提交问答任务并轮询至终态，返回 (accepted, status_code, task_dict, event_text, client_e2e_s)。"""
+    """提交问答或智能问数任务并轮询至终态，返回 (accepted, status_code, task_dict, event_text, client_e2e_s)。"""
     t0 = time.perf_counter()
-    body = {
-        **(extra_payload or {}),
-        "question": question,
-        "node_id": node_id,
-        "input_level": input_level,
-        "conversation_id": conv_id,
-    }
-    r = session.post("/api/tasks", json=body)
+    if endpoint == "/api/bi/queries":
+        body = {
+            "question": question,
+            "node_id": node_id,
+            "require_review": bool((extra_payload or {}).get("require_review", False)),
+        }
+    else:
+        body = {
+            **(extra_payload or {}),
+            "question": question,
+            "node_id": node_id,
+            "input_level": input_level,
+            "conversation_id": conv_id,
+        }
+    r = session.post(endpoint, json=body)
     if r.status_code != 202:
         return False, r.status_code, {}, "", time.perf_counter() - t0
     tid = r.json()["id"]

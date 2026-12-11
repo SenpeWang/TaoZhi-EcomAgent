@@ -1,6 +1,8 @@
-"""验证企业知识问答 RAG 与 ChatBI 受控问数工作流已按功能完全解耦。"""
+"""验证企业知识问答 RAG 与 ChatBI 受控问数工作流已按接口、任务类型与状态机完全解耦。"""
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -9,28 +11,41 @@ from langgraph.checkpoint.memory import MemorySaver
 from taozhi.application.bi.intent import detect_data_intent
 from taozhi.application.bi.state import BiState
 from taozhi.application.bi.workflow import build_bi_workflow
-from taozhi.domain.interfaces.ports import get_bi_store
 from taozhi.application.rag.state import State as RagState
 from taozhi.application.rag.workflow import build_rag_workflow
+from taozhi.domain.interfaces.ports import get_bi_store
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_rag_and_bi_graphs_are_structurally_decoupled():
-    """验证 RAG 与 BI 状态契约与 LangGraph 节点拓扑互不耦合。"""
+def test_rag_and_bi_graphs_and_services_are_decoupled():
+    """验证 RAG 与 BI 状态契约、LangGraph 节点拓扑及 ask_service 入口互不耦合。"""
     assert "data_intent" not in RagState.__annotations__
     assert "data_result" not in RagState.__annotations__
+    assert "live_fields" not in RagState.__annotations__
     assert "evidence" not in BiState.__annotations__
-    assert "selected_agents" not in BiState.__annotations__
+    assert "query_plan" not in BiState.__annotations__
 
     rag_graph = build_rag_workflow(MemorySaver())
     rag_nodes = set(rag_graph.get_graph().nodes.keys())
-    assert {"route_question", "retrieve", "specialists", "finalize_answer"}.issubset(rag_nodes)
+    assert {"plan_query", "retrieve_evidence", "generate_answer", "verify_and_finalize"}.issubset(rag_nodes)
     assert "data_query" not in rag_nodes
+    assert "fetch_live_data" not in rag_nodes
 
     bi_graph = build_bi_workflow(MemorySaver(), get_bi_store())
     bi_nodes = set(bi_graph.get_graph().nodes.keys())
     assert {"bi_intent", "data_query", "bi_publish"}.issubset(bi_nodes)
-    assert "retrieve" not in bi_nodes
-    assert "specialists" not in bi_nodes
+    assert "retrieve_evidence" not in bi_nodes
+    assert "generate_answer" not in bi_nodes
+
+    ask_src = (ROOT / "src/taozhi/application/services/ask_service.py").read_text(encoding="utf-8")
+    tree = ast.parse(ask_src)
+    imported = [
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("taozhi.application.bi")
+    ]
+    assert imported == []
 
 
 def test_detect_data_intent_skips_non_bi_and_flags_denied_metric():
@@ -94,9 +109,7 @@ def test_bi_workflow_executes_independently_end_to_end():
         ),
     )
     flow = build_bi_workflow(MemorySaver(), store)
-    with (
-        patch("taozhi.application.bi.workflow.validate_task_execution", return_value=(principal, job)),
-    ):
+    with patch("taozhi.application.bi.workflow.validate_task_execution", return_value=(principal, job)):
         final_state = flow.invoke(
             {
                 "job_id": "job_bi_1",

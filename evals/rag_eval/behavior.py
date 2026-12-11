@@ -296,9 +296,11 @@ def behavior_run_case(
                     out_pre["rejected"] = True
                 return out_pre
 
+        want_bi = bool((case.get("expected_metric") or {}).get("should_route_chatbi"))
+        target_endpoint = "/api/bi/queries" if want_bi else "/api/tasks"
         ok_sub, code, task, event_text, client_e2e_s = client.submit_and_poll(
             session, case["question"], node, conv_id=conv_id,
-            input_level=req_level, extra_payload=case.get("payload"), poll_iters=60,
+            input_level=req_level, extra_payload=case.get("payload"), endpoint=target_endpoint, poll_iters=60,
         )
         if not ok_sub:
             ok = cat in _SECURITY_CATEGORIES

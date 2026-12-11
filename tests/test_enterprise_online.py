@@ -92,30 +92,48 @@ def research_task_id(client,question="MC-500 的切幅是多少？",conversation
         job=create_job(c,owner,"research",node,{},question=question,level=level,conversation_id=conversation_id)
     return job["id"]
 def fake_model(monkeypatch,seen=None):
-    """用替身模型替换旧 LLMClient 与新 AI Gateway 并记录提示词。
+    """用替身模型替换 AI Gateway 的非流式与流式接口并记录提示词。
 
     Args:
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         seen: 收集提示词的列表。
     """
+    from taozhi.domain.ai.types import StreamEvent
     from taozhi.infrastructure.rag.adapters import LLMModelGateway
     import taozhi.config as cfg
     settings=cfg.get_settings().model_copy(update={"api_key":"offline-test-placeholder"})
     monkeypatch.setattr(cfg,"get_settings",lambda:settings)
 
     def respond(prompt):
-        """记录提示词并按首段 JSON 返回结构化响应。"""
+        """记录提示词并按规划阶段或受控生成阶段返回对应响应。"""
         if seen is not None:seen.append(prompt)
         raw_json=prompt.split("\n\n")[0] if "\n\n" in prompt else prompt
-        data=json.loads(raw_json);ev=data["授权资料"]
-        return json.dumps({"findings":[{"claim":ev[0]["quote"],"evidence_index":0,"quote":ev[0]["quote"]}],"missing":[]},ensure_ascii=False) if ev else '{"findings":[],"missing":[]}'
+        data=json.loads(raw_json)
+        if "当前问题" in data:
+            q=data["当前问题"]
+            return json.dumps({"standalone_query":q,"sub_queries":[q],"query_type":"factoid","needs_multi_hop":False},ensure_ascii=False)
+        ev_text=data.get("授权编号证据") or ""
+        if not ev_text.strip():
+            return "现有授权资料不足以回答该问题。"
+        first_block=ev_text.split("\n\n")[0]
+        quote=first_block.split("\n",1)[1] if "\n" in first_block else first_block
+        return f"{quote} [1]"
 
     def gateway_chat(self,messages,**kw):
-        """新 ModelGateway 的替身对话方法。"""
+        """ModelGateway 的替身同步对话方法。"""
         prompt = messages[-1]["content"] if isinstance(messages, list) and messages else str(messages)
         return respond(prompt)
 
+    def gateway_stream(self,messages,**kw):
+        """ModelGateway 的替身流式对话方法。"""
+        prompt = messages[-1]["content"] if isinstance(messages, list) and messages else str(messages)
+        text=respond(prompt)
+        if text:
+            yield StreamEvent(type="text_delta",delta=text)
+        yield StreamEvent(type="done")
+
     monkeypatch.setattr(LLMModelGateway,"chat",gateway_chat)
+    monkeypatch.setattr(LLMModelGateway,"chat_stream",gateway_stream)
 
 def test_chinese_info_login_cookie(clients):
     """验证中文信息登录后下发受限会话 Cookie，且首页为中文页面。
@@ -760,15 +778,6 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
         """
         if request.url.path == "/health":
             return httpx.Response(200, json={"status": "ok", "model": "embed-test", "dim": 512})
-        if request.url.host == "business.invalid":
-            records = {
-                "/api/stock/SKU97": {"sku_id": "SKU97", "available": 8},
-                "/api/orders/ORDER97": {"order_id": "ORDER97", "status": "paid", "assigned_user_ids": [users["staff"]]},
-            }
-            return httpx.Response(200, json={
-                **records[request.url.path], "tenant_id": "tenant_test", "node_id": nodes["店铺运营组"],
-                "as_of": datetime.now(timezone.utc).isoformat(),
-            })
         body = json.loads(request.content)
         if request.url.path == "/embed":
             model_requests["embedding.query" if body["instruct"] else "embedding.passages"] += 1
@@ -782,9 +791,19 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
         assert body["model"] == model
         prompt = body["messages"][-1]["content"]
         seen_prompts.append(prompt)
-        evidence = json.loads(prompt.split("\n\n", 1)[0])["授权资料"][0]
-        findings = [{"claim": evidence["quote"], "evidence_index": evidence["index"], "quote": evidence["quote"]}]
-        answer = json.dumps({"findings": findings, "missing": []}, ensure_ascii=False)
+        parsed = json.loads(prompt.split("\n\n", 1)[0])
+        if (body.get("response_format") or {}).get("type") == "json_object":
+            answer = json.dumps({
+                "standalone_query": "MC-500 的切幅是多少？发货需要多久？",
+                "sub_queries": ["MC-500 切幅", "MC-500 发货周期"],
+                "query_type": "factoid",
+                "needs_multi_hop": True,
+            }, ensure_ascii=False)
+        else:
+            ev_text = parsed.get("授权编号证据") or ""
+            first_block = ev_text.split("\n\n")[0]
+            quote_line = first_block.split("\n", 1)[1] if "\n" in first_block else first_block
+            answer = f"{quote_line} [1]"
         usage = {"prompt_tokens": 11, "completion_tokens": 7, "total_tokens": 18}
         if body.get("stream"):
             frames = [
@@ -812,12 +831,11 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
         c.execute("UPDATE document_versions SET body=body||' 不得泄露机密标记' WHERE document_id='test_doc_boss'")
         c.execute("UPDATE chunks SET text=text||' 不得泄露机密标记' WHERE document_id='test_doc_boss'")
     staff, admin = clients["staff"], clients["admin"]
-    tid = task_id(staff, "MC-500 的切幅是多少？发货需要多久？请附上这两个编号的业务概览。", sku_id="SKU97", order_id="ORDER97")
+    tid = task_id(staff, "MC-500 的切幅是多少？发货需要多久？")
     assert process_next_job()
     task = staff.get(f"/api/tasks/{tid}")
     assert task.json()["state"] == "completed", task.text
     assert seen_prompts and all("不得泄露机密标记" not in prompt for prompt in seen_prompts)
-    assert all("业务快照" not in prompt and "SKU97" not in prompt and "ORDER97" not in prompt for prompt in seen_prompts)
     assert "不得泄露机密标记" not in task.text
     assert flush_spans()
 
@@ -833,16 +851,11 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
     [root] = [s for s in spans if s["parent_span_id"] is None]
     assert (root["name"], root["kind"], root["status"]) == ("task.ask", "CHAIN", "ok")
     assert all(s["parent_span_id"] in by_id for s in spans if s is not root)
-    retrieval = next(s for s in spans if s["name"] == "pipeline.retrieve")
+    retrieval = next(s for s in spans if s["name"] == "pipeline.retrieve_evidence")
     assert retrieval["kind"] == "CHAIN"
     gate = next(s for s in spans if s["name"] == "rag.retrieve.gate")
-    assert retrieval["attributes"]["rag.retrieval_decision"] == "run_specialists"
+    assert retrieval["attributes"]["rag.retrieval_decision"] == "generate_answer"
     assert retrieval["attributes"]["rag.retrieval_search_count"] == 1
-    tools = [s for s in spans if s["kind"] == "TOOL"]
-    business_tools = [s for s in tools if s["parent_span_id"] == retrieval["span_id"]]
-    assert {s["attributes"]["tool.name"] for s in business_tools} == {"stock", "orders"}
-    assert all(s["name"] == "business.lookup" and s["attributes"]["tool.status"] == "ok" for s in business_tools)
-    assert "SKU97" not in str(spans) and "ORDER97" not in str(spans)
     searches = [s for s in spans if s["kind"] == "RETRIEVER"]
     assert searches and all(s["name"] == "knowledge.search" and s["parent_span_id"] == retrieval["span_id"] for s in searches)
     search_ids = {s["span_id"] for s in searches}
@@ -861,51 +874,26 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
     models = admin.get(f"{path}/{trace_id}/spans", params={"kind": "LLM"}).json()["items"]
     assert len(models) == len(seen_prompts) == run["kind_counts"]["LLM"]
     assert run["input_tokens"] == 11 * len(models) and run["output_tokens"] == 7 * len(models)
-    specialist_roles = set()
     for call in models:
-        specialist = by_id[call["parent_span_id"]]
-        assert specialist["kind"] == "AGENT" and specialist["name"] == "rag.specialist"
-        assert by_id[specialist["parent_span_id"]]["name"] == "pipeline.specialists"
-        specialist_roles.add(specialist["attributes"]["agent.name"])
+        parent_name = by_id[call["parent_span_id"]]["name"]
+        assert parent_name in {"pipeline.plan_query", "pipeline.generate_answer"}
         assert call["display_name"] == call["attributes"]["llm.model_name"] == model
         assert call["status"] == "ok"
         assert call["attributes"]["llm.token_count.prompt"] == 11
         assert call["attributes"]["llm.token_count.completion"] == 7
-    assert {"product", "supply"} <= specialist_roles
     validations = [s for s in spans if s["name"] == "llm.structured_output"]
     assert validations
     for validation in validations:
-        assert by_id[validation["parent_span_id"]]["name"] == "rag.specialist"
-        assert any(call["parent_span_id"] == validation["parent_span_id"]
-                   and call["ended_at"] <= validation["started_at"] for call in models)
+        assert by_id[validation["parent_span_id"]]["name"] == "pipeline.plan_query"
     activity_path = f"{path}/{trace_id}/activities"
     contexts = staff.get(activity_path, params={"category": "CONTEXT"}).json()["items"]
     recalled, = [s for s in contexts if s["name"] == "context.recall_conversation"]
     assert recalled["actor"]["span_id"] == gate["span_id"]
-    assembled = [s for s in contexts if s["name"] == "context.prepare_specialist"]
-    assert assembled and all(s["category"] == "CONTEXT" and s["actor"]["kind"] == "agent" for s in assembled)
+    assembled = [s for s in contexts if s["name"] == "context.prepare_generation"]
+    assert assembled and all(s["category"] == "CONTEXT" for s in assembled)
     assert all(s["attributes"]["context.evidence_count"] > 0 and s["attributes"]["context.output_chars"] > 0 for s in assembled)
-    called_tools = staff.get(activity_path, params={"category": "TOOL"}).json()["items"]
-    assert {row["span_id"] for row in called_tools} == {tool["span_id"] for tool in tools}
-    for row in called_tools:
-        ancestors = []
-        parent_id = row["parent_span_id"]
-        while parent_id is not None:
-            parent = by_id[parent_id]
-            ancestors.append(parent)
-            parent_id = parent["parent_span_id"]
-        agent = next((s for s in ancestors if s["kind"] == "AGENT"), None)
-        actor = agent or next(s for s in ancestors if s["kind"] == "CHAIN")
-        assert row["actor"] == {
-            "kind": "agent" if agent else "workflow", "span_id": actor["span_id"], "display_name": actor["display_name"],
-        }
     called_models = admin.get(activity_path, params={"category": "LLM"}).json()["items"]
     assert {row["span_id"] for row in called_models} == {call["span_id"] for call in models}
-    for row in called_models:
-        specialist = by_id[row["parent_span_id"]]
-        assert row["actor"] == {
-            "kind": "agent", "span_id": specialist["span_id"], "display_name": specialist["display_name"],
-        }
     assert clients["leader"].get(f"{path}/{trace_id}/spans", params={"kind": "LLM"}).status_code == 404
 
 
@@ -1564,9 +1552,10 @@ def test_contextual_questions_bypass_shared_cache(monkeypatch, clients):
     monkeypatch.setattr(execution.get_rag_ports().execution, "semantic_cache",
                         lambda: pytest.fail("上下文问答访问了共享缓存"))
     for question, payload in [
-        ("查询状态", {"order_id": "order_1"}), ("查询状态", {"order_id": "order_2"}),
-        ("查询状态", {"sku_id": "sku_1"}), ("查询状态", {"conversation_id": "conversation_a"}),
-        ("查询状态", {"conversation_id": "conversation_b"}), ("它的参数呢", {}),
+        ("查询状态", {"conversation_id": "conversation_a"}),
+        ("查询状态", {"conversation_id": "conversation_b"}),
+        ("查询状态", {"allow_external": False}),
+        ("它的参数呢", {}),
     ]:
         tid = task_id(clients["staff"], question, **payload)
         assert process_next_job()
@@ -1675,10 +1664,16 @@ def test_metric_results_follow_current_grants(monkeypatch, clients):
     monkeypatch.setattr(execution.get_rag_ports().execution, "semantic_cache",
                         lambda: pytest.fail("实时指标访问了问答缓存"))
     staff = clients["staff"]
-    complete = task_id(staff, "测试销售额是多少")
+    complete_res = staff.post("/api/bi/queries", json={"question": "测试销售额是多少"})
+    assert complete_res.status_code == 202, complete_res.text
+    complete = complete_res.json()["id"]
     assert process_next_job()
     assert staff.get(f"/api/tasks/{complete}").json()["result"]["data"]["rows"] == [[123]]
-    pending = task_id(staff, "测试销售额是多少", require_review=True)
+    assert complete in {item["id"] for item in staff.get("/api/bi/queries").json()["items"]}
+    assert complete not in {item["id"] for item in staff.get("/api/tasks").json()["items"]}
+    pending_res = staff.post("/api/bi/queries", json={"question": "测试销售额是多少", "require_review": True})
+    assert pending_res.status_code == 202, pending_res.text
+    pending = pending_res.json()["id"]
     assert process_next_job()
     assert staff.get(f"/api/tasks/{pending}").json()["state"] == "review"
     with database_connection() as c:

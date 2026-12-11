@@ -59,10 +59,10 @@ def _llm_settings(**overrides):
 def test_agent_catalog_uses_canonical_business_names():
     """规划、遥测与界面以同一角色编号查询名称。"""
     from taozhi.domain.agent_catalog import agent_display_name
-    from taozhi.domain.rag_verification import SPECIALIST_AGENTS
 
-    for role_id, (title, _) in SPECIALIST_AGENTS.items():
-        assert agent_display_name(role_id) == title
+    assert agent_display_name("rag.planner") == "查询规划器"
+    assert agent_display_name("rag.generator") == "知识问答生成器"
+    assert agent_display_name("bi.semantic_layer") == "指标语义层（受控 SQL）"
     assert agent_display_name("research.sourcing") == "1688 采购分析师"
     assert agent_display_name("1688源头工厂采购专员") == "1688源头工厂采购专员"
 

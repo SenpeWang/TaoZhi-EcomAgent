@@ -1,9 +1,10 @@
-"""验证知识库结论与对应授权引文、机型、限定条件及算式的绑定。"""
+"""验证知识库领域核验规则（逐字引用/算式溯源/冲突判定）与 v4 护栏定稿绑定。"""
 
+from unittest.mock import Mock
 import pytest
 
-from taozhi.application.rag import publication, specialists
-from taozhi.domain.rag_verification import supported_finding_text
+from taozhi.application.rag import publication
+from taozhi.domain.rag_verification import supported_finding_text, verify_grounded_answer
 
 
 @pytest.mark.parametrize(("question", "claim", "quote", "document"), [
@@ -33,14 +34,7 @@ from taozhi.domain.rag_verification import supported_finding_text
     ("299 元退货应退多少？", "299 - 12 = 12", "退货需扣运费 12 元。", "退货需扣运费 12 元。"),
 ])
 def test_unsubstantiated_finding_is_rejected(question, claim, quote, document):
-    """验证引文不支持断言或与文档条件不符的发现被拒绝。
-
-    Args:
-        question: ``question`` 参数化取值。
-        claim: ``claim`` 参数化取值。
-        quote: ``quote`` 参数化取值。
-        document: ``document`` 参数化取值。
-    """
+    """验证引文不支持断言或与文档条件不符的发现被拒绝。"""
     assert supported_finding_text(question, claim, quote, document, "商品资料") is None
 
 
@@ -63,76 +57,65 @@ def test_whole_context_can_support_a_definition_or_conditional_policy():
     assert supported_finding_text("2026 年线下门店如何保修？", dated, dated, dated, "售后") == dated
 
 
-def test_quality_exposes_only_cited_facts_and_flags_the_unanswered_subject(monkeypatch):
-    """验证输出只暴露被引用的原文，并标注缺失的保修条件与机型依据。
+def test_verify_grounded_answer_flags_out_of_bounds_and_unanswered_subjects():
+    """验证护栏拦截越界引用与无依据数字，并标注缺失的主题与机型。"""
+    evidence = [{"title": "规格表", "quote": "MC-500 切幅为 120mm。"}]
+    bad = verify_grounded_answer("MC-500 切幅是多少？", "MC-500 切幅 120mm [1]，价格 888 元 [2]。", evidence)
+    assert not bad["ok"]
+    assert any("越界" in item for item in bad["issues"])
+    assert any("数字" in item for item in bad["issues"])
 
-    Args:
-        monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
-    """
-    quote = "MC-500 切幅为 120mm。"
-    evidence = [{"title": "规格表", "quote": quote}, {"title": "产品手册", "quote": quote}]
-    def finding(index, claim):
-        """构造带证据下标的发现项字典。
-
-        Args:
-            index: 证据下标。
-            claim: 待核验的断言。
-        """
-        return {"role": "product", "evidence_index": index, "claim": claim, "quote": quote}
-    state = dict(question="MC-500 和 MC-501 的切幅和保修期是多少？", evidence=evidence, findings=[
-        finding(0, quote), finding(1, quote), finding(1, "保修期 120 天。"), finding(-1, quote),
-    ], job_id="job", run_version=1, hard_block=False, external_blocked=False, sources=[])
-    monkeypatch.setattr(specialists, "validate_task_execution", lambda *_: (None, {"payload": {}}))
-    streamed = []
-    monkeypatch.setattr(specialists, "publish_answer_delta", lambda store, job, version, text, sources: streamed.append(text))
-    output = specialists.ground_findings(state)
-    assert output["findings"] == [finding(0, quote)]
-    assert "缺少可核验的保修条件资料。" in output["missing"]
-    assert "缺少机型 MC-501 的对应依据。" in output["missing"]
-    assert streamed == [quote + " [1]"]
+    partial = verify_grounded_answer("MC-500 和 MC-501 的切幅和保修期是多少？", "MC-500 切幅为 120mm [1]。", evidence)
+    assert partial["ok"]
+    assert partial["used_indices"] == [0]
+    assert "缺少可核验的保修条件资料。" in partial["missing"]
+    assert "缺少机型 MC-501 的对应依据。" in partial["missing"]
 
 
-def published_question(monkeypatch, question, documents, chosen):
-    """驱动质检和发布节点，捕获前端可以读取的全部流式正文。"""
+def _finalize_with_draft(monkeypatch, question, documents, draft_answer):
+    """驱动 v4 定稿节点，捕获全部前端可见流式正文及清稿信号。"""
     evidence = [
         dict(title=title, quote=quote, document_id=f"doc{i}", chunk_id=f"chunk{i}", level=1, version=1, page=1)
         for i, (title, quote) in enumerate(documents)
     ]
-    state = dict(question=question, evidence=evidence, findings=[
-        dict(role="product", evidence_index=i, quote=evidence[i]["quote"], claim=evidence[i]["quote"]) for i in chosen
-    ], job_id="job", run_version=1, sources=[], hard_block=False, external_blocked=False,
-        selected_agents=["product"], model_calls=1, usage=[], business=[], missing=[])
-    for module in (specialists, publication):
-        monkeypatch.setattr(module, "validate_task_execution", lambda *_: (None, {"payload": {}, "input_level": 1}))
-    streamed = []
-    monkeypatch.setattr(specialists, "publish_answer_delta", lambda store, job, version, text, sources: streamed.append(text))
-    state.update(specialists.ground_findings(state))
-    state.update(publication.draft_answer(state))
-    return state, "".join(streamed)
+    state = dict(
+        question=question,
+        evidence=evidence,
+        draft_answer=draft_answer,
+        draft_streamed=True,
+        job_id="job",
+        run_version=1,
+        sources=[],
+        hard_block=False,
+        external_blocked=False,
+        model_calls=1,
+        usage=[],
+        missing=[],
+    )
+    monkeypatch.setattr(publication, "validate_task_execution", lambda *_: (None, {"payload": {}, "input_level": 1}))
+    monkeypatch.setattr(publication.taozhi_config, "get_settings", lambda: type("S", (), {"has_llm": False})())
+    events = []
+    monkeypatch.setattr(publication, "publish_answer_delta", lambda store, job, version, text, sources: events.append(text))
+    monkeypatch.setattr(publication, "publish_report_delta", lambda store, job, version, text: events.append(text))
+    monkeypatch.setattr(publication, "get_rag_ports", lambda: type("P", (), {"services": None, "tasks": Mock()})())
+    state.update(publication.verify_and_finalize(state))
+    return state, events
 
 
-@pytest.mark.parametrize(("question", "docs", "chosen"), [
-    ("A1 的保修期限是多久？", [("产品手册", "A1 保修期限为 12 个月。"), ("售后政策", "A1 质保期为 24 个月。")], [0]),
-    ("A1 的保修期限是多久？", [("产品手册", "A1 享受保修期为 12 个月。"), ("售后政策", "A1 质保期为 24 个月。")], [0]),
-    ("MC-500 切幅是多少？", [("规格表", "MC-500 切幅为 100mm。"), ("产品手册", "MC-500 切幅为 120 毫米。")], [0, 1]),
-    ("本店能否无理由退货？", [("售后政策", "本店支持七天无理由退货。"), ("售后手册", "本店不支持7天无理由退货。")], [1, 0]),
-    ("A1 切幅是多少？", [("A1 规格表", "切幅为 100mm。"), ("A1 产品手册", "切幅为 120mm。")], [0]),
+@pytest.mark.parametrize(("question", "docs", "draft"), [
+    ("A1 的保修期限是多久？", [("产品手册", "A1 保修期限为 12 个月。"), ("售后政策", "A1 质保期为 24 个月。")], "A1 保修 12 个月 [1]。"),
+    ("A1 的保修期限是多久？", [("产品手册", "A1 享受保修期为 12 个月。"), ("售后政策", "A1 质保期为 24 个月。")], "A1 保修 12 个月 [1]。"),
+    ("MC-500 切幅是多少？", [("规格表", "MC-500 切幅为 100mm。"), ("产品手册", "MC-500 切幅为 120 毫米。")], "切幅为 100mm [1] 或 120mm [2]。"),
+    ("本店能否无理由退货？", [("售后政策", "本店支持七天无理由退货。"), ("售后手册", "本店不支持7天无理由退货。")], "本店支持无理由退货 [1]。"),
+    ("A1 切幅是多少？", [("A1 规格表", "切幅为 100mm。"), ("A1 产品手册", "切幅为 120mm。")], "切幅 100mm [1]。"),
 ])
-def test_conflicting_internal_policy_is_withheld_before_streaming(monkeypatch, question, docs, chosen):
-    """验证内部资料冲突时在流式输出前拦截，并要求人工核对。
-
-    Args:
-        monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
-        question: ``question`` 参数化取值。
-        docs: ``docs`` 参数化取值。
-        chosen: ``chosen`` 参数化取值。
-    """
-    result, streamed = published_question(monkeypatch, question, docs, chosen)
-    assert streamed == ""
+def test_conflicting_internal_policy_is_withheld_before_streaming(monkeypatch, question, docs, draft):
+    """验证内部资料同范围冲突时撤回草稿、阻断发布，并要求人工核对。"""
+    result, events = _finalize_with_draft(monkeypatch, question, docs, draft)
+    assert events == [None]
     assert result["answer_basis"] == "insufficient_evidence"
     assert any("资料 [1]、[2]" in issue and "人工核对" in issue for issue in result["missing"])
-    assert [item["document_id"] for item in result["evidence"]] == ["doc0", "doc1"]
-    assert not result["findings"] and not result["excerpt_indices"]
+    assert not result["used_indices"] and not result["excerpt_indices"]
     assert all(quote not in result["answer"] for _, quote in docs)
 
 
@@ -148,27 +131,21 @@ def test_conflicting_internal_policy_is_withheld_before_streaming(monkeypatch, q
     ("A1 的保修期限是多久？", [("售后政策", "A1 保修期为1年。"), ("产品手册", "A1 质保期为12个月。")]),
 ])
 def test_different_scopes_and_equivalent_values_remain_publishable(monkeypatch, question, docs):
-    """验证不同范围或等价数值的并存资料仍可发布。
-
-    Args:
-        monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
-        question: ``question`` 参数化取值。
-        docs: ``docs`` 参数化取值。
-    """
-    result, streamed = published_question(monkeypatch, question, docs, [0, 1])
+    """验证不同范围或等价数值的并存资料仍可正常发布。"""
+    draft = f"{docs[0][1]} [1]\n\n{docs[1][1]} [2]"
+    result, events = _finalize_with_draft(monkeypatch, question, docs, draft)
+    assert events == []
     assert result["answer_basis"] == "internal_evidence"
-    assert all(quote in streamed and quote in result["answer"] for _, quote in docs)
+    assert all(quote in result["answer"] for _, quote in docs)
     assert not result["missing"]
 
 
 def test_conflict_does_not_hide_an_independently_supported_fact(monkeypatch):
-    """验证冲突不会掩盖可独立支撑的事实。
-
-    Args:
-        monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
-    """
+    """验证部分条款冲突时保留安全事实并标注冲突项。"""
     docs = [("售后政策", "A1 保修期12个月。"), ("产品手册", "A1 保修期24个月。"), ("规格表", "A1 切幅100mm。")]
-    result, streamed = published_question(monkeypatch, "A1 的保修期和切幅？", docs, [0, 1, 2])
-    assert streamed == result["answer"] == "A1 切幅100mm。 [3]"
-    assert [item["evidence_index"] for item in result["findings"]] == [2]
+    draft = "A1 保修 12 个月 [1]。A1 切幅100mm [3]。"
+    result, events = _finalize_with_draft(monkeypatch, "A1 的保修期和切幅？", docs, draft)
+    assert events[0] is None
+    assert result["answer"] == "A1 切幅100mm。 [3]"
+    assert result["used_indices"] == [2]
     assert any("保修期限记载不一致" in issue for issue in result["missing"])
