@@ -52,14 +52,18 @@ class AgentStop(str, Enum):
     FINISHED = "finished"
     """业务动作已提前完成交付。"""
 
+    LOOP_DETECTED = "loop_detected"
+    """连续重复相同工具调用或连续多次工具失败触发死循环熔断。"""
+
 
 @dataclass(frozen=True)
 class AgentTool:
-    """模型可调用工具：声明 + 执行 + 是否为终止动作。"""
+    """模型可调用工具：声明 + 执行 + 是否为终止/只读并行动作。"""
 
     spec: Tool
     execute: ToolExecutor
     terminal: bool = False
+    read_only: bool = False
 
 
 AgentEventType = Literal[

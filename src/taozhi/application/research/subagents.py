@@ -11,6 +11,7 @@ from taozhi.domain import telemetry
 from taozhi.application.agent.contracts import AgentStop, AgentTool
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.application.agent.interfaces import get_agent_session_factory
+from taozhi.application.memory.context import token_profile
 from taozhi.domain.ai.types import Tool, ToolCall
 from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
@@ -29,6 +30,8 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
+from taozhi.infrastructure.mcp.adapter import use_mission_tool_cache
+from taozhi.infrastructure.tools.workspace_artifact import use_workspace_root
 from .evidence import build_evidence, build_transition, publish_board
 from .hooks import RuntimeHooks, get_hooks, is_cancelled
 from .orchestration import deserialize_task
@@ -44,6 +47,44 @@ _FINDINGS_DESCRIPTION = (
     "终止工具；提交三段式调研结论（必填非空 findings_summary，及基于工具结果的 key_metrics 与 gaps_or_errors）并结束本子智能体。"
     "必须基于工具真实观测，严禁编造未返回的数字或链接；工具报错或无匹配时必须如实写入 gaps_or_errors。"
 )
+_PEER_NOTE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "recipient": {"type": "string", "description": "接收方 task_id、角色或 *（全组广播）"},
+        "topic": {"type": "string", "description": "协同主题，如 price_band / supplier / risk"},
+        "summary": {"type": "string", "description": "已核实关键结论摘要（供同组避免重复采集）"},
+        "artifact_name": {"type": "string", "description": "可选，将明细同步写入共享工作区文件名"},
+        "artifact_content": {"type": "string", "description": "可选，写入共享工作区的文本/JSON 正文"},
+    },
+    "required": ["topic", "summary"],
+}
+_READ_ARTIFACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "filename": {"type": "string", "description": "共享工作区工件相对路径"},
+    },
+    "required": ["filename"],
+}
+_READ_ONLY_TOOLS = frozenset({
+    "search_web",
+    "search_documents",
+    "list_documents",
+    "read_document_section",
+    "query_business_metrics",
+    "list_business_metrics",
+    "query_internal_inventory",
+    "search_1688",
+    "fetch_1688_offer_detail",
+    "search_amazon",
+    "fetch_amazon_listing",
+    "fetch_web_page",
+    "get_exchange_rate",
+    "get_current_time",
+    "calculate_unit_economics",
+    "calculate_fba_landed_cost",
+    "analyze_dataset",
+    "read_workspace_artifact",
+})
 
 
 class _SubagentReAct:
@@ -65,6 +106,7 @@ class _SubagentReAct:
         started_at: float,
         cancel_event: Any,
         steering_messages: Any,
+        mission_bus: Any = None,
     ) -> None:
         """保存本次运行的上下文与账本容器。"""
         self.task = task
@@ -81,6 +123,8 @@ class _SubagentReAct:
         self.started_at = started_at
         self.cancel_event = cancel_event
         self.steering_messages = steering_messages
+        self.mission_bus = mission_bus
+        self._seen_inbox_ids: set[str] = set()
         self.harness = AgentHarness()
         self.findings: SubagentFindingsSchema | None = None
         self.scratch_files: List[str] = []
@@ -92,8 +136,45 @@ class _SubagentReAct:
         """返回本次运行的工具账本。"""
         return self.harness.ledger
 
+    def _post_peer_note(self, arguments: Mapping[str, Any]) -> str:
+        """向 MissionBus 发布协作者笔记或写入共享工作区工件。"""
+        if self.mission_bus is None:
+            return "当前未启用多智能体协同总线。"
+        topic = str(arguments.get("topic") or "").strip()
+        summary = str(arguments.get("summary") or "").strip()
+        if not topic or not summary:
+            raise ValueError("post_peer_note 需要非空 topic 与 summary")
+        artifact_path = ""
+        art_name = str(arguments.get("artifact_name") or "").strip()
+        art_content = str(arguments.get("artifact_content") or "")
+        if art_name and art_content:
+            written = self.mission_bus.write_shared_artifact(art_name, art_content)
+            artifact_path = written.name
+        msg = self.mission_bus.post(
+            sender=self.task.task_id,
+            recipient=str(arguments.get("recipient") or "*"),
+            kind="note",
+            topic=topic,
+            summary=summary,
+            artifact_path=artifact_path,
+        )
+        return f"已发送协作者笔记（{msg.message_id}）" + (f"，并共享工件 {artifact_path}" if artifact_path else "")
+
+    def _read_workspace_artifact(self, arguments: Mapping[str, Any]) -> str:
+        """从共享工作区读取兄弟智能体发布的工件内容。"""
+        filename = str(arguments.get("filename") or "").strip()
+        if not filename:
+            raise ValueError("read_workspace_artifact 需要非空 filename")
+        outcome = self.mcp_client.call_tool(
+            "read_workspace_artifact",
+            {"path": filename},
+            remaining_seconds=self._remaining_seconds(),
+            cancel_event=self.cancel_event or self.hooks.cancel_event,
+        )
+        return self._observation("read_workspace_artifact", outcome)
+
     def tools(self) -> tuple[AgentTool, ...]:
-        """把本次允许的 MCP 工具与交卷工具适配为 Agent 工具目录。"""
+        """把本次允许的 MCP 工具、协同通信工具与交卷工具适配为 Agent 工具目录。"""
         mcp_tools = tuple(
             AgentTool(
                 spec=Tool(
@@ -103,11 +184,38 @@ class _SubagentReAct:
                     output_schema=spec.get("outputSchema"),
                 ),
                 execute=self._executor(str(spec["name"])),
+                read_only=str(spec["name"]) in _READ_ONLY_TOOLS,
             )
             for spec in self.mcp_specs
             if spec.get("name")
         )
-        return mcp_tools + (
+        extra_tools: tuple[AgentTool, ...] = ()
+        if self.mission_bus is not None:
+            has_read_art = any(spec.get("name") == "read_workspace_artifact" for spec in self.mcp_specs)
+            collab = [
+                AgentTool(
+                    spec=Tool(
+                        name="post_peer_note",
+                        description="向同级调研子智能体发送或广播已核实关键结论（并可选写入共享工件），减少重复检索。",
+                        parameters=_PEER_NOTE_SCHEMA,
+                    ),
+                    execute=self._post_peer_note,
+                )
+            ]
+            if not has_read_art:
+                collab.append(
+                    AgentTool(
+                        spec=Tool(
+                            name="read_workspace_artifact",
+                            description="读取共享工作区内兄弟智能体写入的研究工件摘要或表格。",
+                            parameters=_READ_ARTIFACT_SCHEMA,
+                        ),
+                        execute=self._read_workspace_artifact,
+                        read_only=True,
+                    )
+                )
+            extra_tools = tuple(collab)
+        return mcp_tools + extra_tools + (
             AgentTool(
                 spec=Tool(
                     name=_FINDINGS_TOOL,
@@ -141,6 +249,12 @@ class _SubagentReAct:
             for message in list(self.steering_messages):
                 agent.inject(f"[Lead 指令] {message}")
             self.steering_messages.clear()
+        if self.mission_bus is not None:
+            for msg in self.mission_bus.read_inbox(self.task.task_id, role=self.task.role):
+                if msg.message_id not in self._seen_inbox_ids:
+                    self._seen_inbox_ids.add(msg.message_id)
+                    art = f" (工件: {msg.artifact_path})" if msg.artifact_path else ""
+                    agent.inject(f"[同行消息 {msg.sender}][{msg.topic}] {msg.summary}{art}")
         if self.timeout_seconds > 0 and (time.time() - self.started_at) >= self.timeout_seconds:
             self.ledger.note_gap("达到全局时间预算上限")
             return AgentStop.TIMEOUT
@@ -188,7 +302,7 @@ class _SubagentReAct:
             tool_name,
             arguments,
             remaining_seconds=self._remaining_seconds(),
-            cancel_event=self.hooks.cancel_event,
+            cancel_event=self.cancel_event or self.hooks.cancel_event,
         )
         self._store_scratch(tool_name, outcome)
         execution = self.ledger.record_outcome(
@@ -251,16 +365,34 @@ class _SubagentReAct:
             "preview": cleaned_preview,
         }, ensure_ascii=False)
 
-    def synthesize(self) -> str:
-        """未交卷时按真实账本聚合确定性结论摘要。"""
+    def synthesize(self) -> tuple[str, list[str]]:
+        """未交卷时按真实工具账本与采集条目聚合带出处的确定性摘要与指标。"""
         total_items = sum(
             record.data_count for record in self.ledger.executions if record.name != CLOCK_TOOL
         )
-        return (
-            f"[{self.role}] 完成 {len(self.ledger.executions)} 次工具调用，"
-            f"累计获取 {total_items} 条原始数据"
-            + (f"；存在异常/缺口：{'；'.join(self.ledger.gaps)}" if self.ledger.gaps else "。")
+        highlights: list[str] = []
+        fallback_metrics: list[str] = []
+        for bucket_name in ("sourcing", "web"):
+            for item in self.platform_buckets.get(bucket_name) or []:
+                if not isinstance(item, dict) or len(highlights) >= 5:
+                    continue
+                title = str(item.get("title") or item.get("name") or item.get("sku_id") or "").strip()
+                url = str(item.get("url") or item.get("offer_url") or item.get("source_url") or "").strip()
+                price = item.get("price") or item.get("min_price") or item.get("price_minor")
+                snippet = str(item.get("snippet") or item.get("summary") or "").strip()[:140]
+                label = " / ".join(p for p in (title, f"价格={price}" if price is not None else "", url, snippet) if p)
+                if label:
+                    highlights.append(label)
+                if price is not None and title and len(fallback_metrics) < 6:
+                    fallback_metrics.append(f"{title}: {price}")
+        base = (
+            f"[{self.role}] 完成 {len(self.ledger.executions)} 次工具调用，累计获取 {total_items} 条原始数据。"
         )
+        if highlights:
+            base += "\n实测采集要点：\n" + "\n".join(f"- {h}" for h in highlights)
+        if self.ledger.gaps:
+            base += f"\n异常/缺口：{'；'.join(self.ledger.gaps)}"
+        return base, fallback_metrics
 
 
 def _evidence_status(relevant: list) -> str:
@@ -299,13 +431,19 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
 
     scope = classify_research_scope(query, steering)
     settings = get_settings()
+    profile = token_profile(settings)
+    max_memory_chars = int(settings.memory_context_budget_tokens / max(profile.cjk_weight, 0.01))
     memory_block = render_long_term(
         state["long_term_memory"],
-        max_chars=int(settings.memory_context_budget_tokens),
+        max_chars=max_memory_chars,
     )
+    mission_bus = state.get("mission_bus")
     mcp_client = get_mcp_client()
     mcp_specs = mcp_client.list_tool_specs(tools_for_caller(ToolCaller.RESEARCH_WORKER, scope))
-    session_factory = get_agent_session_factory().create(conversation_id=task.task_id)
+    session_factory = get_agent_session_factory().create(
+        conversation_id=task.task_id,
+        tenant_id=str(state.get("tenant_id") or "default"),
+    )
     workspace = session_factory.open_agent_workspace(role=task.role)
 
     react = _SubagentReAct(
@@ -322,11 +460,20 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
         started_at=started_at,
         cancel_event=state.get("cancel_event"),
         steering_messages=state.get("steering_messages"),
+        mission_bus=mission_bus,
     )
     t0 = time.perf_counter()
     with ExitStack() as resources:
         resources.callback(workspace.cleanup)
-        session = resources.enter_context(get_model_runtime().agent_client())
+        if mission_bus is not None:
+            resources.enter_context(use_mission_tool_cache(mission_bus.tool_cache))
+            resources.enter_context(use_workspace_root(mission_bus.workspace_root))
+        session = resources.enter_context(
+            get_model_runtime().agent_client(
+                tier=task.model_tier,
+                on_attempt=hooks.model_call_observer(task.role),
+            )
+        )
         agent_started(hooks, react.role, goal=task.goal)
         system, prompt = RESEARCH_PROMPTS.render(
             "research.subagent.step",
@@ -344,10 +491,14 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
                 "seed_queries": list(task.seed_queries),
             },
         )
+        peer_digest = mission_bus.peer_digest(exclude_sender=task.task_id) if mission_bus is not None else ""
+        rendered_prompt = prompt or ""
+        if peer_digest:
+            rendered_prompt += "\n\n【同伴已发现情报与共享工件（禁止重复采集）】\n" + peer_digest
         result = react.harness.run(
             session=session,
             tools=react.tools(),
-            prompt=prompt or "",
+            prompt=rendered_prompt,
             system_prompt=system or "",
             max_turns=max_steps,
             before_turn=react.before_turn,
@@ -371,7 +522,9 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             final_summary = "、".join(time_references) or "未读取到当前时间。"
             key_metrics = []
         elif not final_summary:
-            final_summary = react.synthesize()
+            final_summary, fallback_metrics = react.synthesize()
+            if not key_metrics:
+                key_metrics = fallback_metrics
 
         elapsed = round(time.perf_counter() - t0, 2)
         channel = "clock" if clock_only else _channel(task, executions)
@@ -406,7 +559,7 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
             decision_reason=rationale,
             ledger=react.ledger,
             elapsed=elapsed,
-            scratch_files=react.scratch_files,
+            scratch_files=tuple(react.scratch_files),
         )
         publish_board(
             task_key=task.task_id,

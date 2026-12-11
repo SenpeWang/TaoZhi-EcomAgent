@@ -25,18 +25,44 @@ from .task_board import current_task_board
 from .schemas import AutonomousAgentState
 
 
-def _arguments(state: AutonomousAgentState) -> Dict[str, Any]:
-    """根据工具名构造参数；未知工具交给守卫拒绝。"""
-    tool_name = str(state.get("tool_name") or "")
+def _tool_spec(adapter: Any, tool_name: str) -> Dict[str, Any]:
+    """按工具名查询已注册 MCP 工具的 Schema 定义。"""
+    list_fn = getattr(adapter, "list_tool_specs", None)
+    if list_fn is None:
+        return {}
+    for spec in list_fn([tool_name]):
+        if str(spec.get("name") or "") == tool_name:
+            return dict(spec)
+    return {}
+
+
+def _arguments(state: AutonomousAgentState, spec: Dict[str, Any]) -> Dict[str, Any]:
+    """优先采用结构化 tool_args，否则按目标工具 Schema 映射单参并校验必填项。"""
+    explicit = state.get("tool_args")
+    if isinstance(explicit, dict) and explicit:
+        return dict(explicit)
+
+    tool_name = str(state.get("tool_name") or "").strip()
     query_or_url = str(state.get("query_or_url") or "").strip()
+    timezone = state.get("timezone")
+    schema = dict(spec.get("inputSchema") or {})
+    props = dict(schema.get("properties") or {})
+    required = [str(item) for item in (schema.get("required") or [])]
+
     if tool_name == "get_current_time":
-        timezone = state.get("timezone")
         return {"timezone": timezone} if isinstance(timezone, str) and timezone.strip() else {}
+    if props:
+        for candidate in ("url", "keyword", "query"):
+            if candidate in props:
+                return {candidate: query_or_url} if query_or_url else {}
+        if len(required) == 1:
+            return {required[0]: query_or_url} if query_or_url else {}
+        return {}
     if tool_name == "fetch_web_page":
-        return {"url": query_or_url}
+        return {"url": query_or_url} if query_or_url else {}
     if tool_name == "search_1688":
-        return {"keyword": query_or_url}
-    return {"query": query_or_url}
+        return {"keyword": query_or_url} if query_or_url else {}
+    return {"query": query_or_url} if query_or_url else {}
 
 
 def _record_failure(ledger: ToolLedger, tool_name: str, arguments: Dict[str, Any], message: str) -> None:
@@ -77,18 +103,36 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             owner_agent="research.orchestrator",
         )
     adapter = get_mcp_client()
-    arguments = _arguments(state)
+    spec = _tool_spec(adapter, tool_name)
+    arguments = _arguments(state, spec)
     ledger = ToolLedger()
     outcome: ToolOutcome | None = None
     try:
         enforce_tool_allowed(tool_name, scope, caller=ToolCaller.ORCHESTRATOR)
-        if tool_name != "get_current_time" and not str(state.get("query_or_url") or "").strip():
-            raise Denied("协调员工具缺少查询词或网址", "INVALID_TOOL_ARGUMENTS", 400)
+        required = list((spec.get("inputSchema") or {}).get("required") or [])
+        if not required and tool_name != "get_current_time" and not spec:
+            if tool_name in ("fetch_web_page", "fetch_1688_offer_detail"):
+                required = ["url"]
+            elif tool_name == "search_1688":
+                required = ["keyword"]
+            elif tool_name == "fetch_amazon_listing":
+                required = ["asin_or_url"]
+            else:
+                required = ["query"]
+        missing = [
+            key for key in required
+            if key not in arguments or arguments[key] is None or (isinstance(arguments[key], str) and not arguments[key].strip())
+        ]
+        if missing:
+            raise Denied(f"协调员工具缺少必填参数：{', '.join(missing)}", "INVALID_TOOL_ARGUMENTS", 400)
         emit_progress(hooks, f"[tool_execution_start] [调研协调员] 直接调用工具 {tool_name}")
+        total_timeout = float(state.get("timeout_seconds") or 450.0)
+        started_at = float(state.get("started_at") or 0.0)
+        rem_budget = max(1.0, total_timeout - max(0.0, time.time() - started_at)) if started_at > 0 else max(1.0, total_timeout)
         outcome = adapter.call_tool(
             tool_name,
             arguments,
-            remaining_seconds=max(1.0, float(state.get("timeout_seconds") or 450.0)),
+            remaining_seconds=rem_budget,
             cancel_event=hooks.cancel_event,
         )
         summary = (

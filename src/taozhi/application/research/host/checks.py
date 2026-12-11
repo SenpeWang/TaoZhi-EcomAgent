@@ -14,6 +14,7 @@ from taozhi.domain.research_host import (
 )
 
 _URL = re.compile(r"https?://[^\s)\]}>\"']+")
+_DOC_REF = re.compile(r"DOC_[A-Za-z0-9_-]+|《[^》]{2,80}》")
 _HEADING = re.compile(r"^#{1,6}\s+\S+", re.M)
 
 
@@ -32,7 +33,7 @@ def _evidence_text(evidence: list[dict]) -> str:
             continue
         chunks.append(str(item.get("summary") or ""))
         chunks.append(" ".join(str(value) for value in (item.get("key_metrics") or [])))
-        chunks.append(" ".join(str(value) for value in (item.get("gaps") or [])))
+        chunks.append(" ".join(str(value) for value in (item.get("gaps_or_errors") or item.get("gaps") or [])))
     return "\n".join(chunks)
 
 
@@ -41,26 +42,32 @@ def run_self_checks(report: str, result: dict, evidence: list[dict]) -> list[Che
     ok_evidence = [item for item in evidence if item.get("status") == "ok"]
     source_text = _evidence_text(ok_evidence)
     checks: list[Check] = []
-    citations = _URL.findall(report)
+    citations = _URL.findall(report) + _DOC_REF.findall(report)
     checks.append(Check(
         id="chk_citation", mission_id="", run_id="",
         check_type=CheckType.CITATION_GROUNDED.value,
         outcome=(CheckOutcome.PASS if citations or not ok_evidence else CheckOutcome.FAIL),
         subject="report", coverage={"citations": len(citations), "evidence": len(ok_evidence)},
         evidence=({"count": len(citations)},)))
-    supported = True
+    numbers_outcome = CheckOutcome.PASS
     if report and source_text:
         try:
             body = re.sub(r"(?m)^#{1,6}\s+.*$", "", report)
-            supported = bool(numbers_supported(body, source_text, question=""))
+            numbers_outcome = (
+                CheckOutcome.PASS if numbers_supported(body, source_text, question="")
+                else CheckOutcome.FAIL
+            )
         except Exception:
-            supported = True
+            numbers_outcome = CheckOutcome.UNKNOWN
     checks.append(Check(
         id="chk_numbers", mission_id="", run_id="",
         check_type=CheckType.NUMBERS_SUPPORTED.value,
-        outcome=(CheckOutcome.PASS if supported else CheckOutcome.FAIL),
+        outcome=numbers_outcome,
         subject="report", coverage={"evidence_chars": len(source_text)}))
-    subagents = [item for item in (result.get("subagents") or []) if isinstance(item, dict)]
+    subagents = [
+        item for item in (result.get("subagents") or [])
+        if isinstance(item, dict) and item.get("agent_type") != "synthesizer"
+    ]
     with_tools = [item for item in subagents if item.get("tools")]
     checks.append(Check(
         id="chk_trace", mission_id="", run_id="",

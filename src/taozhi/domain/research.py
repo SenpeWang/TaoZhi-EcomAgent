@@ -21,11 +21,31 @@ from .ranking import tokenize_zh
 from .text_guard import detect_injection
 
 WEB_TOOLS: Tuple[str, ...] = ("search_web", "fetch_web_page")
-DOC_TOOLS: Tuple[str, ...] = ("search_documents",)
-SOURCING_TOOLS: Tuple[str, ...] = ("search_1688", "search_amazon")
+DOC_TOOLS: Tuple[str, ...] = ("search_documents", "list_documents", "read_document_section")
+INTERNAL_DATA_TOOLS: Tuple[str, ...] = (
+    "list_business_metrics",
+    "query_business_metrics",
+    "query_internal_inventory",
+)
+SOURCING_TOOLS: Tuple[str, ...] = (
+    "search_1688",
+    "search_amazon",
+    "fetch_1688_offer_detail",
+    "fetch_amazon_listing",
+)
 SOURCE_TOOLS: Tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
 CLOCK_TOOL = "get_current_time"
-ALL_RESEARCH_TOOLS: Tuple[str, ...] = SOURCE_TOOLS + DOC_TOOLS + (CLOCK_TOOL,)
+UTILITY_TOOLS: Tuple[str, ...] = (
+    CLOCK_TOOL,
+    "calculate_unit_economics",
+    "calculate_fba_landed_cost",
+    "get_exchange_rate",
+    "analyze_dataset",
+    "read_workspace_artifact",
+)
+ALL_RESEARCH_TOOLS: Tuple[str, ...] = (
+    SOURCE_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
+)
 
 _SOURCING_PATTERN = re.compile(
     r"工厂|出厂|批发|1688|货源|起订|供应商|供货|打样|工艺|亚马逊|amazon|跨境|比价|毛利|套利|全景|全面|底价",
@@ -162,22 +182,32 @@ class SteeringImpact:
     invalidate_wholesale: bool
 
 
+_EXPLICIT_DOC_ONLY = re.compile(r"只检索|仅使用企业|只使用企业知识库")
+
+
 def classify_research_scope(
     user_query: str,
     steering_notes: Sequence[str] = (),
 ) -> ResearchScope:
     """根据用户诉求与实时干预指令识别允许调用的工具白名单与禁用工具。"""
     combined = " ".join([user_query or "", *steering_notes]).strip()
-    needs_sourcing = bool(_SOURCING_PATTERN.search(combined))
+    outside_titles = _DOCUMENT_PATTERN.sub(" ", combined).strip()
+    has_doc = bool(_DOCUMENT_PATTERN.search(combined))
+    explicit_doc_only = bool(_EXPLICIT_DOC_ONLY.search(outside_titles))
+    needs_sourcing = bool(_SOURCING_PATTERN.search(outside_titles if has_doc else combined))
+    needs_web = bool(_WEB_PATTERN.search(outside_titles if has_doc else combined))
 
-    if _DOCUMENT_PATTERN.search(combined):
-        allowed = DOC_TOOLS + (CLOCK_TOOL,)
+    if has_doc and explicit_doc_only:
+        allowed = DOC_TOOLS + UTILITY_TOOLS
+        forbidden = SOURCE_TOOLS + INTERNAL_DATA_TOOLS
+    elif has_doc and not needs_sourcing and not needs_web:
+        allowed = DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
         forbidden = SOURCE_TOOLS
     elif needs_sourcing:
         allowed = ALL_RESEARCH_TOOLS
         forbidden: Tuple[str, ...] = ()
     else:
-        allowed = WEB_TOOLS + DOC_TOOLS + (CLOCK_TOOL,)
+        allowed = WEB_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
         forbidden = SOURCING_TOOLS
 
     return ResearchScope(
@@ -237,12 +267,14 @@ def authorize_subagent_tasks(
     scope: ResearchScope,
     budget: ResearchBudget,
     history_goals: Sequence[str] = (),
+    active_running: int = 0,
 ) -> AuthorizedPlan:
-    """对派工简报做去重、并发上限收敛；建议工具只保留 scope 内条目，不硬性限制。"""
+    """对派工简报做去重、全局在跑并发上限收敛并透传 model_tier。"""
     authorized: List[SubagentTaskSpec] = []
     rejections: List[str] = []
     seen_ids: set[str] = set()
     max_parallel = max(1, int(budget.max_parallel_subagents))
+    available_slots = max(0, max_parallel - max(0, int(active_running)))
     history = [goal.strip() for goal in history_goals if goal and goal.strip()]
 
     for idx, task in enumerate(proposed):
@@ -259,7 +291,7 @@ def authorize_subagent_tasks(
             rejections.append(f"子任务 [{agent_display_name(task.role)}] 与已有任务目标重叠，已跳过")
             continue
 
-        if len(authorized) >= max_parallel:
+        if len(authorized) >= available_slots:
             rejections.append(f"子任务 [{agent_display_name(task.role)}] 超出单轮并发上限 {max_parallel}，本轮暂不派发")
             continue
 
@@ -271,6 +303,7 @@ def authorize_subagent_tasks(
         channel = task.channel_hint if task.channel_hint in {"web", "sourcing"} else (
             "sourcing" if scope.needs_sourcing else "web"
         )
+        tier = task.model_tier if task.model_tier in {"fast", "strong"} else "fast"
         authorized.append(
             SubagentTaskSpec(
                 task_id=tid,
@@ -283,6 +316,7 @@ def authorize_subagent_tasks(
                 source_guidance=task.source_guidance or DEFAULT_SOURCE_GUIDANCE,
                 boundaries=task.boundaries or DEFAULT_TASK_BOUNDARIES,
                 expected_evidence=task.expected_evidence or "可核对的来源、关键数字与缺口",
+                model_tier=tier,
             )
         )
 
@@ -339,7 +373,7 @@ def evaluate_hard_stop(
             rationale=f"全局耗时已达上限（{budget.timeout_seconds:.1f}s）且无有效证据，终止调研任务。",
         )
 
-    if turn >= max(1, int(budget.max_turns)):
+    if turn > max(1, int(budget.max_turns)):
         return HardStopDecision(
             should_stop=True,
             force_synthesize=True,

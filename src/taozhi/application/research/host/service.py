@@ -251,13 +251,13 @@ def run_router_run(store: Any, job: dict, payload: dict) -> None:
         tenant_id = thread["tenant_id"]
         user_id = thread["user_id"]
     decision = decide_router_action(source_message["content"], missions)
-    with store.connection() as conn:
-        p = _load_principal(store, conn, user_id)
-        store.research_host.insert_input_decision(
-            conn, id="dec_" + message_id, tenant_id=tenant_id, conversation_id=conversation,
-            source_message_id=message_id, decision=decision.decision.value,
-            mission_id=decision.mission_id, scope=decision.scope, reason=decision.reason)
-        try:
+    try:
+        with store.connection() as conn:
+            p = _load_principal(store, conn, user_id)
+            store.research_host.insert_input_decision(
+                conn, id="dec_" + message_id, tenant_id=tenant_id, conversation_id=conversation,
+                source_message_id=message_id, decision=decision.decision.value,
+                mission_id=decision.mission_id, scope=decision.scope, reason=decision.reason)
             if decision.decision.value == "stop":
                 target = store.research_host.get_mission(conn, decision.mission_id, for_update=True)
                 if target is not None:
@@ -283,12 +283,21 @@ def run_router_run(store: Any, job: dict, payload: dict) -> None:
                     _apply_assign(conn, store, p, decision=decision, conversation=conversation,
                                   router_thread_id=router_thread_id,
                                   source_message=source_message, run_id=run_id)
-        finally:
             store.research_host.transition_run(conn, run_id, phase=RunPhase.SUCCEEDED.value)
             store.research_host.mark_wakeup_finished(conn, message_id)
             store.research_host.append_event(
                 conn, tenant_id=tenant_id, thread_id=router_thread_id, run_id=run_id,
-                event_type="run_state", payload={"run_id": run_id, "phase": "succeeded"})
+                event_type="run_state", payload={"run_id": run_id, "phase": RunPhase.SUCCEEDED.value})
+    except Exception as exc:
+        with store.connection() as err_conn:
+            store.research_host.transition_run(
+                err_conn, run_id, phase=RunPhase.ERROR.value, error=str(exc)[:500])
+            store.research_host.mark_wakeup_finished(err_conn, message_id)
+            store.research_host.append_event(
+                err_conn, tenant_id=tenant_id, thread_id=router_thread_id, run_id=run_id,
+                event_type="run_state",
+                payload={"run_id": run_id, "phase": RunPhase.ERROR.value, "error": str(exc)[:300]})
+        raise
 
 
 def run_research_job(store: Any, job: dict) -> None:
@@ -403,12 +412,12 @@ def get_mission(store: Any, p: Principal, mission_id: str) -> dict:
 
 
 def thread_events(store: Any, p: Principal, thread_id: str, after_id: int = 0) -> list[dict]:
-    """读取线程事件并校验租户归属。"""
+    """读取线程事件并强制校验租户与所属用户权限。"""
     with store.connection() as conn:
         thread = store.research_host.get_thread(conn, thread_id)
         if thread is None:
             raise Denied("线程不存在", "NOT_FOUND", 404)
-        if thread["tenant_id"] != p.tenant_id:
+        if thread["tenant_id"] != p.tenant_id or (thread["user_id"] != p.id and not p.superuser):
             raise Denied("无权读取该线程", "FORBIDDEN", 403)
         return store.research_host.list_events(conn, thread_id, after_id=after_id)
 
@@ -440,12 +449,12 @@ def dispatch_pending_runs(store: Any) -> int:
     return count
 
 def run_thread_id(store: Any, p: Principal, run_id: str) -> str:
-    """按 Run 编号解析线程并校验归属，供按 Run 订阅事件使用。"""
+    """按 Run 编号解析线程并严格校验租户与所属用户归属，供按 Run 订阅事件使用。"""
     with store.connection() as conn:
         run = store.research_host.get_run(conn, run_id)
         if run is None:
             raise Denied("执行记录不存在", "NOT_FOUND", 404)
         thread = store.research_host.get_thread(conn, run["thread_id"])
-        if thread is None or thread["tenant_id"] != p.tenant_id:
+        if thread is None or thread["tenant_id"] != p.tenant_id or (thread["user_id"] != p.id and not p.superuser):
             raise Denied("无权读取该执行", "FORBIDDEN", 403)
         return run["thread_id"]

@@ -126,7 +126,7 @@ def test_hard_stop_priorities():
     d_timeout_empty = evaluate_hard_stop(turn=2, elapsed_seconds=125.0, cancelled=False, has_report=False, evidence_count=0, budget=budget)
     assert d_timeout_empty.should_stop and not d_timeout_empty.force_synthesize
 
-    d_max_turns = evaluate_hard_stop(turn=5, elapsed_seconds=20.0, cancelled=False, has_report=False, evidence_count=1, budget=budget)
+    d_max_turns = evaluate_hard_stop(turn=6, elapsed_seconds=20.0, cancelled=False, has_report=False, evidence_count=1, budget=budget)
     assert d_max_turns.should_stop and d_max_turns.force_synthesize
     assert d_max_turns.stop_reason == StopReason.MAX_TURNS
 

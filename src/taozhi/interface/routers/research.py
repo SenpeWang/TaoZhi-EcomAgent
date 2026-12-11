@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
 from taozhi.application.research.host import service
+from taozhi.config import load_config
 from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.interface.auth import identity
 from taozhi.interface.schemas.research import ResearchConversationInput, ResearchMessageInput
@@ -69,19 +70,30 @@ def stop(mission_id: str, p=Depends(identity), store=Depends(get_research_store)
     return service.stop_mission(store, p, mission_id)
 
 
+_TERMINAL_RUN_PHASES = frozenset({"succeeded", "error", "timeout", "cancelled", "interrupted"})
+
+
 @router.get("/threads/{thread_id}/events")
 async def thread_events(thread_id: str, request: Request, after: int = Query(0, ge=0),
                         last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
                         p=Depends(identity), store=Depends(get_research_store)):
-    """按游标持续投递线程事件（stage/正文/消息/交付/验收/Run 状态）。"""
+    """按游标持续投递线程事件，支持 15s 心跳、自适应轮询与终态自动关闭。"""
     start = max(after, last_event_id or 0)
+    await asyncio.to_thread(service.thread_events, store, p, thread_id, start)
+    try:
+        ttl = float(load_config().task_timeout)
+    except Exception:
+        ttl = 600.0
 
     async def generator():
-        """轮询线程事件并以 SSE 帧输出，客户端断开后结束。"""
+        """轮询线程事件并以 SSE 帧输出，客户端断开或 Run 终态后结束。"""
         cursor = start
-        deadline = time.monotonic() + 300
+        deadline = time.monotonic() + ttl
+        last_heartbeat = time.monotonic()
+        poll_sleep = 0.1
         while time.monotonic() < deadline and not await request.is_disconnected():
             rows = await asyncio.to_thread(service.thread_events, store, p, thread_id, cursor)
+            terminal_reached = False
             for row in rows:
                 cursor = max(cursor, int(row["id"]))
                 payload = dict(row["payload"] or {})
@@ -89,8 +101,20 @@ async def thread_events(thread_id: str, request: Request, after: int = Query(0, 
                 yield (f"event: {row['event_type']}\n"
                        f"id: {row['id']}\n"
                        f"data: {json.dumps(payload, ensure_ascii=False)}\n\n")
-            if not rows:
-                await asyncio.sleep(0.5)
+                if row["event_type"] == "run_state" and str(payload.get("phase") or "") in _TERMINAL_RUN_PHASES:
+                    terminal_reached = True
+            if terminal_reached:
+                return
+            if rows:
+                poll_sleep = 0.1
+                last_heartbeat = time.monotonic()
+            else:
+                now = time.monotonic()
+                if now - last_heartbeat >= 15.0:
+                    yield ": heartbeat\n\n"
+                    last_heartbeat = now
+                await asyncio.sleep(poll_sleep)
+                poll_sleep = min(0.5, poll_sleep * 1.5)
 
     return StreamingResponse(generator(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})

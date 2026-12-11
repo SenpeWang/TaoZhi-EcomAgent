@@ -44,11 +44,13 @@ _ACTION_TOOLS: Dict[str, tuple[str, type[BaseModel]]] = {
         TeamTaskCreateArguments,
     ),
     "spawn_subagent": (
-        "并发派发一个或多个调研子智能体（受 max_parallel_subagents 预算限制）并在本轮同步阻塞等待收集结果回写黑板；可传 subtasks 派发新任务，或留空 subtasks 并传 task_id 复用任务板已有任务。",
+        "异步并发派发一个或多个调研子智能体（受 max_parallel_subagents 预算限制）并立即返回任务句柄；"
+        "子智能体在后台执行，可继续派发、用 send_subagent_message 干预、用 interrupt_agent 中断，"
+        "或用 wait_subagents / finalize_report 等待回收。可传 subtasks 派发新任务，或留空 subtasks 并传 task_id 复用任务板已有任务。",
         SpawnSubagentArguments,
     ),
     "wait_subagents": (
-        "等待当前全部在跑子智能体完成或达到 timeout_ms 超时上限（0 表示剩余预算），并把已完成结果收取到黑板后继续决策。",
+        "等待全部或指定 task_ids 的在跑子智能体完成或达到 timeout_ms 超时上限（0 表示剩余预算），并把已完成结果收取到黑板后继续决策。",
         WaitSubagentsArguments,
     ),
     "send_subagent_message": (
@@ -261,21 +263,34 @@ class TeamActions:
         if invalid_delta:
             work["invalidated_evidence_ids"].extend(invalid_delta)
 
-    def _authorize(self, specs: List[SubagentTaskSpec]) -> List[SubagentTaskSpec]:
-        """按领域预算授权子任务，越界时回落白名单起步任务。"""
+    def _authorize(
+        self,
+        specs: List[SubagentTaskSpec],
+        *,
+        create_on_board: bool = True,
+    ) -> List[SubagentTaskSpec]:
+        """按领域预算授权子任务；仅新任务写入持久任务板。"""
         history_goals = [str(ev.get("goal") or "") for ev in self.board.active_evidence()]
         plan = authorize_subagent_tasks(
-            specs, scope=self._require_scope(), budget=self.budget, history_goals=history_goals)
+            specs,
+            scope=self._require_scope(),
+            budget=self.budget,
+            history_goals=history_goals,
+            active_running=len(self.board.running),
+        )
         authorized = list(plan.tasks)
         self.board.guard_rejections.extend(plan.guard_rejections)
-        if not authorized:
+        if not authorized and create_on_board:
             authorized = list(authorize_subagent_tasks(
                 default_fallback_tasks(
                     self.keyword, self._require_scope(), self.board.work["steering_inbox"]),
-                scope=self._require_scope(), budget=self.budget,
-                history_goals=history_goals).tasks)
+                scope=self._require_scope(),
+                budget=self.budget,
+                history_goals=history_goals,
+                active_running=len(self.board.running),
+            ).tasks)
             self.board.guard_rejections.append("Lead 提案均超出调研边界，已按白名单重置起步任务")
-        if self.board.task_board is not None and authorized:
+        if create_on_board and self.board.task_board is not None and authorized:
             try:
                 self.board.task_board.create_tasks(authorized)
             except Exception as exc:
@@ -297,41 +312,63 @@ class TeamActions:
         if not authorized:
             return "提案未通过领域授权"
         self._register(authorized)
+        ids = ", ".join(task.task_id for task in authorized)
         emit_progress(self.hooks, f"[agent_start] Team 任务板新增 {len(authorized)} 项待派发任务")
-        return f"已登记 {len(authorized)} 项 Team 任务"
+        return f"已登记 {len(authorized)} 项 Team 任务（task_ids: {ids}）"
 
     def _spawn_subagents(self, arguments: SpawnSubagentArguments) -> str:
-        """授权并并发派发子智能体，本轮阻塞收集结果。"""
-        specs = specs_from_decision(arguments, self.keyword, self.turn)
-        if not specs and arguments.task_id in self.board.team_tasks:
-            specs = [self.board.team_tasks[arguments.task_id]]
-        if not specs:
+        """授权并异步并发派发子智能体，立即返回运行句柄。"""
+        if arguments.subtasks:
+            specs = specs_from_decision(arguments, self.keyword, self.turn)
+            authorized = self._authorize(specs, create_on_board=True)
+        elif arguments.task_id:
+            if arguments.task_id not in self.board.team_tasks:
+                raise ValueError(f"任务板中不存在 task_id={arguments.task_id}")
+            if arguments.task_id in self.board.running:
+                return f"子智能体 {arguments.task_id} 已在后台运行中"
+            authorized = self._authorize(
+                [self.board.team_tasks[arguments.task_id]],
+                create_on_board=False,
+            )
+        else:
             specs = default_fallback_tasks(
                 self.keyword, self._require_scope(), self.board.work["steering_inbox"])
-        authorized = self._authorize(specs)
+            authorized = self._authorize(specs, create_on_board=True)
+
         if not authorized:
-            if self.board.active_evidence():
-                self.board.merge(run_synthesizer(self.state, self.board.work))
+            if self.board.active_evidence() or self.board.running:
+                return "本轮提案均与已有证据重叠或未通过授权，请等待在跑任务或调整目标"
             self.finished = True
-            return "无可派发子任务，已收敛当前证据"
+            return "无可派发子任务，已收敛当前状态"
         self._register(authorized)
         roles = " / ".join(agent_display_name(task.role) for task in authorized)
+        handles = ", ".join(f"{task.task_id}({task.role})" for task in authorized)
         bump_progress(
             self.hooks, 10, 25,
             f"[agent_start] 第 {self.turn} 轮派发 {len(authorized)} 项专职分析（{roles}）",
         )
         self.board.dispatch(authorized)
-        self.board.wait(self.board.remaining_seconds())
-        return f"已派发 {len(authorized)} 项专职分析并收集本轮结果"
+        return (
+            f"已异步派发 {len(authorized)} 项专职分析（{handles}），子智能体正在后台并发执行；"
+            "可继续调用 send_subagent_message / interrupt_agent / wait_subagents 或 finalize_report。"
+        )
 
     def _wait_subagents(self, arguments: WaitSubagentsArguments) -> str:
-        """等待在跑子智能体完成并收集证据。"""
+        """等待全部或指定在跑子智能体完成并收集证据。"""
+        if not self.board.running:
+            self.board.collect()
+            return "当前无在跑子智能体，黑板证据已处于最新状态"
         timeout = (
             arguments.timeout_ms / 1000.0 if arguments.timeout_ms
             else self.board.remaining_seconds()
         )
-        self.board.wait(timeout)
-        return "已收集完成子智能体的证据"
+        completed, still_running = self.board.wait(timeout, task_ids=arguments.task_ids or None)
+        if still_running:
+            return (
+                f"本轮收回 {len(completed)} 项结果（{', '.join(completed) or '无'}），"
+                f"仍有 {len(still_running)} 项在跑（{', '.join(still_running)}）"
+            )
+        return f"已收集全部完成子智能体的证据（{', '.join(completed) or '最新'}）"
 
     def _find_running(self, task_id: str, subagent_name: str) -> Any:
         """按任务编号优先、其次按子智能体角色编号查找在跑子智能体句柄。"""
@@ -397,6 +434,7 @@ class TeamActions:
             "tool_name": arguments.tool_name.strip(),
             "query_or_url": arguments.query_or_url.strip(),
             "timezone": arguments.timezone,
+            "tool_args": dict(arguments.tool_args),
         })
         self.board.merge(delta)
         return f"已调用 {arguments.tool_name.strip()} 并吸收结果"
@@ -418,9 +456,12 @@ class TeamActions:
     def _finalize(self, arguments: FinalizeReportArguments) -> str:
         """等待在跑子智能体后收敛生成研报并结束本次调研。"""
         del arguments
+        if self.board.running:
+            self.board.wait(self.board.remaining_seconds())
+        else:
+            self.board.collect()
         if not self.board.active_evidence():
             raise ValueError("当前黑板尚无有效证据，不能收敛研报；请先派发子智能体收集证据。")
-        self.board.wait(self.board.remaining_seconds())
         self.board.merge(run_synthesizer(self.state, self.board.work))
         self.finished = True
         return "已收敛生成研报"

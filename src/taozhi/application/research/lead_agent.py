@@ -13,7 +13,7 @@ from taozhi.application.agent.contracts import AgentStop
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.config import get_settings
 from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.ai.types import Context, Message, ToolResultMessage, UserMessage
+from taozhi.domain.ai.types import AssistantMessage, Context, Message, ToolResultMessage, UserMessage
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
@@ -29,8 +29,6 @@ from .lead_actions import TeamActions, run_synthesizer
 from .lead_board import LeadBoard
 from .lead_context import prepare_lead_turn
 from .schemas import AutonomousAgentState
-
-_LAST_ACTION_LIMIT = 600
 
 
 def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> Dict[str, Any]:
@@ -69,11 +67,22 @@ def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> Dict
     }
 
 
+_LIST_DELTA_KEYS = (
+    "evidence_pool",
+    "invalidated_evidence_ids",
+    "audit_trail",
+    "artifacts",
+    "steering_inbox",
+    "steering_event_ids",
+    "compactions",
+)
+
+
 class _LeadLoop:
     """一次 Lead 运行的策略：轮前预算、上下文准备与终态收敛。"""
 
     def __init__(self, state: AutonomousAgentState) -> None:
-        """从图状态恢复预算、黑板与 Team 工具集合。"""
+        """从图状态恢复预算、黑板与 Team 工具集合，并记录列表初始长度。"""
         self.state = state
         self.hooks = get_hooks(state.get("hook_run_id", ""))
         self.keyword = str(state.get("keyword") or "")
@@ -88,6 +97,10 @@ class _LeadLoop:
         )
         self.settings = get_settings()
         self.board = LeadBoard(state=state, budget=self.budget, hooks=self.hooks)
+        self._initial_list_lengths = {
+            key: len(self.board.work.get(key) or [])
+            for key in _LIST_DELTA_KEYS
+        }
         self.actions = TeamActions(
             board=self.board,
             state=state,
@@ -132,7 +145,7 @@ class _LeadLoop:
         return AgentStop.HALTED
 
     def turn_context(self, turn: int, messages: tuple[Message, ...]) -> Context:
-        """压缩证据、渲染协调提示词并携带上一动作结果构造本轮上下文。"""
+        """压缩证据、渲染协调提示词并保留近期工具往来历史构造本轮上下文。"""
         self.turn = turn
         view = prepare_lead_turn(
             board=self.board,
@@ -142,32 +155,80 @@ class _LeadLoop:
             turn=turn,
             started_at=self.started_at,
         )
-        last_action = self._last_action(messages)
-        prompt = view.prompt + (f"\n\n上一动作结果：{last_action}" if last_action else "")
+        history = self._recent_tool_history(messages)
         self.actions.bind_turn(turn, view)
+        if history:
+            ctx_messages: tuple[Message, ...] = (
+                UserMessage(content=f"调研主题：{self.keyword}\n{self.query}".strip()),
+                *history,
+                UserMessage(content=view.prompt),
+            )
+        else:
+            ctx_messages = (UserMessage(content=view.prompt),)
+        if self.hooks.save_recovery_fn is not None:
+            try:
+                work = self.board.work
+                self.hooks.save_recovery_fn({
+                    "turn_count": turn,
+                    "outline": list(work.get("outline") or []),
+                    "evidence_pool": list(work.get("evidence_pool") or []),
+                    "invalidated_evidence_ids": list(work.get("invalidated_evidence_ids") or []),
+                    "working_memory": dict(work.get("working_memory") or {}),
+                })
+            except Exception:
+                pass
         return Context(
             system_prompt=view.system,
-            messages=(UserMessage(content=prompt),),
+            messages=ctx_messages,
             tools=self.tool_specs,
         )
 
     @staticmethod
-    def _last_action(messages: tuple[Message, ...]) -> str:
-        """返回最近一次工具调用的结果文本。"""
-        for message in reversed(messages):
-            if isinstance(message, ToolResultMessage):
-                return message.content[:_LAST_ACTION_LIMIT]
-        return ""
+    def _recent_tool_history(messages: tuple[Message, ...], max_turns: int = 4) -> list[Message]:
+        """按助手工具回合边界截取最近若干轮对话，保持 tool_calls 与 tool_result 成对。"""
+        groups: list[list[Message]] = []
+        current: list[Message] = []
+        for message in messages:
+            if isinstance(message, AssistantMessage):
+                if current:
+                    groups.append(current)
+                current = [message]
+            elif isinstance(message, ToolResultMessage) and current:
+                current.append(message)
+        if current:
+            groups.append(current)
+        kept = groups[-max_turns:] if max_turns > 0 else groups
+        return [item for group in kept for item in group]
 
-    def finish(self) -> Dict[str, Any]:
-        """按停止原因收敛黑板：硬停止、已交付或轮次耗尽的终态。"""
+    def finish(self, stop: AgentStop | None = None) -> Dict[str, Any]:
+        """按停止原因收敛黑板并返回增量切片（避免 StateGraph operator.add 重复叠加）。"""
+        self.board.collect()
         work = self.board.work
         if self.halt is not None:
-            if self.halt.force_synthesize and self.board.active_evidence():
-                self.board.merge(run_synthesizer(self.state, work))
+            if self.halt.force_synthesize:
+                if self.board.running:
+                    self.board.wait(self.board.remaining_seconds())
+                if self.board.active_evidence():
+                    self.board.merge(run_synthesizer(self.state, work))
         elif not self.actions.finished:
+            if self.board.running:
+                self.board.wait(self.board.remaining_seconds())
             if self.board.active_evidence():
                 self.board.merge(run_synthesizer(self.state, work))
+            elif stop in (AgentStop.ERROR, AgentStop.LOOP_DETECTED):
+                work.update({
+                    "system_status": ResearchStatus.ERROR.value,
+                    "stop_reason": (
+                        StopReason.ERROR.value if stop == AgentStop.ERROR else StopReason.MAX_TURNS.value
+                    ),
+                    "cancelled": False,
+                })
+            elif stop == AgentStop.TIMEOUT:
+                work.update({
+                    "system_status": ResearchStatus.TIMEOUT.value,
+                    "stop_reason": StopReason.TIMEOUT.value,
+                    "cancelled": False,
+                })
             else:
                 work.update({
                     "system_status": ResearchStatus.TIMEOUT.value,
@@ -175,7 +236,11 @@ class _LeadLoop:
                     "cancelled": False,
                 })
         work["turn_count"] = self.turn
-        return work
+        delta = dict(work)
+        for key in _LIST_DELTA_KEYS:
+            start_idx = self._initial_list_lengths.get(key, 0)
+            delta[key] = list((work.get(key) or [])[start_idx:])
+        return delta
 
     def close(self) -> None:
         """收敛剩余子智能体并释放并发执行器。"""
@@ -197,15 +262,15 @@ def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
             5,
         )
         with get_model_runtime().agent_client() as session:
-            loop.harness.run(
+            agent_result = loop.harness.run(
                 session=session,
                 tools=loop.tools,
                 prompt=f"{loop.keyword}\n{loop.query}".strip(),
                 system_prompt="",
-                max_turns=loop.budget.max_turns,
+                max_turns=loop.budget.max_turns + 1,
                 turn_context=loop.turn_context,
                 before_turn=loop.before_turn,
             )
-        return loop.finish()
+        return loop.finish(stop=agent_result.stop)
     finally:
         loop.close()

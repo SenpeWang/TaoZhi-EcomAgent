@@ -6,7 +6,7 @@ import threading
 import time
 from concurrent.futures import Future, wait as wait_futures
 from dataclasses import dataclass
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Sequence
 
 from opentelemetry import context as otel_context
 
@@ -20,6 +20,7 @@ from taozhi.domain.research import (
     SubagentTaskSpec,
 )
 
+from .collaboration import LinkedCancelEvent, MissionBus
 from .evidence import active_evidence
 from .hooks import RuntimeHooks, emit_progress
 from .orchestration import serialize_task
@@ -57,7 +58,7 @@ class RunningSubagent:
 def _run_subagent(
     state: Dict[str, Any],
     task: SubagentTaskSpec,
-    cancel_event: threading.Event,
+    cancel_event: Any,
     steering_messages: List[str],
     parent_context: Any = None,
 ) -> Dict[str, Any]:
@@ -65,6 +66,7 @@ def _run_subagent(
     sub_state: Dict[str, Any] = {
         "current_task": serialize_task(task),
         "job_id": state.get("job_id", ""),
+        "tenant_id": state.get("tenant_id", "default"),
         "hook_run_id": state.get("hook_run_id", ""),
         "user_query": state.get("user_query", ""),
         "keyword": state.get("keyword", ""),
@@ -76,6 +78,7 @@ def _run_subagent(
         "cancel_event": cancel_event,
         "steering_messages": steering_messages,
         "long_term_memory": list(state["long_term_memory"]),
+        "mission_bus": state.get("mission_bus"),
     }
     token = otel_context.attach(parent_context) if parent_context is not None else None
     try:
@@ -132,6 +135,9 @@ class LeadBoard:
         self.guard_rejections: List[str] = []
         self.coordinator_calls = int(state.get("coordinator_tool_calls", 0))
         self.task_board = current_task_board()
+        self.bus = MissionBus(
+            mission_id=str(state.get("job_id") or state.get("hook_run_id") or "mission")
+        )
         self._join_seconds = float(
             get_settings().research_subagent_join_seconds if join_seconds is None else join_seconds
         )
@@ -160,8 +166,9 @@ class LeadBoard:
             if key in delta and delta[key] is not None:
                 self.work[key] = delta[key]
 
-    def collect(self) -> None:
-        """收取所有已完成的子智能体结果并更新证据与审计。"""
+    def collect(self) -> List[str]:
+        """收取所有已完成的子智能体结果并更新证据与审计，返回本次回收的任务编号列表。"""
+        collected: List[str] = []
         for task_id, running in list(self.running.items()):
             if not running.future.done():
                 continue
@@ -171,42 +178,68 @@ class LeadBoard:
                 telemetry.record_diagnostic("workflow.subagent", "failed", exc)
                 delta = {}
             self.merge(delta)
+            for ev in delta.get("evidence_pool") or []:
+                if isinstance(ev, dict) and ev.get("summary"):
+                    self.bus.post(
+                        sender=task_id,
+                        recipient="*",
+                        kind="finding",
+                        topic=str(ev.get("channel") or ev.get("role") or "research"),
+                        summary=str(ev["summary"])[:300],
+                    )
             self.running.pop(task_id, None)
             self._threads.pop(task_id, None)
+            collected.append(task_id)
+        return collected
 
-    def wait(self, timeout: float) -> None:
-        """等待全部在跑子智能体结束（最多 timeout 秒）并收取结果。"""
+    def wait(
+        self,
+        timeout: float,
+        task_ids: Sequence[str] | None = None,
+    ) -> tuple[List[str], List[str]]:
+        """等待全部或指定在跑子智能体结束（最多 timeout 秒）并收取结果。"""
         if not self.running:
-            return
-        wait_futures([item.future for item in self.running.values()], timeout=max(0.0, timeout))
-        self.collect()
+            return [], []
+        if task_ids:
+            targets = [self.running[tid].future for tid in task_ids if tid in self.running]
+        else:
+            targets = [item.future for item in self.running.values()]
+        if targets:
+            wait_futures(targets, timeout=max(0.0, timeout))
+        completed = self.collect()
+        return completed, sorted(self.running)
 
     def dispatch(self, tasks: List[SubagentTaskSpec]) -> None:
-        """并发派发子智能体，每项运行在可取消的守护线程并继承父级追踪上下文。"""
+        """并发派发子智能体，每项运行在带联动取消和协同总线的守护线程并继承追踪上下文。"""
         team_context = otel_context.get_current()
         for task in tasks:
-            cancel_event = threading.Event()
+            sub_event = threading.Event()
+            linked_cancel = LinkedCancelEvent(
+                subagent_event=sub_event,
+                mission_event=self.hooks.cancel_event,
+                check_fn=self.hooks.check_cancel_fn,
+            )
             messages = list(self.queued_messages.pop(task.task_id, []))
             future: Future = Future()
             child_context = contextvars.copy_context()
             thread = threading.Thread(
                 target=self._run_in_thread,
-                args=(task, cancel_event, messages, team_context, future, child_context),
+                args=(task, linked_cancel, messages, team_context, future, child_context),
                 name=f"research-team-{task.task_id}",
                 daemon=True,
             )
             self._threads[task.task_id] = thread
             thread.start()
-            self.running[task.task_id] = RunningSubagent(future, cancel_event, messages)
+            self.running[task.task_id] = RunningSubagent(future, sub_event, messages)
 
-    def _run_in_thread(self, task: SubagentTaskSpec, cancel_event: threading.Event,
+    def _run_in_thread(self, task: SubagentTaskSpec, cancel_event: Any,
                        messages: List[str], team_context: Any, future: Future,
                        child_context: contextvars.Context) -> None:
         """在守护线程内执行子智能体并把结果交给 Future。
 
         Args:
             task: 子任务规约。
-            cancel_event: 取消信号。
+            cancel_event: 复合取消信号。
             messages: 待转达消息。
             team_context: 父级追踪上下文。
             future: 结果承载对象。
@@ -215,7 +248,7 @@ class LeadBoard:
         try:
             delta = child_context.run(
                 _run_subagent,
-                {**self.state, **self.work},
+                {**self.state, **self.work, "mission_bus": self.bus},
                 task,
                 cancel_event,
                 messages,
@@ -232,7 +265,7 @@ class LeadBoard:
         return max(1.0, self.budget.timeout_seconds - (time.time() - started_at))
 
     def close(self) -> None:
-        """取消在跑子智能体、有界等待，并如实上报未退出的子智能体。"""
+        """取消在跑子智能体、有界等待、释放协作总线与共享工作区，并上报未退出任务。"""
         cancelled = sorted(self.running)
         for running in self.running.values():
             running.cancel_event.set()
@@ -241,6 +274,7 @@ class LeadBoard:
         for task_id in abandoned:
             self._threads.pop(task_id, None)
         self.running.clear()
+        self.bus.close()
         if cancelled:
             emit_progress(self.hooks, f"[system] 已取消 {len(cancelled)} 个在跑子智能体")
         if abandoned:

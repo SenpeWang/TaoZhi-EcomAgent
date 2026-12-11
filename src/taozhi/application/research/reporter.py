@@ -89,30 +89,33 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             span.set_attribute("context.output_chars", len(prompt))
 
     emit_progress(hooks, "[agent_start] 调研报告分析师开始撰写报告", 90)
-    with get_model_runtime().client(
-        on_attempt=hooks.model_call_observer("research.synthesizer")
-    ) as llm:
-        try:
-            final_report = llm.chat(
-                prompt,
-                tier=ModelTier.STRONG,
-                system=system or "",
-                on_delta=hooks.result_delta_fn,
-                on_reset=hooks.result_reset_fn,
-            )
-            if not final_report:
-                raise ValueError("模型未返回报告正文")
-        except Exception as exc:
-            telemetry.record_diagnostic("workflow.report", "fallback", exc)
-            parts: List[str] = []
-            for section in _evidence_report(keyword, active_ev, type(exc).__name__):
-                parts.append(section)
-                if hooks.result_delta_fn:
-                    hooks.result_delta_fn(section)
-            final_report = "".join(parts)
+    try:
+        with get_model_runtime().client(
+            on_attempt=hooks.model_call_observer("research.synthesizer")
+        ) as llm:
+            try:
+                final_report = llm.chat(
+                    prompt,
+                    tier=ModelTier.STRONG,
+                    system=system or "",
+                    on_delta=hooks.result_delta_fn,
+                    on_reset=hooks.result_reset_fn,
+                )
+                if not final_report:
+                    raise ValueError("模型未返回报告正文")
+            except Exception as exc:
+                telemetry.record_diagnostic("workflow.report", "fallback", exc)
+                parts: List[str] = []
+                for section in _evidence_report(keyword, active_ev, type(exc).__name__):
+                    parts.append(section)
+                    if hooks.result_delta_fn:
+                        hooks.result_delta_fn(section)
+                final_report = "".join(parts)
 
-    art_meta = ArtifactMetadata(summary=f"【{keyword}】电商多智能体调研报告", user_facing=True)
-    art_file = workspace.write_artifact("market_research_report.md", final_report, metadata=art_meta)
+        art_meta = ArtifactMetadata(summary=f"【{keyword}】电商多智能体调研报告", user_facing=True)
+        art_file = workspace.write_artifact("market_research_report.md", final_report, metadata=art_meta)
+    finally:
+        workspace.cleanup()
     elapsed = round(time.perf_counter() - t0, 2)
     emit_progress(hooks, f"[agent_end] 调研报告分析师完成报告 · {len(final_report)} 字符（耗时 {elapsed}s）", 95)
 
@@ -126,6 +129,7 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
         decision_reason=state.get("decision_reason", ""),
         ledger=ToolLedger(),
         elapsed=elapsed,
+        scratch_files=tuple(workspace.get_scratch_files()),
     )
     return {
         "report": final_report,

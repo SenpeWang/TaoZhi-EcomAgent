@@ -99,8 +99,9 @@ class ResearchHostRepository:
         )
 
     def update_mission(self, conn: Any, mission_id: str, *, status: str | None = None,
-                       mandate_scope: str | None = None) -> dict | None:
-        """更新 Mission 可变态并维护终态时间。"""
+                       mandate_scope: str | None = None,
+                       authorization_refs: dict | None = None) -> dict | None:
+        """更新 Mission 可变态并维护终态时间与授权状态。"""
         fields = ["updated_at=now()"]
         params: list[Any] = []
         if status is not None:
@@ -116,6 +117,9 @@ class ResearchHostRepository:
         if mandate_scope is not None:
             fields.append("mandate_scope=%s")
             params.append(mandate_scope)
+        if authorization_refs is not None:
+            fields.append("authorization_refs=%s")
+            params.append(as_jsonb(authorization_refs))
         params.append(mission_id)
         return fetch_one(
             conn, f"UPDATE research_missions SET {', '.join(fields)} WHERE id=%s RETURNING *",
@@ -284,6 +288,29 @@ class ResearchHostRepository:
             "UPDATE research_inbox SET status='injected', consumed_at=now() "
             "WHERE run_id=%s AND status='claimed'", (run_id,))
 
+    def reclaim_stale_inbox(self, conn: Any, *, run_id: str) -> int:
+        """把租约超时重投 Run 上一次未注入完的 claimed 消息退回 pending，避免丢失用户干预。"""
+        cursor = conn.execute(
+            "UPDATE research_inbox SET status='pending', run_id=NULL, claimed_at=NULL "
+            "WHERE run_id=%s AND status='claimed'", (run_id,))
+        return int(cursor.rowcount or 0)
+
+    def has_pending_inbox(self, conn: Any, *, thread_id: str) -> bool:
+        """检查 Worker 线程是否仍有尚未消费的 pending 收件箱消息。"""
+        row = fetch_one(
+            conn,
+            "SELECT 1 AS hit FROM research_inbox WHERE thread_id=%s AND status='pending' LIMIT 1",
+            (thread_id,),
+        )
+        return bool(row)
+
+    def save_run_recovery(self, conn: Any, run_id: str, snapshot: dict) -> None:
+        """持久化当前 Run 的增量恢复快照供租约重投使用。"""
+        conn.execute(
+            "UPDATE research_runs SET recovery=%s WHERE id=%s",
+            (as_jsonb(snapshot), run_id),
+        )
+
 
     def record_model_call(self, conn: Any, job: dict, role: str, event: dict) -> None:
         """把一次调研模型端点尝试写入 model_calls 账本。"""
@@ -383,7 +410,14 @@ class ResearchHostRepository:
                   "ORDER BY created_at DESC, evidence_id DESC LIMIT %s", (mission_id, limit))
 
     def upsert_evidence(self, conn: Any, **fields: Any) -> dict:
-        """写入/更新证据账本。"""
+        """写入/更新证据账本；若同一 evidence_id 已属其他 Mission，则按 run_id 命名空间隔离避免覆盖。"""
+        ev_id = str(fields["evidence_id"])
+        existing = fetch_one(
+            conn, "SELECT mission_id FROM research_evidence WHERE evidence_id=%s", (ev_id,)
+        )
+        if existing is not None and str(existing["mission_id"]) != str(fields["mission_id"]):
+            prefix = str(fields.get("run_id") or fields["mission_id"])
+            ev_id = f"{prefix}:{ev_id}"
         return fetch_one(
             conn,
             "INSERT INTO research_evidence (evidence_id, mission_id, run_id, operation_id, channel, "
@@ -391,7 +425,7 @@ class ResearchHostRepository:
             "ON CONFLICT (evidence_id) DO UPDATE SET summary=EXCLUDED.summary, "
             "status=EXCLUDED.status, key_metrics=EXCLUDED.key_metrics, gaps=EXCLUDED.gaps "
             "RETURNING *",
-            (fields["evidence_id"], fields["mission_id"], fields.get("run_id"),
+            (ev_id, fields["mission_id"], fields.get("run_id"),
              fields.get("operation_id"), fields.get("channel", ""), fields.get("status", ""),
              fields.get("summary", ""), as_jsonb(fields.get("key_metrics") or []),
              as_jsonb(fields.get("gaps") or [])))

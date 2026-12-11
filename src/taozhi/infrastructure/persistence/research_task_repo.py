@@ -2,15 +2,17 @@
 from __future__ import annotations
 
 from typing import Any
+import uuid
 
 from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetch_one
 
 
 def create_tasks(conn: Any, *, tenant_id: str, job_id: str, run_version: int,
                  briefs: list[dict]) -> list[dict]:
-    """按任务板简报批量写入子任务行并返回持久化结果。"""
+    """按任务板简报批量写入全局唯一主键的子任务行并返回持久化结果。"""
     rows = []
     for index, brief in enumerate(briefs):
+        task_key = str(brief.get("task_id") or f"sub_{index}")
         row = fetch_one(
             conn,
             """
@@ -22,11 +24,11 @@ def create_tasks(conn: Any, *, tenant_id: str, job_id: str, run_version: int,
             RETURNING *
             """,
             (
-                str(brief.get("task_id") or f"sub_{run_version}_{index}"),
+                f"sub_{uuid.uuid4().hex[:20]}",
                 tenant_id,
                 job_id,
                 run_version,
-                str(brief.get("task_id") or f"sub_{index}"),
+                task_key,
                 str(brief.get("role") or "research.market_intelligence"),
                 brief.get("owner_agent"),
                 as_jsonb(brief),

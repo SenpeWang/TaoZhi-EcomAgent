@@ -174,6 +174,7 @@ def prepare_lead_turn(
     """
     state = board.state
     work = board.work
+    board.collect()
     query = str(state.get("user_query") or state.get("keyword") or "")
     keyword = str(state.get("keyword") or "")
     delta_texts, all_steering = _collect_steering(board, hooks)
@@ -202,12 +203,13 @@ def prepare_lead_turn(
         open_questions=board.guard_rejections,
     )
     work["working_memory"] = working.to_dict()
-    working_block = working.render(max_chars=int(settings.memory_context_budget_tokens))
+    profile = token_profile(settings)
+    max_memory_chars = int(settings.memory_context_budget_tokens / max(profile.cjk_weight, 0.01))
+    working_block = working.render(max_chars=max_memory_chars)
     memory_block = render_long_term(
         work["long_term_memory"],
-        max_chars=int(settings.memory_context_budget_tokens),
+        max_chars=max_memory_chars,
     )
-    profile = token_profile(settings)
     compaction, section_tokens, context_note = _compact_evidence(
         active_evidence=active,
         working_block=working_block,
@@ -261,6 +263,9 @@ def prepare_lead_turn(
             prompt + "\n\nTeam 任务板：\n" + "\n".join(_team_board_lines(board.team_tasks))
             + "\n\n子智能体目录：\n" + "\n".join(_subagent_lines(board.running, board.team_tasks))
         )
+        peer_digest = board.bus.peer_digest() if getattr(board, "bus", None) is not None else ""
+        if peer_digest:
+            prompt += "\n\n协作者近况与消息总线摘要：\n" + peer_digest
         if prepare_span is not None:
             prepare_span.set_attribute("context.output_chars", len(prompt))
     return LeadTurn(

@@ -88,9 +88,9 @@ class AgentWorkspace:
         self.workspace_mode = workspace_mode
 
         if root_dir is None:
-            from taozhi.config import PROJECT_ROOT
+            from taozhi.config import resolve_runtime_dir
 
-            root_dir = PROJECT_ROOT / "data/runtime/brain"
+            root_dir = resolve_runtime_dir() / "brain"
 
         self.base_dir = root_dir / self.conversation_id
         self.scratch_dir = self.base_dir / "scratch"

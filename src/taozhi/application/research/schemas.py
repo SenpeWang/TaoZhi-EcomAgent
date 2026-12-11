@@ -96,7 +96,7 @@ class TeamTaskCreateArguments(LeadToolArguments):
 
 
 class SpawnSubagentArguments(LeadToolArguments):
-    """spawn_subagent：并发派发子智能体并在本轮阻塞收集结果。"""
+    """spawn_subagent：异步并发派发子智能体并立即返回任务句柄。"""
 
     subtasks: List[LeadSubtaskSchema] = Field(
         default_factory=list,
@@ -109,8 +109,12 @@ class SpawnSubagentArguments(LeadToolArguments):
 
 
 class WaitSubagentsArguments(LeadToolArguments):
-    """wait_subagents：等待在跑子智能体完成或超时。"""
+    """wait_subagents：等待全部或指定在跑子智能体完成或超时并回收结果。"""
 
+    task_ids: List[str] = Field(
+        default_factory=list,
+        description="可选，仅等待指定的在跑 task_id 列表；留空表示等待当前所有在跑子智能体",
+    )
     timeout_ms: int = Field(default=0, ge=0, description="等待上限（毫秒）；0 表示等待至本轮剩余全局时间预算上限")
 
 
@@ -152,21 +156,21 @@ class InterruptAgentArguments(LeadToolArguments):
 class CallToolArguments(LeadToolArguments):
     """call_tool：协调员直接调用一次授权 MCP 工具做轻量核验。"""
 
-    tool_name: Literal[
-        "search_web",
-        "fetch_web_page",
-        "search_1688",
-        "search_amazon",
-        "search_documents",
-        "get_current_time",
-    ] = Field(description="要调用的授权 MCP 工具名（必须在本轮 MCP 工具目录白名单内）")
+    tool_name: str = Field(
+        min_length=1,
+        description="要调用的授权 MCP 工具名（必须在本轮 MCP 工具目录白名单内）",
+    )
     query_or_url: str = Field(
         default="",
-        description="检索关键词或目标 URL：search_web/search_amazon/search_documents 映射为 query，search_1688 映射为 keyword，fetch_web_page 映射为 url；调用 get_current_time 时留空",
+        description="便捷单参传递（未传 tool_args 时使用）：按目标工具 schema 自动映射到 url/keyword/query",
     )
     timezone: str | None = Field(
         default=None,
-        description="仅调用 get_current_time 时可选的 IANA 时区名（如 Asia/Shanghai、UTC）；留空默认 Asia/Shanghai",
+        description="仅调用 get_current_time 且未传 tool_args 时可选的 IANA 时区名（如 Asia/Shanghai、UTC）",
+    )
+    tool_args: Dict[str, Any] = Field(
+        default_factory=dict,
+        description="结构化参数对象（优先于 query_or_url/timezone）；用于多参数工具调用",
     )
 
 

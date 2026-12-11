@@ -136,7 +136,7 @@ def _build_research_result_payload(
                 "tools": [
                     {
                         "name": t["tool_name"],
-                        "description": t["result_summary"],
+                        "result_summary": t["result_summary"],
                         "status": t.get("status"),
                         "dispatched": t.get("dispatched"),
                         "data_count": t["data_count"],
@@ -249,6 +249,9 @@ def execute_autonomous_agents(
     result_delta_fn: Optional[Callable[[str], None]] = None,
     result_reset_fn: Optional[Callable[[], None]] = None,
     working_memory_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
+    mandate_scope: str = "",
+    recovery_snapshot: Optional[Dict[str, Any]] = None,
+    save_recovery_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
 ) -> Dict[str, Any]:
     """在 AgentSession 与检查点保护下启动电商市场自主协同调研系统。
 
@@ -288,7 +291,7 @@ def execute_autonomous_agents(
         check_cancel_fn=check_cancel_fn, fetch_steering_fn=fetch_steering_fn,
         emit_fn=emit_event_fn, model_call_fn=model_call_fn,
         result_delta_fn=result_delta_fn, result_reset_fn=result_reset_fn,
-        working_memory_fn=working_memory_fn,
+        working_memory_fn=working_memory_fn, save_recovery_fn=save_recovery_fn,
     )
     session = get_agent_session_factory().create(
         conversation_id=conversation_id or job_id or hook_run_id,
@@ -306,6 +309,10 @@ def execute_autonomous_agents(
             init_steering_ids.append(norm[0])
             init_steering_texts.append(norm[1])
 
+    effective_query = user_query or keyword
+    if mandate_scope and mandate_scope not in effective_query:
+        effective_query = f"{effective_query}\n[调研范围边界] {mandate_scope}".strip()
+
     init_state: AutonomousAgentState = {
         "job_id": job_id,
         "tenant_id": tenant_id,
@@ -313,7 +320,7 @@ def execute_autonomous_agents(
         "conversation_id": conversation_id,
         "hook_run_id": hook_run_id,
         "keyword": keyword,
-        "user_query": user_query or keyword,
+        "user_query": effective_query,
         "steering_inbox": init_steering_texts,
         "steering_event_ids": init_steering_ids,
         "turn_count": 0,
@@ -338,6 +345,15 @@ def execute_autonomous_agents(
         "compactions": [],
         "context_stats": {},
     }
+    if recovery_snapshot and isinstance(recovery_snapshot, dict):
+        for list_k in ("evidence_pool", "invalidated_evidence_ids", "outline", "audit_trail", "artifacts"):
+            if recovery_snapshot.get(list_k):
+                init_state[list_k] = list(recovery_snapshot.get(list_k) or [])
+        if recovery_snapshot.get("working_memory"):
+            init_state["working_memory"] = dict(recovery_snapshot.get("working_memory") or {})
+        prior_turn = int(recovery_snapshot.get("turn_count") or 0)
+        if prior_turn > 0:
+            init_state["turn_count"] = min(prior_turn, max(0, max_turns - 1))
 
     graph = build_autonomous_agent_graph(checkpointer=checkpointer, require_checkpointer=require_checkpointer)
     _resume_from_prior_checkpoint(
