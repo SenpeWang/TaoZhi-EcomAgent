@@ -54,8 +54,8 @@ def lock_running_job(conn: Any, job_id: str, run_version: int) -> dict:
 
 
 def list_ask_and_research_jobs(conn: Any, tenant_id: str, limit: int = 500, kind: str = "") -> list[dict]:
-    """按时间倒序列出问答与调研任务（分别保底拉取，防止调研任务被大量历史问答挤出）。"""
-    if kind in ("ask", "research"):
+    """按时间倒序列出问答、问数或调研任务（分别保底拉取，防止调研任务被大量历史问答挤出）。"""
+    if kind in ("ask", "bi", "research"):
         return fetch_all(
             conn,
             "SELECT * FROM jobs WHERE tenant_id=%s AND kind=%s ORDER BY created_at DESC LIMIT %s",
@@ -153,7 +153,7 @@ def create_job(
     if cfg.kafka_enabled:
         conn.execute("INSERT INTO task_outbox(job_id) VALUES(%s)", (job["id"],))
     _record_job_event(conn, job)
-    action = {"ask": "提交问答", "research": "提交调研", "ingest": "提交资料解析", "evaluation": "提交评测"}[kind]
+    action = {"ask": "提交问答", "bi": "提交智能问数", "research": "提交调研", "ingest": "提交资料解析", "evaluation": "提交评测"}[kind]
     audit(conn, p, action, job["id"], node, level, detail={"kind": kind})
     return job
 
@@ -474,7 +474,7 @@ def conversation_question_reference(
     conn: Any, tenant_id: str, owner_id: str, conversation_id: str, before: tuple[datetime, str], reference_id: str | None = None,
 ) -> dict | None:
     """读取同一用户会话的已完成提问及外发许可，补查时按首次选择的编号重验。"""
-    params = [tenant_id, owner_id, conversation_id, *before]
+    params = [tenant_id, owner_id, conversation_id, conversation_id, *before]
     selected = ""
     if reference_id is not None:
         selected = " AND id=%s"
@@ -482,7 +482,7 @@ def conversation_question_reference(
     return fetch_one(
         conn,
         "SELECT id,question,input_level,COALESCE(payload->'allow_external','true'::jsonb) AS allow_external FROM jobs "
-        "WHERE tenant_id=%s AND owner_id=%s AND kind='ask' AND state='completed' AND conversation_id=%s "
+        "WHERE tenant_id=%s AND owner_id=%s AND kind='ask' AND state='completed' AND (conversation_id=%s OR id=%s) "
         "AND (created_at,id)<(%s,%s)"
         + selected + " ORDER BY created_at DESC,id DESC LIMIT 1",
         tuple(params),
@@ -600,6 +600,7 @@ def present_job(
         id=job["id"],
         question=(job["question"] if is_privileged_viewer else redact(job["question"])) if valid else RESTRICTED_QUESTION,
         kind=job["kind"],
+        conversation_id=job.get("conversation_id") or "",
         state=job["state"],
         stage=job["stage"] if valid else "任务状态已更新",
         progress=job["progress"],

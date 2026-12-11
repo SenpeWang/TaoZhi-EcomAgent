@@ -8,6 +8,8 @@
 2. `002_eval_idempotency_and_visual_model`：扩展 `alembic_version.version_num` 长度至 64；在 `eval_datasets` 新增 `source_corpus_sha256` 与 `status` 生命周期约束（`draft` / `frozen` / `archived`）；建立独立用例表 `eval_dataset_cases`（按 `(dataset_id, suite, case_id)` 主键存储规范化用例及分面索引）；在 `eval_dataset_snapshot_cases` 与 `eval_case_results` 补充 `canonical_case_id`、`capability`、`difficulty`、`track`、`error_kind` 与 `metric_scores`；在 `eval_runs` 新增 `metric_schema_version`；扩展 `eval_audit_logs` 支持 `update_dataset_status`。
 3. `003_drop_eval_legacy_compat_columns`：完成存量数据回填至 `eval_dataset_cases` 与 `eval_datasets.status` 后，移除 `eval_datasets` 上的历史兼容列；用例存储以 `eval_dataset_cases` 为准，生命周期状态由 `eval_datasets.status` 唯一管理。
 4. `004_drop_legacy_runtime_artifacts`：删除 `public.legacy_archive` 表；将 `jobs` 中的历史归档状态迁为 `cancelled` 并移除 `jobs_state_check` 的 `legacy` 值；移除 `eval_audit_logs_action_check` 中的 `migrate_dataset_versions`；将 `eval_runs.mode`、`eval_baselines.mode`、`eval_datasets.source` 统一收紧为仅允许 `live`。
+5. `005_production_rag_and_memory`：为 `documents` 增加 `published_version`，新增 `es_sync_outbox`、`semantic_cache_entries`、`long_term_memory_facts` 与 `long_term_memory_rules`。
+6. `006_bi_job_kind`：扩展 `jobs_kind_check` 支持独立的智能问数任务类型 `bi`，绑定 `jobs_bi_requires_metric_source` 约束并更新 `idx_jobs_trace_page` 索引。
 
 ## 常用命令
 

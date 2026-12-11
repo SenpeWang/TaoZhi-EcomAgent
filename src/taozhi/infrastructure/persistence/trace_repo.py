@@ -22,7 +22,7 @@ _TRACE_FROM = """
     JOIN users u ON (u.tenant_id, u.id) = (j.tenant_id, j.owner_id)
     JOIN org_nodes n ON (n.tenant_id, n.id) = (j.tenant_id, j.node_id)
 """
-_TRACE_SCOPE = "WHERE j.tenant_id=%s AND j.kind IN ('ask','research')"
+_TRACE_SCOPE = "WHERE j.tenant_id=%s AND j.kind IN ('ask','bi','research')"
 
 def _job_scope(tenant_id: str, owner_id: str | None) -> tuple[str, tuple]:
     """生成所有轨迹入口共用的租户及可见发起人条件。"""

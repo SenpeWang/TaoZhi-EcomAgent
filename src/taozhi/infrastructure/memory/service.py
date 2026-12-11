@@ -68,8 +68,8 @@ def get_followup_context(
     filters = ["tenant_id=%s", "owner_id=%s", "kind='ask'", "state='completed'"]
     params = [p.tenant_id, p.id]
     if conversation_id:
-        filters.append("conversation_id=%s")
-        params.append(conversation_id)
+        filters.append("(conversation_id=%s OR id=%s)")
+        params.extend((conversation_id, conversation_id))
     if before is not None:
         filters.append("(created_at,id)<(%s,%s)")
         params.extend(before)
