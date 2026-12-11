@@ -18,17 +18,16 @@ interface Citation {
  * 知识问答的输入参数。
  * node_id 为检索范围；allow_external、allow_public_reference、allow_general_knowledge
  * 分别控制外发调用、公开来源引用与通用知识补充；require_review 表示答复需要审核；
- * sku_id、order_id 为本轮问答附带的业务上下文。
+ * conversation_id 用于多轮追问时绑定所属会话。
  */
 export interface KnowledgeQuestion {
   question: string
   node_id: string
+  conversation_id?: string
   allow_external: boolean
   allow_public_reference: boolean
   allow_general_knowledge: boolean
   require_review: boolean
-  sku_id: string
-  order_id: string
 }
 
 /**
@@ -177,6 +176,7 @@ export interface Task {
   input_level: number
   node_id: string
   owner_id: string
+  conversation_id?: string
   result?: TaskResult | null
   restricted: boolean
   can_review: boolean

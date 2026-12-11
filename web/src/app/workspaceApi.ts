@@ -26,6 +26,7 @@ function validateWorkspaceResponse(path: string, data: JsonRecord, method: strin
       '/organizations',
       '/documents',
       '/tasks',
+      '/bi/queries',
       '/users',
       '/approvals',
       '/audit',

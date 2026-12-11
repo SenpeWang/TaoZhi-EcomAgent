@@ -5,21 +5,78 @@ import { documentFormat } from '../../shared/documentFormat'
 import type { TaskResult } from './types'
 import MarkdownReport from '../../shared/MarkdownReport.vue'
 
+interface TextSegment {
+  text: string
+  citation: number
+}
+
+interface AnswerBlock {
+  text: string
+  inlineSegments: TextSegment[] | null
+  citations: number[]
+}
+
 const props = defineProps<{ result: TaskResult; taskId: string }>()
 const emit = defineEmits<{ openDoc: [id: string] }>()
 const groups = computed(() => citationGroups(props.result))
 const answerRoot = ref<HTMLElement>()
-const paragraphs = computed(() => {
+
+const markdownBlockOrSyntax = /(^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|\||>|```)|[*_`~[\]]\(/m
+
+/**
+ * 解析正文段落中的全部有效引文角标，区分行内角标与块级 Markdown 引用芯片。
+ */
+const blocks = computed<AnswerBlock[]>(() => {
   const body = props.result.answer || ''
-  if (!props.result.citations?.some((source) => source.cited)) return [{ text: body, citation: 0 }]
-  return body.split(/\n\s*\n/).map((text) => {
-    const marker = text.match(/\s*\[(\d+)\]\s*$/)
-    const citation = Number(marker?.[1])
-    return marker && props.result.citations?.[citation - 1]?.cited
-      ? { text: text.slice(0, marker.index), citation }
-      : { text, citation: 0 }
+  if (!props.result.citations?.some((source) => source.cited)) {
+    return [{ text: body, inlineSegments: null, citations: [] }]
+  }
+  return body.split(/\n\s*\n/).map((raw) => {
+    const validNums: number[] = []
+    const seen = new Set<number>()
+    for (const match of raw.matchAll(/\[(\d+)\]/g)) {
+      const idx = Number(match[1])
+      if (props.result.citations?.[idx - 1]?.cited && !seen.has(idx)) {
+        seen.add(idx)
+        validNums.push(idx)
+      }
+    }
+    const trailingOnly = raw.match(/\s*\[(\d+)\]\s*$/)
+    const trailingCitation = Number(trailingOnly?.[1])
+    if (
+      trailingOnly &&
+      validNums.length === 1 &&
+      validNums[0] === trailingCitation &&
+      raw.indexOf(trailingOnly[0]) === trailingOnly.index
+    ) {
+      return {
+        text: raw.slice(0, trailingOnly.index),
+        inlineSegments: null,
+        citations: [trailingCitation],
+      }
+    }
+    if (validNums.length > 0 && !markdownBlockOrSyntax.test(raw)) {
+      const segments: TextSegment[] = []
+      let cursor = 0
+      for (const match of raw.matchAll(/\[(\d+)\]/g)) {
+        const idx = Number(match[1])
+        if (!props.result.citations?.[idx - 1]?.cited) continue
+        const pos = match.index ?? 0
+        if (pos > cursor) {
+          segments.push({ text: raw.slice(cursor, pos), citation: 0 })
+        }
+        segments.push({ text: match[0], citation: idx })
+        cursor = pos + match[0].length
+      }
+      if (cursor < raw.length) {
+        segments.push({ text: raw.slice(cursor), citation: 0 })
+      }
+      return { text: raw, inlineSegments: segments, citations: [] }
+    }
+    return { text: raw, inlineSegments: null, citations: validNums }
   })
 })
+
 const sources = computed(() =>
   (props.result.public_sources || [])
     .map((source) => ({ title: source.title, url: publicSourceUrl(source.url) }))
@@ -58,23 +115,42 @@ function openCitation(number: number): void {
     >
       {{ result.guidance }}
     </p>
-    <template v-for="(paragraph, index) in paragraphs" :key="index">
-      <MarkdownReport
-        v-if="paragraph.text"
-        :content="paragraph.text"
-        :id-prefix="'answer-' + taskId + '-' + index"
-        :show-outline="false"
-        compact
-      />
-      <button
-        v-if="paragraph.citation"
-        type="button"
-        class="knowledge-citation-link"
-        :aria-label="'展开引用 ' + paragraph.citation"
-        @click="openCitation(paragraph.citation)"
-      >
-        [{{ paragraph.citation }}] 查看引文
-      </button>
+    <template v-for="(block, index) in blocks" :key="index">
+      <p v-if="block.inlineSegments" class="knowledge-inline-prose">
+        <template v-for="(seg, sIdx) in block.inlineSegments" :key="sIdx">
+          <button
+            v-if="seg.citation"
+            type="button"
+            class="knowledge-citation-inline"
+            :aria-label="'展开引用 ' + seg.citation"
+            @click="openCitation(seg.citation)"
+          >
+            [{{ seg.citation }}]
+          </button>
+          <span v-else>{{ seg.text }}</span>
+        </template>
+      </p>
+      <template v-else>
+        <MarkdownReport
+          v-if="block.text"
+          :content="block.text"
+          :id-prefix="'answer-' + taskId + '-' + index"
+          :show-outline="false"
+          compact
+        />
+        <div v-if="block.citations.length" class="knowledge-citation-row">
+          <button
+            v-for="cit in block.citations"
+            :key="cit"
+            type="button"
+            class="knowledge-citation-link"
+            :aria-label="'展开引用 ' + cit"
+            @click="openCitation(cit)"
+          >
+            [{{ cit }}] 查看引文
+          </button>
+        </div>
+      </template>
     </template>
     <div
       v-if="
@@ -126,10 +202,10 @@ function openCitation(number: number): void {
       </details>
     </section>
     <details v-if="result.specialists?.length && !result.cache_hit" class="knowledge-specialists">
-      <summary>处理角色</summary>
+      <summary>处理节点</summary>
       <ul>
         <li v-for="expert in result.specialists" :key="expert.name">
-          {{ expert.display_name || expert.name }} · {{ expert.count }} 条结论
+          {{ expert.display_name || expert.name }} · {{ expert.count }} 处引用
         </li>
       </ul>
     </details>

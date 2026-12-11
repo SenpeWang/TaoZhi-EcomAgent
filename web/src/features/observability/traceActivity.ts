@@ -36,7 +36,8 @@ const agentActions: Record<string, string> = {
   'research.orchestrator': '协调本轮调研',
   'research.subagent_worker': '执行调研子任务',
   'research.synthesizer': '汇总证据并撰写报告',
-  'rag.specialist': '核验问答资料',
+  'rag.planner': '理解问题与规划检索',
+  'rag.generator': '受控流式生成答复',
 }
 const toolOutcomes: Record<string, string> = {
   error: '工具执行失败',
@@ -47,11 +48,12 @@ const toolOutcomes: Record<string, string> = {
 const retrievalDecisions: Record<string, string> = {
   retry_weak_evidence: '首轮证据不足，进入补查',
   retry_low_confidence: '重排置信度偏低，进入补查',
+  retry_missing_entity: '多实体覆盖不足，定向补查',
   sufficient_evidence: '进入授权上下文汇集',
-  run_specialists: '转入专家核验',
-  no_authorized_evidence: '缺少可用授权证据，跳过专家核验',
-  external_processing_blocked: '未获外发许可，跳过专家核验',
-  no_finance_evidence: '缺少授权财务依据，跳过专家核验',
+  generate_answer: '进入受控流式生成',
+  no_authorized_evidence: '缺少可用授权证据，跳过生成',
+  external_processing_blocked: '未获外发许可，仅摘录原文',
+  no_finance_evidence: '缺少授权财务依据，跳过生成',
 }
 const verificationIssues: Record<string, string> = {
   model_unconfigured: '尚未配置核验模型',
@@ -144,7 +146,7 @@ export function activityResult(entry: TraceActivity): string {
   if (entry.kind === 'RETRIEVER' && typeof attrs['retrieval.result_count'] === 'number') {
     details.push('检索到 ' + attrs['retrieval.result_count'] + ' 条')
   }
-  if (entry.name === 'pipeline.retrieve') {
+  if (entry.name === 'pipeline.retrieve_evidence' || entry.name === 'pipeline.retrieve') {
     const searches = attrs['rag.retrieval_search_count']
     if (searches === 1) details.push('未执行第二次检索')
     if (searches === 2) details.push('已执行第二次检索')

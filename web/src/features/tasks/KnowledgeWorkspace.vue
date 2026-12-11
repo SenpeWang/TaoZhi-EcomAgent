@@ -33,17 +33,17 @@ const emit = defineEmits<{
 const form = reactive<KnowledgeQuestion>({
   question: '',
   node_id: '',
+  conversation_id: '',
   require_review: false,
   allow_external: !props.user.is_boss,
   allow_public_reference: true,
   allow_general_knowledge: false,
-  sku_id: '',
-  order_id: '',
 })
 const textarea = ref<HTMLTextAreaElement>()
 const heading = ref<HTMLElement>()
 const filter = ref('')
 const refining = ref(false)
+const followupDraft = ref('')
 const history = computed(() =>
   props.tasks.filter(
     (item) =>
@@ -62,10 +62,17 @@ const canRefine = computed(
       result.value?.answer_basis === 'insufficient_evidence' || result.value?.missing?.length,
     ),
 )
+const canFollowup = computed(
+  () =>
+    props.task?.kind === 'ask' &&
+    props.task.owner_id === props.user.id &&
+    props.task.state === 'completed' &&
+    !props.task.restricted,
+)
 const scopeHint = computed(() =>
   form.allow_public_reference
-    ? '企业政策、商品承诺与经营数据须有内部依据；通用术语可查内置官方参考。'
-    : '仅依据授权内部资料或业务数据作答，依据不足时直接拒答。',
+    ? '企业政策、商品承诺与内部制度须有内部依据；通用术语可查内置官方参考。'
+    : '仅依据授权内部资料作答，依据不足时直接拒答。',
 )
 const externalHint = computed(() => {
   if (!form.allow_external) {
@@ -95,6 +102,7 @@ const waitingMessage: Record<string, string> = {
 watch(
   () => props.task?.id,
   async (id, previous) => {
+    followupDraft.value = ''
     await nextTick()
     if (id) heading.value?.focus()
     else if (previous) {
@@ -122,8 +130,7 @@ function newQuestion(refine: boolean): void {
   if (refine && !canRefine.value) return
   refining.value = refine
   form.question = refine && props.task ? props.task.question : ''
-  form.sku_id = ''
-  form.order_id = ''
+  form.conversation_id = ''
   if (refine) {
     form.node_id = ''
     form.allow_public_reference = false
@@ -133,11 +140,24 @@ function newQuestion(refine: boolean): void {
   emit('reset')
 }
 
-/** 提交去除首尾空白的问题与独立的资料、模型授权选项。 */
+/** 提交去除首尾空白的独立知识提问与资料、模型授权选项。 */
 function submit(): void {
   const question = form.question.trim()
   if (props.busy || !question) return
-  emit('submit', { ...form, question, sku_id: form.sku_id.trim(), order_id: form.order_id.trim() })
+  emit('submit', { ...form, question, conversation_id: '' })
+}
+
+/** 在当前会话中发送连续追问，继承所属 conversation_id（首轮缺省时以任务编号锚定）。 */
+function submitFollowup(): void {
+  const question = followupDraft.value.trim()
+  if (props.busy || !question || !props.task) return
+  const convId = props.task.conversation_id || props.task.id
+  followupDraft.value = ''
+  emit('submit', {
+    ...form,
+    question,
+    conversation_id: convId,
+  })
 }
 </script>
 
@@ -163,7 +183,7 @@ function submit(): void {
           rows="5"
           maxlength="4000"
           required
-          placeholder="写下问题，可附上型号、渠道或适用时间。"
+          placeholder="写下问题，可附上型号、渠道或《文档标题》。"
           @keydown.ctrl.enter.prevent="textarea?.form?.requestSubmit()"
           @keydown.meta.enter.prevent="textarea?.form?.requestSubmit()"
         />
@@ -215,7 +235,7 @@ function submit(): void {
           <p>{{ externalHint }}</p>
         </fieldset>
         <details class="knowledge-options" :open="refining">
-          <summary>任务设置与业务编号</summary>
+          <summary>任务与审核设置</summary>
           <div class="knowledge-fields">
             <label
               >任务归属
@@ -226,20 +246,6 @@ function submit(): void {
                 </option>
               </select>
             </label>
-            <label
-              >商品编号<input
-                v-model="form.sku_id"
-                maxlength="64"
-                pattern="[A-Za-z0-9_\-]*"
-                placeholder="查询库存或现价时填写"
-            /></label>
-            <label
-              >订单编号<input
-                v-model="form.order_id"
-                maxlength="64"
-                pattern="[A-Za-z0-9_\-]*"
-                placeholder="查询订单状态时填写"
-            /></label>
           </div>
           <div class="knowledge-checks">
             <label
@@ -309,6 +315,28 @@ function submit(): void {
         <p v-else-if="!running" class="knowledge-notice" role="status">
           {{ task.error || waitingMessage[task.state] || '当前没有可展示的答复。' }}
         </p>
+        <form
+          v-if="canFollowup"
+          class="knowledge-followup"
+          aria-label="多轮追问"
+          @submit.prevent="submitFollowup"
+        >
+          <input
+            v-model="followupDraft"
+            type="text"
+            maxlength="4000"
+            placeholder="基于以上内容继续追问，例如：那线上直营渠道支持吗？"
+          />
+          <el-button
+            native-type="submit"
+            type="primary"
+            plain
+            :disabled="!followupDraft.trim()"
+            :loading="busy"
+          >
+            继续追问
+          </el-button>
+        </form>
         <div class="knowledge-actions">
           <el-button v-if="canRefine" type="primary" plain @click="newQuestion(true)"
             >补充条件再问</el-button

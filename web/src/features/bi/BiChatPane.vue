@@ -140,7 +140,7 @@ async function ask(q: string): Promise<void> {
   messages.value.push(pending)
   await scrollBottom()
   try {
-    const r = await props.api<CreatedResource>('/tasks', 'POST', { question })
+    const r = await props.api<CreatedResource>('/bi/queries', 'POST', { question })
     if (viewLifetime.signal.aborted) return
     followTask(r.id, pending)
   } catch (e: unknown) {
@@ -219,7 +219,7 @@ async function finish(taskId: string, pending: BiMessage): Promise<void> {
       pending.denied = true
       pending.text = res.answer.split('\n')[0]
     } else {
-      pending.text = res?.answer || '暂未匹配到相关指标数据，请换个问法，或前往知识文档检索资料。'
+      pending.text = res?.answer || '暂未匹配到授权范围内的经营指标，请尝试换个问法或检查指标权限。'
     }
   } catch (e: unknown) {
     const raw = e instanceof Error ? e.message : String(e)

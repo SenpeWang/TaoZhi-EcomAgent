@@ -91,6 +91,11 @@
 .knowledge-examples button:hover {
   text-decoration: underline;
 }
+.knowledge-citation-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .knowledge-citation-link {
   justify-self: start;
   cursor: pointer;
@@ -100,6 +105,50 @@
   background: transparent;
   font: inherit;
   font-size: 13px;
+}
+.knowledge-inline-prose {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.72;
+  color: #1e293b;
+}
+.knowledge-citation-inline {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 2px;
+  padding: 0 5px;
+  border: 1px solid #bfdbfe;
+  border-radius: 4px;
+  background: #eff6ff;
+  color: var(--tz-primary-hover);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
+  cursor: pointer;
+}
+.knowledge-citation-inline:hover {
+  background: #dbeafe;
+}
+.knowledge-followup {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--tz-border-soft);
+}
+.knowledge-followup input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--tz-border);
+  border-radius: 8px;
+  background: var(--tz-surface);
+  color: var(--tz-ink);
+  font: inherit;
+  font-size: 13.5px;
 }
 .knowledge-scope {
   margin: 4px 0 0;
