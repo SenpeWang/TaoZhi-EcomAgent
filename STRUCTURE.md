@@ -21,7 +21,7 @@
 | `documentation/quality/` | 场景级质量、决策门控与验收需求手册 |
 | `documentation/architecture/` | 分层架构、application ports 与 SDD 规格 |
 | `migrations/` | Alembic 环境 |
-| `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns` → `004_drop_legacy_runtime_artifacts`） |
+| `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns` → `004_drop_legacy_runtime_artifacts` → `005_production_rag_and_memory`） |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
 | `scripts/` | 部署、数据管理、评测数据集契约校验（`validate_eval_datasets.py`）、构建与运维；不含评估逻辑 |
 | `src/` | Python 源码根目录 |
