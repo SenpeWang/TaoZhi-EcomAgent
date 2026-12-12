@@ -1,8 +1,9 @@
 """FastAPI 应用装配入口：全局安全响应头、异常映射、分领域路由与前端静态托管。"""
 from __future__ import annotations
 
-from taozhi.interface.container import bootstrap_runtime
+from taozhi.interface.container import bootstrap_runtime, shutdown_runtime
 
+from contextlib import asynccontextmanager
 import logging
 import secrets
 
@@ -23,7 +24,17 @@ if not logging.getLogger().handlers:
 
 bootstrap_runtime()
 
-app = FastAPI(title="企业智能协作工作台", docs_url=None, redoc_url=None)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """管理 FastAPI 应用生命周期，停机时刷新 Span 并回收数据库连接池。"""
+    try:
+        yield
+    finally:
+        shutdown_runtime()
+
+
+app = FastAPI(title="企业智能协作工作台", docs_url=None, redoc_url=None, lifespan=lifespan)
 
 
 @app.middleware("http")

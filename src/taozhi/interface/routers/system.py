@@ -12,6 +12,12 @@ from taozhi.interface.auth import identity
 router = APIRouter(prefix="/api", tags=["system"])
 
 
+@router.get("/live")
+def live():
+    """进程级存活探针，不访问外部依赖。"""
+    return {"status": "ok"}
+
+
 @router.get("/health")
 def health(store=Depends(get_services_store)):
     """数据库连通性与工作节点运行健康探针。"""

@@ -42,11 +42,16 @@ COPY --from=frontend-builder /web/dist ./web/dist
 RUN mkdir -p /app/data/runtime && chown -R appuser:appuser /app/data
 ARG GIT_SHA=""
 ENV ECOM_GIT_SHA=${GIT_SHA}
+LABEL org.opencontainers.image.title="taozhi-ecomagent-app" \
+      org.opencontainers.image.vendor="TaoZhi-EcomAgent" \
+      org.opencontainers.image.revision="${GIT_SHA}"
 
 USER appuser
 STOPSIGNAL SIGTERM
 
 EXPOSE 18080
+HEALTHCHECK --interval=15s --timeout=5s --start-period=600s --retries=12 \
+    CMD curl -fsS http://127.0.0.1:18080/api/health | grep -q '"ok"' || exit 1
 CMD ["uvicorn", "taozhi.interface.api:app", "--host", "0.0.0.0", "--port", "18080", "--no-access-log"]
 
 FROM python:3.10-slim AS embedding
@@ -80,7 +85,12 @@ RUN pip install --no-cache-dir --timeout 60 --retries 10 \
         "pydantic>=2.10,<3"
 
 COPY scripts/embedding_server.py ./scripts/embedding_server.py
+LABEL org.opencontainers.image.title="taozhi-ecomagent-embedding" \
+      org.opencontainers.image.vendor="TaoZhi-EcomAgent"
 
 USER appuser
+STOPSIGNAL SIGTERM
 EXPOSE 18555
+HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=18 \
+    CMD curl -fsS http://127.0.0.1:18555/health | grep -q '"ok"' || exit 1
 CMD ["python", "scripts/embedding_server.py"]

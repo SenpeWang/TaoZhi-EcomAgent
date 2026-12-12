@@ -4,9 +4,11 @@ from __future__ import annotations
 from taozhi.interface.container import bootstrap_runtime
 
 import logging
+from pathlib import Path
 import secrets
 import signal
 import threading
+import time
 from contextlib import nullcontext
 
 from opentelemetry import context as otel_context
@@ -29,6 +31,15 @@ bootstrap_runtime(worker=True)
 _LOG = logging.getLogger(__name__)
 STOP = threading.Event()
 WORKER = "worker_" + secrets.token_hex(8)
+HEARTBEAT_FILE = Path("/tmp/worker.heartbeat")
+
+
+def _touch_heartbeat_file() -> None:
+    """刷新容器本地心跳时间戳供健康检查探针验证存活。"""
+    try:
+        HEARTBEAT_FILE.write_text(f"{time.time():.3f}\n", encoding="utf-8")
+    except OSError:
+        pass
 
 
 def renew_job_lease(job: dict, done: threading.Event, parent_context) -> None:
@@ -56,6 +67,7 @@ def renew_job_lease(job: dict, done: threading.Event, parent_context) -> None:
 def heartbeat() -> None:
     """上报 Worker 存活心跳并清理 1 天前过期节点。"""
     get_worker_runtime().heartbeat(WORKER)
+    _touch_heartbeat_file()
 
 
 def run_job(job: dict) -> None:
@@ -148,6 +160,7 @@ def main() -> None:
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
     runtime = get_worker_runtime()
     runtime.setup_tracing()
+    _touch_heartbeat_file()
     _LOG.info("企业任务进程已启动")
     cfg = load_config()
     bg_threads: list[threading.Thread] = []

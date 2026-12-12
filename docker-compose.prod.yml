@@ -34,6 +34,21 @@ services:
       - ecom-net
     ports:
       - "127.0.0.1:18080:18080"
+    command:
+      - python
+      - scripts/wait_for_startup.py
+      - "--"
+      - uvicorn
+      - taozhi.interface.api:app
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "18080"
+      - "--proxy-headers"
+      - "--forwarded-allow-ips=127.0.0.1"
+      - "--timeout-graceful-shutdown"
+      - "25"
+      - "--no-access-log"
     environment:
       ECOM_DATABASE_URL: postgresql://${ECOM_PG_USER:-ecom_production}:${ECOM_PG_PASSWORD:?请配置 ECOM_PG_PASSWORD}@postgres:5432/${ECOM_PG_DB:-ecom_production}
       ECOM_MINIO_ENDPOINT: minio:19000

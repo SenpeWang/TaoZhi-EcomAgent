@@ -284,6 +284,7 @@ def embed(req: EmbedRequest):
 
 if __name__ == "__main__":
     load_model()
+    encode(["预热"], instruct=False)
     load_reranker()
     if DEVICE.startswith("cuda"):
         threading.Thread(target=gpu_watchdog, daemon=True).start()

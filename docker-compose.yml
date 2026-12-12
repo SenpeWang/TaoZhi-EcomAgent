@@ -26,6 +26,11 @@ x-app-common: &app-common
     NO_PROXY: localhost,127.0.0.1
   network_mode: host
   init: true
+  cap_drop:
+    - ALL
+  pids_limit: 256
+  tmpfs:
+    - /tmp:rw,nosuid,nodev,size=512m
   security_opt:
     - no-new-privileges:true
   logging: *default-logging
@@ -36,6 +41,21 @@ x-app-common: &app-common
 services:
   postgres:
     image: pgvector/pgvector:pg18
+    shm_size: 256m
+    mem_limit: ${ECOM_PG_MEM_LIMIT:-1536m}
+    stop_grace_period: 30s
+    command:
+      - postgres
+      - "-c"
+      - "shared_buffers=256MB"
+      - "-c"
+      - "work_mem=16MB"
+      - "-c"
+      - "effective_cache_size=768MB"
+      - "-c"
+      - "max_connections=200"
+      - "-c"
+      - "log_min_duration_statement=1000"
     environment:
       POSTGRES_USER: ${ECOM_PG_USER:-ecom_production}
       POSTGRES_PASSWORD: ${ECOM_PG_PASSWORD:?请配置 ECOM_PG_PASSWORD}
@@ -51,12 +71,16 @@ services:
       retries: 36
       start_period: 300s
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     networks:
       - ecom-net
 
   minio:
     image: minio/minio:latest
+    mem_limit: ${ECOM_MINIO_MEM_LIMIT:-512m}
+    stop_grace_period: 20s
     command: server /data --address ":19000" --console-address ":19001"
     environment:
       MINIO_ROOT_USER: ${ECOM_MINIO_ACCESS_KEY:?请配置 ECOM_MINIO_ACCESS_KEY}
@@ -72,12 +96,16 @@ services:
       retries: 12
       start_period: 60s
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     networks:
       - ecom-net
 
   kafka:
     image: apache/kafka:4.1.2
+    mem_limit: ${ECOM_KAFKA_MEM_LIMIT:-1536m}
+    stop_grace_period: 30s
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller
@@ -103,12 +131,16 @@ services:
       retries: 12
       start_period: 120s
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     networks:
       - ecom-net
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:9.2.3
+    mem_limit: ${ECOM_ES_MEM_LIMIT:-2048m}
+    stop_grace_period: 30s
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -124,12 +156,21 @@ services:
       retries: 18
       start_period: 180s
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     logging: *default-logging
     networks:
       - ecom-net
 
   embedding:
     image: taozhi-ecomagent/embedding:latest
+    mem_limit: ${ECOM_EMBED_MEM_LIMIT:-4096m}
+    stop_grace_period: 20s
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=256m
     build:
       context: .
       target: embedding
@@ -163,6 +204,8 @@ services:
 
   migrate:
     <<: *app-common
+    mem_limit: ${ECOM_API_MEM_LIMIT:-1536m}
+    stop_grace_period: 30s
     build:
       context: .
       target: app
@@ -185,6 +228,7 @@ services:
 
   api:
     <<: *app-common
+    mem_limit: ${ECOM_API_MEM_LIMIT:-1536m}
     stop_grace_period: 30s
     command:
       - python
@@ -196,6 +240,8 @@ services:
       - "127.0.0.1"
       - "--port"
       - "18080"
+      - "--timeout-graceful-shutdown"
+      - "25"
       - "--no-access-log"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18080/api/health | grep -q '\"ok\"'"]
@@ -217,6 +263,7 @@ services:
 
   worker:
     <<: *app-common
+    mem_limit: ${ECOM_WORKER_MEM_LIMIT:-2048m}
     stop_grace_period: 30s
     command:
       - python
@@ -225,6 +272,12 @@ services:
       - python
       - "-m"
       - taozhi.interface.worker
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import os, sys, time; p='/tmp/worker.heartbeat'; sys.exit(0 if os.path.exists(p) and (time.time() - os.path.getmtime(p)) < 90 else 1)\""]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 600s
     depends_on:
       migrate:
         condition: service_completed_successfully

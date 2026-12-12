@@ -1,8 +1,8 @@
 # 部署与运维
 
-生产环境使用 Linux、Docker Engine 和支持 `env_file.required` 的 Compose v2。`migrate` 构建并推送/产出单一应用镜像 `taozhi-ecomagent/app:latest`，API 和 Worker 直接复用同一镜像，向量服务单独加载模型；全容器开启 `json-file` 50MB×5 日志轮转，`api` 与 `worker` 配置 `init: true`、`no-new-privileges` 与 30s 优雅停机宽限。迁移成功且依赖服务健康后，API 和 Worker 才启动。[Compose 编排（WSL2/单机）](../../docker-compose.yml) · [生产隔离覆盖配置](../../docker-compose.prod.yml) · [GPU 覆盖配置](../../docker-compose.gpu.yml)
+生产环境使用 Linux、Docker Engine 和支持 `env_file.required` 的 Compose v2。`migrate` 构建单一应用镜像 `taozhi-ecomagent/app:latest`，API 和 Worker 直接复用同一镜像，向量服务单独加载模型；全容器开启 `json-file` 50MB×5 日志轮转、内存上限与 `no-new-privileges`，应用及向量容器配置 `init: true`、`cap_drop: [ALL]`、`pids_limit`、`tmpfs` 与优雅停机宽限，`api`（`/api/live` 与 `/api/health`）与 `worker`（心跳新鲜度探针）均具备健康检查闭环。迁移成功且依赖服务健康后，API 和 Worker 才启动。[Compose 编排（WSL2/单机）](../../docker-compose.yml) · [生产隔离覆盖配置](../../docker-compose.prod.yml) · [GPU 覆盖配置](../../docker-compose.gpu.yml)
 
-多机或云主机生产部署时叠加 [docker-compose.prod.yml](../../docker-compose.prod.yml)（`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`）：自动取消宿主机代理并切入隔离内网 `ecom-net`，收敛中间件宿主机端口仅通过 `127.0.0.1:18080` 暴露 API，且支持通过 `ECOM_WORKER_REPLICAS` 水平扩展 Worker 副本数。
+多机或云主机生产部署时叠加 [docker-compose.prod.yml](../../docker-compose.prod.yml)（`make start-prod` / `make rebuild-prod`）：自动取消宿主机代理并切入隔离内网 `ecom-net`，收敛中间件宿主机端口仅通过 `127.0.0.1:18080` 暴露开启 `--proxy-headers` 的 API（容器内监听 `0.0.0.0:18080`），且支持通过 `ECOM_WORKER_REPLICAS` 水平扩展 Worker 副本数。
 
 ## 配置部署主机
 
@@ -62,9 +62,10 @@ Compose 的 `depends_on` 只在 `docker compose up` 时生效；宿主机重启�
 ## 首次部署与验收
 
 ```bash
-docker compose config --quiet
+make check-compose
 make rebuild
 docker compose ps -a
+curl -fsS http://127.0.0.1:18080/api/live
 curl -fsS http://127.0.0.1:18080/api/health
 curl -fsS http://127.0.0.1:18555/health
 ```
@@ -81,7 +82,7 @@ curl -fsS http://127.0.0.1:18555/health
 
 | 条件 | 核对方式 |
 | --- | --- |
-| 数据库已迁移到 `004_drop_legacy_runtime_artifacts` | `migrate` 容器退出码为 `0`，`eval_run_reports`、`eval_baselines`、`eval_dataset_snapshots`、`eval_dataset_cases` 表存在 |
+| 数据库已迁移到 `007_enterprise_knowledge_governance` | `migrate` 容器退出码为 `0`，文档治理字段与 `knowledge_feedback`、`knowledge_gap_resolutions`、`eval_*` 表存在 |
 | API 与 Worker 在线 | `curl -fsS http://127.0.0.1:18080/api/health`；Worker 日志有任务认领与租约心跳 |
 | RAG 文档已导入 | 运行 `scripts/import_corpus.py`，当前 50 份企业 PDF 的切片、向量与 BM25 索引需与生产库一致 |
 | 检索与向量服务可用 | `curl -fsS http://127.0.0.1:18555/health`；启用 Elasticsearch 时对应实例健康 |
@@ -140,9 +141,6 @@ make evals-center-check                    # 数据集 sha、基线唯一性与�
 - 切片预算由 `ECOM_CHUNK_MAX_TOKENS`（默认 384）与 `ECOM_CHUNK_OVERLAP_TOKENS`（默认 64，
   约 16.7%）控制；预算按中文 1 字≈1 token 保守估算，并给文档标题前缀留出余量，
   确保嵌入输入不超过本地嵌入模型的 512 token 上限。
-- 调整切片配置、更换嵌入模型或重建语料后，必须按顺序重建索引：重新导入语料
-  （`.venv/bin/python scripts/import_corpus.py --purge`，上传文档需重新提交解析任务）→
-  重建 BM25 索引（`.venv/bin/python scripts/rebuild_es_index.py --drop`）→
-  回填向量（`.venv/bin/python scripts/backfill_embeddings.py`）。
+- 调整切片配置、更换嵌入模型或重建语料后，可直接执行 `make reindex` 在容器内按顺序全量重建：重新导入语料（`import_corpus.py --purge`）→ 重建 BM25 索引（`rebuild_es_index.py --drop`）→ 回填向量（`backfill_embeddings.py`）。
 - 评测集校验只依赖 PDF 页面原文，不依赖生产切片粒度；切片调整后需重跑 RAG/Agent 评测
   并更新私有评测记录。

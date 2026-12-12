@@ -1,8 +1,11 @@
 """组合根：唯一负责构造/装配 infrastructure 适配器与进程运行期端口。"""
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import Any, Callable
+
+_LOG = logging.getLogger(__name__)
 
 _bootstrapped = False
 _bootstrapped_worker = False
@@ -214,6 +217,22 @@ def _configure_agent_session() -> None:
         )
 
     configure_agent_session_factory(SimpleNamespace(create=create))
+
+
+def shutdown_runtime() -> None:
+    """优雅停机时刷新已采集 Span 并关闭数据库连接池。"""
+    try:
+        from taozhi.infrastructure.observability.span_writer import flush_spans
+
+        flush_spans()
+    except Exception as exc:
+        _LOG.warning("停机刷新可观测 Span 失败（%s）", type(exc).__name__)
+    try:
+        from taozhi.infrastructure.persistence import database
+
+        database.close_pools()
+    except Exception as exc:
+        _LOG.warning("停机关闭数据库连接池失败（%s）", type(exc).__name__)
 
 
 def build_document_import_service():

@@ -12,8 +12,9 @@ CENTER_AGENT_VERSION ?=
 REGISTER_ARGS ?=
 TEST_ENV := ECOM_MODE=test PYTHONPATH=$(PROJECT_ROOT)/src
 COMPOSE := docker compose
+COMPOSE_BUILD_ENV := $(shell docker buildx version >/dev/null 2>&1 && echo "" || echo "COMPOSE_BAKE=false")
 
-.PHONY: help start rebuild stop status logs test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
+.PHONY: help start start-prod rebuild rebuild-prod stop status logs check-compose reindex test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
 
 GIT_SHA ?= $(shell git rev-parse HEAD 2>/dev/null)
 COMMIT_BASE ?= origin/main
@@ -25,7 +26,11 @@ help:
 	@echo "make install-hooks  启用 Git 提交和推送检查"
 	@echo "make check-repository 检查已提交公开文件和目录登记"
 	@echo "make start          启动 Docker Compose 服务"
+	@echo "make start-prod     启动生产隔离网络 Docker Compose 服务"
 	@echo "make rebuild        构建镜像并启动 Docker Compose 服务"
+	@echo "make rebuild-prod   构建镜像并启动生产隔离网络服务"
+	@echo "make check-compose  校验基础、生产隔离与 GPU 三套 Compose 配置"
+	@echo "make reindex        容器内全量重建语料、ES BM25 与 pgvector 向量索引"
 	@echo "make stop           停止并清理运行容器（保留持久化数据卷）"
 	@echo "make status         查看全部容器运行与健康状态"
 	@echo "make logs           实时跟踪容器日志"
@@ -53,8 +58,26 @@ help:
 start:
 	$(COMPOSE) up -d
 
+start-prod:
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml up -d
+
 rebuild:
-	GIT_SHA=$(GIT_SHA) $(COMPOSE) up -d --build
+	$(COMPOSE_BUILD_ENV) GIT_SHA=$(GIT_SHA) $(COMPOSE) build --progress=plain migrate
+	GIT_SHA=$(GIT_SHA) $(COMPOSE) up -d --no-build --force-recreate migrate api worker
+
+rebuild-prod:
+	$(COMPOSE_BUILD_ENV) GIT_SHA=$(GIT_SHA) $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml build --progress=plain migrate
+	GIT_SHA=$(GIT_SHA) $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --force-recreate migrate api worker
+
+check-compose:
+	$(COMPOSE) config --quiet
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+	$(COMPOSE) -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+
+reindex:
+	$(COMPOSE) exec -T api python scripts/import_corpus.py --purge $(IMPORT_ARGS)
+	$(COMPOSE) exec -T api python scripts/rebuild_es_index.py --drop
+	$(COMPOSE) exec -T api python scripts/backfill_embeddings.py
 
 stop:
 	$(COMPOSE) down
