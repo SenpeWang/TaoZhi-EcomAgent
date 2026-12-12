@@ -121,6 +121,7 @@ async function exerciseWorkspace() {
   const followupInput = main().querySelector('.knowledge-followup input')
   assert(followupInput, '已完成问答未显示多轮追问输入框')
   enterText(followupInput, '追问线上渠道支持吗？')
+  await until(() => !button('继续追问').disabled, '追问按钮不可用')
   button('继续追问').click()
   await until(() => submitted.question === '追问线上渠道支持吗？', '未发送多轮追问')
   assert(submitted.conversation_id === 'internal', '多轮追问未携带原任务会话标识')

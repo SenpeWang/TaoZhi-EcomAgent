@@ -98,7 +98,6 @@ def fake_model(monkeypatch,seen=None):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
         seen: 收集提示词的列表。
     """
-    from taozhi.domain.ai.types import StreamEvent
     from taozhi.infrastructure.rag.adapters import LLMModelGateway
     import taozhi.config as cfg
     settings=cfg.get_settings().model_copy(update={"api_key":"offline-test-placeholder"})
@@ -129,8 +128,7 @@ def fake_model(monkeypatch,seen=None):
         prompt = messages[-1]["content"] if isinstance(messages, list) and messages else str(messages)
         text=respond(prompt)
         if text:
-            yield StreamEvent(type="text_delta",delta=text)
-        yield StreamEvent(type="done")
+            yield text
 
     monkeypatch.setattr(LLMModelGateway,"chat",gateway_chat)
     monkeypatch.setattr(LLMModelGateway,"chat_stream",gateway_stream)
@@ -1202,7 +1200,8 @@ def test_active_revocation_stops_publication_and_events(monkeypatch,clients):
     """
     from taozhi.infrastructure.rag.adapters import LLMModelGateway
     fake_model(monkeypatch)
-    original_gateway=LLMModelGateway.chat
+    original_chat=LLMModelGateway.chat
+    original_stream=LLMModelGateway.chat_stream
     users,_=ids()
     def revoke_db():
         """撤销当前租户全部已发布文档的个人授权。"""
@@ -1211,8 +1210,13 @@ def test_active_revocation_stops_publication_and_events(monkeypatch,clients):
                 c.execute("INSERT INTO document_grants(tenant_id,document_id,user_id,effect,granted_by) VALUES('tenant_test',%s,%s,'deny',%s) ON CONFLICT(document_id,user_id) DO UPDATE SET effect='deny'",(d["id"],users["staff"],users["boss"]))
     def revoke_gateway(self,messages,**kw):
         """新网关替身：返回结果后撤销授权。"""
-        result=original_gateway(self,messages,**kw);revoke_db();return result
+        result=original_chat(self,messages,**kw);revoke_db();return result
+    def revoke_gateway_stream(self,messages,**kw):
+        """新网关流式替身：输出片段并在流结束前撤销授权。"""
+        yield from original_stream(self,messages,**kw)
+        revoke_db()
     monkeypatch.setattr(LLMModelGateway,"chat",revoke_gateway)
+    monkeypatch.setattr(LLMModelGateway,"chat_stream",revoke_gateway_stream)
     tid=task_id(clients["staff"]);process_next_job()
     r=clients["staff"].get("/api/tasks/"+tid).json()
     assert r["state"]=="failed" and r["result"] is None
@@ -1594,7 +1598,7 @@ def test_rag_cache_only_reuses_verified_answers_on_the_allowed_route(monkeypatch
     fake_model(monkeypatch)
     verified = ask()
     assert not verified["cache_hit"] and verified["model_calls"] > 0
-    assert any(role["count"] for role in verified["specialists"])
+    assert verified["answer_basis"] == "internal_evidence" and any(ref["cited"] for ref in verified["citations"])
     cached = ask()
     assert cached["cache_hit"] and cached["answer"] == verified["answer"]
     assert cached["answer_basis"] == verified["answer_basis"] == "internal_evidence"
@@ -1613,8 +1617,8 @@ def test_empty_knowledge_public_result_obeys_task_review(monkeypatch, clients):
     data = SimpleNamespace(
         connection=nullcontext,
         search_documents=lambda *args, **kwargs: [],
+        search_documents_multi=lambda *args, **kwargs: [],
         sources_valid=lambda *args, **kwargs: True,
-        lookup=lambda *args, **kwargs: None,
         conversation_question_reference=lambda *args, **kwargs: None,
     )
     tasks = SimpleNamespace(
@@ -1626,8 +1630,6 @@ def test_empty_knowledge_public_result_obeys_task_review(monkeypatch, clients):
     )
     ports = SimpleNamespace(data=data, tasks=tasks)
     monkeypatch.setattr(retrieval, "get_rag_ports", lambda: ports)
-    from taozhi.application.rag import specialists
-    monkeypatch.setattr(specialists, "get_rag_ports", lambda: ports)
     staff = clients["staff"]
     job = task_id(staff, "什么是 USB PD？", require_review=True, allow_external=False)
     assert process_next_job()
@@ -1680,7 +1682,7 @@ def test_metric_results_follow_current_grants(monkeypatch, clients):
         c.execute("DELETE FROM metric_grants WHERE metric_id='sales_metric' AND user_id=%s", (users["staff"],))
     detail = staff.get(f"/api/tasks/{complete}").json()
     assert detail["result"] is None and detail["restricted"]
-    assert next(j for j in staff.get("/api/tasks").json()["items"] if j["id"] == complete)["restricted"]
+    assert next(j for j in staff.get("/api/bi/queries").json()["items"] if j["id"] == complete)["restricted"]
     review = clients["boss"].post(f"/api/tasks/{pending}/review", json={"approve": True})
     assert review.status_code == 409
     with database_connection() as c:

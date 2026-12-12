@@ -39,7 +39,7 @@ def test_prompt_ids_are_unique_and_versioned():
 def test_prompt_catalog_checksums_are_frozen():
     """文本迁移必须保持冻结摘要；改 Prompt 需显式更新测试。"""
     assert RESEARCH_PROMPTS.catalog_checksum() == "e3b1b35a13bebf062035afc29cde79b211a3a0f75a11eacf11274c3cf5adde54"
-    assert RAG_PROMPTS.catalog_checksum() == "56a806ecaf6cc9733749184af6baa4db4440d283a549feda11edee995846e06f"
+    assert RAG_PROMPTS.catalog_checksum() == "d5265542f98dabaec5c0b7c8d50d5d0b27f65e09081d6ae68191b0186e27dc59"
     assert ORCHESTRATION_PROMPTS.catalog_checksum() == "c9a555dc7ca299a2235dca797ff5083018567c40c985693f6192be699594b77b"
     assert EVAL_PROMPTS.catalog_checksum() == "185061a70ed0c0728c066c43f1e8f61effb6a77b8679565f613aee9cfd01aa61"
 
