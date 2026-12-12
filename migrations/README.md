@@ -10,6 +10,7 @@
 4. `004_drop_legacy_runtime_artifacts`：删除 `public.legacy_archive` 表；将 `jobs` 中的历史归档状态迁为 `cancelled` 并移除 `jobs_state_check` 的 `legacy` 值；移除 `eval_audit_logs_action_check` 中的 `migrate_dataset_versions`；将 `eval_runs.mode`、`eval_baselines.mode`、`eval_datasets.source` 统一收紧为仅允许 `live`。
 5. `005_production_rag_and_memory`：为 `documents` 增加 `published_version`，新增 `es_sync_outbox`、`semantic_cache_entries`、`long_term_memory_facts` 与 `long_term_memory_rules`。
 6. `006_bi_job_kind`：扩展 `jobs_kind_check` 支持独立的智能问数任务类型 `bi`，绑定 `jobs_bi_requires_metric_source` 约束并更新 `idx_jobs_trace_page` 索引。
+7. `007_enterprise_knowledge_governance`：为 `documents` 增加 `lifecycle_status`、`effective_from`、`expires_at`、`channel`、`category` 治理字段与索引，并创建 `knowledge_feedback` 与 `knowledge_gap_resolutions` 表。
 
 ## 常用命令
 

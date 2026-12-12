@@ -10,3 +10,4 @@ Alembic 数据库迁移脚本目录，所有已发布迁移文件只追加、不
 | `004_drop_legacy_runtime_artifacts.py` | `004_drop_legacy_runtime_artifacts` | 删除 `legacy_archive` 表，并收紧 `jobs_state_check`、`eval_audit_logs_action_check` 及评测 `mode`/`source` 约束（仅保留 `live`） |
 | `005_production_rag_and_memory.py` | `005_production_rag_and_memory` | 为 `documents` 增加 `published_version`，新增 `es_sync_outbox`、`semantic_cache_entries`、`long_term_memory_facts` 与 `long_term_memory_rules` |
 | `006_bi_job_kind.py` | `006_bi_job_kind` | 扩展 `jobs.kind` 支持 `bi`，更新指标来源校验与轨迹中心部分索引 |
+| `007_enterprise_knowledge_governance.py` | `007_enterprise_knowledge_governance` | 扩展文档时效与渠道分类元数据，并创建问答反馈与知识缺口治理表 |
