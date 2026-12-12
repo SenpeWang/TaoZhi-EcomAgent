@@ -44,10 +44,17 @@ class OpenAICompatibleProvider:
 
     def _default_client(self) -> Any:
         """按配置创建 OpenAI 客户端；网络超时不超过单次调用预算且不做 SDK 重试。"""
+        import httpx
         from openai import OpenAI
 
-        return OpenAI(api_key=self._config.api_key, base_url=self._config.base_url,
-                      timeout=self._request_timeout(), max_retries=0)
+        timeout = self._request_timeout()
+        return OpenAI(
+            api_key=self._config.api_key,
+            base_url=self._config.base_url,
+            timeout=timeout,
+            max_retries=0,
+            http_client=httpx.Client(timeout=timeout),
+        )
 
     def _request_timeout(self) -> float:
         """返回单次请求的网络超时：通道超时与调用预算取较小值。
@@ -85,6 +92,7 @@ class OpenAICompatibleProvider:
         """调用 Chat Completions 并返回归一化事件流。"""
         tool_buffers: dict[int, dict[str, Any]] = {}
         usage: Usage | None = None
+        client: Any = None
         try:
             client = self._client_factory()
             request: dict[str, Any] = {
@@ -133,6 +141,10 @@ class OpenAICompatibleProvider:
             message = f"{type(exc).__name__}: {exc}"
             yield StreamEvent(type="error", error=message)
             yield StreamEvent(type="done", error=message)
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
 
     def complete(self, model: Model, context: Context) -> AssistantMessage:
         """非流式完成：直接走 HTTP 传输层，保留结构化格式与畸形参数自纠。"""

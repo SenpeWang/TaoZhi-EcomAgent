@@ -4,7 +4,6 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
-from taozhi.application.bi.workflow import build_bi_result, build_bi_workflow
 from taozhi.application.common.task_guard import validate_task_execution
 from taozhi.domain import telemetry
 from taozhi.domain.access import can_task
@@ -95,6 +94,8 @@ def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
                 input_level=int(job.get("input_level") or 0),
             )
         return
+
+    from taozhi.application.bi.workflow import build_bi_result, build_bi_workflow
 
     thread_id = f"{job['id']}:{job['run_version']}"
     initial_state = {
