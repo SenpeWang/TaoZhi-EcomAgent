@@ -6,6 +6,7 @@ import type { DocumentEditPayload, DocumentRecord } from './types'
 const props = defineProps<{
   open: boolean
   editingDoc: DocumentRecord | null
+  initialTitle?: string
   organizations: Organization[]
   rootOrganizationId: string
   user: User
@@ -25,6 +26,11 @@ const form = reactive({
   node_id: '',
   level: 2,
   version: 1,
+  lifecycle_status: 'active',
+  effective_from: '',
+  expires_at: '',
+  channel: '',
+  category: '',
 })
 const selectedFile = ref<File | null>(null)
 
@@ -34,6 +40,8 @@ watch(
     selectedFile.value = null
     if (!isOpen) {
       form.id = form.title = form.body = ''
+      form.channel = form.category = form.effective_from = form.expires_at = ''
+      form.lifecycle_status = 'active'
       return
     }
     if (props.editingDoc) {
@@ -45,13 +53,18 @@ watch(
         node_id: props.editingDoc.node_id,
         level: props.editingDoc.level,
         version: props.editingDoc.current_version,
+        lifecycle_status: props.editingDoc.lifecycle_status || 'active',
+        effective_from: props.editingDoc.effective_from || '',
+        expires_at: props.editingDoc.expires_at || '',
+        channel: props.editingDoc.channel || '',
+        category: props.editingDoc.category || '',
       })
       return
     }
     const companyDefault = isAdmin(props.user) && !props.user.is_boss
     Object.assign(form, {
       id: '',
-      title: '',
+      title: props.initialTitle || '',
       body: '',
       scope: companyDefault ? 'company' : 'org',
       node_id: companyDefault
@@ -59,6 +72,11 @@ watch(
         : props.user.memberships[0]?.node_id || props.rootOrganizationId,
       level: companyDefault ? 1 : 2,
       version: 1,
+      lifecycle_status: 'active',
+      effective_from: '',
+      expires_at: '',
+      channel: '',
+      category: '',
     })
   },
 )
@@ -82,6 +100,11 @@ function submitForm(): void {
     level: form.level,
     version: form.version,
     file: selectedFile.value,
+    lifecycle_status: form.lifecycle_status,
+    effective_from: form.effective_from,
+    expires_at: form.expires_at,
+    channel: form.channel,
+    category: form.category,
   })
 }
 </script>
@@ -133,6 +156,22 @@ function submitForm(): void {
         </el-form-item>
         <el-form-item label="上传本地文件（支持 PDF / Word / Markdown 原件）">
           <input type="file" accept=".pdf,.docx,.md,.markdown" @change="picked" />
+        </el-form-item>
+      </div>
+      <div v-if="!form.id" class="form-columns">
+        <el-form-item label="文档分类（可选）">
+          <el-input v-model="form.category" placeholder="如：售后政策 / 商品规格 / 制度流程" />
+        </el-form-item>
+        <el-form-item label="适用渠道（可选）">
+          <el-input v-model="form.channel" placeholder="如：线上直营 / 线下门店 / 经销分销" />
+        </el-form-item>
+      </div>
+      <div v-if="!form.id" class="form-columns">
+        <el-form-item label="生效日期（可选）">
+          <el-input v-model="form.effective_from" type="date" />
+        </el-form-item>
+        <el-form-item label="失效日期（可选）">
+          <el-input v-model="form.expires_at" type="date" />
         </el-form-item>
       </div>
       <el-form-item v-if="!selectedFile" label="文档正文">

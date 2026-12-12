@@ -306,6 +306,97 @@
 .knowledge-actions:not(:empty) {
   margin-top: 18px;
 }
+.knowledge-thread-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.knowledge-thread {
+  display: grid;
+  gap: 18px;
+  margin-top: 12px;
+}
+.knowledge-turn {
+  padding-top: 14px;
+}
+.knowledge-turn + .knowledge-turn {
+  border-top: 2px dashed var(--tz-border-soft);
+}
+.knowledge-turn-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.turn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--tz-primary-soft);
+  color: var(--tz-primary-hover);
+  font-size: 12px;
+  font-weight: 600;
+}
+.knowledge-feedback {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--tz-border-soft);
+}
+.knowledge-feedback-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.knowledge-feedback-buttons,
+.knowledge-feedback-reasons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.knowledge-feedback-detail {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--tz-surface-muted);
+  border-radius: 8px;
+}
+.feedback-reason-chip {
+  cursor: pointer;
+  padding: 3px 10px;
+  border: 1px solid var(--tz-border);
+  border-radius: 999px;
+  background: var(--tz-surface);
+  color: var(--tz-ink-secondary);
+  font: inherit;
+  font-size: 12px;
+}
+.feedback-reason-chip.active {
+  border-color: var(--tz-primary);
+  background: var(--tz-primary-soft);
+  color: var(--tz-primary-hover);
+  font-weight: 600;
+}
+.knowledge-feedback-note {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.knowledge-feedback-note input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--tz-border);
+  border-radius: 6px;
+  background: var(--tz-surface);
+  color: var(--tz-ink);
+  font: inherit;
+  font-size: 13px;
+}
 .knowledge-history-search {
   background: var(--tz-surface-muted);
   margin: 16px 0 8px;

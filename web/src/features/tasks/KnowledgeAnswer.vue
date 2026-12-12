@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { answerBasisLabel, citationGroups, publicSourceUrl } from './knowledgeAnswers'
 import { documentFormat } from '../../shared/documentFormat'
-import type { TaskResult } from './types'
+import type { FeedbackPayload, TaskFeedback, TaskResult } from './types'
 import MarkdownReport from '../../shared/MarkdownReport.vue'
 
 interface TextSegment {
@@ -16,10 +16,42 @@ interface AnswerBlock {
   citations: number[]
 }
 
-const props = defineProps<{ result: TaskResult; taskId: string }>()
-const emit = defineEmits<{ openDoc: [id: string] }>()
+const props = defineProps<{
+  result: TaskResult
+  taskId: string
+  feedback?: TaskFeedback | null
+  canFeedback?: boolean
+}>()
+const emit = defineEmits<{ openDoc: [id: string]; feedback: [payload: FeedbackPayload] }>()
 const groups = computed(() => citationGroups(props.result))
 const answerRoot = ref<HTMLElement>()
+const feedbackExpanded = ref(false)
+const selectedReason = ref('')
+const feedbackComment = ref('')
+const feedbackReasons = ['缺少资料', '信息过期', '引用不准', '答非所问']
+
+/** 提交有帮助评价或展开未解决原因输入栏。 */
+function markHelpful(): void {
+  feedbackExpanded.value = false
+  emit('feedback', { rating: 'helpful', reason: '', comment: '' })
+}
+
+/** 展开未解决反馈细节表单。 */
+function startUnhelpful(): void {
+  selectedReason.value = props.feedback?.reason || '缺少资料'
+  feedbackComment.value = props.feedback?.comment || ''
+  feedbackExpanded.value = true
+}
+
+/** 提交未解决反馈原因与备注。 */
+function submitUnhelpful(): void {
+  feedbackExpanded.value = false
+  emit('feedback', {
+    rating: 'unhelpful',
+    reason: selectedReason.value,
+    comment: feedbackComment.value.trim(),
+  })
+}
 
 const markdownBlockOrSyntax = /(^|\n)\s*(?:#{1,6}\s|[-*+]\s|\d+\.\s|\||>|```)|[*_`~[\]]\(/m
 
@@ -209,5 +241,59 @@ function openCitation(number: number): void {
         </li>
       </ul>
     </details>
+    <div v-if="canFeedback" class="knowledge-feedback" aria-label="答复质量反馈">
+      <div class="knowledge-feedback-row">
+        <span class="knowledge-meta">
+          {{
+            feedback
+              ? feedback.rating === 'helpful'
+                ? '已标记：有帮助'
+                : `已反馈：没解决${feedback.reason ? '（' + feedback.reason + '）' : ''}`
+              : '这份答复是否有帮助？'
+          }}
+        </span>
+        <div class="knowledge-feedback-buttons">
+          <el-button
+            size="small"
+            :type="feedback?.rating === 'helpful' ? 'success' : 'default'"
+            plain
+            @click="markHelpful"
+          >
+            有帮助
+          </el-button>
+          <el-button
+            size="small"
+            :type="feedback?.rating === 'unhelpful' ? 'warning' : 'default'"
+            plain
+            @click="startUnhelpful"
+          >
+            没解决
+          </el-button>
+        </div>
+      </div>
+      <div v-if="feedbackExpanded" class="knowledge-feedback-detail">
+        <div class="knowledge-feedback-reasons">
+          <button
+            v-for="item in feedbackReasons"
+            :key="item"
+            type="button"
+            class="feedback-reason-chip"
+            :class="{ active: selectedReason === item }"
+            @click="selectedReason = item"
+          >
+            {{ item }}
+          </button>
+        </div>
+        <div class="knowledge-feedback-note">
+          <input
+            v-model="feedbackComment"
+            type="text"
+            maxlength="500"
+            placeholder="可补充缺少的文档名称或错误之处"
+          />
+          <el-button size="small" type="primary" @click="submitUnhelpful">提交反馈</el-button>
+        </div>
+      </div>
+    </div>
   </section>
 </template>

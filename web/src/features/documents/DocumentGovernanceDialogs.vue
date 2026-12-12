@@ -41,6 +41,11 @@ const policyForm = reactive<DocumentPolicyPayload>({
   level: 2,
   ai_allowed: false,
   download_allowed: false,
+  lifecycle_status: 'active',
+  effective_from: '',
+  expires_at: '',
+  channel: '',
+  category: '',
 })
 
 const grantForm = reactive<DocumentGrantPayload>({
@@ -64,6 +69,11 @@ watch(
       level: props.policySource.level,
       ai_allowed: props.policySource.ai_allowed,
       download_allowed: props.policySource.download_allowed,
+      lifecycle_status: props.policySource.lifecycle_status || 'active',
+      effective_from: props.policySource.effective_from || '',
+      expires_at: props.policySource.expires_at || '',
+      channel: props.policySource.channel || '',
+      category: props.policySource.category || '',
     })
   },
 )
@@ -128,6 +138,29 @@ function submitGrant(): void {
             :value="organization.id"
           />
         </el-select>
+      </el-form-item>
+      <div class="form-columns">
+        <el-form-item label="文档分类">
+          <el-input v-model="policyForm.category" placeholder="如：售后政策 / 商品规格" />
+        </el-form-item>
+        <el-form-item label="适用渠道">
+          <el-input v-model="policyForm.channel" placeholder="如：线上直营 / 线下门店" />
+        </el-form-item>
+      </div>
+      <div class="form-columns">
+        <el-form-item label="时效状态">
+          <el-select v-model="policyForm.lifecycle_status">
+            <el-option label="现行有效" value="active" />
+            <el-option label="已废止" value="superseded" />
+            <el-option label="已过期" value="expired" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="生效日期">
+          <el-input v-model="policyForm.effective_from" type="date" />
+        </el-form-item>
+      </div>
+      <el-form-item label="失效日期">
+        <el-input v-model="policyForm.expires_at" type="date" />
       </el-form-item>
       <el-checkbox v-model="policyForm.ai_allowed">允许授权人员用于 AI 问答分析</el-checkbox>
       <el-checkbox v-model="policyForm.download_allowed">允许具备权限的成员下载原文件</el-checkbox>

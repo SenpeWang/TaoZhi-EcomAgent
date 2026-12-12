@@ -4,11 +4,16 @@
       <div>
         <h3>知识文档</h3>
         <p class="section-sub">
-          展示当前权限范围内的企业文档，支持按标题检索、查看密级及提交访问申请。
+          展示当前权限范围内的企业文档，支持按标题检索、时效渠道治理及知识缺口运营闭环。
         </p>
       </div>
       <div class="toolbar">
+        <el-radio-group v-if="canViewGaps" v-model="managerTab" size="small">
+          <el-radio-button label="docs">文档库</el-radio-button>
+          <el-radio-button label="gaps">知识缺口清单</el-radio-button>
+        </el-radio-group>
         <el-input
+          v-if="managerTab === 'docs'"
           v-model="search"
           :maxlength="200"
           placeholder="搜索文档标题..."
@@ -19,18 +24,28 @@
           按编号查权限
         </el-button>
         <el-button plain @click="accessOpen = true">申请阅读权限</el-button>
-        <el-button v-if="user.capabilities.write" type="primary" @click="newDoc">
+        <el-button v-if="user.capabilities.write" type="primary" @click="newDoc()">
           上传文档
         </el-button>
       </div>
     </div>
 
-    <el-table :data="search ? searchResults : documents" empty-text="当前权限范围内暂无文档">
+    <KnowledgeGapPanel
+      v-if="managerTab === 'gaps' && canViewGaps"
+      :api="api"
+      :can-write="user.capabilities.write"
+      @create-doc="newDoc"
+    />
+
+    <el-table v-else :data="search ? searchResults : documents" empty-text="当前权限范围内暂无文档">
       <el-table-column prop="title" label="文档标题" min-width="240">
         <template #default="{ row }">
           <div class="doc-title-cell">
             <strong>{{ row.title }}</strong>
-            <small class="muted-line">文档 ID：{{ row.id }}</small>
+            <small class="muted-line"
+              >文档 ID：{{ row.id }}<template v-if="row.category"> · {{ row.category }}</template
+              ><template v-if="row.channel"> · {{ row.channel }}</template></small
+            >
           </div>
         </template>
       </el-table-column>
@@ -51,11 +66,19 @@
         </template>
       </el-table-column>
 
-      <el-table-column label="密级" width="110">
+      <el-table-column label="时效 / 密级" width="160">
         <template #default="{ row }">
-          <span class="level-pill" :class="`level-${row.level}`">
-            {{ levelText(row.level) }}
-          </span>
+          <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+            <span class="level-pill" :class="`level-${row.level}`">
+              {{ levelText(row.level) }}
+            </span>
+            <el-tag v-if="row.lifecycle_status === 'superseded'" size="small" type="info"
+              >已废止</el-tag
+            >
+            <el-tag v-else-if="row.lifecycle_status === 'expired'" size="small" type="warning"
+              >已过期</el-tag
+            >
+          </div>
         </template>
       </el-table-column>
 
@@ -94,6 +117,7 @@
   <DocumentEditDialog
     v-model:open="docEdit"
     :editing-doc="editingDoc"
+    :initial-title="prefillTitle"
     :organizations="organizations"
     :root-organization-id="rootOrganizationId"
     :user="user"
@@ -121,7 +145,7 @@
 </template>
 
 <script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import type { ApiClient, Items } from '../../shared/apiTypes'
 import { documentFormat } from '../../shared/documentFormat'
@@ -131,6 +155,7 @@ import type { ManagedUser, Organization, User } from '../administration/types'
 import DocumentDetailDialog from './DocumentDetailDialog.vue'
 import DocumentEditDialog from './DocumentEditDialog.vue'
 import DocumentGovernanceDialogs from './DocumentGovernanceDialogs.vue'
+import KnowledgeGapPanel from './KnowledgeGapPanel.vue'
 import type {
   DocumentEditPayload,
   DocumentGrantPayload,
@@ -159,6 +184,11 @@ let selection = 0
 const docOpen = ref(false)
 const detail = ref<DocumentRecord | null>(null)
 const editingDoc = ref<DocumentRecord | null>(null)
+const prefillTitle = ref('')
+const managerTab = ref<'docs' | 'gaps'>('docs')
+const canViewGaps = computed(
+  () => props.user.is_boss || props.user.is_leader || props.user.capabilities.system,
+)
 const docEdit = ref(false)
 const policyOpen = ref(false)
 const grantOpen = ref(false)
@@ -245,16 +275,21 @@ async function openDocument(id: string): Promise<void> {
   })
 }
 
-/** 初始化新建文档表单。 */
-function newDoc(): void {
+/**
+ * 初始化新建文档表单，可选从知识缺口预填标题。
+ * @param title - 可选预填标题。
+ */
+function newDoc(title = ''): void {
   closeDocument()
   editingDoc.value = null
+  prefillTitle.value = typeof title === 'string' ? title : ''
   docEdit.value = true
 }
 
 /** 载入现有文档版本准备编辑。 */
 function editDoc(): void {
   if (!detail.value) return
+  prefillTitle.value = ''
   editingDoc.value = detail.value
   docEdit.value = true
 }
@@ -280,6 +315,11 @@ async function saveDoc(payload: DocumentEditPayload): Promise<void> {
       form.append('scope', payload.scope)
       form.append('node_id', nodeId)
       form.append('level', String(payload.level))
+      form.append('lifecycle_status', payload.lifecycle_status || 'active')
+      if (payload.effective_from) form.append('effective_from', payload.effective_from)
+      if (payload.expires_at) form.append('expires_at', payload.expires_at)
+      if (payload.channel.trim()) form.append('channel', payload.channel.trim())
+      if (payload.category.trim()) form.append('category', payload.category.trim())
       await props.api('/documents/upload', 'POST', form)
     } else {
       await props.api('/documents', 'POST', {
@@ -288,6 +328,11 @@ async function saveDoc(payload: DocumentEditPayload): Promise<void> {
         node_id: nodeId,
         scope: payload.scope,
         level: payload.level,
+        lifecycle_status: payload.lifecycle_status || 'active',
+        effective_from: payload.effective_from || null,
+        expires_at: payload.expires_at || null,
+        channel: payload.channel.trim(),
+        category: payload.category.trim(),
       })
     }
     if (request === selection) closeDocument()
@@ -331,8 +376,16 @@ async function savePolicy(payload: DocumentPolicyPayload): Promise<void> {
   const request = selection
   await action(async () => {
     await props.api('/documents/' + encodeURIComponent(document.id) + '/policy', 'POST', {
-      ...payload,
+      scope: payload.scope,
       node_id: payload.scope === 'company' ? props.rootOrganizationId : payload.node_id,
+      level: payload.level,
+      ai_allowed: payload.ai_allowed,
+      download_allowed: payload.download_allowed,
+      lifecycle_status: payload.lifecycle_status,
+      effective_from: payload.effective_from || null,
+      expires_at: payload.expires_at || null,
+      channel: payload.channel.trim(),
+      category: payload.category.trim(),
     })
     if (request === selection) policyOpen.value = false
     ElMessage.success('权限变更已提交，等待企业负责人审批')

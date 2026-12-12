@@ -215,6 +215,7 @@
           :history-icon-paths="workspacePages.知识问答.iconPaths"
           :tasks="tasks"
           :task="inlineQuestion ? activeTask : null"
+          :thread-tasks="inlineQuestion ? threadTasks : []"
           :loading-answer="inlineQuestion && !activeTask"
           :draft="inlineQuestion ? taskDraft : ''"
           :busy="busy"
@@ -227,6 +228,7 @@
           @cancel="cancelTask"
           @retry="retryTask"
           @review="reviewTask"
+          @feedback="submitFeedback"
         />
 
         <TaskCenter
@@ -687,12 +689,14 @@ const reviewPage = computed(() => currentPage.value === '团队审核')
 const {
   taskOpen,
   activeTask,
+  threadTasks,
   taskDraft,
   inlineQuestion,
   visibleTasks,
   newQuestion,
   selectQuestion,
   submitQuestion,
+  submitFeedback,
   openTask,
   reviewTask,
   cancelTask,

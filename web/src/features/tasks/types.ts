@@ -158,10 +158,32 @@ export interface ResearchWorkingMemory {
 }
 
 /**
+ * 用户对已完成知识问答提交的反馈记录。
+ * rating 为 helpful 或 unhelpful；reason、comment 为具体反馈标签与说明。
+ */
+export interface TaskFeedback {
+  id?: string
+  job_id?: string
+  rating: 'helpful' | 'unhelpful'
+  reason: string
+  comment: string
+  updated_at?: string | null
+}
+
+/**
+ * 提交问答反馈的请求载荷。
+ */
+export interface FeedbackPayload {
+  rating: 'helpful' | 'unhelpful'
+  reason: string
+  comment: string
+}
+
+/**
  * 任务列表与详情的记录。
  * kind 为任务类型，question 为原始提问；state、stage、progress 为执行状态；
  * input_level 与 node_id 为输入密级及归属部门；result 为产出结果；
- * restricted 表示是否受限；can_review、can_cancel 为当前用户可执行的操作。
+ * feedback 为当前用户的反馈状态；restricted 表示是否受限；can_review、can_cancel 为可执行操作。
  */
 export interface Task {
   id: string
@@ -178,6 +200,7 @@ export interface Task {
   owner_id: string
   conversation_id?: string
   result?: TaskResult | null
+  feedback?: TaskFeedback | null
   restricted: boolean
   can_review: boolean
   can_cancel: boolean

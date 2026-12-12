@@ -22,6 +22,11 @@ export interface DocumentRecord {
   mime_type?: string
   has_original?: boolean
   error?: string | null
+  lifecycle_status?: string
+  effective_from?: string | null
+  expires_at?: string | null
+  channel?: string
+  category?: string
 }
 
 /**
@@ -98,6 +103,11 @@ export interface DocumentEditPayload {
   level: number
   version: number
   file: File | null
+  lifecycle_status: string
+  effective_from: string
+  expires_at: string
+  channel: string
+  category: string
 }
 
 /**
@@ -109,6 +119,29 @@ export interface DocumentPolicyPayload {
   level: number
   ai_allowed: boolean
   download_allowed: boolean
+  lifecycle_status: string
+  effective_from: string
+  expires_at: string
+  channel: string
+  category: string
+}
+
+/**
+ * 线上知识缺口聚合条目。
+ */
+export interface KnowledgeGapItem {
+  fingerprint: string
+  sample_question: string
+  latest_guidance: string
+  ask_count: number
+  unhelpful_count: number
+  helpful_count: number
+  gap_types: string[]
+  reasons: string[]
+  last_asked_at: string
+  status: 'open' | 'in_progress' | 'resolved' | 'ignored'
+  linked_document_id: string
+  note: string
 }
 
 /**

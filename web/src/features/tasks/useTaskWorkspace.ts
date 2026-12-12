@@ -1,9 +1,9 @@
 import { computed, onMounted, onScopeDispose, ref, watch, type Ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import type { ApiClient, CreatedResource } from '../../shared/apiTypes'
+import type { ApiClient, CreatedResource, Items } from '../../shared/apiTypes'
 import { openTaskEventStream } from '../../shared/taskStream'
 import type { User } from '../administration/types'
-import type { KnowledgeQuestion, Task } from './types'
+import type { FeedbackPayload, KnowledgeQuestion, Task, TaskFeedback } from './types'
 
 interface TaskWorkspaceOptions {
   api: ApiClient
@@ -26,6 +26,7 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
 
   const taskOpen = ref(false)
   const activeTask = ref<Task | null>(null)
+  const threadTasks = ref<Task[]>([])
   const taskDraft = ref('')
   const inlineQuestion = ref(false)
   const taskVisible = computed(
@@ -51,6 +52,7 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
     taskSelection++
     inlineQuestion.value = false
     activeTask.value = null
+    threadTasks.value = []
     taskDraft.value = ''
   }
 
@@ -145,6 +147,12 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
    */
   function applyTaskSnapshot(snapshot: Task): void {
     activeTask.value = snapshot
+    const idx = threadTasks.value.findIndex((item) => item.id === snapshot.id)
+    if (idx >= 0) {
+      threadTasks.value[idx] = snapshot
+    } else if (threadTasks.value.length === 0) {
+      threadTasks.value = [snapshot]
+    }
     const summary = tasks.value.find((item) => item.id === snapshot.id)
     if (summary) {
       summary.question = snapshot.question
@@ -176,9 +184,44 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
       (!knowledgePage.value || snapshot.kind !== 'ask' || snapshot.owner_id !== user.value.id)
     )
       return
+    let resolvedThread: Task[] = [snapshot]
+    if (inline) {
+      try {
+        const threadPage = await api<Items<Task>>('/tasks/' + id + '/thread')
+        if (selection !== taskSelection || !user.value) return
+        if (Array.isArray(threadPage.items) && threadPage.items.length > 0) {
+          resolvedThread = threadPage.items.map((item) =>
+            item.id === snapshot.id ? snapshot : item,
+          )
+        }
+      } catch {
+        resolvedThread = [snapshot]
+      }
+    }
+    threadTasks.value = resolvedThread
     applyTaskSnapshot(snapshot)
     inlineQuestion.value = inline
     taskOpen.value = !inline
+  }
+
+  /**
+   * 提交用户对已完成知识问答的满意度或未解决反馈。
+   * @param taskId - 问答任务编号。
+   * @param payload - 评价与具体原因说明。
+   */
+  async function submitFeedback(taskId: string, payload: FeedbackPayload): Promise<void> {
+    await action(async () => {
+      const saved = await api<TaskFeedback>('/tasks/' + taskId + '/feedback', 'POST', payload)
+      if (activeTask.value?.id === taskId) {
+        activeTask.value = { ...activeTask.value, feedback: saved }
+      }
+      threadTasks.value = threadTasks.value.map((item) =>
+        item.id === taskId ? { ...item, feedback: saved } : item,
+      )
+      ElMessage.success(
+        payload.rating === 'helpful' ? '已记录有帮助反馈' : '感谢反馈，已纳入知识缺口分析',
+      )
+    })
   }
 
   /**
@@ -257,12 +300,14 @@ export function useTaskWorkspace(options: TaskWorkspaceOptions) {
   return {
     taskOpen,
     activeTask,
+    threadTasks,
     taskDraft,
     inlineQuestion,
     visibleTasks,
     newQuestion,
     selectQuestion,
     submitQuestion,
+    submitFeedback,
     openTask,
     reviewTask,
     cancelTask,

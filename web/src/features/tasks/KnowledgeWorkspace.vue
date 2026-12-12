@@ -2,7 +2,7 @@
 import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { visibleTaskResult } from './knowledgeAnswers'
 import { formatStage, levelText, stateTag, stateText, traceTime } from '../../shared/labels'
-import type { KnowledgeQuestion, Task } from './types'
+import type { FeedbackPayload, KnowledgeQuestion, Task, TaskResult } from './types'
 import type { Organization, User } from '../administration/types'
 import KnowledgeAnswer from './KnowledgeAnswer.vue'
 import MarkdownReport from '../../shared/MarkdownReport.vue'
@@ -10,6 +10,7 @@ import './knowledge.css'
 
 const props = defineProps<{
   task: Task | null
+  threadTasks?: Task[]
   tasks: Task[]
   draft: string
   busy: boolean
@@ -29,6 +30,7 @@ const emit = defineEmits<{
   retry: [id: string]
   cancel: [id: string]
   review: [id: string, approved: boolean]
+  feedback: [taskId: string, payload: FeedbackPayload]
 }>()
 const form = reactive<KnowledgeQuestion>({
   question: '',
@@ -52,23 +54,55 @@ const history = computed(() =>
       (!filter.value.trim() || (!item.restricted && item.question.includes(filter.value.trim()))),
   ),
 )
-const result = computed(() => visibleTaskResult(props.task))
-const canRefine = computed(
-  () =>
-    props.task?.kind === 'ask' &&
-    props.task.owner_id === props.user.id &&
-    props.task.state === 'completed' &&
-    Boolean(
-      result.value?.answer_basis === 'insufficient_evidence' || result.value?.missing?.length,
-    ),
-)
-const canFollowup = computed(
-  () =>
-    props.task?.kind === 'ask' &&
-    props.task.owner_id === props.user.id &&
-    props.task.state === 'completed' &&
-    !props.task.restricted,
-)
+const turns = computed<Task[]>(() => {
+  if (props.threadTasks && props.threadTasks.length > 0) return props.threadTasks
+  return props.task ? [props.task] : []
+})
+const latestTurn = computed(() => turns.value[turns.value.length - 1] ?? props.task)
+
+/**
+ * 判断指定轮次是否仍在执行排队中。
+ * @param item - 待判断的问答任务轮次。
+ * @returns 若任务处于 queued 或 running 状态返回 true。
+ */
+function isRunningTurn(item: Task): boolean {
+  return ['queued', 'running'].includes(item.state)
+}
+
+/**
+ * 提取指定轮次允许对当前用户展示的结果快照。
+ * @param item - 目标问答任务轮次。
+ * @returns 可见结果对象；未发布或受限时返回 null。
+ */
+function turnResult(item: Task): TaskResult | null {
+  return visibleTaskResult(item)
+}
+
+/**
+ * 判断指定轮次是否具备补充条件再问入口。
+ * @param item - 目标问答任务轮次。
+ * @returns 满足补充依据再问条件时返回 true。
+ */
+function canRefineTurn(item: Task): boolean {
+  const res = turnResult(item)
+  return (
+    item.kind === 'ask' &&
+    item.owner_id === props.user.id &&
+    item.state === 'completed' &&
+    Boolean(res?.answer_basis === 'insufficient_evidence' || res?.missing?.length)
+  )
+}
+
+const canFollowup = computed(() => {
+  const anchor = latestTurn.value
+  return Boolean(
+    anchor &&
+    anchor.kind === 'ask' &&
+    anchor.owner_id === props.user.id &&
+    anchor.state === 'completed' &&
+    !anchor.restricted,
+  )
+})
 const scopeHint = computed(() =>
   form.allow_public_reference
     ? '企业政策、商品承诺与内部制度须有内部依据；通用术语可查内置官方参考。'
@@ -90,7 +124,6 @@ watch(
     if (!allowed) form.allow_general_knowledge = false
   },
 )
-const running = computed(() => props.task && ['queued', 'running'].includes(props.task.state))
 const examples = ['本店的退货运费由谁承担？', '什么是 USB PD？']
 const waitingMessage: Record<string, string> = {
   review: '答复正在等待负责人审核。审核通过后可以查看。',
@@ -125,11 +158,13 @@ function chooseExample(question: string): void {
 /**
  * 新建独立提问，补充条件时只复制当前可见的原问题。
  * @param refine - 是否预填需要补充依据的问题，并收紧默认资料范围。
+ * @param sourceTask - 可选的触发补充条件再问的历史轮次任务。
  */
-function newQuestion(refine: boolean): void {
-  if (refine && !canRefine.value) return
+function newQuestion(refine: boolean, sourceTask?: Task): void {
+  const target = sourceTask ?? props.task
+  if (refine && (!target || !canRefineTurn(target))) return
   refining.value = refine
-  form.question = refine && props.task ? props.task.question : ''
+  form.question = refine && target ? target.question : ''
   form.conversation_id = ''
   if (refine) {
     form.node_id = ''
@@ -150,8 +185,9 @@ function submit(): void {
 /** 在当前会话中发送连续追问，继承所属 conversation_id（首轮缺省时以任务编号锚定）。 */
 function submitFollowup(): void {
   const question = followupDraft.value.trim()
-  if (props.busy || !question || !props.task) return
-  const convId = props.task.conversation_id || props.task.id
+  const anchor = latestTurn.value
+  if (props.busy || !question || !anchor) return
+  const convId = anchor.conversation_id || anchor.id
   followupDraft.value = ''
   emit('submit', {
     ...form,
@@ -271,106 +307,147 @@ function submitFollowup(): void {
 
     <section v-else class="panel knowledge-main" aria-labelledby="answer-heading">
       <header class="knowledge-section-head">
-        <el-tag :type="stateTag(task.state)" effect="light">{{ stateText(task.state) }}</el-tag>
+        <div class="knowledge-thread-summary">
+          <el-tag :type="stateTag(latestTurn?.state || task.state)" effect="light">{{
+            stateText(latestTurn?.state || task.state)
+          }}</el-tag>
+          <span v-if="turns.length > 1" class="knowledge-meta">共 {{ turns.length }} 轮对话</span>
+        </div>
         <el-button text type="primary" @click="newQuestion(false)">新提问</el-button>
       </header>
-      <h2 id="answer-heading" ref="heading" tabindex="-1" class="knowledge-question-title">
-        {{ task.restricted ? '受限提问' : task.question }}
-      </h2>
-      <div class="knowledge-byline">
-        <span>提交于 {{ traceTime(task.created_at) }}</span>
-        <el-button link type="primary" @click="emit('inspect', task.id)">查看执行轨迹</el-button>
-      </div>
-      <el-alert
-        v-if="task.restricted"
-        type="warning"
-        title="当前无权阅读这次答复及引用资料。"
-        :closable="false"
-      />
-      <template v-else>
-        <div v-if="running" class="knowledge-progress" role="status">
-          <strong>{{ formatStage(task.stage) }}</strong>
-          <el-progress :percentage="task.progress" />
-        </div>
-        <section
-          v-if="running && draft && !task.result"
-          class="knowledge-draft"
-          aria-label="流式答复"
+      <div class="knowledge-thread">
+        <article
+          v-for="(turn, tIdx) in turns"
+          :key="turn.id"
+          class="knowledge-turn"
+          :class="{ 'is-active': turn.id === task.id }"
         >
-          <h3>正在生成答复</h3>
-          <MarkdownReport
-            :content="draft"
-            :id-prefix="'knowledge-draft-' + task.id"
-            :show-outline="false"
-            compact
-          />
-        </section>
-        <KnowledgeAnswer
-          v-if="result"
-          :key="task.id"
-          :task-id="task.id"
-          :result="result"
-          @open-doc="emit('openDoc', $event)"
-        />
-        <p v-else-if="!running" class="knowledge-notice" role="status">
-          {{ task.error || waitingMessage[task.state] || '当前没有可展示的答复。' }}
-        </p>
-        <form
-          v-if="canFollowup"
-          class="knowledge-followup"
-          aria-label="多轮追问"
-          @submit.prevent="submitFollowup"
-        >
-          <input
-            v-model="followupDraft"
-            type="text"
-            maxlength="4000"
-            placeholder="基于以上内容继续追问，例如：那线上直营渠道支持吗？"
-          />
-          <el-button
-            native-type="submit"
-            type="primary"
-            plain
-            :disabled="!followupDraft.trim()"
-            :loading="busy"
-          >
-            继续追问
-          </el-button>
-        </form>
-        <div class="knowledge-actions">
-          <el-button v-if="canRefine" type="primary" plain @click="newQuestion(true)"
-            >补充条件再问</el-button
-          >
-          <el-button
-            v-if="result?.answer_basis === 'insufficient_evidence'"
-            plain
-            @click="emit('browse')"
-            >查看知识文档</el-button
-          >
-          <template v-if="task.state === 'review' && task.can_review">
-            <el-button type="primary" :loading="busy" @click="emit('review', task.id, true)"
-              >通过发布</el-button
+          <div class="knowledge-turn-head">
+            <span v-if="turns.length > 1" class="turn-badge">第 {{ tIdx + 1 }} 轮</span>
+            <h2
+              :id="turn.id === task.id ? 'answer-heading' : undefined"
+              :ref="
+                turn.id === task.id
+                  ? (el) => {
+                      heading = el as HTMLElement | undefined
+                    }
+                  : undefined
+              "
+              tabindex="-1"
+              class="knowledge-question-title"
             >
-            <el-button type="danger" plain :disabled="busy" @click="emit('review', task.id, false)"
-              >驳回</el-button
+              {{ turn.restricted ? '受限提问' : turn.question }}
+            </h2>
+          </div>
+          <div class="knowledge-byline">
+            <span>提交于 {{ traceTime(turn.created_at) }}</span>
+            <el-button link type="primary" @click="emit('inspect', turn.id)"
+              >查看执行轨迹</el-button
             >
+          </div>
+          <el-alert
+            v-if="turn.restricted"
+            type="warning"
+            title="当前无权阅读这次答复及引用资料。"
+            :closable="false"
+          />
+          <template v-else>
+            <div v-if="isRunningTurn(turn)" class="knowledge-progress" role="status">
+              <strong>{{ formatStage(turn.stage) }}</strong>
+              <el-progress :percentage="turn.progress" />
+            </div>
+            <section
+              v-if="isRunningTurn(turn) && turn.id === task.id && draft && !turn.result"
+              class="knowledge-draft"
+              aria-label="流式答复"
+            >
+              <h3>正在生成答复</h3>
+              <MarkdownReport
+                :content="draft"
+                :id-prefix="'knowledge-draft-' + turn.id"
+                :show-outline="false"
+                compact
+              />
+            </section>
+            <KnowledgeAnswer
+              v-if="turnResult(turn)"
+              :key="turn.id"
+              :task-id="turn.id"
+              :result="turnResult(turn)!"
+              :feedback="turn.feedback"
+              :can-feedback="turn.state === 'completed' && turn.owner_id === user.id"
+              @open-doc="emit('openDoc', $event)"
+              @feedback="emit('feedback', turn.id, $event)"
+            />
+            <p v-else-if="!isRunningTurn(turn)" class="knowledge-notice" role="status">
+              {{ turn.error || waitingMessage[turn.state] || '当前没有可展示的答复。' }}
+            </p>
+            <div class="knowledge-actions">
+              <el-button
+                v-if="canRefineTurn(turn)"
+                type="primary"
+                plain
+                @click="newQuestion(true, turn)"
+                >补充条件再问</el-button
+              >
+              <el-button
+                v-if="turnResult(turn)?.answer_basis === 'insufficient_evidence'"
+                plain
+                @click="emit('browse')"
+                >查看知识文档</el-button
+              >
+              <template v-if="turn.state === 'review' && turn.can_review">
+                <el-button type="primary" :loading="busy" @click="emit('review', turn.id, true)"
+                  >通过发布</el-button
+                >
+                <el-button
+                  type="danger"
+                  plain
+                  :disabled="busy"
+                  @click="emit('review', turn.id, false)"
+                  >驳回</el-button
+                >
+              </template>
+              <el-button
+                v-if="['cancelled', 'failed'].includes(turn.state)"
+                plain
+                :loading="busy"
+                @click="emit('retry', turn.id)"
+                >重新运行</el-button
+              >
+              <el-button
+                v-if="(isRunningTurn(turn) || turn.state === 'review') && turn.can_cancel"
+                text
+                :disabled="busy"
+                @click="emit('cancel', turn.id)"
+                >取消任务</el-button
+              >
+            </div>
           </template>
-          <el-button
-            v-if="['cancelled', 'failed'].includes(task.state)"
-            plain
-            :loading="busy"
-            @click="emit('retry', task.id)"
-            >重新运行</el-button
-          >
-          <el-button
-            v-if="(running || task.state === 'review') && task.can_cancel"
-            text
-            :disabled="busy"
-            @click="emit('cancel', task.id)"
-            >取消任务</el-button
-          >
-        </div>
-      </template>
+        </article>
+      </div>
+      <form
+        v-if="canFollowup"
+        class="knowledge-followup"
+        aria-label="多轮追问"
+        @submit.prevent="submitFollowup"
+      >
+        <input
+          v-model="followupDraft"
+          type="text"
+          maxlength="4000"
+          placeholder="基于以上内容继续追问，例如：那线上直营渠道支持吗？"
+        />
+        <el-button
+          native-type="submit"
+          type="primary"
+          plain
+          :disabled="!followupDraft.trim()"
+          :loading="busy"
+        >
+          继续追问
+        </el-button>
+      </form>
     </section>
 
     <aside class="panel knowledge-history" aria-labelledby="knowledge-history-title">
