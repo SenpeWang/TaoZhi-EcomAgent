@@ -3,7 +3,7 @@ from __future__ import annotations
 
 
 import logging
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,26 @@ _MIME_EXT_MAP = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "text/markdown": "md",
 }
+
+
+def _iso_date(value: Any) -> str | None:
+    """将日期对象或日期字符串统一格式化为 ISO 日期串。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (date, datetime)):
+        return value.date().isoformat() if isinstance(value, datetime) else value.isoformat()
+    return str(value)[:10]
+
+
+def _governance_metadata(document: dict[str, Any]) -> dict[str, Any]:
+    """提取文档时效与渠道分类治理字段供列表和详情视图展示。"""
+    return {
+        "lifecycle_status": str(document.get("lifecycle_status") or "active"),
+        "effective_from": _iso_date(document.get("effective_from")),
+        "expires_at": _iso_date(document.get("expires_at")),
+        "channel": str(document.get("channel") or ""),
+        "category": str(document.get("category") or ""),
+    }
 
 
 def list_documents(store: Any, p: Principal, *, title_query: str = "") -> list[dict[str, Any]]:
@@ -41,6 +61,7 @@ def list_documents(store: Any, p: Principal, *, title_query: str = "") -> list[d
                 )
             }
             item.update(
+                **_governance_metadata(document),
                 node_name=p.nodes.get(document["node_id"], {}).get("name", ""),
                 can_write=evaluate_write_permission(p, document, grant),
                 can_download=evaluate_download_permission(p, document, grant),
@@ -60,6 +81,11 @@ def create_document_draft(store: Any,
     level: int,
     blob: str | None = None,
     mime: str = "text/plain",
+    lifecycle_status: str = "active",
+    effective_from: Any = None,
+    expires_at: Any = None,
+    channel: str = "",
+    category: str = "",
 ) -> dict[str, str]:
     """创建资料第 1 版草稿并异步入队解析任务。"""
     if node_id not in p.nodes:
@@ -87,6 +113,11 @@ def create_document_draft(store: Any,
             level=level,
             blob=blob,
             mime=mime,
+            lifecycle_status=lifecycle_status,
+            effective_from=effective_from,
+            expires_at=expires_at,
+            channel=channel.strip(),
+            category=category.strip(),
         )
         job = store.job_repo.create_job(c, p, "ingest", node_id, dict(document_id=did, version=1), level=level)
         store.access.audit(c, p, "创建资料草稿", did, node_id, level)
@@ -102,6 +133,11 @@ def upload_document_blob(store: Any,
     node_id: str,
     scope: str,
     level: int,
+    lifecycle_status: str = "active",
+    effective_from: Any = None,
+    expires_at: Any = None,
+    channel: str = "",
+    category: str = "",
 ) -> dict[str, str]:
     """校验上传附件、写入对象存储并触发文档解析入库。"""
     mime = store.ingest.validate_upload(filename, content)
@@ -118,6 +154,11 @@ def upload_document_blob(store: Any,
             level=level,
             blob=blob_name,
             mime=mime,
+            lifecycle_status=lifecycle_status,
+            effective_from=effective_from,
+            expires_at=expires_at,
+            channel=channel,
+            category=category,
         )
     except Exception:
         blob_store.remove_blob(p.tenant_id, blob_name)
@@ -148,6 +189,7 @@ def get_document_detail(store: Any, p: Principal, doc_id: str) -> dict[str, Any]
                     "error",
                 )
             },
+            **_governance_metadata(d),
             body=v["body"] if p.superuser else redacted_body,
             can_write=evaluate_write_permission(p, d, grant) and (p.superuser or v["body"] == redacted_body),
             can_download=evaluate_download_permission(p, d, grant),
@@ -267,23 +309,31 @@ def delete_document(store: Any, p: Principal, doc_id: str) -> dict[str, str]:
 
 
 def request_policy_change(store: Any, p: Principal, doc_id: str, data: dict[str, Any]) -> dict:
-    """发起文档密级/归属/AI 与下载策略变更审批。"""
+    """发起文档密级/归属/AI 与下载及有效期渠道策略变更审批。"""
+    normalized = {
+        key: (_iso_date(val) if key in ("effective_from", "expires_at") else val)
+        for key, val in data.items()
+    }
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
         if not (p.superuser or is_system_admin(p.role_level) or p.manages(d["node_id"])):
             raise Denied()
-        if data.get("node_id", d["node_id"]) not in p.nodes:
+        if normalized.get("node_id", d["node_id"]) not in p.nodes:
             raise Denied("组织无效", "INVALID", 400)
-        scope = data.get("scope", d["scope"])
-        node = data.get("node_id", d["node_id"])
+        scope = normalized.get("scope", d["scope"])
+        node = normalized.get("node_id", d["node_id"])
         if scope == "company" and node != p.root:
             raise Denied("公司共享资料应归属公司", "INVALID", 400)
+        eff = normalized.get("effective_from", _iso_date(d.get("effective_from")))
+        exp = normalized.get("expires_at", _iso_date(d.get("expires_at")))
+        if eff and exp and exp < eff:
+            raise Denied("失效日期不能早于生效日期", "INVALID", 400)
         return store.admin_repo.create_approval(
             c,
             p,
             "document_policy",
             d["id"],
-            dict(**data, expected_acl=d["acl_version"], expected_version=d["current_version"]),
+            dict(**normalized, expected_acl=d["acl_version"], expected_version=d["current_version"]),
             d["node_id"],
         )
 

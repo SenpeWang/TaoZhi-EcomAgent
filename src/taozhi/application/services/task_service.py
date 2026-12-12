@@ -50,13 +50,87 @@ def list_tasks(store: Any, p: Principal, kind: str = "") -> list[dict[str, Any]]
         ]
 
 
+def _attach_feedback_item(conn: Any, store: Any, p: Principal, item: dict[str, Any]) -> dict[str, Any]:
+    """在启用反馈仓储时为问答任务展示字典附加当前用户的反馈记录。"""
+    ops_repo = getattr(store, "knowledge_ops_repo", None)
+    if ops_repo is None or item.get("kind") != "ask":
+        return item
+    fb_map = ops_repo.get_feedback_map(conn, p.tenant_id, p.id, [item["id"]])
+    return {**item, "feedback": fb_map.get(item["id"])}
+
+
 def get_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
     """按编号读取任务详情及完整事件流。"""
     with store.connection() as c:
         r = store.job_repo.get_job(c, p.tenant_id, task_id)
         if not r:
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
-        return store.job_repo.present_job(c, p, r)
+        return _attach_feedback_item(c, store, p, store.job_repo.present_job(c, p, r))
+
+
+def get_task_thread(store: Any, p: Principal, task_id: str) -> list[dict[str, Any]]:
+    """读取同一会话下按时间正序排列的多轮问答详情，逐轮实时复核访问权限。"""
+    with store.connection() as c:
+        target = store.job_repo.get_job(c, p.tenant_id, task_id)
+        if not target or not can_task(p, target) or target["kind"] != "ask":
+            raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
+        root_id = str(target.get("conversation_id") or target["id"])
+        rows = store.job_repo.list_conversation_ask_jobs(c, p.tenant_id, target["owner_id"], root_id)
+        if not rows:
+            rows = [target]
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            if not can_task(p, row):
+                continue
+            items.append(store.job_repo.present_job(c, p, row))
+        ops_repo = getattr(store, "knowledge_ops_repo", None)
+        if ops_repo is None or not items:
+            return items
+        fb_map = ops_repo.get_feedback_map(c, p.tenant_id, p.id, [item["id"] for item in items])
+        return [{**item, "feedback": fb_map.get(item["id"])} for item in items]
+
+
+def submit_task_feedback(
+    store: Any,
+    p: Principal,
+    task_id: str,
+    *,
+    rating: str,
+    reason: str = "",
+    comment: str = "",
+) -> dict[str, Any]:
+    """提交当前用户对已完成知识问答的满意度或未解决反馈。"""
+    with store.connection() as c:
+        r = store.job_repo.get_job(c, p.tenant_id, task_id)
+        if not r or not can_task(p, r):
+            raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
+        if r["kind"] != "ask":
+            raise Denied("仅支持对知识问答任务提交反馈", "INVALID_TASK_KIND", 400)
+        if r["owner_id"] != p.id:
+            raise Denied("仅提问发起人可对答复提交反馈", "FORBIDDEN", 403)
+        if r["state"] != "completed":
+            raise Denied("任务尚未完成，暂不能提交反馈", "CONFLICT", 409)
+        if r.get("sources") and not store.access.sources_valid(c, p, r["sources"]):
+            raise Denied("资料来源已失效，无法提交反馈", "FORBIDDEN", 403)
+        saved = store.knowledge_ops_repo.upsert_feedback(
+            c,
+            tenant_id=p.tenant_id,
+            job_id=task_id,
+            user_id=p.id,
+            rating=rating,
+            reason=reason.strip(),
+            comment=comment.strip(),
+        )
+        store.access.audit(
+            c,
+            p,
+            "提交问答反馈",
+            task_id,
+            r["node_id"],
+            r["input_level"],
+            detail={"rating": rating, "reason": reason.strip()},
+        )
+        return saved
 
 
 def cancel_task(store: Any, p: Principal, task_id: str) -> dict[str, str]:

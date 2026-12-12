@@ -93,12 +93,33 @@ def insert_document_draft(
     level: int,
     blob: str | None,
     mime: str,
+    lifecycle_status: str = "active",
+    effective_from: Any = None,
+    expires_at: Any = None,
+    channel: str = "",
+    category: str = "",
 ) -> None:
-    """插入新文档主表记录及第 1 版草稿正文。"""
+    """插入新文档主表记录及第 1 版草稿正文与时效渠道元数据。"""
     conn.execute(
-        "INSERT INTO documents(id,tenant_id,node_id,creator_id,title,scope,level,ai_allowed,download_allowed,state) "
-        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'ingesting')",
-        (doc_id, tenant_id, node_id, creator_id, title, scope, level, level < 3, level == 1),
+        "INSERT INTO documents(id,tenant_id,node_id,creator_id,title,scope,level,ai_allowed,download_allowed,state,"
+        "lifecycle_status,effective_from,expires_at,channel,category) "
+        "VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'ingesting',%s,%s,%s,%s,%s)",
+        (
+            doc_id,
+            tenant_id,
+            node_id,
+            creator_id,
+            title,
+            scope,
+            level,
+            level < 3,
+            level == 1,
+            lifecycle_status or "active",
+            effective_from,
+            expires_at,
+            channel or "",
+            category or "",
+        ),
     )
     conn.execute(
         "INSERT INTO document_versions(tenant_id,document_id,version,title,body,content_hash,blob_name,mime_type,created_by,policy) "
@@ -208,8 +229,19 @@ def mark_es_outbox_retry(conn: Any, outbox_id: int, error: str) -> None:
 
 
 def update_document_policy_fields(conn: Any, doc_id: str, fields: dict[str, Any]) -> None:
-    """更新文档密级/范围等策略字段并递增 ACL 版本。"""
-    allowed_fields = ("scope", "node_id", "level", "ai_allowed", "download_allowed")
+    """更新文档密级/范围/时效与渠道分类字段并递增 ACL 版本。"""
+    allowed_fields = (
+        "scope",
+        "node_id",
+        "level",
+        "ai_allowed",
+        "download_allowed",
+        "lifecycle_status",
+        "effective_from",
+        "expires_at",
+        "channel",
+        "category",
+    )
     for field in allowed_fields:
         if field in fields:
             conn.execute("UPDATE documents SET " + field + "=%s WHERE id=%s", (fields[field], doc_id))

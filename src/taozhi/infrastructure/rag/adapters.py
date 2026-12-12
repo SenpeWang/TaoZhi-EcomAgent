@@ -95,7 +95,8 @@ class RagDataStoreAdapter(RagDataStore):
 
     def search_documents(self, conn: Any, principal: Any, query: str, limit: int,
                          hyde_vector: Any = None, trace_out: dict | None = None,
-                         preferred_titles: list[str] | None = None) -> list[dict]:
+                         preferred_titles: list[str] | None = None,
+                         metadata_filters: dict | None = None) -> list[dict]:
         """执行混合检索。"""
         return search_documents(
             conn,
@@ -105,11 +106,13 @@ class RagDataStoreAdapter(RagDataStore):
             hyde_vector=hyde_vector,
             trace_out=trace_out,
             preferred_titles=preferred_titles,
+            metadata_filters=metadata_filters,
         )
 
     def search_documents_multi(self, conn: Any, principal: Any, queries: list[str], limit: int,
                                preferred_titles: list[str] | None = None,
-                               hyde_vector: Any = None, trace_out: dict | None = None) -> list[dict]:
+                               hyde_vector: Any = None, trace_out: dict | None = None,
+                               metadata_filters: dict | None = None) -> list[dict]:
         """对多子查询执行检索与跨查询融合排序。"""
         return search_documents_multi(
             conn,
@@ -119,6 +122,7 @@ class RagDataStoreAdapter(RagDataStore):
             preferred_titles=preferred_titles,
             hyde_vector=hyde_vector,
             trace_out=trace_out,
+            metadata_filters=metadata_filters,
         )
 
     def sources_valid(self, conn: Any, principal: Any, sources: list[dict], external: bool) -> bool:

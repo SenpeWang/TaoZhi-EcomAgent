@@ -53,6 +53,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
         eval_profile_repo,
         eval_run_repo,
         job_repo,
+        knowledge_ops_repo,
         metric_execution,
         research_task_repo,
         trace_repo,
@@ -74,6 +75,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
             configure_services_store(_namespace(
                 access=access_repo, admin_repo=admin_repo, auth_repo=auth_repo,
                 document_repo=document_repo, job_repo=job_repo,
+                knowledge_ops_repo=knowledge_ops_repo,
                 research_task_repo=research_task_repo, trace_repo=trace_repo,
                 es_index=es_index, semantic_cache=get_semantic_cache,
                 embedding=SimpleNamespace(available=embedding_available), blob_store=get_blob_store(),

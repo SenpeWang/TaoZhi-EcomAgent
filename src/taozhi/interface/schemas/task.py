@@ -22,6 +22,22 @@ class Question(Input):
     allow_general_knowledge: bool = False
 
 
+class TaskFeedbackInput(Input):
+    """知识问答用户反馈请求体。"""
+
+    rating: Literal["helpful", "unhelpful"]
+    reason: str = Field(default="", max_length=64)
+    comment: str = Field(default="", max_length=500)
+
+
+class KnowledgeGapUpdateInput(Input):
+    """知识缺口治理状态与关联文档更新请求体。"""
+
+    status: Literal["open", "in_progress", "resolved", "ignored"]
+    linked_document_id: str = Field(default="", max_length=64)
+    note: str = Field(default="", max_length=500)
+
+
 class Tool(Input):
     """直接受控工具调用请求体。"""
 

@@ -2,8 +2,23 @@
 from __future__ import annotations
 
 import re
+from typing import Any
 
 _QUOTED_TITLE = re.compile(r"《([^》]{2,100})》")
+_HISTORY_INTENT_RE = re.compile(r"旧版|历史|以前|废止|已废止|过期|已过期|原规定|早期|上一版|什么时候改|之前怎么规定")
+_CHANNEL_ALIASES: tuple[tuple[str, str], ...] = (
+    ("线上直营", "线上直营"),
+    ("线下门店", "线下门店"),
+    ("经销分销", "经销分销"),
+    ("线上", "线上"),
+    ("线下", "线下"),
+    ("分销", "分销"),
+    ("天猫", "天猫"),
+    ("京东", "京东"),
+    ("抖音", "抖音"),
+    ("拼多多", "拼多多"),
+    ("亚马逊", "亚马逊"),
+)
 
 
 def refers_to_previous_question(question: str) -> bool:
@@ -51,3 +66,15 @@ def extract_search_keyword(user_query: str) -> str:
         q = q.replace(sp, " ")
     cleaned = re.sub(r"\s+", " ", q).strip()
     return cleaned if len(cleaned) >= 2 else user_query.strip()[:30]
+
+
+def extract_metadata_filters(question: str) -> dict[str, Any]:
+    """从问题中抽取时效检索开关（是否放行历史/废止版本）与显式业务渠道过滤条件。"""
+    text = str(question or "")
+    include_expired = bool(_HISTORY_INTENT_RE.search(text))
+    channel = ""
+    for pattern, normalized in _CHANNEL_ALIASES:
+        if pattern in text:
+            channel = normalized
+            break
+    return {"include_expired": include_expired, "channel": channel}

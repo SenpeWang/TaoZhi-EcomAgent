@@ -12,7 +12,7 @@ from taozhi.application.services import task_output, task_service, tool_service
 from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.errors import Denied
 from taozhi.interface.schemas.common import Decision
-from taozhi.interface.schemas.task import Question, Tool
+from taozhi.interface.schemas.task import Question, TaskFeedbackInput, Tool
 from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api", tags=["tasks"])
@@ -47,6 +47,30 @@ def tasks(kind: str = Query(default=""), p=Depends(identity), store=Depends(get_
 def task(task_id: str, p=Depends(identity), store=Depends(get_services_store)):
     """获取单个任务详情与完整阶段事件。"""
     return task_service.get_task(store, p, task_id)
+
+
+@router.get("/tasks/{task_id}/thread")
+def task_thread(task_id: str, p=Depends(identity), store=Depends(get_services_store)):
+    """获取同一问答会话下的连续多轮问答时间线，逐轮复核权限。"""
+    return {"items": task_service.get_task_thread(store, p, task_id)}
+
+
+@router.post("/tasks/{task_id}/feedback")
+def task_feedback(
+    task_id: str,
+    payload: TaskFeedbackInput,
+    p=Depends(identity),
+    store=Depends(get_services_store),
+):
+    """提交当前用户对已完成知识问答的满意度或未解决反馈。"""
+    return task_service.submit_task_feedback(
+        store,
+        p,
+        task_id,
+        rating=payload.rating,
+        reason=payload.reason,
+        comment=payload.comment,
+    )
 
 
 @router.post("/tasks/{task_id}/cancel")

@@ -59,8 +59,9 @@ def _collect_documents(
     preferred_titles: list[str],
     hyde_vector,
     search_trace: dict,
+    metadata_filters: dict | None = None,
 ) -> list[dict]:
-    """按单/多子查询检索授权文档，并过滤含提示词注入的片段。"""
+    """按单/多子查询检索授权文档，前置下推时效渠道过滤并拦截注入片段。"""
     data = get_rag_ports().data
     cleaned = [q.strip() for q in queries if q and q.strip()]
     if len(cleaned) <= 1:
@@ -72,6 +73,7 @@ def _collect_documents(
             hyde_vector=hyde_vector,
             trace_out=search_trace,
             preferred_titles=preferred_titles or None,
+            metadata_filters=metadata_filters,
         )
     else:
         candidates = data.search_documents_multi(
@@ -82,6 +84,7 @@ def _collect_documents(
             preferred_titles=preferred_titles or None,
             hyde_vector=hyde_vector,
             trace_out=search_trace,
+            metadata_filters=metadata_filters,
         )
     return [doc for doc in candidates if not detect_injection(doc["quote"])[0]]
 
@@ -191,6 +194,7 @@ def retrieve_evidence(state: State) -> dict:
     cfg = load_config()
     plan = state.get("query_plan") or {}
     preferred_titles = list(plan.get("explicit_titles") or [])
+    metadata_filters = plan.get("filters") or None
     sub_queries = list(plan.get("sub_queries") or [state["question"]])
     entities = list(plan.get("entities") or [])
 
@@ -206,7 +210,15 @@ def retrieve_evidence(state: State) -> dict:
                 allowed=_hyde_allowed(job) and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
                 trace_out=hyde,
             )
-        evidence = _collect_documents(conn, principal, effective_queries, preferred_titles, vector, search)
+        evidence = _collect_documents(
+            conn,
+            principal,
+            effective_queries,
+            preferred_titles,
+            vector,
+            search,
+            metadata_filters=metadata_filters,
+        )
 
     sufficient = any(doc.get("score", 0) >= 0.05 or len(doc["quote"]) > 40 for doc in evidence)
     missing_ents = _missing_entities(entities, evidence)
@@ -247,7 +259,15 @@ def retrieve_evidence(state: State) -> dict:
                     rewrite = candidate
                 if rewrite != base_q or vector is not None:
                     did_retry = True
-                    supplement = _collect_documents(conn, principal, [rewrite], preferred_titles, vector, search)
+                    supplement = _collect_documents(
+                        conn,
+                        principal,
+                        [rewrite],
+                        preferred_titles,
+                        vector,
+                        search,
+                        metadata_filters=metadata_filters,
+                    )
                     search_count += 1
                     evidence = fuse_evidence_rounds(evidence, supplement, _EVIDENCE_LIMIT)
         metrics = {**metrics, **_retrieval_metrics({**state, **metrics}, search, hyde, retry=did_retry)}

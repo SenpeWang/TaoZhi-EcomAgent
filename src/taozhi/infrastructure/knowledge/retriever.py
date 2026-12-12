@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
+from datetime import date, datetime
 import re
 import time
 from typing import Any, Dict, List, Optional
@@ -449,6 +450,67 @@ def _explicit_title_document_ids(
     return matched
 
 
+def _coerce_date(value: Any) -> date | None:
+    """将数据库或字典中的日期字段安全转换为 date 对象。"""
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _filter_documents_by_metadata(
+    allowed: dict[str, dict],
+    metadata_filters: Optional[Dict[str, Any]],
+    *,
+    today: date | None = None,
+) -> tuple[dict[str, dict], bool]:
+    """在 ES 与 pgvector 召回前执行时效生命周期与业务渠道前置过滤。
+
+    非历史意图默认过滤已废止/已过期文档且永不回放；若显式渠道过滤导致零命中，
+    安全回退到现行有效全集并返回 relaxed=True，不放行过期文档。
+    """
+    if not allowed:
+        return allowed, False
+    filters = metadata_filters or {}
+    include_expired = bool(filters.get("include_expired"))
+    channel_query = str(filters.get("channel") or "").strip().lower()
+    ref_day = today or date.today()
+
+    if include_expired:
+        lifecycle_ok = allowed
+    else:
+        lifecycle_ok = {}
+        for doc_id, doc in allowed.items():
+            status = str(doc.get("lifecycle_status") or "active").strip().lower()
+            if status in {"superseded", "expired"}:
+                continue
+            eff = _coerce_date(doc.get("effective_from"))
+            exp = _coerce_date(doc.get("expires_at"))
+            if eff is not None and eff > ref_day:
+                continue
+            if exp is not None and exp < ref_day:
+                continue
+            lifecycle_ok[doc_id] = doc
+
+    if not channel_query or not lifecycle_ok:
+        return lifecycle_ok, False
+
+    channel_matched: dict[str, dict] = {}
+    for doc_id, doc in lifecycle_ok.items():
+        doc_channel = str(doc.get("channel") or "").strip().lower()
+        if not doc_channel or doc_channel in {"all", "通用"} or channel_query in doc_channel or doc_channel in channel_query:
+            channel_matched[doc_id] = doc
+    if channel_matched:
+        return channel_matched, False
+    return lifecycle_ok, True
+
+
 def search_documents(
     conn,
     p,
@@ -458,8 +520,9 @@ def search_documents(
     trace_out: Optional[Dict[str, Any]] = None,
     doc_id_prefix: Optional[str] = None,
     preferred_titles: Optional[List[str]] = None,
+    metadata_filters: Optional[Dict[str, Any]] = None,
 ):
-    """授权文档集内执行混合检索（ES BM25 + PG pgvector + 词重叠 + 字符 TF-IDF + HyDE）并精排返回。"""
+    """授权文档集内执行元数据前置过滤与混合检索（ES BM25 + PG pgvector + 词重叠 + TF-IDF + HyDE）。"""
     local_trace: Dict[str, Any] = trace_out if trace_out is not None else {}
     with node_span("knowledge.search", "RETRIEVER") as span:
         documents = _search_authorized_documents(
@@ -471,6 +534,7 @@ def search_documents(
             local_trace,
             doc_id_prefix,
             preferred_titles,
+            metadata_filters,
         )
         record_retrieval(len(documents))
         if span is not None:
@@ -490,6 +554,7 @@ def search_documents_multi(
     preferred_titles: Optional[List[str]] = None,
     hyde_vector=None,
     trace_out: Optional[Dict[str, Any]] = None,
+    metadata_filters: Optional[Dict[str, Any]] = None,
 ) -> list[dict]:
     """对拆解后的多子查询分别检索并以 RRF 融合排序，保持同一事务连接安全执行。"""
     cleaned: list[str] = []
@@ -508,6 +573,7 @@ def search_documents_multi(
             hyde_vector=hyde_vector,
             trace_out=trace_out,
             preferred_titles=preferred_titles,
+            metadata_filters=metadata_filters,
         )
     sub_results: list[list[dict]] = []
     agg: Dict[str, Any] = {
@@ -539,6 +605,7 @@ def search_documents_multi(
             hyde_vector=hyde_vector,
             trace_out=sub_tr,
             preferred_titles=preferred_titles,
+            metadata_filters=metadata_filters,
         )
         sub_results.append(rows)
         for ms_key in ("embed_ms", "es_ms", "pg_ann_ms", "hyde_ann_ms", "rerank_ms", "total_ms"):
@@ -588,8 +655,18 @@ def search_documents_multi(
     return merged
 
 
-def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, doc_id_prefix, preferred_titles=None):
-    """在授权文档集内执行并发混合召回、融合排序并回填完整漏斗追踪。"""
+def _search_authorized_documents(
+    conn,
+    p,
+    query,
+    limit,
+    hyde_vector,
+    trace_out,
+    doc_id_prefix,
+    preferred_titles=None,
+    metadata_filters=None,
+):
+    """在授权文档集内执行元数据前置过滤、并发混合召回与融合排序。"""
     t_total = time.perf_counter()
     tr: Dict[str, Any] = {
         "embed_ms": 0,
@@ -603,6 +680,7 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
         "rerank_used": False,
         "rerank_fallback": False,
         "ann_blocked": False,
+        "metadata_filter_relaxed": False,
         "bm25_count": 0,
         "ann_count": 0,
         "hyde_count": 0,
@@ -613,6 +691,10 @@ def _search_authorized_documents(conn, p, query, limit, hyde_vector, trace_out, 
     try:
         cfg = load_config()
         allowed = readable_published_documents(conn, p, doc_id_prefix)
+        allowed, relaxed = _filter_documents_by_metadata(allowed, metadata_filters)
+        tr["metadata_filter_relaxed"] = relaxed
+        if relaxed:
+            record_diagnostic("retrieval.metadata_filter", "fallback")
         if not allowed:
             return []
         explicit_ids = _explicit_title_document_ids(query, allowed, preferred_titles)

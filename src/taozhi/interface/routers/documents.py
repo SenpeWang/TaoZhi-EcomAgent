@@ -35,16 +35,33 @@ async def upload(
     node_id: str = Form(...),
     scope: str = Form("org"),
     level: int = Form(2),
+    lifecycle_status: str = Form("active"),
+    effective_from: str = Form(""),
+    expires_at: str = Form(""),
+    channel: str = Form(""),
+    category: str = Form(""),
     p=Depends(identity),
     store=Depends(get_document_store),
 ):
     """接收 PDF/DOCX/TXT 附件上传并入队解析索引。"""
     content = await file.read(20 * 1024 * 1024 + 1)
     try:
-        parsed = Doc(title=title, body="待解析附件", node_id=node_id, scope=scope, level=level)
+        parsed = Doc(
+            title=title,
+            body="待解析附件",
+            node_id=node_id,
+            scope=scope,
+            level=level,
+            lifecycle_status=lifecycle_status or "active",
+            effective_from=effective_from.strip() or None,
+            expires_at=expires_at.strip() or None,
+            channel=channel.strip(),
+            category=category.strip(),
+        )
     except ValidationError:
-        raise Denied("资料名称、范围或密级格式不正确", "INVALID_INPUT", 422) from None
-    return service.upload_document_blob(store,
+        raise Denied("资料名称、范围、密级或有效期格式不正确", "INVALID_INPUT", 422) from None
+    return service.upload_document_blob(
+        store,
         p,
         filename=file.filename or "",
         content=content,
@@ -52,6 +69,11 @@ async def upload(
         node_id=parsed.node_id,
         scope=parsed.scope,
         level=parsed.level,
+        lifecycle_status=parsed.lifecycle_status,
+        effective_from=parsed.effective_from,
+        expires_at=parsed.expires_at,
+        channel=parsed.channel,
+        category=parsed.category,
     )
 
 

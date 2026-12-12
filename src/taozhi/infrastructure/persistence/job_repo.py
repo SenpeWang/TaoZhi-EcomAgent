@@ -85,6 +85,22 @@ def list_ask_jobs(conn: Any, tenant_id: str, limit: int = 2000) -> list[dict]:
     )
 
 
+def list_conversation_ask_jobs(
+    conn: Any,
+    tenant_id: str,
+    owner_id: str,
+    root_conversation_id: str,
+    limit: int = 50,
+) -> list[dict]:
+    """按时间正序列出同一问答会话线程（含根任务与全部追问轮次）的记录。"""
+    return fetch_all(
+        conn,
+        "SELECT * FROM jobs WHERE tenant_id=%s AND owner_id=%s AND kind='ask' "
+        "AND (id=%s OR conversation_id=%s) ORDER BY created_at ASC, id ASC LIMIT %s",
+        (tenant_id, owner_id, root_conversation_id, root_conversation_id, limit),
+    )
+
+
 def count_jobs_by_state(conn: Any, tenant_id: str) -> list[dict]:
     """按任务状态聚合数量。"""
     return fetch_all(conn, "SELECT state,count(*) AS count FROM jobs WHERE tenant_id=%s GROUP BY state", (tenant_id,))

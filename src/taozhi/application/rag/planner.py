@@ -23,7 +23,7 @@ from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
-from taozhi.domain.question_context import extract_explicit_titles, refers_to_previous_question
+from taozhi.domain.question_context import extract_explicit_titles, extract_metadata_filters, refers_to_previous_question
 from taozhi.domain.rag_verification import fact_subjects
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
@@ -87,6 +87,7 @@ def plan_query(state: State) -> dict:
         "needs_multi_hop": needs_multi_hop,
         "entities": entities,
         "explicit_titles": explicit_titles,
+        "filters": extract_metadata_filters(question),
         "finance_only": finance_only,
         "planner_mode": "deterministic",
     }
