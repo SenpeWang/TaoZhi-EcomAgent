@@ -122,8 +122,117 @@ def _stitch_cross_page_lines(pages: List[Tuple[int, str]]) -> List[Tuple[int, st
     return [(p, t) for p, t in stitched if t.strip()] or pages
 
 
+def _format_matrix_markdown(rows: list[list[Any]]) -> str:
+    """将二维单元格矩阵序列化为 Markdown 表格并过滤全空行。"""
+    cleaned_rows: list[list[str]] = []
+    for row in rows:
+        cells = [" ".join(str(cell or "").split()).replace("|", "\\|") for cell in row]
+        if any(cells):
+            cleaned_rows.append(cells)
+    if not cleaned_rows:
+        return ""
+    width = max(len(r) for r in cleaned_rows)
+    padded = [r + [""] * (width - len(r)) for r in cleaned_rows]
+    lines = ["| " + " | ".join(padded[0]) + " |", "| " + " | ".join("---" for _ in range(width)) + " |"]
+    for data_row in padded[1:]:
+        lines.append("| " + " | ".join(data_row) + " |")
+    return "\n".join(lines)
+
+
+def _point_in_any_box(x: float, y: float, boxes: list[tuple[float, float, float, float]]) -> bool:
+    """判断坐标点是否落在任一已识别表格包围盒内（保留 2pt 容差）。"""
+    return any(x0 - 2.0 <= x <= x1 + 2.0 and y0 - 2.0 <= y <= y1 + 2.0 for x0, y0, x1, y1 in boxes)
+
+
+def _extract_pdf_page_layout(page: Any) -> str:
+    """按版面顺序提取 PDF 单页正文与 Markdown 表格，避免表格内外文字重复或串列。"""
+    fallback_text = page.get_text("text")
+    find_tables = getattr(page, "find_tables", None)
+    if not callable(find_tables):
+        return fallback_text
+    try:
+        table_finder = find_tables()
+        detected = list(getattr(table_finder, "tables", None) or table_finder or ())
+    except Exception:
+        return fallback_text
+    if not detected:
+        return fallback_text
+    elements: list[tuple[float, float, str]] = []
+    table_boxes: list[tuple[float, float, float, float]] = []
+    for table in detected:
+        bbox = getattr(table, "bbox", None)
+        if not bbox or len(bbox) != 4:
+            continue
+        rows = table.extract()
+        md = _format_matrix_markdown(rows)
+        if not md:
+            continue
+        box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+        table_boxes.append(box)
+        elements.append((box[1], box[0], md))
+    if not table_boxes:
+        return fallback_text
+    for block in page.get_text("blocks"):
+        if len(block) < 7 or block[6] != 0:
+            continue
+        bx0, by0, bx1, by1 = float(block[0]), float(block[1]), float(block[2]), float(block[3])
+        if _point_in_any_box(0.5 * (bx0 + bx1), 0.5 * (by0 + by1), table_boxes):
+            continue
+        content = str(block[4] or "").strip()
+        if content:
+            elements.append((by0, bx0, content))
+    if not elements:
+        return fallback_text
+    elements.sort(key=lambda item: (round(item[0], 1), round(item[1], 1)))
+    return "\n\n".join(text for _, _, text in elements)
+
+
+_MD_TABLE_SEP_RE = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+\s*$")
+
+
+def _parse_markdown_table_block(block: str) -> tuple[list[str], int] | None:
+    """识别标准 Markdown 表格块，返回 (行列表, 列数)。"""
+    lines = [line.strip() for line in block.splitlines() if line.strip()]
+    if len(lines) < 3 or not lines[0].startswith("|") or not _MD_TABLE_SEP_RE.match(lines[1]):
+        return None
+    if not all(line.startswith("|") for line in lines):
+        return None
+    cols = lines[1].count("|") - 1
+    if cols < 1:
+        return None
+    return lines, cols
+
+
+def _stitch_cross_page_tables(pages: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+    """为跨页续表补齐前一页表头，确保每页表格切片保留完整列名语境。"""
+    if len(pages) < 2:
+        return pages
+    stitched: List[Tuple[int, str]] = list(pages)
+    for idx in range(len(stitched) - 1):
+        _, curr_text = stitched[idx]
+        next_num, next_text = stitched[idx + 1]
+        curr_blocks = [part.strip() for part in re.split(r"\n{2,}", curr_text) if part.strip()]
+        next_blocks = [part.strip() for part in re.split(r"\n{2,}", next_text) if part.strip()]
+        if not curr_blocks or not next_blocks:
+            continue
+        curr_parsed = _parse_markdown_table_block(curr_blocks[-1])
+        next_parsed = _parse_markdown_table_block(next_blocks[0])
+        if not curr_parsed or not next_parsed:
+            continue
+        curr_lines, curr_cols = curr_parsed
+        next_lines, next_cols = next_parsed
+        if curr_cols != next_cols:
+            continue
+        if next_lines[0].replace(" ", "") == curr_lines[0].replace(" ", ""):
+            continue
+        rebuilt_lines = [curr_lines[0], curr_lines[1], next_lines[0], *next_lines[2:]]
+        next_blocks[0] = "\n".join(rebuilt_lines)
+        stitched[idx + 1] = (next_num, "\n\n".join(next_blocks))
+    return stitched
+
+
 def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tuple[int, str]]:
-    """按页提取 PDF 文本；文本层不足时回退到 OCR 识别，并修补跨页断句。
+    """按页提取 PDF 版面文本与表格；文本层不足时回退到 OCR，并修补跨页续表与断句。
 
     Args:
         data: PDF 字节流。
@@ -137,16 +246,16 @@ def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tu
     with fitz.open(stream=data, filetype="pdf") as pdf:
         if enforce_limits and (pdf.is_encrypted or len(pdf) > 200):
             raise Denied("暂不支持加密或超过 200 页的 PDF", "PARSE_LIMIT", 400)
-        pages = [(i + 1, pdf[i].get_text("text")) for i in range(len(pdf))]
+        pages = [(i + 1, _extract_pdf_page_layout(pdf[i])) for i in range(len(pdf))]
     empty_pages = [number for number, text in pages if len(text.strip()) < OCR_PAGE_MIN_CHARS]
     if not empty_pages or not _ocr_available():
-        return _stitch_cross_page_lines(pages)
+        return _stitch_cross_page_lines(_stitch_cross_page_tables(pages))
     ocr_pages = {number: text for number, text in _ocr_pdf_pages(data, empty_pages)}
     merged = [(number, ocr_pages.get(number, text) if number in empty_pages else text)
               for number, text in pages]
     if not any(text.strip() for _, text in merged):
-        return _stitch_cross_page_lines(pages)
-    return _stitch_cross_page_lines(merged)
+        return _stitch_cross_page_lines(_stitch_cross_page_tables(pages))
+    return _stitch_cross_page_lines(_stitch_cross_page_tables(merged))
 
 
 def _format_docx_table_markdown(table: Any) -> str:
@@ -163,14 +272,7 @@ def _format_docx_table_markdown(table: Any) -> str:
             cells.append(" ".join(cell.text.split()).replace("|", "\\|"))
         if any(cells):
             rows.append(cells)
-    if not rows:
-        return ""
-    width = max(len(r) for r in rows)
-    padded = [r + [""] * (width - len(r)) for r in rows]
-    lines = ["| " + " | ".join(padded[0]) + " |", "| " + " | ".join("---" for _ in range(width)) + " |"]
-    for data_row in padded[1:]:
-        lines.append("| " + " | ".join(data_row) + " |")
-    return "\n".join(lines)
+    return _format_matrix_markdown(rows)
 
 
 def extract_docx_text_bytes(data: bytes, table_sep: str = " | ") -> str:
@@ -234,10 +336,17 @@ def split(
     version: int,
     max_tokens: Optional[int] = None,
     overlap_tokens: Optional[int] = None,
+    context_header: str = "",
 ) -> List[dict]:
     """读取切片配置并将结构化切片工作委托给领域内核 split_document_chunks。"""
     default_tokens, default_overlap = _chunk_limits()
     limit = max(64, max_tokens if max_tokens is not None else default_tokens)
     overlap_budget = max(0, min(limit // 2, overlap_tokens if overlap_tokens is not None else default_overlap))
     return split_document_chunks(
-        pages, doc_id, version, max_tokens=limit, overlap_tokens=overlap_budget)
+        pages,
+        doc_id,
+        version,
+        max_tokens=limit,
+        overlap_tokens=overlap_budget,
+        context_header=context_header,
+    )

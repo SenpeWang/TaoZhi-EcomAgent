@@ -137,14 +137,25 @@ def _structural_blocks(text: str, max_tokens: int, profile: TokenProfile) -> Lis
     return blocks
 
 
+def _compose_chunk_prefix(context_header: str, breadcrumb: str) -> str:
+    """组合文档级上下文摘要与章节面包屑为单行标签，兼顾召回与邻接边界匹配。"""
+    parts = [
+        part.strip().replace("[", "（").replace("]", "）")
+        for part in (context_header, breadcrumb)
+        if part and part.strip()
+    ]
+    return " | ".join(parts)
+
+
 def _page_chunks(
     text: str,
     max_tokens: int,
     overlap_tokens: int,
     profile: TokenProfile,
     heading_stack: Optional[List[str]] = None,
+    context_header: str = "",
 ) -> Iterator[str]:
-    """在页内聚合完整段落，跟踪章节标题面包屑并保留预算内的结尾段落重叠。"""
+    """在页内聚合完整段落，跟踪章节标题面包屑与文档上下文并保留结尾重叠。"""
     trail = heading_stack if heading_stack is not None else ["", "", ""]
     blocks: deque[Tuple[str, int]] = deque()
     size = 0
@@ -159,9 +170,11 @@ def _page_chunks(
             for idx in range(level, 3):
                 trail[idx] = ""
             chunk_breadcrumb = " > ".join(part for part in trail if part)
+        prefix = _compose_chunk_prefix(context_header, chunk_breadcrumb if has_heading else "")
+        should_prefix = bool(prefix and (context_header.strip() or not heading_match) and prefix not in block)
         effective_block = block
-        if has_heading and chunk_breadcrumb and not heading_match and not blocks and chunk_breadcrumb not in block:
-            candidate_prefix = f"[{chunk_breadcrumb}]\n{block}"
+        if should_prefix and not blocks:
+            candidate_prefix = f"[{prefix}]\n{block}"
             if estimate_tokens(candidate_prefix, profile=profile) <= max_tokens:
                 effective_block = candidate_prefix
         block_tokens = estimate_tokens(effective_block, profile=profile)
@@ -173,8 +186,8 @@ def _page_chunks(
                 size -= blocks.popleft()[1]
                 if blocks:
                     size -= _SEPARATOR_TOKENS
-            if not blocks and has_heading and chunk_breadcrumb and not heading_match and chunk_breadcrumb not in effective_block:
-                prefixed = f"[{chunk_breadcrumb}]\n{effective_block}"
+            if not blocks and should_prefix and f"[{prefix}]" not in effective_block:
+                prefixed = f"[{prefix}]\n{effective_block}"
                 if estimate_tokens(prefixed, profile=profile) <= max_tokens:
                     effective_block = prefixed
                     block_tokens = estimate_tokens(effective_block, profile=profile)
@@ -191,8 +204,9 @@ def split_document_chunks(
     max_tokens: int,
     overlap_tokens: int,
     profile: Optional[TokenProfile] = None,
+    context_header: str = "",
 ) -> List[dict]:
-    """按 token 预算、段落/表格/代码块边界聚合切片，并保留相邻块整段重叠。"""
+    """按 token 预算、段落/表格/代码块边界聚合切片，注入文档上下文并保留相邻重叠。"""
     active_profile = profile or DEFAULT_TOKEN_PROFILE
     limit = max(64, int(max_tokens))
     overlap_budget = max(0, min(limit // 2, int(overlap_tokens)))
@@ -200,7 +214,14 @@ def split_document_chunks(
     result: List[dict] = []
     heading_stack = ["", "", ""]
     for page, raw_text in pages:
-        for text in _page_chunks((raw_text or "").strip(), limit, overlap_budget, active_profile, heading_stack):
+        for text in _page_chunks(
+            (raw_text or "").strip(),
+            limit,
+            overlap_budget,
+            active_profile,
+            heading_stack,
+            context_header=context_header,
+        ):
             ordinal = len(result)
             cid = "chunk_" + hashlib.sha256(f"{doc_id}:{version}:{ordinal}".encode()).hexdigest()[:24]
             result.append(dict(id=cid, ordinal=ordinal, page=page, text=text))

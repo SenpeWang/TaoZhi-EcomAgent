@@ -8,6 +8,25 @@ from taozhi.application.common.task_guard import validate_task_execution
 from taozhi.domain.errors import Denied
 
 
+def _build_context_header(doc: dict[str, Any]) -> str:
+    """从文档标题、分类、适用渠道与有效期构造切片上下文头信息。"""
+    parts: list[str] = []
+    title = str(doc.get("title") or "").strip()
+    if title:
+        parts.append(f"《{title}》")
+    category = str(doc.get("category") or "").strip()
+    if category:
+        parts.append(f"分类:{category}")
+    channel = str(doc.get("channel") or "").strip()
+    if channel:
+        parts.append(f"渠道:{channel}")
+    eff = doc.get("effective_from")
+    exp = doc.get("expires_at")
+    if eff or exp:
+        parts.append(f"有效期:{eff or ''}~{exp or ''}")
+    return " ".join(parts)
+
+
 def process_ingestion_job(store: Any, job: dict[str, Any]) -> None:
     """执行文档解析、语义切片、向量编码与发布审批流提交。"""
     state = {"job_id": job["id"], "run_version": job["run_version"]}
@@ -21,7 +40,8 @@ def process_ingestion_job(store: Any, job: dict[str, Any]) -> None:
         body, pages = store.ingest.parse(store.blob_store.open_blob(p.tenant_id, v["blob_name"]), v["mime_type"])
     else:
         body, pages = v["body"], [(0, v["body"])]
-    chunks = store.ingest.split(pages, d["id"], d["current_version"])
+    context_header = _build_context_header(d)
+    chunks = store.ingest.split(pages, d["id"], d["current_version"], context_header=context_header)
     with store.connection() as c:
         vectors = store.index_cache.encode_index(c, p.tenant_id, [(d["title"], ch["text"]) for ch in chunks])
     validate_task_execution(state, "建立版本索引与发布申请", 75)
