@@ -55,6 +55,22 @@ window.fetch = async (url, init = {}) => {
     return Response.json({id: 'running'}, {status: 201})
   }
   if (url === '/api/tasks') return Response.json({items: tasks})
+  if (url.endsWith('/thread') && url.startsWith('/api/tasks/')) {
+    const id = url.slice('/api/tasks/'.length, -'/thread'.length)
+    if (id === 'conv_turn_2') {
+      return Response.json({items: [tasks.find(t => t.id === 'internal'), tasks.find(t => t.id === 'conv_turn_2')].filter(Boolean)})
+    }
+    const single = tasks.find(task => task.id === id)
+    return Response.json({items: single ? [single] : []})
+  }
+  if (url.endsWith('/feedback') && url.startsWith('/api/tasks/') && init.method === 'POST') {
+    const id = url.slice('/api/tasks/'.length, -'/feedback'.length)
+    const body = JSON.parse(init.body)
+    const target = tasks.find(t => t.id === id)
+    const saved = {id: 'fb_' + id, job_id: id, rating: body.rating, reason: body.reason || '', comment: body.comment || ''}
+    if (target) target.feedback = saved
+    return Response.json(saved)
+  }
   if (url.startsWith('/api/tasks/')) {
     if (url === '/api/tasks/internal' && delayInternal) await new Promise(resolve => { releaseOldDetail = resolve })
     return Response.json(tasks.find(task => url.endsWith('/' + task.id)))
@@ -125,6 +141,11 @@ async function exerciseWorkspace() {
   button('继续追问').click()
   await until(() => submitted.question === '追问线上渠道支持吗？', '未发送多轮追问')
   assert(submitted.conversation_id === 'internal', '多轮追问未携带原任务会话标识')
+  await until(() => visible('共 2 轮对话') && visible('第 1 轮') && visible('第 2 轮'), '未渲染连续多轮对话时间线')
+  const helpfulBtn = main().querySelector('.knowledge-turn.is-active .knowledge-feedback button')
+  assert(helpfulBtn && helpfulBtn.textContent.includes('有帮助'), '当前问答未展示满意反馈按钮')
+  helpfulBtn.click()
+  await until(() => visible('已标记：有帮助'), '提交答案反馈后未更新状态')
 
   await selectQuestion('合成原文问题', '授权原文摘录')
   assert(button('补充条件再问'), '有待核实事项的原文不能补问')
