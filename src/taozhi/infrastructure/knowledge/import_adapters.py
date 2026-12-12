@@ -71,7 +71,7 @@ class ElasticLexicalIndex(LexicalIndex):
         """替换一份文档的 ES 索引。"""
         if not es_index.available():
             return
-        es_index.delete_chunks(doc_id, version)
+        es_index.delete_chunks(doc_id, version, tenant_id=tenant_id)
         with database_connection() as conn:
             rows = fetch_all(
                 conn,
@@ -84,7 +84,7 @@ class ElasticLexicalIndex(LexicalIndex):
     def delete(self, tenant_id: str, doc_id: str, version: int) -> None:
         """删除一份文档的 ES 索引。"""
         if es_index.available():
-            es_index.delete_chunks(doc_id, version)
+            es_index.delete_chunks(doc_id, version, tenant_id=tenant_id)
 
 
 class StorageBlobStore(BlobStore):

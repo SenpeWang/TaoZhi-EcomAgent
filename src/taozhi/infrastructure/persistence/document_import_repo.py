@@ -51,9 +51,9 @@ class DocumentImportRepository(DocumentRepository):
             conn.execute("DELETE FROM document_versions WHERE document_id=%s", (spec.doc_id,))
             conn.execute("DELETE FROM documents WHERE tenant_id=%s AND id=%s", (tenant_id, spec.doc_id))
             conn.execute(
-                "INSERT INTO documents(id,tenant_id,node_id,creator_id,title,scope,level,ai_allowed,state,"
-                "current_version,doc_kind) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'published',1,'business')",
-                (spec.doc_id, tenant_id, node["id"], creator_id, spec.title, spec.scope, spec.level,
+                "INSERT INTO documents(id,tenant_id,node_id,creator_id,title,category,scope,level,ai_allowed,state,"
+                "current_version,doc_kind) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,'published',1,'business')",
+                (spec.doc_id, tenant_id, node["id"], creator_id, spec.title, spec.category, spec.scope, spec.level,
                  spec.ai_allowed),
             )
             conn.execute(

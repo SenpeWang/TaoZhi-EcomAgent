@@ -99,5 +99,57 @@ def test_import_parses_and_persists_without_repository_access():
     assert result.imported == 1 and result.purged == 3 and result.chunks == 1
     assert repo.saved[0][0].doc_id == "DOC_001"
     assert repo.saved[0][1].startswith("# 标题")
+    assert repo.saved[0][4][0].text.startswith("[《制度》 分类:企业治理")
     assert blobs.names == ["blob_1.pdf"]
     assert index.replaced[0][0] == "DOC_001"
+
+
+def test_es_delete_chunks_uses_boolean_refresh_and_skips_missing_index(monkeypatch):
+    """ES 9.x delete_by_query 仅接受布尔 refresh，且索引不存在时直接跳过。"""
+    from types import SimpleNamespace
+
+    from taozhi.infrastructure.knowledge import es_index
+
+    calls: list[dict] = []
+    state = {"exists": False}
+    fake_es = SimpleNamespace(
+        indices=SimpleNamespace(exists=lambda *, index: state["exists"]),
+        delete_by_query=lambda **kwargs: calls.append(kwargs),
+    )
+    monkeypatch.setattr(es_index, "_client", lambda: (fake_es, "chunks"))
+
+    es_index.delete_chunks("DOC_001", 1, tenant_id="mofa")
+    assert calls == []
+
+    state["exists"] = True
+    es_index.delete_chunks("DOC_001", 1, tenant_id="mofa")
+    assert len(calls) == 1
+    assert calls[0]["refresh"] is True
+    assert {"term": {"tenant_id": "mofa"}} in calls[0]["query"]["bool"]["filter"]
+
+
+def test_es_ensure_index_ignores_concurrent_already_exists(monkeypatch):
+    """并发或超时重试创建同索引时，ensure_index 幂等忽略 resource_already_exists_exception。"""
+    from types import SimpleNamespace
+
+    from taozhi.infrastructure.knowledge import es_index
+
+    health_calls: list[dict] = []
+
+    def create_already_exists(**kwargs):
+        """模拟 ES 超时重试返回索引已存在异常。"""
+        raise RuntimeError("BadRequestError(400, 'resource_already_exists_exception', 'index [chunks] already exists')")
+
+    fake_es = SimpleNamespace(
+        indices=SimpleNamespace(
+            exists=lambda *, index: False,
+            analyze=lambda **kwargs: None,
+            create=create_already_exists,
+        ),
+        cluster=SimpleNamespace(health=lambda **kwargs: health_calls.append(kwargs)),
+    )
+    monkeypatch.setattr(es_index, "_client", lambda: (fake_es, "chunks"))
+
+    es_index.ensure_index()
+    assert len(health_calls) == 1
+    assert health_calls[0]["index"] == "chunks"

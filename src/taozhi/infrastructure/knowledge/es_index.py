@@ -65,7 +65,7 @@ def _client():
     cfg = load_config()
     with _CLIENT_LOCK:
         if _ES_CLIENT is None or _ES_URL != cfg.es_url:
-            _ES_CLIENT = Elasticsearch(cfg.es_url, request_timeout=10, retry_on_timeout=True)
+            _ES_CLIENT = Elasticsearch(cfg.es_url, request_timeout=30, retry_on_timeout=True)
             _ES_URL = cfg.es_url
         return _ES_CLIENT, cfg.es_index
 
@@ -86,7 +86,11 @@ def ensure_index() -> None:
     """确保目标切片索引存在并等待主分片就绪。"""
     es, index = _client()
     if not es.indices.exists(index=index):
-        es.indices.create(index=index, **index_mapping(es))
+        try:
+            es.indices.create(index=index, **index_mapping(es))
+        except Exception as exc:
+            if "resource_already_exists_exception" not in str(exc):
+                raise
         es.cluster.health(index=index, wait_for_status="yellow", timeout="30s")
 
 
@@ -138,6 +142,8 @@ def index_chunks(rows) -> int:
 def delete_chunks(document_id: str, version=None, *, tenant_id: str | None = None) -> None:
     """按文档标识及可选版本号与租户过滤从 ES 索引中删除对应切片。"""
     es, index = _client()
+    if not es.indices.exists(index=index):
+        return
     filters: list[dict] = [{"term": {"document_id": document_id}}]
     if tenant_id:
         filters.append({"term": {"tenant_id": tenant_id}})
@@ -146,7 +152,7 @@ def delete_chunks(document_id: str, version=None, *, tenant_id: str | None = Non
     es.delete_by_query(
         index=index,
         query={"bool": {"filter": filters}},
-        refresh="wait_for",
+        refresh=True,
     )
 
 

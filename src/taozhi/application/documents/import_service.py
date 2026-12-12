@@ -26,6 +26,14 @@ class ImportResult:
     purged: int
 
 
+def _context_header(spec: DocumentSpec) -> str:
+    """构造与在线入库一致的文档级切片上下文前缀。"""
+    parts = [f"《{spec.title.strip()}》"] if spec.title.strip() else []
+    if spec.category.strip():
+        parts.append(f"分类:{spec.category.strip()}")
+    return " ".join(parts)
+
+
 class DocumentImportService:
     """按清单正常解析 PDF、切片、向量化并写入文档与 BM25 索引。"""
 
@@ -58,12 +66,19 @@ class DocumentImportService:
             blob_name = self._ids.new("blob") + suffix
             self._blobs.put(tenant_id, blob_name, data)
             raw_chunks = split_document_chunks(
-                parsed.pages, spec.doc_id, 1, max_tokens=self._chunk_max_tokens,
+                parsed.pages,
+                spec.doc_id,
+                1,
+                max_tokens=self._chunk_max_tokens,
                 overlap_tokens=self._chunk_overlap_tokens,
+                context_header=_context_header(spec),
             )
             chunks = [ChunkSpec(chunk["id"], chunk["ordinal"], chunk["page"], chunk["text"])
                       for chunk in raw_chunks]
-            vectors = self._embeddings.encode([f"{spec.title}\n{chunk.text}" for chunk in chunks])
+            title_prefix = spec.title.strip()
+            vectors = self._embeddings.encode(
+                [(f"{title_prefix}\n{chunk.text}" if title_prefix else chunk.text) for chunk in chunks]
+            )
             self._repo.save(tenant_id, creator_id, spec, parsed.body, digest, blob_name, chunks, vectors)
             self._index.replace(tenant_id, spec.doc_id, 1, chunks)
             imported += 1
