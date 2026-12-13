@@ -113,6 +113,7 @@ def test_production_hardening_limits_and_security_options() -> None:
     """校验单一镜像构建、全容器日志轮转、内存限制、安全选项与容器资源边界。"""
     assert SERVICES["migrate"]["build"]["target"] == "app"
     assert SERVICES["embedding"]["build"]["target"] == "embedding"
+    assert SERVICES["elasticsearch"]["build"]["dockerfile"] == "Dockerfile.elasticsearch"
     assert "build" not in SERVICES["api"] and "build" not in SERVICES["worker"]
     for name, service in SERVICES.items():
         log_cfg = service["logging"]

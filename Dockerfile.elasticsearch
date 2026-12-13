@@ -1,0 +1,7 @@
+FROM docker.elastic.co/elasticsearch/elasticsearch:9.2.3
+ARG IK_PLUGIN_URL=https://release.infinilabs.com/analysis-ik/stable/elasticsearch-analysis-ik-9.2.3.zip
+RUN curl -fsSL "${IK_PLUGIN_URL}" -o /tmp/analysis-ik.zip \
+    && bin/elasticsearch-plugin install --batch file:///tmp/analysis-ik.zip \
+    && rm -f /tmp/analysis-ik.zip
+LABEL org.opencontainers.image.title="taozhi-ecomagent-elasticsearch" \
+      org.opencontainers.image.vendor="TaoZhi-EcomAgent"
