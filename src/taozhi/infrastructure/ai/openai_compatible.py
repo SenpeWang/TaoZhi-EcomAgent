@@ -88,6 +88,23 @@ class OpenAICompatibleProvider:
                 "__parse_error__": f"{type(exc).__name__}: {exc}",
             }
 
+    def _build_request(self, model: Model, context: Context, *, stream: bool) -> dict[str, Any]:
+        """构造 stream 与 complete 共用的标准 Chat Completions 请求载荷。"""
+        request: dict[str, Any] = {
+            "model": model.id,
+            "messages": self._messages(context),
+            "stream": stream,
+        }
+        if stream:
+            request["stream_options"] = {"include_usage": True}
+        if context.tools:
+            request["tools"] = [self._tool(tool) for tool in context.tools]
+        if context.max_tokens is not None:
+            request["max_tokens"] = int(context.max_tokens)
+        if context.response_format is not None:
+            request["response_format"] = dict(context.response_format)
+        return request
+
     def stream(self, model: Model, context: Context) -> Iterator[StreamEvent]:
         """调用 Chat Completions 并返回归一化事件流。"""
         tool_buffers: dict[int, dict[str, Any]] = {}
@@ -95,18 +112,7 @@ class OpenAICompatibleProvider:
         client: Any = None
         try:
             client = self._client_factory()
-            request: dict[str, Any] = {
-                "model": model.id,
-                "messages": self._messages(context),
-                "stream": True,
-                "stream_options": {"include_usage": True},
-            }
-            if context.tools:
-                request["tools"] = [self._tool(tool) for tool in context.tools]
-            if context.max_tokens is not None:
-                request["max_tokens"] = int(context.max_tokens)
-            if context.response_format is not None:
-                request["response_format"] = dict(context.response_format)
+            request = self._build_request(model, context, stream=True)
             for chunk in client.chat.completions.create(**request):
                 usage = self._usage(chunk) or usage
                 if not getattr(chunk, "choices", None):
@@ -147,57 +153,37 @@ class OpenAICompatibleProvider:
                 close()
 
     def complete(self, model: Model, context: Context) -> AssistantMessage:
-        """非流式完成：直接走 HTTP 传输层，保留结构化格式与畸形参数自纠。"""
-        import httpx
-
+        """非流式完成：统一走官方 OpenAI SDK 客户端，保留结构化格式与畸形参数自纠。"""
+        client: Any = None
         try:
-            request: dict[str, Any] = {
-                "model": model.id,
-                "messages": self._messages(context),
-                "stream": False,
-            }
-            if context.tools:
-                request["tools"] = [self._tool(tool) for tool in context.tools]
-            if context.max_tokens is not None:
-                request["max_tokens"] = int(context.max_tokens)
-            if context.response_format is not None:
-                request["response_format"] = dict(context.response_format)
-            response = httpx.post(
-                self._config.base_url.rstrip("/") + "/chat/completions",
-                headers={"Authorization": f"Bearer {self._config.api_key}"},
-                json=request,
-                timeout=self._request_timeout(),
-            )
-            response.raise_for_status()
-            payload = response.json()
-            choice = payload["choices"][0]
-            message = choice.get("message") or {}
+            client = self._client_factory()
+            request = self._build_request(model, context, stream=False)
+            payload = client.chat.completions.create(**request)
+            choice = payload.choices[0]
+            message = getattr(choice, "message", None)
             calls = []
-            for index, call in enumerate(message.get("tool_calls") or []):
-                function = call.get("function") or {}
+            for index, call in enumerate(getattr(message, "tool_calls", None) or []):
+                function = getattr(call, "function", None)
                 calls.append(ToolCall(
-                    id=str(call.get("id") or f"call_{index}"),
-                    name=str(function.get("name") or ""),
-                    arguments=self._parse_tool_arguments(str(function.get("arguments") or "{}")),
+                    id=str(getattr(call, "id", None) or f"call_{index}"),
+                    name=str(getattr(function, "name", None) or ""),
+                    arguments=self._parse_tool_arguments(str(getattr(function, "arguments", None) or "{}")),
                 ))
-            finish = str(choice.get("finish_reason") or "")
-            usage = payload.get("usage") or {}
-            details = usage.get("prompt_tokens_details") or {}
+            finish = str(getattr(choice, "finish_reason", None) or "")
             return AssistantMessage(
-                content=str(message.get("content") or ""),
+                content=str(getattr(message, "content", None) or ""),
                 tool_calls=tuple(calls),
                 stop_reason=(
                     "tool_calls" if calls else "length" if finish == "length" else "stop"
                 ),
-                usage=Usage(
-                    input_tokens=int(usage.get("prompt_tokens") or 0),
-                    output_tokens=int(usage.get("completion_tokens") or 0),
-                    cache_read_tokens=(int(details["cached_tokens"]) if details.get("cached_tokens") is not None else None),
-                    total_tokens=int(usage.get("total_tokens") or 0) or None,
-                ),
+                usage=self._usage(payload),
             )
         except Exception as exc:
             return AssistantMessage(stop_reason="error", error=f"{type(exc).__name__}: {exc}")
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
 
     @staticmethod
     def _tool(tool: Tool) -> dict[str, Any]:

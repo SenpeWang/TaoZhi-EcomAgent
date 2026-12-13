@@ -104,3 +104,48 @@ def test_provider_error_is_encoded_in_stream() -> None:
     events = list(provider.stream(_model(), Context(system_prompt="sys", messages=())))
     assert [event.type for event in events] == ["error", "done"]
     assert "upstream down" in events[0].error
+
+
+def test_complete_uses_openai_sdk_for_text_tool_calls_and_errors() -> None:
+    """complete 通过官方 SDK 路径处理文本、畸形工具参数自纠与异常收口。"""
+    response = SimpleNamespace(
+        choices=[
+            SimpleNamespace(
+                finish_reason="tool_calls",
+                message=SimpleNamespace(
+                    content="已检查",
+                    tool_calls=[
+                        SimpleNamespace(
+                            id="call_ok",
+                            function=SimpleNamespace(name="search", arguments='{"q": "pd"}'),
+                        ),
+                        SimpleNamespace(
+                            id="call_bad",
+                            function=SimpleNamespace(name="search", arguments="{bad json"),
+                        ),
+                    ],
+                ),
+            )
+        ],
+        usage=SimpleNamespace(
+            prompt_tokens=20,
+            completion_tokens=6,
+            total_tokens=26,
+            prompt_tokens_details=SimpleNamespace(cached_tokens=8),
+        ),
+    )
+    provider, completions = _provider([])
+    completions.create = lambda **kwargs: (completions.requests.append(kwargs) or response)
+    msg = provider.complete(_model(), Context(system_prompt="sys", messages=(UserMessage("hi"),)))
+    assert completions.requests[0]["stream"] is False
+    assert "stream_options" not in completions.requests[0]
+    assert msg.stop_reason == "tool_calls"
+    assert msg.content == "已检查"
+    assert msg.usage.input_tokens == 20 and msg.usage.cache_read_tokens == 8
+    assert msg.tool_calls[0].arguments == {"q": "pd"}
+    assert "__malformed_json__" in msg.tool_calls[1].arguments
+
+    completions.create = lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("sdk boom"))
+    err = provider.complete(_model(), Context(system_prompt="sys", messages=()))
+    assert err.stop_reason == "error"
+    assert "sdk boom" in err.error
