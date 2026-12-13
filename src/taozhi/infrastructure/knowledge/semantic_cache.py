@@ -45,6 +45,7 @@ class CacheEntry:
     fact_question: bytes = b""
     acl_scope_hash: str = ""
     model_tag: str = ""
+    tenant_epoch: int = 0
 
 
 _BUSINESS_FACT = re.compile(
@@ -128,15 +129,17 @@ class SemanticCache:
                 self._inflight.pop(key, None)
         evt.set()
 
-    def _sync_epoch_unlocked(self, tenant_id: str, epoch: Optional[int]) -> None:
-        """在持有锁的前提下比对租户代际版本；若发生跨进程撤权或删改则清空旧缓存。"""
+    def _sync_epoch_unlocked(self, tenant_id: str, epoch: Optional[int]) -> bool:
+        """在持有锁的前提下比对租户代际版本；发生跨进程撤权或删改时清空旧缓存并通知清理库表。"""
         if epoch is None:
-            return
+            return False
         prev = self._tenant_epochs.get(tenant_id)
-        if prev is not None and prev != int(epoch):
+        changed = prev is not None and prev != int(epoch)
+        if changed:
             self._entries.pop(tenant_id, None)
             self._matrices.pop(tenant_id, None)
         self._tenant_epochs[tenant_id] = int(epoch)
+        return changed
 
     def _rebuild_matrix(self, tenant_id: str) -> None:
         """重构租户向量矩阵，供矩阵点积批量加速。"""
@@ -146,28 +149,55 @@ class SemanticCache:
         else:
             self._matrices[tenant_id] = np.vstack([e.embedding for e in entries])
 
+    def _insert_l1_unlocked(self, tenant_id: str, entry: CacheEntry) -> None:
+        """在持有锁的前提下写入进程内 L1 矩阵索引（去重、维度切换清理与 LRU 淘汰）。"""
+        entries = self._entries.setdefault(tenant_id, [])
+        if any(item.id == entry.id for item in entries):
+            return
+        if entries and len(entries[0].embedding) != len(entry.embedding):
+            entries.clear()
+            self._matrices.pop(tenant_id, None)
+        if len(entries) >= self.max_entries_per_tenant:
+            entries.sort(key=lambda x: (x.hits, x.created_at))
+            entries.pop(0)
+            entries.append(entry)
+            self._rebuild_matrix(tenant_id)
+        else:
+            entries.append(entry)
+            existing = self._matrices.get(tenant_id)
+            row = entry.embedding.reshape(1, -1)
+            self._matrices[tenant_id] = row if existing is None else np.vstack([existing, row])
+
     def _pg_lookup(
         self,
         tenant_id: str,
         q_vec: np.ndarray,
         acl_scope_hash: str,
         effective_tag: str,
-    ) -> Optional[CacheEntry]:
-        """跨副本回源查询 PostgreSQL semantic_cache_entries 表（失败或无配置时静默跳过）。"""
+        epoch: Optional[int] = None,
+    ) -> List[CacheEntry]:
+        """跨副本回源查询 PostgreSQL semantic_cache_entries 表，返回达到阈值的所有候选条目。"""
         if not self._pg_sync or len(q_vec) != 512:
-            return None
+            return []
+        candidates: List[CacheEntry] = []
         try:
             from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
+            where = "WHERE tenant_id=%s AND acl_scope_hash=%s AND model_tag=%s AND expires_at>now()"
+            params: List[Any] = [tenant_id, acl_scope_hash, effective_tag]
+            if epoch is not None:
+                where += " AND tenant_epoch=%s"
+                params.append(int(epoch))
+            params.append(q_vec)
             with database_connection() as conn:
                 with conn.transaction():
                     rows = fetch_all(
                         conn,
-                        "SELECT entry_id,embedding,response_payload,doc_ids "
+                        "SELECT entry_id,embedding,response_payload,doc_ids,tenant_epoch,hits "
                         "FROM semantic_cache_entries "
-                        "WHERE tenant_id=%s AND acl_scope_hash=%s AND model_tag=%s AND expires_at>now() "
+                        f"{where} "
                         "ORDER BY embedding <=> %s::vector LIMIT 5",
-                        (tenant_id, acl_scope_hash, effective_tag, q_vec),
+                        tuple(params),
                     )
             for row in rows:
                 emb = to_vector(row.get("embedding"))
@@ -176,26 +206,60 @@ class SemanticCache:
                 if float(np.dot(emb, q_vec)) < self.similarity_threshold:
                     continue
                 payload = row.get("response_payload") or {}
-                return CacheEntry(
-                    id=str(row["entry_id"]),
-                    embedding=emb,
-                    answer=str(payload.get("answer") or ""),
-                    citations=list(payload.get("citations") or []),
-                    sources=list(payload.get("sources") or []),
-                    input_level=int(payload.get("input_level") or 1),
-                    created_at=time.monotonic(),
-                    redacted=bool(payload.get("redacted", False)),
-                    entities=tuple(payload.get("entities") or ()),
-                    fact_question=bytes.fromhex(payload["fact_question_hex"]) if payload.get("fact_question_hex") else b"",
-                    acl_scope_hash=acl_scope_hash,
-                    model_tag=effective_tag,
+                candidates.append(
+                    CacheEntry(
+                        id=str(row["entry_id"]),
+                        embedding=emb,
+                        answer=str(payload.get("answer") or ""),
+                        citations=list(payload.get("citations") or []),
+                        sources=list(payload.get("sources") or []),
+                        input_level=int(payload.get("input_level") or 1),
+                        created_at=time.monotonic(),
+                        hits=int(row.get("hits") or 0),
+                        redacted=bool(payload.get("redacted", False)),
+                        entities=tuple(payload.get("entities") or ()),
+                        fact_question=bytes.fromhex(payload["fact_question_hex"]) if payload.get("fact_question_hex") else b"",
+                        acl_scope_hash=acl_scope_hash,
+                        model_tag=effective_tag,
+                        tenant_epoch=int(row.get("tenant_epoch") or 0),
+                    )
                 )
         except Exception as exc:
             record_diagnostic("storage.semantic_cache", "fallback", exc)
-        return None
+        return candidates
+
+    def _pg_touch_hit(self, tenant_id: str, entry_id: str) -> None:
+        """尽最大努力递增 PostgreSQL 共享语义缓存条目命中次数。"""
+        if not self._pg_sync:
+            return
+        try:
+            from taozhi.infrastructure.persistence.database import database_connection
+
+            with database_connection() as conn, conn.transaction():
+                conn.execute(
+                    "UPDATE semantic_cache_entries SET hits = hits + 1 WHERE tenant_id=%s AND entry_id=%s",
+                    (tenant_id, entry_id),
+                )
+        except Exception as exc:
+            record_diagnostic("storage.semantic_cache", "skipped", exc)
+
+    def _pg_evict_stale_epoch(self, tenant_id: str, epoch: int) -> None:
+        """租户代际升级后清理旧纪元 PostgreSQL 共享缓存条目。"""
+        if not self._pg_sync:
+            return
+        try:
+            from taozhi.infrastructure.persistence.database import database_connection
+
+            with database_connection() as conn, conn.transaction():
+                conn.execute(
+                    "DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND tenant_epoch < %s",
+                    (tenant_id, int(epoch)),
+                )
+        except Exception as exc:
+            record_diagnostic("storage.semantic_cache", "skipped", exc)
 
     def _pg_store(self, tenant_id: str, query: str, entry: CacheEntry) -> None:
-        """尽最大努力将新缓存条目同步至 PostgreSQL semantic_cache_entries（失败不影响内存缓存）。"""
+        """尽最大努力将新缓存条目同步至 PostgreSQL semantic_cache_entries 并清理过期行。"""
         if not self._pg_sync or len(entry.embedding) != 512:
             return
         try:
@@ -213,15 +277,21 @@ class SemanticCache:
             doc_ids = [str(s.get("document_id") or "") for s in entry.sources if s.get("document_id")]
             with database_connection() as conn, conn.transaction():
                 conn.execute(
+                    "DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND expires_at <= now()",
+                    (tenant_id,),
+                )
+                conn.execute(
                     "INSERT INTO semantic_cache_entries("
-                    "entry_id,tenant_id,acl_scope_hash,model_tag,question_text,embedding,response_payload,doc_ids,expires_at"
-                    ") VALUES(%s,%s,%s,%s,%s,%s,%s,%s,now() + make_interval(secs => %s)) "
+                    "entry_id,tenant_id,acl_scope_hash,model_tag,tenant_epoch,hits,question_text,embedding,response_payload,doc_ids,expires_at"
+                    ") VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,now() + make_interval(secs => %s)) "
                     "ON CONFLICT (entry_id) DO NOTHING",
                     (
                         entry.id,
                         tenant_id,
                         entry.acl_scope_hash,
                         entry.model_tag,
+                        entry.tenant_epoch,
+                        entry.hits,
                         query,
                         entry.embedding,
                         as_jsonb(payload),
@@ -261,16 +331,20 @@ class SemanticCache:
             return None
 
         with self._lock:
-            self._sync_epoch_unlocked(tenant_id, epoch)
+            epoch_changed = self._sync_epoch_unlocked(tenant_id, epoch)
             entries_ref = self._entries.get(tenant_id, [])
             matrix = self._matrices.get(tenant_id)
             snapshot_entries = list(entries_ref) if (entries_ref and matrix is not None and matrix.shape[1] == len(q_vec)) else []
+
+        if epoch_changed and epoch is not None:
+            self._pg_evict_stale_epoch(tenant_id, int(epoch))
 
         q_entities = _norm_entities(query)
         fact_question = _fact_question(query)
         matched_entry: Optional[CacheEntry] = None
         best_sim = 0.0
         expired_ids: Set[str] = set()
+        pg_hit = False
 
         if snapshot_entries and matrix is not None:
             sims = np.dot(matrix[:len(snapshot_entries)], q_vec)
@@ -296,18 +370,21 @@ class SemanticCache:
                 break
 
         if matched_entry is None and self._pg_sync:
-            pg_entry = self._pg_lookup(tenant_id, q_vec, acl_scope_hash, effective_tag)
-            if (
-                pg_entry is not None
-                and (not exclude_ids or pg_entry.id not in exclude_ids)
-                and pg_entry.input_level <= input_level
-                and pg_entry.entities == q_entities
-                and pg_entry.fact_question == fact_question
-                and not (boss and pg_entry.redacted)
-            ):
+            for pg_entry in self._pg_lookup(tenant_id, q_vec, acl_scope_hash, effective_tag, epoch=epoch):
+                if exclude_ids and pg_entry.id in exclude_ids:
+                    continue
+                if pg_entry.input_level > input_level:
+                    continue
+                if pg_entry.entities != q_entities or pg_entry.fact_question != fact_question:
+                    continue
+                if boss and pg_entry.redacted:
+                    continue
                 matched_entry = pg_entry
                 best_sim = float(np.dot(pg_entry.embedding, q_vec))
+                pg_hit = True
+                break
 
+        hit_payload: Optional[Dict[str, Any]] = None
         if expired_ids or matched_entry is not None:
             with self._lock:
                 if expired_ids and tenant_id in self._entries:
@@ -316,6 +393,8 @@ class SemanticCache:
                         self._entries[tenant_id] = kept
                         self._rebuild_matrix(tenant_id)
                 if matched_entry is not None:
+                    if pg_hit:
+                        self._insert_l1_unlocked(tenant_id, matched_entry)
                     matched_entry.hits += 1
                     self._hits += 1
                     answer = matched_entry.answer
@@ -328,7 +407,7 @@ class SemanticCache:
                         ]
                     elapsed = (time.monotonic() - t0) * 1000
                     logger.info("语义缓存命中（相似度 %.4f，耗时 %.2f 毫秒）", best_sim, elapsed)
-                    return {
+                    hit_payload = {
                         "entry_id": matched_entry.id,
                         "cache_hit": True,
                         "similarity": round(best_sim, 4),
@@ -337,6 +416,10 @@ class SemanticCache:
                         "sources": matched_entry.sources,
                         "latency_ms": round(elapsed, 2),
                     }
+        if hit_payload is not None:
+            if pg_hit:
+                self._pg_touch_hit(tenant_id, hit_payload["entry_id"])
+            return hit_payload
 
         with self._lock:
             self._misses += 1
@@ -382,25 +465,15 @@ class SemanticCache:
             fact_question=_fact_question(query),
             acl_scope_hash=acl_scope_hash,
             model_tag=effective_tag,
+            tenant_epoch=int(epoch or 0),
         )
 
         with self._lock:
-            self._sync_epoch_unlocked(tenant_id, epoch)
-            entries = self._entries.setdefault(tenant_id, [])
-            if entries and len(entries[0].embedding) != len(q_vec):
-                entries.clear()
-                self._matrices.pop(tenant_id, None)
-            if len(entries) >= self.max_entries_per_tenant:
-                entries.sort(key=lambda x: (x.hits, x.created_at))
-                entries.pop(0)
-                entries.append(entry)
-                self._rebuild_matrix(tenant_id)
-            else:
-                entries.append(entry)
-                existing = self._matrices.get(tenant_id)
-                row = q_vec.reshape(1, -1)
-                self._matrices[tenant_id] = row if existing is None else np.vstack([existing, row])
+            epoch_changed = self._sync_epoch_unlocked(tenant_id, epoch)
+            self._insert_l1_unlocked(tenant_id, entry)
 
+        if epoch_changed and epoch is not None:
+            self._pg_evict_stale_epoch(tenant_id, int(epoch))
         self._pg_store(tenant_id, query, entry)
         return True
 
@@ -500,6 +573,7 @@ class SemanticCache:
                 "total_requests": total,
                 "hit_rate": round(hit_rate, 4),
                 "total_cached_entries": total_entries,
+                "pg_sync": self._pg_sync,
             }
 
 

@@ -11,3 +11,4 @@ Alembic 数据库迁移脚本目录，所有已发布迁移文件只追加、不
 | `005_production_rag_and_memory.py` | `005_production_rag_and_memory` | 为 `documents` 增加 `published_version`，新增 `es_sync_outbox`、`semantic_cache_entries`、`long_term_memory_facts` 与 `long_term_memory_rules` |
 | `006_bi_job_kind.py` | `006_bi_job_kind` | 扩展 `jobs.kind` 支持 `bi`，更新指标来源校验与轨迹中心部分索引 |
 | `007_enterprise_knowledge_governance.py` | `007_enterprise_knowledge_governance` | 扩展文档时效与渠道分类元数据，并创建问答反馈与知识缺口治理表 |
+| `008_semantic_cache_production_indexes.py` | `008_semantic_cache_production_indexes` | 为 `semantic_cache_entries` 增加 `tenant_epoch`/`hits` 列及 pgvector HNSW、GIN(doc_ids) 与纪元索引，支撑多副本 Worker 共享语义缓存 |

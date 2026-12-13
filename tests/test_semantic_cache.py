@@ -178,3 +178,85 @@ def test_policy_cache_preserves_channel_and_time_conditions(cache):
     assert cache.get("t1", "本店线下渠道的保修期？") is None
     assert cache.get("t1", "本店线上渠道的保修期是否变更？") is None
     assert cache.get("t1", "本店线上渠道的保修期?")["answer"] == "以所引线上条款为准"
+
+
+def test_pg_sync_filters_epoch_skips_occluding_redacted_and_backfills_l1(monkeypatch):
+    """PG 共享语义缓存按 tenant_epoch 过滤、跳过更高相似度的已脱敏候选、回填 L1 并累计 hits。"""
+    from contextlib import contextmanager
+    import taozhi.infrastructure.persistence.database as db_mod
+
+    monkeypatch.setattr(sc, "embedding_available", lambda: True)
+    vec = np.ones((1, 512), dtype="float32") / np.sqrt(512)
+    monkeypatch.setattr(sc, "encode_query", lambda q: vec)
+
+    executed: list[tuple[str, tuple]] = []
+
+    class _Conn:
+        """内存伪造数据库连接。"""
+
+        @contextmanager
+        def transaction(self):
+            """假事务上下文。"""
+            yield
+
+        def execute(self, sql, params=()):
+            """记录写/删 SQL 与参数。"""
+            executed.append((sql, params))
+
+    @contextmanager
+    def fake_conn():
+        """提供伪造数据库连接。"""
+        yield _Conn()
+
+    fact_hex = sc._fact_question("退货周期几天").hex()
+    pg_rows = [
+        {
+            "entry_id": "sc_redacted",
+            "embedding": vec[0],
+            "response_payload": {
+                "answer": "脱敏版本",
+                "citations": [{"title": "T", "quote": "已脱敏"}],
+                "sources": [{"kind": "document", "document_id": "d1"}],
+                "input_level": 1,
+                "redacted": True,
+                "entities": [],
+                "fact_question_hex": fact_hex,
+            },
+            "doc_ids": ["d1"],
+            "tenant_epoch": 2,
+            "hits": 4,
+        },
+        {
+            "entry_id": "sc_raw",
+            "embedding": vec[0],
+            "response_payload": {
+                "answer": "原文版本",
+                "citations": [{"title": "T", "quote": "完整原文"}],
+                "sources": [{"kind": "document", "document_id": "d1"}],
+                "input_level": 1,
+                "redacted": False,
+                "entities": [],
+                "fact_question_hex": fact_hex,
+            },
+            "doc_ids": ["d1"],
+            "tenant_epoch": 2,
+            "hits": 1,
+        },
+    ]
+
+    monkeypatch.setattr(db_mod, "database_connection", fake_conn)
+    monkeypatch.setattr(db_mod, "fetch_all", lambda conn, sql, params: (executed.append((sql, params)) or pg_rows))
+
+    cache = SemanticCache(similarity_threshold=0.8, pg_sync=True)
+    hit = cache.get("t1", "退货周期几天", input_level=1, boss=True, epoch=2, acl_scope_hash="s1", model_tag="m1")
+    assert hit is not None
+    assert hit["entry_id"] == "sc_raw"
+    assert hit["answer"] == "原文版本"
+    assert cache.stats()["total_cached_entries"] == 1
+    assert cache.stats()["pg_sync"] is True
+    assert any("AND tenant_epoch=%s" in sql and 2 in params for sql, params in executed)
+    assert any("UPDATE semantic_cache_entries SET hits = hits + 1" in sql for sql, _ in executed)
+
+    monkeypatch.setattr(db_mod, "fetch_all", lambda conn, sql, params: [])
+    assert cache.get("t1", "退货周期几天", input_level=1, boss=True, epoch=3, acl_scope_hash="s1", model_tag="m1") is None
+    assert any("DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND tenant_epoch < %s" in sql and params == ("t1", 3) for sql, params in executed)
