@@ -10,7 +10,7 @@ from typing import Any, List, Optional, Tuple
 
 from taozhi.config import resolve_setting
 from taozhi.domain.errors import Denied
-from taozhi.domain.ranking import split_document_chunks
+from taozhi.infrastructure.knowledge.chunker import StructureAwareChunker
 
 
 def validate_upload(name: str, data: bytes) -> str:
@@ -81,7 +81,7 @@ def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]
     Returns:
         按页的识别文本；识别库不可用时返回空列表。
     """
-    import fitz
+    import pymupdf as fitz
 
     engine = _get_ocr_engine()
     results: List[Tuple[int, str]] = []
@@ -122,13 +122,27 @@ def _stitch_cross_page_lines(pages: List[Tuple[int, str]]) -> List[Tuple[int, st
     return [(p, t) for p, t in stitched if t.strip()] or pages
 
 
-def _format_matrix_markdown(rows: list[list[Any]]) -> str:
-    """将二维单元格矩阵序列化为 Markdown 表格并过滤全空行。"""
+_CJK_OR_DIGIT_END_RE = re.compile(r"[\u4e00-\u9fff0-9]$")
+_CJK_START_RE = re.compile(r"^[\u4e00-\u9fff，。！？；：、）]")
+_STRUCT_PREV_END_RE = re.compile(r"[。！？!?；;：:）)”\"》】\]\}]$")
+_STRUCT_HEAD_RE = re.compile(r"^(?:#{1,6}\s|[-*•]\s|\d+[.、）)]\s*|（\d+）|表\s*\d+|图\s*\d+|第[一二三四五六七八九十百千0-9]+章|\|)")
+_CHAPTER_RE = re.compile(r"第[一二三四五六七八九十百千0-9]+章")
+_DIGIT_RE = re.compile(r"\d+")
+_STANDALONE_PAGE_NUM_RE = re.compile(r"^(?:第\s*\d+\s*页|\d+(?:\s*/\s*\d+)?)$")
+
+
+def _clean_table_rows(rows: list[list[Any]]) -> list[list[str]]:
+    """清洗二维表格单元格空白与竖线转义，并过滤全空行。"""
     cleaned_rows: list[list[str]] = []
     for row in rows:
         cells = [" ".join(str(cell or "").split()).replace("|", "\\|") for cell in row]
         if any(cells):
             cleaned_rows.append(cells)
+    return cleaned_rows
+
+
+def _format_cleaned_table_markdown(cleaned_rows: list[list[str]]) -> str:
+    """将已清洗的非空单元格矩阵序列化为 Markdown 表格。"""
     if not cleaned_rows:
         return ""
     width = max(len(r) for r in cleaned_rows)
@@ -139,52 +153,186 @@ def _format_matrix_markdown(rows: list[list[Any]]) -> str:
     return "\n".join(lines)
 
 
+def _format_matrix_markdown(rows: list[list[Any]]) -> str:
+    """将二维单元格矩阵序列化为 Markdown 表格并过滤全空行。"""
+    return _format_cleaned_table_markdown(_clean_table_rows(rows))
+
+
+def _box_contained(
+    inner: tuple[float, float, float, float],
+    outer: tuple[float, float, float, float],
+    margin: float = 3.0,
+) -> bool:
+    """判断矩形包围盒 inner 是否完全落在 outer 内部。"""
+    return (
+        inner[0] >= outer[0] - margin
+        and inner[1] >= outer[1] - margin
+        and inner[2] <= outer[2] + margin
+        and inner[3] <= outer[3] + margin
+    )
+
+
+def _is_valid_table(cleaned_rows: list[list[str]]) -> bool:
+    """过滤单行伪表、单字拆格假表与过稀疏的流程图框。"""
+    if len(cleaned_rows) < 2:
+        return False
+    width = max(len(r) for r in cleaned_rows)
+    if width < 2:
+        return False
+    non_empty = [cell for row in cleaned_rows for cell in row if cell]
+    if len(non_empty) / (len(cleaned_rows) * width) < 0.35:
+        return False
+    if all(len(cell) == 1 for cell in non_empty) and not any(ch.isdigit() for cell in non_empty for ch in cell):
+        return False
+    return True
+
+
+def _normalize_margin_text(text: str) -> str:
+    """对页眉/页脚候选文本执行数字与章号归一化，用于跨页重复统计。"""
+    normalized = _CHAPTER_RE.sub("第#章", str(text or ""))
+    normalized = _DIGIT_RE.sub("#", normalized)
+    return re.sub(r"\s+", " ", normalized).strip()
+
+
+def _in_margin_band(by0: float, by1: float, page_height: float) -> bool:
+    """判断文本块是否位于页面顶部 7% 或底部 7% 的页眉页脚带。"""
+    if page_height <= 0:
+        return False
+    return by1 <= page_height * 0.07 or by0 >= page_height * 0.93
+
+
+def _detect_margin_noise(pdf: Any) -> set[str]:
+    """统计跨页重复出现的页眉、页脚签名集合（少于 3 页时不触发）。"""
+    total_pages = len(pdf)
+    if total_pages < 3:
+        return set()
+    freq: dict[str, int] = {}
+    for page in pdf:
+        rect = getattr(page, "rect", None)
+        page_height = float(getattr(rect, "height", 0.0) or 0.0)
+        if page_height <= 0:
+            continue
+        seen_on_page: set[str] = set()
+        for block in page.get_text("blocks"):
+            if len(block) < 7 or block[6] != 0:
+                continue
+            by0, by1 = float(block[1]), float(block[3])
+            if not _in_margin_band(by0, by1, page_height):
+                continue
+            key = _normalize_margin_text(str(block[4] or ""))
+            if key:
+                seen_on_page.add(key)
+        for key in seen_on_page:
+            freq[key] = freq.get(key, 0) + 1
+    threshold = max(3, int(total_pages * 0.3))
+    return {key for key, count in freq.items() if count >= threshold}
+
+
+def _should_join_cjk_lines(prev_line: str, next_line: str) -> bool:
+    """判断上下两行是否属于中文硬折断行，应无缝拼合。"""
+    prev_s = prev_line.rstrip()
+    next_s = next_line.lstrip()
+    if not prev_s or not next_s:
+        return False
+    if _STRUCT_PREV_END_RE.search(prev_s):
+        return False
+    if _STRUCT_HEAD_RE.match(prev_s) or _STRUCT_HEAD_RE.match(next_s):
+        return False
+    return bool(_CJK_OR_DIGIT_END_RE.search(prev_s) and _CJK_START_RE.match(next_s))
+
+
+def _repair_cjk_line_wraps(text: str) -> str:
+    """合并同一正文块内由排版宽度导致的中文软折断行。"""
+    merged: list[str] = []
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            if merged and merged[-1] != "":
+                merged.append("")
+            continue
+        if merged and merged[-1] != "" and _should_join_cjk_lines(merged[-1], line):
+            merged[-1] = f"{merged[-1]}{line}"
+        else:
+            merged.append(line)
+    return "\n".join(merged).strip()
+
+
 def _point_in_any_box(x: float, y: float, boxes: list[tuple[float, float, float, float]]) -> bool:
     """判断坐标点是否落在任一已识别表格包围盒内（保留 2pt 容差）。"""
     return any(x0 - 2.0 <= x <= x1 + 2.0 and y0 - 2.0 <= y <= y1 + 2.0 for x0, y0, x1, y1 in boxes)
 
 
-def _extract_pdf_page_layout(page: Any) -> str:
-    """按版面顺序提取 PDF 单页正文与 Markdown 表格，避免表格内外文字重复或串列。"""
+def _extract_pdf_page_layout(page: Any, margin_noise: set[str] | None = None) -> str:
+    """按版面顺序提取 PDF 单页正文与有效 Markdown 表格，过滤嵌套假表、页眉页脚与中文断行。"""
     fallback_text = page.get_text("text")
+    rect = getattr(page, "rect", None)
+    page_height = float(getattr(rect, "height", 0.0) or 0.0)
+    candidates: list[tuple[tuple[float, float, float, float], float, list[list[str]]]] = []
     find_tables = getattr(page, "find_tables", None)
-    if not callable(find_tables):
-        return fallback_text
-    try:
-        table_finder = find_tables()
-        detected = list(getattr(table_finder, "tables", None) or table_finder or ())
-    except Exception:
-        return fallback_text
-    if not detected:
-        return fallback_text
-    elements: list[tuple[float, float, str]] = []
+    if callable(find_tables):
+        try:
+            table_finder = find_tables()
+            detected = list(getattr(table_finder, "tables", None) or table_finder or ())
+        except Exception:
+            detected = []
+        for table in detected:
+            bbox = getattr(table, "bbox", None)
+            if not bbox or len(bbox) != 4:
+                continue
+            cleaned_rows = _clean_table_rows(table.extract())
+            if not _is_valid_table(cleaned_rows):
+                continue
+            box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+            area = max(0.0, (box[2] - box[0]) * (box[3] - box[1]))
+            candidates.append((box, area, cleaned_rows))
+
+    elements: list[tuple[float, float, float, str, str]] = []
     table_boxes: list[tuple[float, float, float, float]] = []
-    for table in detected:
-        bbox = getattr(table, "bbox", None)
-        if not bbox or len(bbox) != 4:
+    for box, _, cleaned_rows in sorted(candidates, key=lambda item: item[1], reverse=True):
+        if any(_box_contained(box, kept) for kept in table_boxes):
             continue
-        rows = table.extract()
-        md = _format_matrix_markdown(rows)
+        md = _format_cleaned_table_markdown(cleaned_rows)
         if not md:
             continue
-        box = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
         table_boxes.append(box)
-        elements.append((box[1], box[0], md))
-    if not table_boxes:
-        return fallback_text
+        elements.append((box[1], box[3], box[0], "table", md))
+
     for block in page.get_text("blocks"):
         if len(block) < 7 or block[6] != 0:
             continue
         bx0, by0, bx1, by1 = float(block[0]), float(block[1]), float(block[2]), float(block[3])
-        if _point_in_any_box(0.5 * (bx0 + bx1), 0.5 * (by0 + by1), table_boxes):
+        if table_boxes and _point_in_any_box(0.5 * (bx0 + bx1), 0.5 * (by0 + by1), table_boxes):
             continue
-        content = str(block[4] or "").strip()
-        if content:
-            elements.append((by0, bx0, content))
+        raw_content = str(block[4] or "").strip()
+        if not raw_content:
+            continue
+        if _in_margin_band(by0, by1, page_height):
+            if _STANDALONE_PAGE_NUM_RE.fullmatch(raw_content):
+                continue
+            if margin_noise and _normalize_margin_text(raw_content) in margin_noise:
+                continue
+        repaired = _repair_cjk_line_wraps(raw_content)
+        if repaired:
+            elements.append((by0, by1, bx0, "text", repaired))
+
     if not elements:
         return fallback_text
-    elements.sort(key=lambda item: (round(item[0], 1), round(item[1], 1)))
-    return "\n\n".join(text for _, _, text in elements)
+    elements.sort(key=lambda item: (round(item[0], 1), round(item[2], 1)))
+    assembled: list[tuple[str, float, float, str]] = []
+    for by0, by1, bx0, kind, text in elements:
+        if (
+            assembled
+            and assembled[-1][0] == "text"
+            and kind == "text"
+            and (by0 - assembled[-1][1]) <= 4.0
+            and abs(bx0 - assembled[-1][2]) <= 4.0
+            and len(assembled[-1][3].splitlines()[-1].strip()) >= 18
+            and _should_join_cjk_lines(assembled[-1][3], text)
+        ):
+            assembled[-1] = ("text", by1, bx0, f"{assembled[-1][3].rstrip()}{text.lstrip()}")
+        else:
+            assembled.append((kind, by1, bx0, text))
+    return "\n\n".join(text for _, _, _, text in assembled)
 
 
 _MD_TABLE_SEP_RE = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+\s*$")
@@ -241,12 +389,13 @@ def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tu
     Returns:
         [(1-based 页码, 文本), ...]。
     """
-    import fitz
+    import pymupdf as fitz
 
     with fitz.open(stream=data, filetype="pdf") as pdf:
         if enforce_limits and (pdf.is_encrypted or len(pdf) > 200):
             raise Denied("暂不支持加密或超过 200 页的 PDF", "PARSE_LIMIT", 400)
-        pages = [(i + 1, _extract_pdf_page_layout(pdf[i])) for i in range(len(pdf))]
+        margin_noise = _detect_margin_noise(pdf)
+        pages = [(i + 1, _extract_pdf_page_layout(pdf[i], margin_noise=margin_noise)) for i in range(len(pdf))]
     empty_pages = [number for number, text in pages if len(text.strip()) < OCR_PAGE_MIN_CHARS]
     if not empty_pages or not _ocr_available():
         return _stitch_cross_page_lines(_stitch_cross_page_tables(pages))
@@ -338,11 +487,11 @@ def split(
     overlap_tokens: Optional[int] = None,
     context_header: str = "",
 ) -> List[dict]:
-    """读取切片配置并将结构化切片工作委托给领域内核 split_document_chunks。"""
+    """读取切片配置并委托给基于 tiktoken 与文本切分框架的 StructureAwareChunker。"""
     default_tokens, default_overlap = _chunk_limits()
     limit = max(64, max_tokens if max_tokens is not None else default_tokens)
     overlap_budget = max(0, min(limit // 2, overlap_tokens if overlap_tokens is not None else default_overlap))
-    return split_document_chunks(
+    specs = StructureAwareChunker().split(
         pages,
         doc_id,
         version,
@@ -350,3 +499,4 @@ def split(
         overlap_tokens=overlap_budget,
         context_header=context_header,
     )
+    return [dict(id=spec.chunk_id, ordinal=spec.ordinal, page=spec.page, text=spec.text) for spec in specs]

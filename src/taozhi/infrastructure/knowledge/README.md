@@ -5,6 +5,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 标识知识基础设施包 |
+| `chunker.py` | 基于 `tiktoken` 与 `langchain-text-splitters` 实现 `StructureAwareChunker` 与精确 Token 计数 |
 | `docx_html.py` | 将 DOCX 原件安全渲染为带转义的 HTML 片段（`render_docx_html`） |
 | `embedding.py` | 本地向量服务 HTTP 客户端，支持切片编码、查询编码、重排与不可用时词法降级 |
 | `es_index.py` | Elasticsearch 索引管理、中文分词配置及权限前置 BM25 切片召回 |

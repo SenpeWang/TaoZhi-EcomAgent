@@ -6,11 +6,45 @@
 - 预签名 URL 只在审计落库后签发，短时效（默认 600 秒）。
 """
 from __future__ import annotations
+
 import io
 import logging
+import os
+
+from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
+
 from taozhi.config import load_config
 
 _LOG = logging.getLogger(__name__)
+_TRANSIENT_S3_CODES = frozenset({
+    "SlowDown",
+    "InternalError",
+    "ServiceUnavailable",
+    "RequestTimeout",
+    "InsufficientWriteQuorum",
+    "XMinioStorageFull",
+    "IncompleteBody",
+    "SlowDownWrite",
+    "SlowDownRead",
+})
+
+
+def _is_transient_minio_error(exc: BaseException) -> bool:
+    """判定 MinIO 异常是否为可重试的瞬态网络/存储 5xx 故障。
+
+    Args:
+        exc: 捕获到的异常对象。
+
+    Returns:
+        属于瞬态 5xx、写仲裁暂缺或传输层异常时返回 True，4xx 鉴权或不存在类错误返回 False。
+    """
+    from minio.error import S3Error
+    from urllib3.exceptions import HTTPError
+
+    if isinstance(exc, S3Error):
+        status = getattr(getattr(exc, "response", None), "status", None) or getattr(exc, "status", None) or 0
+        return exc.code in _TRANSIENT_S3_CODES or status >= 500
+    return isinstance(exc, (HTTPError, OSError, TimeoutError))
 
 class LocalBlobStore:
     """回退实现：沿用 data/private/<mode>/<tenant>/ 目录。"""
@@ -73,19 +107,75 @@ class LocalBlobStore:
 
 class MinioBlobStore:
     """基于 MinIO 对象存储的租户隔离附件存储实现。"""
+
+    _retry_attempts = 12
+    _retry_base_wait = 2.0
+    _retry_max_wait = 30.0
+
     def __init__(self, cfg):
+        import certifi
+        import urllib3
         from minio import Minio
         from minio.versioningconfig import ENABLED, VersioningConfig
+
         self.cfg = cfg
+        secure = getattr(cfg, "minio_secure", True)
+        pool_kwargs = {
+            "timeout": urllib3.Timeout(connect=10.0, read=120.0),
+            "maxsize": 10,
+            "retries": urllib3.Retry(total=0, connect=0, read=0, status=0),
+            "cert_reqs": "CERT_REQUIRED" if secure else "CERT_NONE",
+        }
+        if secure:
+            pool_kwargs["ca_certs"] = os.environ.get("SSL_CERT_FILE") or certifi.where()
         self.client = Minio(
             cfg.minio_endpoint,
             cfg.minio_access_key,
             cfg.minio_secret_key,
-            secure=getattr(cfg, "minio_secure", True),
+            secure=secure,
+            http_client=urllib3.PoolManager(**pool_kwargs),
         )
-        if not self.client.bucket_exists(cfg.minio_bucket):
-            self.client.make_bucket(cfg.minio_bucket)
-            self.client.set_bucket_versioning(cfg.minio_bucket, VersioningConfig(ENABLED))
+        if not self._run_with_retry("bucket_exists", lambda: self.client.bucket_exists(cfg.minio_bucket)):
+            self._run_with_retry("make_bucket", lambda: self.client.make_bucket(cfg.minio_bucket))
+            self._run_with_retry(
+                "set_bucket_versioning",
+                lambda: self.client.set_bucket_versioning(cfg.minio_bucket, VersioningConfig(ENABLED)),
+            )
+
+    def _run_with_retry(self, operation: str, fn):
+        """使用 tenacity 对 MinIO 瞬态错误执行指数退避重试。
+
+        Args:
+            operation: 当前存储操作名称，用于告警日志。
+            fn: 无参可调用对象；重试时会被重新调用。
+
+        Returns:
+            操作返回值。
+        """
+        def _log_retry(retry_state) -> None:
+            """记录重试前的瞬态异常信息。"""
+            exc = retry_state.outcome.exception() if retry_state.outcome else None
+            _LOG.warning(
+                "MinIO %s 瞬态故障，准备第 %s 次重试（%s: %s）",
+                operation,
+                retry_state.attempt_number + 1,
+                type(exc).__name__ if exc else "UnknownError",
+                exc,
+            )
+
+        retrying = Retrying(
+            stop=stop_after_attempt(self._retry_attempts),
+            wait=wait_exponential(
+                multiplier=self._retry_base_wait,
+                min=self._retry_base_wait,
+                max=self._retry_max_wait,
+            ),
+            retry=retry_if_exception(_is_transient_minio_error),
+            before_sleep=_log_retry,
+            reraise=True,
+        )
+        return retrying(fn)
+
     def _key(self, tenant_id, name):
         """拼接桶内对象键：租户编号即隔离前缀。
 
@@ -97,15 +187,21 @@ class MinioBlobStore:
             桶内对象键。
         """
         return f"{tenant_id}/{name}"
+
     def put_blob(self, tenant_id, name, data: bytes):
-        """把字节写入 MinIO 桶。
+        """把字节写入 MinIO 桶，遇到瞬态 503/写仲裁异常自动指数退避重试。
 
         Args:
             tenant_id: 租户编号。
             name: 附件相对路径。
             data: 附件字节内容。
         """
-        self.client.put_object(self.cfg.minio_bucket, self._key(tenant_id, name), io.BytesIO(data), len(data))
+        key = self._key(tenant_id, name)
+        self._run_with_retry(
+            "put_blob",
+            lambda: self.client.put_object(self.cfg.minio_bucket, key, io.BytesIO(data), len(data)),
+        )
+
     def remove_blob(self, tenant_id, name):
         """删除 MinIO 对象；对象本就不存在时忽略。
 
@@ -114,13 +210,19 @@ class MinioBlobStore:
             name: 附件相对路径。
         """
         from minio.error import S3Error
+
+        key = self._key(tenant_id, name)
         try:
-            self.client.remove_object(self.cfg.minio_bucket, self._key(tenant_id, name))
+            self._run_with_retry(
+                "remove_blob",
+                lambda: self.client.remove_object(self.cfg.minio_bucket, key),
+            )
         except S3Error as exc:
             if exc.code not in {"NoSuchKey", "NoSuchObject"}:
                 _LOG.warning("附件对象清理失败（错误码=%s）", exc.code)
+
     def open_blob(self, tenant_id, name) -> bytes:
-        """读取 MinIO 对象字节后关闭响应。
+        """读取 MinIO 对象字节后关闭响应，遇到瞬态故障自动重试。
 
         Args:
             tenant_id: 租户编号。
@@ -129,12 +231,18 @@ class MinioBlobStore:
         Returns:
             附件字节内容。
         """
-        resp = self.client.get_object(self.cfg.minio_bucket, self._key(tenant_id, name))
-        try:
-            return resp.read()
-        finally:
-            resp.close()
-            resp.release_conn()
+        key = self._key(tenant_id, name)
+
+        def _read_once() -> bytes:
+            """单次拉取对象并确保底层连接释放。"""
+            resp = self.client.get_object(self.cfg.minio_bucket, key)
+            try:
+                return resp.read()
+            finally:
+                resp.close()
+                resp.release_conn()
+
+        return self._run_with_retry("open_blob", _read_once)
     def presign_url(self, tenant_id, name, ttl=None):
         """签发短时效的附件下载直链。
 

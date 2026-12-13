@@ -95,7 +95,7 @@ def ensure_index() -> None:
 
 
 def drop_index() -> str | None:
-    """删除切片索引（存在时），用于重建前的清空。
+    """删除切片索引（存在时），幂等兼容超时重试返回 404 的场景。
 
     Returns:
         被删除的索引名；索引本不存在时返回 None。
@@ -103,7 +103,11 @@ def drop_index() -> str | None:
     es, index = _client()
     if not es.indices.exists(index=index):
         return None
-    es.indices.delete(index=index)
+    try:
+        es.indices.delete(index=index)
+    except Exception as exc:
+        if "index_not_found_exception" not in str(exc):
+            raise
     return index
 
 

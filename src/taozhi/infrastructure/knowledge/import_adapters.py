@@ -90,13 +90,23 @@ class ElasticLexicalIndex(LexicalIndex):
 class StorageBlobStore(BlobStore):
     """通过统一 BlobStore 归档原件。"""
 
+    def __init__(self) -> None:
+        """延迟初始化并复用底层存储客户端。"""
+        self._store = None
+
+    def _resolve_store(self):
+        """按需初始化并缓存统一 BlobStore 实例，避免批量导入重复握手。"""
+        if self._store is None:
+            self._store = get_blob_store()
+        return self._store
+
     def put(self, tenant_id: str, blob_name: str, data: bytes) -> None:
         """写入原件。"""
-        get_blob_store().put_blob(tenant_id, blob_name, data)
+        self._resolve_store().put_blob(tenant_id, blob_name, data)
 
     def open(self, tenant_id: str, blob_name: str) -> bytes:
         """读取原件。"""
-        return get_blob_store().open_blob(tenant_id, blob_name)
+        return self._resolve_store().open_blob(tenant_id, blob_name)
 
 
 class JobIdGenerator(IdGenerator):

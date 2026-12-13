@@ -55,6 +55,24 @@ class DocumentSpec:
 
 
 @runtime_checkable
+class DocumentChunker(Protocol):
+    """按结构边界与 Token 预算切分分页文档正文。"""
+
+    def split(
+        self,
+        pages: list[tuple[int, str]],
+        doc_id: str,
+        version: int,
+        *,
+        max_tokens: int,
+        overlap_tokens: int,
+        context_header: str = "",
+    ) -> list[ChunkSpec]:
+        """将分页文档正文切分为带稳定编号与页码的切片列表。"""
+        ...
+
+
+@runtime_checkable
 class DocumentParser(Protocol):
     """把原件字节解析为分页文本。"""
 

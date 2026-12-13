@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from taozhi.application.documents.import_service import DocumentImportService
 from taozhi.domain.interfaces.documents import ChunkSpec, DocumentSpec, ParsedDocument
+from taozhi.infrastructure.knowledge.chunker import StructureAwareChunker
 
 
 class _Repo:
@@ -85,6 +86,7 @@ def _service(repo=None, index=None, blobs=None):
     return DocumentImportService(
         repository=repo or _Repo(), parser=_Parser(), embeddings=_Embeddings(),
         index=index or _Index(), blobs=blobs or _Blobs(), ids=_Ids(),
+        chunker=StructureAwareChunker(),
         chunk_max_tokens=200, chunk_overlap_tokens=0,
     )
 
@@ -153,3 +155,95 @@ def test_es_ensure_index_ignores_concurrent_already_exists(monkeypatch):
     es_index.ensure_index()
     assert len(health_calls) == 1
     assert health_calls[0]["index"] == "chunks"
+
+
+def test_minio_blob_store_retries_transient_503_and_stops_on_403():
+    """MinioBlobStore 使用 tenacity 对 503/瞬态错误指数退避重试并每轮重建 BytesIO，对 403 立即失败。"""
+    from types import SimpleNamespace
+
+    import pytest
+    from minio.error import S3Error
+    from urllib3.exceptions import ResponseError
+
+    from taozhi.infrastructure.knowledge.storage import MinioBlobStore, _is_transient_minio_error
+
+    store = MinioBlobStore.__new__(MinioBlobStore)
+    store.cfg = SimpleNamespace(minio_bucket="ecom-private")
+    store._retry_attempts = 5
+    store._retry_base_wait = 0.0
+    store._retry_max_wait = 0.0
+
+    attempts = {"count": 0, "payloads": [], "mode": "transient"}
+
+    def fake_put_object(bucket, key, stream, length):
+        """模拟前三次瞬态故障、第四次成功，以及 403 非瞬态错误。"""
+        data = stream.read()
+        attempts["count"] += 1
+        if attempts["mode"] == "forbidden":
+            raise S3Error(
+                SimpleNamespace(status=403),
+                "AccessDenied",
+                "denied",
+                f"/{bucket}/{key}",
+                "req-2",
+                "host-1",
+            )
+        if attempts["count"] == 1:
+            raise ResponseError("too many 503 error responses")
+        if attempts["count"] == 2:
+            raise S3Error(
+                SimpleNamespace(status=503),
+                "InsufficientWriteQuorum",
+                "storage resources insufficient",
+                f"/{bucket}/{key}",
+                "req-1",
+                "host-1",
+            )
+        if attempts["count"] == 3:
+            raise S3Error(
+                SimpleNamespace(status=400),
+                "IncompleteBody",
+                "You did not provide the number of bytes specified by the Content-Length HTTP header.",
+                f"/{bucket}/{key}",
+                "req-3",
+                "host-1",
+            )
+        attempts["payloads"].append((bucket, key, data, length))
+
+    store.client = SimpleNamespace(put_object=fake_put_object)
+    store.put_blob("t1", "doc.pdf", b"pdf-bytes")
+    assert attempts["count"] == 4
+    assert attempts["payloads"] == [("ecom-private", "t1/doc.pdf", b"pdf-bytes", 9)]
+
+    attempts["count"] = 0
+    attempts["mode"] = "forbidden"
+    with pytest.raises(S3Error):
+        store.put_blob("t1", "doc.pdf", b"pdf-bytes")
+    assert attempts["count"] == 1
+    assert _is_transient_minio_error(
+        S3Error(SimpleNamespace(status=429), "SlowDownWrite", "unwritable", "/k", "req-4", "host-1")
+    )
+    assert _is_transient_minio_error(
+        S3Error(SimpleNamespace(status=503), "SlowDownRead", "unreadable", "/k", "req-5", "host-1")
+    )
+
+
+def test_es_drop_index_ignores_timeout_retry_not_found(monkeypatch):
+    """ES delete 超时重试返回 index_not_found_exception 时，drop_index 幂等视作已清理。"""
+    from types import SimpleNamespace
+
+    from taozhi.infrastructure.knowledge import es_index
+
+    def delete_not_found(**kwargs):
+        """模拟首次删除成功但超时重试触发 404。"""
+        raise RuntimeError("NotFoundError(404, 'index_not_found_exception', 'no such index [chunks]')")
+
+    fake_es = SimpleNamespace(
+        indices=SimpleNamespace(
+            exists=lambda *, index: True,
+            delete=delete_not_found,
+        ),
+    )
+    monkeypatch.setattr(es_index, "_client", lambda: (fake_es, "chunks"))
+
+    assert es_index.drop_index() == "chunks"

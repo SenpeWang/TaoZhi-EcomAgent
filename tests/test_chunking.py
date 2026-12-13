@@ -83,3 +83,45 @@ def test_minimum_budget_is_enforced():
     chunks = split_document_chunks([(1, "短文本"), ("2", "另一页")], "DOC_006", 1, 8, 4)
     assert len(chunks) == 2
     assert [chunk["page"] for chunk in chunks] == [1, "2"]
+
+
+def test_structure_aware_chunker_uses_tiktoken_markdown_headers_and_table_repeat():
+    """基础设施切分器复用 tiktoken 与 langchain-text-splitters，保留跨页标题栈、表头与围栏边界。"""
+    from taozhi.infrastructure.knowledge.chunker import StructureAwareChunker, count_tokens
+
+    assert count_tokens("") == 0
+    assert count_tokens("无线充电器 Qi2 认证规范") > 0
+
+    chunker = StructureAwareChunker()
+    table_rows = "\n".join(f"| SKU-{i:02d} | 支持 120W 双口快充参数明细行 |" for i in range(12))
+    page1 = (
+        "# 第一章 充电规范\n\n"
+        "## 1.1 功率与接口\n\n"
+        "| 型号 | 特性 |\n| --- | --- |\n"
+        + table_rows
+    )
+    code = "```python\n" + "\n".join(f"# heading_inside_fence_{i}\nx_{i} = {i}" for i in range(6)) + "\n```"
+    prose = "支持过压与过流双重硬件保护机制。" * 45
+    page2 = f"{code}\n\n{prose}"
+
+    chunks = chunker.split(
+        [(1, page1), (2, page2)],
+        "DOC_INFRA",
+        1,
+        max_tokens=160,
+        overlap_tokens=24,
+        context_header="《充电白皮书》 分类:产品与技术",
+    )
+    assert len(chunks) >= 4
+    assert all(count_tokens(c.text) <= 160 for c in chunks)
+    assert [c.ordinal for c in chunks] == list(range(len(chunks)))
+
+    p1_chunks = [c for c in chunks if c.page == 1]
+    table_chunks = [c for c in p1_chunks if "| SKU-" in c.text]
+    assert len(table_chunks) >= 2
+    assert all("| 型号 | 特性 |" in c.text for c in table_chunks)
+    assert p1_chunks[0].text.startswith("[《充电白皮书》 分类:产品与技术 | 第一章 充电规范")
+
+    p2_chunks = [c for c in chunks if c.page == 2]
+    assert any(code in c.text for c in p2_chunks)
+    assert any("第一章 充电规范 > 1.1 功率与接口" in c.text for c in p2_chunks)

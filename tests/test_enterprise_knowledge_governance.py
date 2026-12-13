@@ -32,9 +32,16 @@ def _principal(*, user_id: str = "u_staff", leader: bool = False, superuser: boo
     )
 
 
-def _draw_table(page, top_y: float, rows: list[list[str]], col_widths: list[float], row_height: float = 28.0) -> None:
+def _draw_table(
+    page,
+    top_y: float,
+    rows: list[list[str]],
+    col_widths: list[float],
+    row_height: float = 28.0,
+    x_start: float = 72.0,
+    fontname: str = "helv",
+) -> None:
     """在 PyMuPDF 页面绘制带网格线的真实表格并填入单元格文本。"""
-    x_start = 72.0
     total_w = sum(col_widths)
     total_h = row_height * len(rows)
     page.draw_rect(fitz.Rect(x_start, top_y, x_start + total_w, top_y + total_h))
@@ -48,7 +55,7 @@ def _draw_table(page, top_y: float, rows: list[list[str]], col_widths: list[floa
     for r_idx, row in enumerate(rows):
         x_cursor = x_start
         for c_idx, cell in enumerate(row):
-            page.insert_text((x_cursor + 6.0, top_y + r_idx * row_height + 18.0), cell)
+            page.insert_text((x_cursor + 6.0, top_y + r_idx * row_height + 18.0), cell, fontname=fontname)
             x_cursor += col_widths[c_idx]
 
 
@@ -232,3 +239,66 @@ def test_task_thread_feedback_and_gap_ops_flow():
     draft = knowledge_ops_service.build_gap_eval_draft(store, leader, fp)
     assert draft["source_fingerprint"] == fp and draft["linked_document_id"] == "doc_mc500"
     assert draft["expected_behavior"] == "answer_with_verified_citation"
+
+
+def test_pdf_purification_strips_nested_fake_tables_margins_and_cjk_wraps():
+    """PDF 净化过滤嵌套单字假表、单行图框、跨页页眉页脚，并修复中文断行。"""
+    from pathlib import Path
+
+    doc = fitz.open()
+    for page_no in range(1, 5):
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((46, 35), f"PRD-999 · 第{page_no}章 · 规范", fontname="china-s")
+        page.insert_text((46, 120), "本示例展示同一段正文在版面末尾位置发生强制折断的结", fontname="china-s")
+        page.insert_text((46, 134), "果，应当被自动无缝拼合。", fontname="china-s")
+        if page_no == 1:
+            _draw_table(
+                page,
+                200.0,
+                [["组别", "指标", "数值"], ["A组", "良率", "98%"], ["B组", "不良", "2%"]],
+                [120.0, 120.0, 120.0],
+                fontname="china-s",
+            )
+            _draw_table(
+                page,
+                320.0,
+                [["复", "核", "组", "别"]],
+                [30.0, 30.0, 30.0, 30.0],
+                row_height=22.0,
+                fontname="china-s",
+            )
+            _draw_table(
+                page,
+                400.0,
+                [["步骤一 接收。", "", "步骤二 复核。", "", "步骤三 归档。"]],
+                [100.0, 20.0, 100.0, 20.0, 100.0],
+                fontname="china-s",
+            )
+        page.insert_text((46, 818), f"DOC_999 / L1\n0{page_no}", fontname="china-s")
+
+    pages = extract_pdf_pages_bytes(doc.tobytes(), enforce_limits=False)
+    p1 = pages[0][1]
+    assert "| 组别 | 指标 | 数值 |" in p1
+    assert "| 复 | 核 | 组 | 别 |" not in p1
+    assert "| 步骤一 接收" not in p1
+    assert "步骤一 接收。" in p1
+    assert "PRD-999" not in p1
+    assert "DOC_999" not in p1
+    assert "强制折断的结果，应当被自动无缝拼合。" in p1
+
+    root = Path(__file__).resolve().parents[1]
+    prd10 = root / "data/documents/PRD-010.pdf"
+    sop006 = root / "data/documents/SOP-006.pdf"
+    if prd10.is_file() and sop006.is_file():
+        prd_pages = dict(extract_pdf_pages_bytes(prd10.read_bytes(), enforce_limits=False))
+        p6 = prd_pages[6]
+        assert "| 复核组别 | 统计主题 | 演练记录件数 |" in p6
+        assert "| 复 | 核 | 组 | 别 |" not in p6
+        assert "DOC_038" not in p6
+        assert "新的合计。" in p6
+
+        sop_pages = dict(extract_pdf_pages_bytes(sop006.read_bytes(), enforce_limits=False))
+        p16 = sop_pages[16]
+        assert "| 客服协调岗" not in p16
+        assert "承运已受理损失赔偿" in p16
+        assert "DOC_016" not in p16

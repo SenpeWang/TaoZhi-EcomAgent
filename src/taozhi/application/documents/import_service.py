@@ -8,13 +8,13 @@ from taozhi.domain.interfaces.common import IdGenerator
 from taozhi.domain.interfaces.documents import (
     BlobStore,
     ChunkSpec,
+    DocumentChunker,
     DocumentParser,
     DocumentRepository,
     DocumentSpec,
     EmbeddingEncoder,
     LexicalIndex,
 )
-from taozhi.domain.ranking import split_document_chunks
 
 
 @dataclass(frozen=True)
@@ -39,14 +39,15 @@ class DocumentImportService:
 
     def __init__(self, repository: DocumentRepository, parser: DocumentParser,
                  embeddings: EmbeddingEncoder, index: LexicalIndex,
-                 blobs: BlobStore, ids: IdGenerator, chunk_max_tokens: int,
-                 chunk_overlap_tokens: int) -> None:
+                 blobs: BlobStore, ids: IdGenerator, chunker: DocumentChunker,
+                 chunk_max_tokens: int, chunk_overlap_tokens: int) -> None:
         self._repo = repository
         self._parser = parser
         self._embeddings = embeddings
         self._index = index
         self._blobs = blobs
         self._ids = ids
+        self._chunker = chunker
         self._chunk_max_tokens = chunk_max_tokens
         self._chunk_overlap_tokens = chunk_overlap_tokens
 
@@ -65,7 +66,7 @@ class DocumentImportService:
             suffix = ".pdf" if spec.mime_type == "application/pdf" else ".docx"
             blob_name = self._ids.new("blob") + suffix
             self._blobs.put(tenant_id, blob_name, data)
-            raw_chunks = split_document_chunks(
+            chunks = self._chunker.split(
                 parsed.pages,
                 spec.doc_id,
                 1,
@@ -73,8 +74,6 @@ class DocumentImportService:
                 overlap_tokens=self._chunk_overlap_tokens,
                 context_header=_context_header(spec),
             )
-            chunks = [ChunkSpec(chunk["id"], chunk["ordinal"], chunk["page"], chunk["text"])
-                      for chunk in raw_chunks]
             title_prefix = spec.title.strip()
             vectors = self._embeddings.encode(
                 [(f"{title_prefix}\n{chunk.text}" if title_prefix else chunk.text) for chunk in chunks]

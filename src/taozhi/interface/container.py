@@ -243,6 +243,7 @@ def build_document_import_service():
     """
     from taozhi.application.documents.import_service import DocumentImportService
     from taozhi.config import load_config
+    from taozhi.infrastructure.knowledge.chunker import StructureAwareChunker
     from taozhi.infrastructure.knowledge.import_adapters import (
         ElasticLexicalIndex,
         EmbeddingPassageEncoder,
@@ -260,6 +261,7 @@ def build_document_import_service():
         index=ElasticLexicalIndex(),
         blobs=StorageBlobStore(),
         ids=JobIdGenerator(),
+        chunker=StructureAwareChunker(),
         chunk_max_tokens=int(cfg.chunk_max_tokens),
         chunk_overlap_tokens=int(cfg.chunk_overlap_tokens),
     )

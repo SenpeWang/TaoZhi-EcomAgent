@@ -75,7 +75,7 @@ check-compose:
 	$(COMPOSE) -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
 
 reindex:
-	$(COMPOSE) exec -T api python scripts/import_corpus.py --purge $(IMPORT_ARGS)
+	$(COMPOSE) exec -T -e ECOM_ES_ENABLED=false api python scripts/import_corpus.py --purge $(IMPORT_ARGS)
 	$(COMPOSE) exec -T api python scripts/rebuild_es_index.py --drop
 	$(COMPOSE) exec -T api python scripts/backfill_embeddings.py
 
