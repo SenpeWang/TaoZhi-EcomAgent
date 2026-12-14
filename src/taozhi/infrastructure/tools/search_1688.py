@@ -5,8 +5,11 @@ from __future__ import annotations
 import inspect
 import json
 import logging
+import os
 import re
+import signal
 import subprocess
+import time
 from typing import Any
 
 from taozhi.config import resolve_runtime_dir, resolve_setting
@@ -26,10 +29,27 @@ def _sanitize_cli_keyword(keyword: str) -> str:
     return cleaned
 
 
+def _kill_process_group(process: subprocess.Popen[str]) -> None:
+    """安全终止采集子进程及其派生进程组，避免孤儿浏览器进程残留。"""
+    pid = getattr(process, "pid", None)
+    if isinstance(pid, int) and pid > 0 and hasattr(os, "killpg") and hasattr(os, "getpgid"):
+        try:
+            pgid = os.getpgid(pid)
+            if pgid == pid and pgid != os.getpgrp():
+                os.killpg(pgid, signal.SIGKILL)
+                return
+        except OSError:
+            pass
+    try:
+        process.kill()
+    except OSError:
+        pass
+
+
 def _run_local_scraper(
     python_path: str, script_path: str, keyword: str, limit: int, budget: float
 ) -> str:
-    """启动本地采集脚本并用流式 communicate 等待完成，消除管道缓冲区死锁。"""
+    """启动独立进程组的本地采集脚本并用单调截止钟等待完成，消除管道死锁与进程残留。"""
     safe_keyword = _sanitize_cli_keyword(keyword)
     process = subprocess.Popen(
         [python_path, script_path, safe_keyword, "--limit", str(limit)],
@@ -38,20 +58,23 @@ def _run_local_scraper(
         text=True,
         encoding="utf-8",
         errors="replace",
+        start_new_session=True,
     )
-    deadline_secs = min(90.0, max(1.0, budget))
+    deadline = time.monotonic() + min(90.0, max(1.0, budget))
     step_wait = 0.5
-    elapsed = 0.0
     stdout = ""
     stderr = ""
     supports_timeout = "timeout" in inspect.signature(process.communicate).parameters
     try:
         while True:
             raise_if_cancelled()
-            remaining = deadline_secs - elapsed
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
-                process.kill()
-                process.communicate()
+                _kill_process_group(process)
+                try:
+                    process.communicate(timeout=1.0)
+                except Exception:
+                    pass
                 raise TimeoutError("工具执行超时")
             if not supports_timeout or process.poll() is not None:
                 stdout, stderr = process.communicate()
@@ -60,10 +83,10 @@ def _run_local_scraper(
                 stdout, stderr = process.communicate(timeout=min(step_wait, remaining))
                 break
             except subprocess.TimeoutExpired:
-                elapsed += min(step_wait, remaining)
+                continue
     finally:
         if process.poll() is None:
-            process.kill()
+            _kill_process_group(process)
             try:
                 process.communicate(timeout=1.0)
             except Exception:
@@ -93,7 +116,8 @@ def _number(value: Any) -> float | None:
     if not isinstance(value, str):
         return None
     match = re.fullmatch(
-        r"\s*[¥￥$]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:元(?:/[件套个台包])?|起)?\s*", value
+        r"\s*[¥￥$]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:元(?:/[件套个台包])?|起)?\s*",
+        value.replace(",", ""),
     )
     return float(match.group(1)) if match else None
 

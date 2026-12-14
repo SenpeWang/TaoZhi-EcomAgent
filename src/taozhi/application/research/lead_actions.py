@@ -179,15 +179,42 @@ class TeamActions:
             for name, (description, model) in _ACTION_TOOLS.items()
         )
 
+    def _validate_preconditions(self, action: str, parsed: Any) -> None:
+        """在修改黑板公共状态前提前校验动作前置条件，避免报错回合污染状态。"""
+        if action == "team_task_create" and not parsed.subtasks:
+            raise ValueError("team_task_create 需要至少一个 subtasks 提案")
+        if action == "spawn_subagent" and not parsed.subtasks and parsed.task_id:
+            if parsed.task_id not in self.board.team_tasks:
+                raise ValueError(f"任务板中不存在 task_id={parsed.task_id}")
+        elif action == "call_tool":
+            if self.board.coordinator_calls >= self.budget.max_coordinator_tool_calls:
+                raise ValueError("协调员直接工具调用预算已用尽，请改派子智能体或收敛交付。")
+            if not parsed.tool_name.strip():
+                raise ValueError("call_tool 缺少 tool_name，请指定一个授权 MCP 工具。")
+        elif action == "quick_answer":
+            direct = (
+                self.turn == 1
+                and not self.board.active_evidence()
+                and not self.board.work["steering_inbox"]
+            )
+            if not direct:
+                raise ValueError(
+                    "当前不满足速答条件（仅首轮、无证据、无干预时可用），请改派子智能体或收敛交付。"
+                )
+        elif action == "finalize_report":
+            if not self.board.running and not self.board.active_evidence():
+                raise ValueError("当前黑板尚无有效证据，不能收敛研报；请先派发子智能体收集证据。")
+
     def _wrap(self, action: str, model: type[BaseModel]) -> Callable[[Mapping[str, Any]], str]:
         """生成参数校验 + 决策落库 + 审计 span 的执行闭包。"""
 
         def execute(arguments: Mapping[str, Any]) -> str:
-            """校验参数、记录决策字段并执行对应 Team 动作。"""
+            """校验参数与前置条件、记录决策字段并执行对应 Team 动作。"""
             try:
                 parsed = model.model_validate(dict(arguments))
             except ValidationError as exc:
                 raise ValueError(f"{action} 参数不合法：{exc.errors()[0].get('msg', '')}") from exc
+            self._validate_preconditions(action, parsed)
             self._apply_common(parsed)
             handlers: dict[str, Callable[[Any], str]] = {
                 "team_task_create": self._create_team_tasks,
@@ -428,7 +455,12 @@ class TeamActions:
         target = arguments.task_id or arguments.subagent_name
         entry = self._find_running(arguments.task_id, arguments.subagent_name)
         if entry is not None and arguments.message:
-            entry.messages.append(arguments.message)
+            lock = getattr(entry, "lock", None)
+            if lock is not None:
+                with lock:
+                    entry.messages.append(arguments.message)
+            else:
+                entry.messages.append(arguments.message)
             emit_progress(
                 self.hooks,
                 f"[steering] 已向子智能体 {target or arguments.subagent_name} 转达 Lead 消息",

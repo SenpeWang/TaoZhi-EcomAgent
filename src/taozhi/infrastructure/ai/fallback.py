@@ -177,8 +177,8 @@ class FallbackProvider:
                 last_error = first.error or last_error
                 _close_stream(iterator)
                 continue
-            if first.type == "done" and not first.error:
-                last_error = "模型返回空正文"
+            if first.type == "done":
+                last_error = first.error or "模型返回空正文"
                 _close_stream(iterator)
                 continue
             yield (

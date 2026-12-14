@@ -13,6 +13,7 @@ from typing import Any
 from taozhi.application.agent.contracts import AgentStop
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.config import get_settings
+from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import (
     AssistantMessage,
@@ -187,8 +188,8 @@ class _LeadLoop:
                         "working_memory": dict(work.get("working_memory") or {}),
                     }
                 )
-            except Exception:
-                pass
+            except Exception as exc:
+                telemetry.record_diagnostic("storage.recovery", "skipped", exc)
         return Context(
             system_prompt=view.system,
             messages=ctx_messages,
@@ -282,7 +283,9 @@ def lead_agent_node(state: AutonomousAgentState) -> dict[str, Any]:
             f"调研主题：【{loop.keyword}】",
             5,
         )
-        with get_model_runtime().agent_client() as session:
+        with get_model_runtime().agent_client(
+            on_attempt=loop.hooks.model_call_observer("research.orchestrator")
+        ) as session:
             agent_result = loop.harness.run(
                 session=session,
                 tools=loop.tools,

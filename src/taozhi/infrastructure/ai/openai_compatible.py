@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import atexit
 import json
+import threading
+import weakref
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -19,6 +22,8 @@ from taozhi.domain.ai.types import (
     Usage,
     UserMessage,
 )
+
+from .deadline import remaining_run_seconds
 
 
 @dataclass(frozen=True)
@@ -40,14 +45,20 @@ class OpenAICompatibleProvider:
     def __init__(
         self, config: ProviderConfig, *, client_factory: Callable[[], Any] | None = None
     ) -> None:
-        """保存配置；client_factory 便于测试与组合根注入。"""
+        """保存配置并管理连接池复用；client_factory 便于测试与组合根注入。"""
         self.id = config.id
         self.name = config.name
         self._config = config
+        self._custom_factory = client_factory is not None
         self._client_factory = client_factory or self._default_client
+        self._pool_lock = threading.Lock()
+        self._pooled_client: Any = None
+        if not self._custom_factory:
+            provider_ref = weakref.ref(self)
+            atexit.register(lambda ref=provider_ref: (inst := ref()) and inst.close())
 
     def _default_client(self) -> Any:
-        """按配置创建 OpenAI 客户端；网络超时不超过单次调用预算且不做 SDK 重试。"""
+        """按配置创建共享底层 httpx 连接池的 OpenAI 客户端。"""
         import httpx
         from openai import OpenAI
 
@@ -60,15 +71,42 @@ class OpenAICompatibleProvider:
             http_client=httpx.Client(timeout=timeout),
         )
 
+    def _borrow_client(self) -> tuple[Any, bool]:
+        """借用客户端实例；返回 (client, should_close_after_call)。"""
+        if self._custom_factory:
+            return self._client_factory(), True
+        timeout = self._request_timeout()
+        with self._pool_lock:
+            if self._pooled_client is None:
+                self._pooled_client = self._client_factory()
+            base_client = self._pooled_client
+        with_options = getattr(base_client, "with_options", None)
+        if callable(with_options):
+            return with_options(timeout=timeout), False
+        return base_client, False
+
+    def close(self) -> None:
+        """关闭复用的底层连接池客户端。"""
+        with self._pool_lock:
+            client = self._pooled_client
+            self._pooled_client = None
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
+
     def _request_timeout(self) -> float:
-        """返回单次请求的网络超时：通道超时与调用预算取较小值。
+        """返回单次请求的网络超时：通道超时、调用预算与运行剩余预算取最小值。
 
         Returns:
             超时秒数。
         """
         timeout = float(self._config.timeout)
         budget = float(self._config.budget_seconds)
-        return min(timeout, budget) if budget > 0 else timeout
+        effective = min(timeout, budget) if budget > 0 else timeout
+        remaining = remaining_run_seconds()
+        if remaining is not None:
+            effective = min(effective, max(0.5, remaining))
+        return max(0.5, effective)
 
     def models(self) -> tuple[Model, ...]:
         """返回该通道模型目录。"""
@@ -114,8 +152,9 @@ class OpenAICompatibleProvider:
         tool_buffers: dict[int, dict[str, Any]] = {}
         usage: Usage | None = None
         client: Any = None
+        should_close = False
         try:
-            client = self._client_factory()
+            client, should_close = self._borrow_client()
             request = self._build_request(model, context, stream=True)
             for chunk in client.chat.completions.create(**request):
                 usage = self._usage(chunk) or usage
@@ -154,18 +193,23 @@ class OpenAICompatibleProvider:
             yield StreamEvent(type="error", error=message)
             yield StreamEvent(type="done", error=message)
         finally:
-            close = getattr(client, "close", None)
-            if callable(close):
-                close()
+            if should_close:
+                close = getattr(client, "close", None)
+                if callable(close):
+                    close()
 
     def complete(self, model: Model, context: Context) -> AssistantMessage:
         """非流式完成：统一走官方 OpenAI SDK 客户端，保留结构化格式与畸形参数自纠。"""
         client: Any = None
+        should_close = False
         try:
-            client = self._client_factory()
+            client, should_close = self._borrow_client()
             request = self._build_request(model, context, stream=False)
             payload = client.chat.completions.create(**request)
-            choice = payload.choices[0]
+            choices = getattr(payload, "choices", None)
+            if not choices:
+                return AssistantMessage(stop_reason="error", error="模型返回空 choices")
+            choice = choices[0]
             message = getattr(choice, "message", None)
             calls = []
             for index, call in enumerate(getattr(message, "tool_calls", None) or []):
@@ -189,9 +233,10 @@ class OpenAICompatibleProvider:
         except Exception as exc:
             return AssistantMessage(stop_reason="error", error=f"{type(exc).__name__}: {exc}")
         finally:
-            close = getattr(client, "close", None)
-            if callable(close):
-                close()
+            if should_close:
+                close = getattr(client, "close", None)
+                if callable(close):
+                    close()
 
     @staticmethod
     def _tool(tool: Tool) -> dict[str, Any]:

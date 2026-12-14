@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -61,6 +62,7 @@ class ToolLedger:
 
     def __init__(self) -> None:
         """初始化空账本。"""
+        self._lock = threading.RLock()
         self.executions: list[ToolExecution] = []
         self.gaps: list[str] = []
 
@@ -92,7 +94,8 @@ class ToolLedger:
             dispatched=outcome.dispatched if dispatched is None else dispatched,
             elapsed=outcome.elapsed,
         )
-        self.executions.append(execution)
+        with self._lock:
+            self.executions.append(execution)
         return execution
 
     def record(self, execution: ToolExecution) -> ToolExecution:
@@ -104,19 +107,22 @@ class ToolLedger:
         Returns:
             写入账本的执行记录。
         """
-        self.executions.append(execution)
+        with self._lock:
+            self.executions.append(execution)
         return execution
 
     def note_gap(self, text: str) -> None:
         """登记一条客观缺口说明。"""
         if text:
-            self.gaps.append(text)
+            with self._lock:
+                self.gaps.append(text)
 
     def counts(self) -> dict[str, int]:
         """按工具名统计调用次数。"""
         counts: dict[str, int] = {}
-        for execution in self.executions:
-            counts[execution.name] = counts.get(execution.name, 0) + 1
+        with self._lock:
+            for execution in self.executions:
+                counts[execution.name] = counts.get(execution.name, 0) + 1
         return counts
 
 

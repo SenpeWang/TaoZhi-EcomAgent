@@ -6,6 +6,7 @@ import re
 
 from pydantic import BaseModel, Field
 
+from taozhi.domain import telemetry
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.rag_verification import numbers_supported
 from taozhi.domain.research_host import (
@@ -162,7 +163,7 @@ def run_independent_acceptance(
         " 只有报告结论均能由证据支撑且自检无 fail 时才 pass；证据不足时 unknown，明显编造或不完整时 fail。",
     )
     try:
-        with get_model_runtime().client() as llm:
+        with get_model_runtime().client(tier=ModelTier.STRONG) as llm:
             raw = llm.chat_json(
                 prompt=user,
                 schema=AcceptanceSchema,
@@ -175,5 +176,6 @@ def run_independent_acceptance(
             parsed.outcome, AcceptanceOutcome.UNKNOWN
         )
         return outcome, parsed.reason, list(parsed.findings)
-    except Exception:
+    except Exception as exc:
+        telemetry.record_diagnostic("research.acceptance", "fallback", exc)
         return AcceptanceOutcome.UNKNOWN, "独立验收模型不可用，保持待验收状态", []

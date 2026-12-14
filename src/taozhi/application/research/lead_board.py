@@ -7,7 +7,7 @@ import threading
 import time
 from collections.abc import Sequence
 from concurrent.futures import Future, wait as wait_futures
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from opentelemetry import context as otel_context
@@ -55,6 +55,7 @@ class RunningSubagent:
     future: Future
     cancel_event: threading.Event
     messages: list[str]
+    lock: threading.Lock = field(default_factory=threading.Lock)
 
 
 def _run_subagent(
@@ -79,6 +80,7 @@ def _run_subagent(
         "decision_reason": state.get("decision_reason", ""),
         "cancel_event": cancel_event,
         "steering_messages": steering_messages,
+        "steering_lock": state.get("steering_lock"),
         "long_term_memory": list(state["long_term_memory"]),
         "mission_bus": state.get("mission_bus"),
     }
@@ -229,20 +231,36 @@ class LeadBoard:
                 check_fn=self.hooks.check_cancel_fn,
             )
             messages = list(self.queued_messages.pop(task.task_id, []))
+            msg_lock = threading.Lock()
+            state_snapshot = {
+                **self.state,
+                **self.work,
+                "mission_bus": self.bus,
+                "steering_lock": msg_lock,
+            }
             future: Future = Future()
             child_context = contextvars.copy_context()
             thread = threading.Thread(
                 target=self._run_in_thread,
-                args=(task, linked_cancel, messages, team_context, future, child_context),
+                args=(
+                    state_snapshot,
+                    task,
+                    linked_cancel,
+                    messages,
+                    team_context,
+                    future,
+                    child_context,
+                ),
                 name=f"research-team-{task.task_id}",
                 daemon=True,
             )
             self._threads[task.task_id] = thread
+            self.running[task.task_id] = RunningSubagent(future, sub_event, messages, msg_lock)
             thread.start()
-            self.running[task.task_id] = RunningSubagent(future, sub_event, messages)
 
     def _run_in_thread(
         self,
+        state_snapshot: dict[str, Any],
         task: SubagentTaskSpec,
         cancel_event: Any,
         messages: list[str],
@@ -250,20 +268,11 @@ class LeadBoard:
         future: Future,
         child_context: contextvars.Context,
     ) -> None:
-        """在守护线程内执行子智能体并把结果交给 Future。
-
-        Args:
-            task: 子任务规约。
-            cancel_event: 复合取消信号。
-            messages: 待转达消息。
-            team_context: 父级追踪上下文。
-            future: 结果承载对象。
-            child_context: 派发时从父级复制的 contextvars 上下文。
-        """
+        """在守护线程内执行子智能体并把结果交给 Future。"""
         try:
             delta = child_context.run(
                 _run_subagent,
-                {**self.state, **self.work, "mission_bus": self.bus},
+                state_snapshot,
                 task,
                 cancel_event,
                 messages,

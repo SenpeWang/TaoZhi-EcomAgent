@@ -101,7 +101,8 @@ def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
     emit_progress(hooks, "[agent_start] 调研报告分析师开始撰写报告", 90)
     try:
         with get_model_runtime().client(
-            on_attempt=hooks.model_call_observer("research.synthesizer")
+            tier=ModelTier.STRONG,
+            on_attempt=hooks.model_call_observer("research.synthesizer"),
         ) as llm:
             try:
                 final_report = llm.chat(
@@ -171,9 +172,13 @@ def archive_research(state: AutonomousAgentState) -> dict[str, Any]:
     tenant_id = state.get("tenant_id") or "default"
     report = state.get("report") or ""
     final_status = (
-        ResearchStatus.TIMEOUT.value
-        if state.get("stop_reason") == StopReason.TIMEOUT.value and not report
-        else ResearchStatus.COMPLETED.value
+        ResearchStatus.ERROR.value
+        if state.get("system_status") == ResearchStatus.ERROR.value and not report
+        else (
+            ResearchStatus.TIMEOUT.value
+            if state.get("stop_reason") == StopReason.TIMEOUT.value and not report
+            else ResearchStatus.COMPLETED.value
+        )
     )
     evidence = active_evidence(state)
     if evidence and all(ev.get("channel") == "clock" for ev in evidence):

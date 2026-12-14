@@ -268,14 +268,11 @@ def search_bing_html(
     return results
 
 
+_DEFAULT_MCP_SEARCH = search_web_via_mcp
+
+
 def _mcp_channel(query: str, limit: int, timeout: float) -> ChannelResult:
     """远端 Exa MCP 网页搜索通道。"""
-    if not str(resolve_setting("mcp_search_url", "ECOM_MCP_SEARCH_URL") or "").strip():
-        try:
-            items = _normalize_items(search_web_via_mcp(query, limit=limit, timeout=timeout), limit)
-            return ChannelResult("exa-mcp", "ok" if items else "empty", items=items)
-        except Exception as exc:
-            return ChannelResult("exa-mcp", "unavailable", error=str(exc)[:200])
     try:
         items = _normalize_items(search_web_via_mcp(query, limit=limit, timeout=timeout), limit)
     except ToolCancelled:
@@ -355,14 +352,19 @@ def search_web(
         return []
     safe_limit = max(1, min(int(limit), 20))
     total_budget = max(1.0, float(timeout))
-    specs: list[ChannelSpec] = [
-        ChannelSpec(
-            "exa-mcp",
-            lambda remaining: _mcp_channel(clean_query, safe_limit, remaining),
-            timeout=max(1.0, total_budget * 0.4),
-            retries=0,
-        ),
-    ]
+    specs: list[ChannelSpec] = []
+    if (
+        str(resolve_setting("mcp_search_url", "ECOM_MCP_SEARCH_URL") or "").strip()
+        or search_web_via_mcp is not _DEFAULT_MCP_SEARCH
+    ):
+        specs.append(
+            ChannelSpec(
+                "exa-mcp",
+                lambda remaining: _mcp_channel(clean_query, safe_limit, remaining),
+                timeout=max(1.0, total_budget * 0.4),
+                retries=0,
+            )
+        )
     custom_url = str(resolve_setting("web_search_url", "ECOM_WEB_SEARCH_URL") or "").strip()
     if custom_url:
         specs.append(

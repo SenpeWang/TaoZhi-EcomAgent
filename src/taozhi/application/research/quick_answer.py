@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from typing import Any
 
-from taozhi.application.agent.contracts import AgentTool
+from taozhi.application.agent.contracts import AgentStop, AgentTool
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
@@ -115,8 +115,18 @@ class _QuickAnswerRun:
         )
         return exc.message
 
+    def before_turn(self, turn: int, agent: Any) -> AgentStop | None:
+        """每轮开始前响应任务取消信号。"""
+        del turn, agent
+        if is_cancelled(self.hooks):
+            self.ledger.note_gap("任务中途取消")
+            return AgentStop.CANCELLED
+        return None
+
     def run_tool(self, tool_name: str, arguments: dict[str, Any]) -> str:
-        """执行一次授权工具并采集观测、渠道与缺口。"""
+        """执行一次授权工具并采集观测、渠道与缺口，强制单次工具上限。"""
+        if self.ledger.executions:
+            return "速答仅允许调用一次工具，请直接根据已有工具结果作答。"
         try:
             enforce_tool_allowed(tool_name, self.scope, caller=ToolCaller.QUICK_ANSWER)
         except Denied as exc:
@@ -232,7 +242,11 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> dict[str, Any]:
         remaining_seconds=remaining,
     )
     with ExitStack() as resources:
-        session = resources.enter_context(get_model_runtime().agent_client())
+        session = resources.enter_context(
+            get_model_runtime().agent_client(
+                on_attempt=hooks.model_call_observer("research.quick_answer")
+            )
+        )
         agent_started(hooks, role)
         system, prompt = RESEARCH_PROMPTS.render(
             "research.quick.decision", {"query": query, "keyword": keyword}
@@ -243,6 +257,7 @@ def quick_answer_worker_node(state: AutonomousAgentState) -> dict[str, Any]:
             prompt=prompt or "",
             system_prompt=system or "",
             max_turns=2,
+            before_turn=run.before_turn,
             on_unknown_tool=run.unknown_tool,
         )
 

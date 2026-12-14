@@ -223,6 +223,19 @@ def _build_research_result_payload(
     settings = get_settings()
     if merged_state.get("cancelled"):
         emit_progress(hooks, f"[system] 任务已按用户取消请求提前终止 (耗时 {total_elapsed}s)", 100)
+    elif (
+        merged_state.get("system_status")
+        in (
+            ResearchStatus.ERROR.value,
+            ResearchStatus.TIMEOUT.value,
+        )
+        and not str(merged_state.get("report") or "").strip()
+    ):
+        emit_progress(
+            hooks,
+            f"[system] 协同调研未完成（状态={merged_state.get('system_status')}，耗时 {total_elapsed}s）",
+            100,
+        )
     else:
         for ev in active_ev:
             if ev.get("channel") != "clock" and ev.get("status") == "ok" and ev.get("summary"):

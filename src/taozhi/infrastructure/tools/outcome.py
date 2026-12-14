@@ -185,14 +185,13 @@ def clamp_timeout_args(
     remaining_seconds: float | None,
     inject_timeout: bool = True,
 ) -> dict[str, Any]:
-    """将请求参数中的超时字段裁剪至剩余全局时间预算范围内。"""
+    """将请求参数中的超时字段裁剪或注入为剩余全局时间预算范围内的安全上限。"""
     call_args = dict(args)
     if remaining_seconds is None or not inject_timeout:
         return call_args
+    budget = max(0.5, float(remaining_seconds))
     requested = call_args.get("timeout")
-    if requested is None:
-        return call_args
-    call_args["timeout"] = min(float(requested), max(0.5, float(remaining_seconds)))
+    call_args["timeout"] = budget if requested is None else min(float(requested), budget)
     return call_args
 
 

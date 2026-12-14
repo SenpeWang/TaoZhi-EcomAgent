@@ -240,17 +240,21 @@ def degrade(
             failures.append((spec.name, "tool.channel_open"))
             continue
         bucket = _bucket(key, spec.rate_per_second or default_rate)
-        if not bucket.try_acquire(wait_budget=min(0.5, remaining)):
+        try:
+            if not bucket.try_acquire(wait_budget=min(0.5, remaining)):
+                circuit.release_aborted_probe()
+                failures.append((spec.name, "tool.channel_rate_limited"))
+                record_diagnostic("tool.channel_rate_limited", "skipped", None, publish_now=False)
+                continue
+            semaphore = _bulkhead(key, spec.max_concurrency)
+            if not semaphore.acquire(blocking=False):
+                circuit.release_aborted_probe()
+                failures.append((spec.name, "tool.channel_unavailable"))
+                record_diagnostic("tool.channel_unavailable", "skipped", None, publish_now=False)
+                continue
+        except ToolCancelled:
             circuit.release_aborted_probe()
-            failures.append((spec.name, "tool.channel_rate_limited"))
-            record_diagnostic("tool.channel_rate_limited", "skipped", None, publish_now=False)
-            continue
-        semaphore = _bulkhead(key, spec.max_concurrency)
-        if not semaphore.acquire(blocking=False):
-            circuit.release_aborted_probe()
-            failures.append((spec.name, "tool.channel_unavailable"))
-            record_diagnostic("tool.channel_unavailable", "skipped", None, publish_now=False)
-            continue
+            raise
 
         tried.append(spec.name)
         retries = default_retries if spec.retries is None else max(0, int(spec.retries))

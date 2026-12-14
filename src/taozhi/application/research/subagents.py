@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -83,6 +84,7 @@ class _SubagentReAct:
         started_at: float,
         cancel_event: Any,
         steering_messages: Any,
+        steering_lock: threading.Lock | None = None,
         mission_bus: Any = None,
     ) -> None:
         """保存本次运行的上下文与账本容器。"""
@@ -100,11 +102,13 @@ class _SubagentReAct:
         self.started_at = started_at
         self.cancel_event = cancel_event
         self.steering_messages = steering_messages
+        self._steering_lock = steering_lock or threading.Lock()
         self.mission_bus = mission_bus
         self._seen_inbox_ids: set[str] = set()
         self.harness = AgentHarness()
         self.findings: SubagentFindingsSchema | None = None
         self.scratch_files: list[str] = []
+        self._scratch_seq = 0
         self.platform_buckets: dict[str, list[dict[str, Any]]] = {"web": [], "sourcing": []}
         self.current_turn = 0
 
@@ -126,7 +130,7 @@ class _SubagentReAct:
         art_content = str(arguments.get("artifact_content") or "")
         if art_name and art_content:
             written = self.mission_bus.write_shared_artifact(art_name, art_content)
-            artifact_path = written.name
+            artifact_path = f"artifacts/{written.name}"
         msg = self.mission_bus.post(
             sender=self.task.task_id,
             recipient=str(arguments.get("recipient") or "*"),
@@ -223,10 +227,12 @@ class _SubagentReAct:
         if is_cancelled(self.hooks):
             self.ledger.note_gap("任务中途取消")
             return AgentStop.CANCELLED
-        if self.steering_messages:
-            for message in list(self.steering_messages):
+        if self.steering_messages is not None:
+            with self._steering_lock:
+                pending = list(self.steering_messages)
+                self.steering_messages.clear()
+            for message in pending:
                 agent.inject(f"[Lead 指令] {message}")
-            self.steering_messages.clear()
         if self.mission_bus is not None:
             for msg in self.mission_bus.read_inbox(self.task.task_id, role=self.task.role):
                 if msg.message_id not in self._seen_inbox_ids:
@@ -303,12 +309,13 @@ class _SubagentReAct:
         """把原始工具条目落盘到本次 Agent 专属 scratch。"""
         if tool_name == CLOCK_TOOL or not outcome.items:
             return
+        self._scratch_seq += 1
         scratch_path = self.workspace.write_scratch(
-            f"step_{self.current_turn}_{tool_name}.json",
+            f"step_{self.current_turn}_{self._scratch_seq}_{tool_name}.json",
             json.dumps(outcome.items, ensure_ascii=False, indent=2),
         )
         self.scratch_files.append(str(scratch_path))
-        bucket = "sourcing" if tool_name in ("search_1688", "search_amazon") else "web"
+        bucket = "sourcing" if tool_name in SOURCING_TOOLS else "web"
         self.platform_buckets[bucket].extend(outcome.items)
 
     @staticmethod
@@ -316,7 +323,7 @@ class _SubagentReAct:
         """生成工具回执的单行摘要。"""
         if outcome.status != "ok":
             return f"状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
-        if tool_name == CLOCK_TOOL:
+        if tool_name == CLOCK_TOOL and outcome.items:
             reading = outcome.items[0]
             return f"{reading['current_time']} ({reading['timezone']})"
         return f"提取 {outcome.data_count} 条结果 (耗时 {outcome.elapsed}s)"
@@ -450,6 +457,7 @@ def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
         started_at=started_at,
         cancel_event=state.get("cancel_event"),
         steering_messages=state.get("steering_messages"),
+        steering_lock=state.get("steering_lock"),
         mission_bus=mission_bus,
     )
     t0 = time.perf_counter()

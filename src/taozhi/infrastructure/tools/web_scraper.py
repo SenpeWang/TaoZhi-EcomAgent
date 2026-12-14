@@ -86,6 +86,24 @@ class _PageTextParser(HTMLParser):
     _SKIP_TAGS = frozenset(
         {"script", "style", "svg", "noscript", "template", "nav", "footer", "header", "aside"}
     )
+    _VOID_TAGS = frozenset(
+        {
+            "area",
+            "base",
+            "br",
+            "col",
+            "embed",
+            "hr",
+            "img",
+            "input",
+            "link",
+            "meta",
+            "param",
+            "source",
+            "track",
+            "wbr",
+        }
+    )
     _MAIN_TAGS = frozenset({"main", "article"})
 
     def __init__(self) -> None:
@@ -112,8 +130,10 @@ class _PageTextParser(HTMLParser):
         return False
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """追踪跳过节点栈以及标题和正文容器深度。"""
+        """追踪跳过节点栈以及标题和正文容器深度；自闭合 void 标签不入栈。"""
         low = tag.lower()
+        if low in self._VOID_TAGS:
+            return
         if self._skip_stack or low in self._SKIP_TAGS or self._is_hidden_attrs(attrs):
             self._skip_stack.append(low)
             return
@@ -121,6 +141,10 @@ class _PageTextParser(HTMLParser):
             self._title_depth += 1
         elif low in self._MAIN_TAGS:
             self._main_depth += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """忽略自闭合 XHTML 标签，防止 void 元素遮蔽后续正文。"""
+        return None
 
     def handle_endtag(self, tag: str) -> None:
         """在闭合标签处弹出跳过栈或递减容器深度。"""
@@ -254,6 +278,7 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> di
     char_limit = max(200, min(int(max_chars), 20000))
     deadline = time.monotonic() + max(0.5, float(timeout))
     current_url = str(url or "").strip()
+    fallback_status: int | None = None
     try:
         for _ in range(_MAX_REDIRECTS + 1):
             raise_if_cancelled()
@@ -264,6 +289,7 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> di
             current_url, target_ip = resolve_public_http_target(current_url)
             host = urlsplit(current_url).hostname or ""
             transport = PinnedTransport(host, target_ip)
+            redirect_to: str | None = None
             try:
                 with httpx.Client(
                     transport=transport,
@@ -282,10 +308,8 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> di
                                     "重定向缺少目标地址",
                                     status_code=response.status_code,
                                 )
-                            current_url = urljoin(current_url, location)
-                            continue
-
-                        if response.status_code != 200:
+                            redirect_to = urljoin(current_url, location)
+                        elif response.status_code != 200:
                             record_diagnostic(
                                 "tool.http", "failed", http_status=response.status_code
                             )
@@ -296,27 +320,8 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> di
                                     "NOT_FOUND",
                                     status_code=response.status_code,
                                 )
-                            proxy_result = _fetch_with_proxy(
-                                current_url, headers, char_limit, deadline
-                            )
-                            if proxy_result:
-                                return proxy_result
-                            rem_mcp = max(1.0, deadline - time.monotonic())
-                            fallback_text = fetch_page_via_mcp(current_url, timeout=rem_mcp)
-                            if fallback_text:
-                                return _mcp_page_result(
-                                    current_url,
-                                    fallback_text,
-                                    char_limit,
-                                    response.status_code,
-                                )
-                            return _error(
-                                current_url,
-                                f"HTTP {response.status_code}",
-                                status_code=response.status_code,
-                            )
-
-                        if not _content_type_allowed(response.headers.get("content-type", "")):
+                            fallback_status = response.status_code
+                        elif not _content_type_allowed(response.headers.get("content-type", "")):
                             record_diagnostic("tool.content_type", "failed")
                             return _error(
                                 current_url,
@@ -324,32 +329,52 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> di
                                 "CONTENT_TYPE",
                                 status_code=response.status_code,
                             )
-
-                        raw_body = _read_bounded_stream(response, deadline)
-                        if raw_body is None:
-                            record_diagnostic("tool.response_too_large", "failed")
-                            return _error(
-                                current_url,
-                                "响应体超过大小上限",
-                                "RESPONSE_TOO_LARGE",
-                                status_code=response.status_code,
-                            )
-
-                        encoding = response.encoding or "utf-8"
-                        content = raw_body.decode(encoding, errors="replace")
-                        title, text, truncated = _parse_html_page(content, char_limit)
-                        return {
-                            "url": current_url,
-                            "status": "ok",
-                            "title": title,
-                            "text": text,
-                            "truncated": truncated,
-                            "status_code": response.status_code,
-                            "error": None,
-                            "error_code": None,
-                        }
+                        else:
+                            raw_body = _read_bounded_stream(response, deadline)
+                            if raw_body is None:
+                                record_diagnostic("tool.response_too_large", "failed")
+                                return _error(
+                                    current_url,
+                                    "响应体超过大小上限",
+                                    "RESPONSE_TOO_LARGE",
+                                    status_code=response.status_code,
+                                )
+                            encoding = response.encoding or "utf-8"
+                            content = raw_body.decode(encoding, errors="replace")
+                            title, text, truncated = _parse_html_page(content, char_limit)
+                            return {
+                                "url": current_url,
+                                "status": "ok",
+                                "title": title,
+                                "text": text,
+                                "truncated": truncated,
+                                "status_code": response.status_code,
+                                "error": None,
+                                "error_code": None,
+                            }
             finally:
                 transport.close()
+            if redirect_to is not None:
+                current_url = redirect_to
+                continue
+            if fallback_status is not None:
+                proxy_result = _fetch_with_proxy(current_url, headers, char_limit, deadline)
+                if proxy_result:
+                    return proxy_result
+                rem_mcp = max(1.0, deadline - time.monotonic())
+                fallback_text = fetch_page_via_mcp(current_url, timeout=rem_mcp)
+                if fallback_text:
+                    return _mcp_page_result(
+                        current_url,
+                        fallback_text,
+                        char_limit,
+                        fallback_status,
+                    )
+                return _error(
+                    current_url,
+                    f"HTTP {fallback_status}",
+                    status_code=fallback_status,
+                )
 
         record_diagnostic("tool.redirect", "failed")
         return _error(current_url, "重定向次数超过安全上限")

@@ -100,13 +100,6 @@ def _compact_evidence(
     profile: Any,
 ) -> tuple[Any, dict[str, int], str]:
     """按上下文预算压缩证据，返回压缩结果、分节用量与压缩说明。"""
-    compaction = compact_evidence(
-        active_evidence,
-        budget_tokens=int(settings.context_evidence_budget_tokens),
-        keep_recent=int(settings.context_keep_recent_items),
-        excerpt_chars=int(settings.memory_evidence_excerpt_chars),
-        profile=profile,
-    )
     window = ContextWindow(
         sections={
             "working": working_block,
@@ -115,17 +108,21 @@ def _compact_evidence(
         }
     )
     section_tokens = window.tokens(profile=profile)
-    if settings.context_compression_enabled and bool(
+    should_summarize = settings.context_compression_enabled and bool(
         plan_sections(section_tokens, context_budget(settings))
-    ):
-        compaction = compact_evidence(
-            active_evidence,
-            budget_tokens=int(settings.context_evidence_budget_tokens),
-            keep_recent=int(settings.context_keep_recent_items),
-            excerpt_chars=int(settings.memory_evidence_excerpt_chars),
-            profile=profile,
-            summarizer=lambda payload: summarize_context(hooks, settings, payload),
-        )
+    )
+    compaction = compact_evidence(
+        active_evidence,
+        budget_tokens=int(settings.context_evidence_budget_tokens),
+        keep_recent=int(settings.context_keep_recent_items),
+        excerpt_chars=int(settings.memory_evidence_excerpt_chars),
+        profile=profile,
+        summarizer=(
+            (lambda payload: summarize_context(hooks, settings, payload))
+            if should_summarize
+            else None
+        ),
+    )
     context_note = ""
     if compaction.dropped_ids:
         context_note = (

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from taozhi.domain.errors import Denied
 
 from .egress import safe_http_get
-from .outcome import raise_if_cancelled
+from .outcome import ToolCancelled, raise_if_cancelled
 from .search_amazon import _CURRENCY_SYMBOLS, _HEADERS, AMAZON_BASE_URL
 from .web_scraper import fetch_web_page
 
@@ -141,6 +141,8 @@ def fetch_amazon_listing(asin_or_url: str, timeout: float = 12.0) -> dict[str, A
             parsed = parse_amazon_listing_html(asin, resp.url, resp.text)
             if parsed["status"] == "ok":
                 return parsed
+    except ToolCancelled:
+        raise
     except Denied as exc:
         return {
             "asin": asin,

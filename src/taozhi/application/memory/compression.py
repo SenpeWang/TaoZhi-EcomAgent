@@ -42,13 +42,23 @@ def _text_tokens(text: str, profile: TokenProfile) -> int:
     return estimate_tokens(text, profile=profile)
 
 
+_TRUNCATION_NOTE = "\n…（摘要已按预算截断，原始结果见证据编号与 scratch 文件）"
+
+
 def _fit_summary(summary: str, *, budget_tokens: int, profile: TokenProfile) -> str:
-    """把摘要硬截断到 Token 预算内，并显式标注截断。"""
+    """把摘要与截断提示整体约束在 Token 预算内。"""
     if _text_tokens(summary, profile) <= budget_tokens:
         return summary
-    max_chars = max(1, int(budget_tokens / max(profile.cjk_weight, 0.01)))
+    note_tokens = _text_tokens(_TRUNCATION_NOTE, profile)
+    if budget_tokens <= note_tokens:
+        max_chars = max(0, int(budget_tokens / max(profile.cjk_weight, 0.01)))
+        return summary[:max_chars]
+    remaining_tokens = budget_tokens - note_tokens
+    max_chars = max(1, int(remaining_tokens / max(profile.cjk_weight, 0.01)))
     clipped = summary[:max_chars]
-    return clipped + "\n…（摘要已按预算截断，原始结果见证据编号与 scratch 文件）"
+    while clipped and _text_tokens(clipped + _TRUNCATION_NOTE, profile) > budget_tokens:
+        clipped = clipped[: max(0, int(len(clipped) * 0.85))]
+    return (clipped + _TRUNCATION_NOTE) if clipped else summary[:1]
 
 
 def _finish(
@@ -58,7 +68,12 @@ def _finish(
     profile: TokenProfile,
     summarizer: Summarizer | None,
 ) -> CompactionResult:
-    """按需调用模型摘要，失败回退确定性结果。"""
+    """按需调用模型摘要，失败回退确定性结果并计入保留原文 Token 预算。"""
+    kept_text = "\n".join(
+        str(item.get("summary") or item.get("preview") or "") for item in result.kept
+    )
+    kept_tokens = _text_tokens(kept_text, profile)
+    summary_budget = max(1, budget_tokens - kept_tokens)
     if summarizer is not None and result.tokens_after > budget_tokens and result.summary:
         try:
             summarized = summarizer(result.summary).strip()
@@ -67,17 +82,8 @@ def _finish(
         if summarized:
             result.summary = summarized
             result.used_model = True
-            kept_text = "\n".join(
-                str(item.get("summary") or item.get("preview") or "") for item in result.kept
-            )
-            result.tokens_after = _text_tokens(result.summary, profile) + _text_tokens(
-                kept_text, profile
-            )
-    result.summary = _fit_summary(result.summary, budget_tokens=budget_tokens, profile=profile)
-    kept_text = "\n".join(
-        str(item.get("summary") or item.get("preview") or "") for item in result.kept
-    )
-    result.tokens_after = _text_tokens(result.summary, profile) + _text_tokens(kept_text, profile)
+    result.summary = _fit_summary(result.summary, budget_tokens=summary_budget, profile=profile)
+    result.tokens_after = _text_tokens(result.summary, profile) + kept_tokens
     return result
 
 

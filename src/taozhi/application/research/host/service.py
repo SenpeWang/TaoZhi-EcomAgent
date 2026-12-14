@@ -466,7 +466,9 @@ def run_router_run(store: Any, job: dict, payload: dict) -> None:
                     )
                     if target is None:
                         raise Denied("目标调研任务不存在", "NOT_FOUND", 404)
-                    if target["owner_id"] != user_id and not p.superuser:
+                    if target["tenant_id"] != p.tenant_id or (
+                        target["owner_id"] != user_id and not p.superuser
+                    ):
                         raise Denied("无权访问该调研任务", "FORBIDDEN", 403)
                     _apply_send(
                         conn, store, p, mission=target, run_id=run_id, source_message=source_message
@@ -530,7 +532,7 @@ def stop_mission(store: Any, p: Principal, mission_id: str) -> dict:
         mission = store.research_host.get_mission(conn, mission_id, for_update=True)
         if mission is None:
             raise Denied("调研任务不存在", "NOT_FOUND", 404)
-        if mission["owner_id"] != p.id and not p.superuser:
+        if mission["tenant_id"] != p.tenant_id or (mission["owner_id"] != p.id and not p.superuser):
             raise Denied("无权停止该调研任务", "FORBIDDEN", 403)
         if mission["status"] == MissionStatus.COMPLETED.value:
             raise Denied("已完成的调研任务无需停止", "CONFLICT", 409)
@@ -627,7 +629,7 @@ def get_mission(store: Any, p: Principal, mission_id: str) -> dict:
         mission = store.research_host.get_mission(conn, mission_id)
     if mission is None:
         raise Denied("调研任务不存在", "NOT_FOUND", 404)
-    if mission["owner_id"] != p.id and not p.superuser:
+    if mission["tenant_id"] != p.tenant_id or (mission["owner_id"] != p.id and not p.superuser):
         raise Denied("无权查看该调研任务", "FORBIDDEN", 403)
     return _mission_view(store, mission)
 

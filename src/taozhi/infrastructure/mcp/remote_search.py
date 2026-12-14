@@ -12,6 +12,7 @@ import httpx
 
 from taozhi.config import resolve_setting
 from taozhi.infrastructure.observability.tracing import record_diagnostic
+from taozhi.infrastructure.tools.outcome import ToolCancelled
 
 _HEADERS = {
     "Content-Type": "application/json",
@@ -198,6 +199,8 @@ def search_web_via_mcp(
         return []
     try:
         texts = _call_tool(url, "web_search_exa", {"query": query, "numResults": limit}, timeout)
+    except ToolCancelled:
+        raise
     except Exception as exc:
         record_diagnostic("tool.mcp_search", "fallback", exc, publish_now=False)
         return []
@@ -214,6 +217,8 @@ def fetch_page_via_mcp(url: str, *, timeout: float = 25.0) -> str:
         return ""
     try:
         texts = _call_tool(service, "web_fetch_exa", {"urls": [url]}, timeout)
+    except ToolCancelled:
+        raise
     except Exception as exc:
         record_diagnostic("tool.mcp_fetch", "fallback", exc, publish_now=False)
         return ""

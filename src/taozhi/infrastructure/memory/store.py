@@ -6,6 +6,7 @@ import datetime
 import fcntl
 import hashlib
 import json
+import logging
 import os
 import tempfile
 from collections.abc import Iterator, Sequence
@@ -13,7 +14,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from taozhi.config import PROJECT_ROOT, resolve_setting
 from taozhi.domain.memory import rank_facts
+from taozhi.infrastructure.observability.tracing import record_diagnostic
+
+_LOG = logging.getLogger(__name__)
 
 
 @contextmanager
@@ -74,11 +79,10 @@ class LongTermMemoryStore:
         self.tenant_id = str(tenant_id).strip() or "default"
         if self.tenant_id in {".", ".."} or Path(self.tenant_id).name != self.tenant_id:
             raise ValueError("租户标识必须为单个目录名")
-        if base_dir_override := os.environ.get("ECOM_MEMORY_DIR"):
+        base_dir_override = str(resolve_setting("memory_dir", "ECOM_MEMORY_DIR") or "").strip()
+        if base_dir_override:
             default_base = Path(base_dir_override)
         else:
-            from taozhi.config import PROJECT_ROOT
-
             default_base = PROJECT_ROOT / "data/runtime/memory"
         base_dir = Path(storage_dir) if storage_dir is not None else default_base
         self.storage_dir = base_dir / self.tenant_id
@@ -86,7 +90,7 @@ class LongTermMemoryStore:
         self._use_pg = (
             bool(use_postgres)
             if use_postgres is not None
-            else (storage_dir is None and "ECOM_MEMORY_DIR" not in os.environ)
+            else (storage_dir is None and not base_dir_override)
         )
 
         self.rules_file = self.storage_dir / "learned_rules.json"
@@ -115,6 +119,7 @@ class LongTermMemoryStore:
                     "INSERT INTO long_term_memory_rules(id,tenant_id,topic,content,evidence_excerpt,source_run_id) "
                     "VALUES(%s,%s,%s,%s,%s,%s) "
                     "ON CONFLICT (id) DO UPDATE SET topic=EXCLUDED.topic, updated_at=now() "
+                    "WHERE long_term_memory_rules.tenant_id = EXCLUDED.tenant_id "
                     "RETURNING id,tenant_id,topic,content,evidence_excerpt,source_run_id,created_at",
                     (
                         rule_id,
@@ -137,7 +142,8 @@ class LongTermMemoryStore:
                     if row.get("created_at")
                     else entry["learned_at"],
                 }
-        except Exception:
+        except Exception as exc:
+            record_diagnostic("storage.memory", "fallback", exc)
             return None
         return None
 
@@ -175,7 +181,8 @@ class LongTermMemoryStore:
                 }
                 for r in rows
             ]
-        except Exception:
+        except Exception as exc:
+            record_diagnostic("storage.memory", "fallback", exc)
             return None
 
     def _pg_remember_fact(self, entry: dict[str, Any], *, allow_overwrite: bool) -> None:
@@ -185,14 +192,12 @@ class LongTermMemoryStore:
         try:
             from taozhi.infrastructure.persistence.database import database_connection
 
-            fact_id = (
-                "fact_"
-                + hashlib.sha256(
-                    f"{self.tenant_id}|{entry['subject']}|{entry['predicate']}".encode()
-                ).hexdigest()[:20]
+            raw_key = (
+                f"{self.tenant_id}|{entry['subject']}|{entry['predicate']}"
                 if allow_overwrite
-                else str(entry["id"])
+                else f"{self.tenant_id}|{entry['id']}"
             )
+            fact_id = "fact_" + hashlib.sha256(raw_key.encode()).hexdigest()[:20]
             payload = json.dumps(
                 {
                     "value": entry["object"],
@@ -206,7 +211,8 @@ class LongTermMemoryStore:
                     "INSERT INTO long_term_memory_facts(id,tenant_id,subject,attribute,value,source_url,confidence) "
                     "VALUES(%s,%s,%s,%s,%s,%s,%s) "
                     "ON CONFLICT (id) DO UPDATE SET value=EXCLUDED.value,source_url=EXCLUDED.source_url,"
-                    "confidence=EXCLUDED.confidence,verified_at=now(),updated_at=now()",
+                    "confidence=EXCLUDED.confidence,verified_at=now(),updated_at=now() "
+                    "WHERE long_term_memory_facts.tenant_id = EXCLUDED.tenant_id",
                     (
                         fact_id,
                         self.tenant_id,
@@ -217,8 +223,8 @@ class LongTermMemoryStore:
                         float(entry["confidence"]),
                     ),
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            record_diagnostic("storage.memory", "fallback", exc)
 
     def _pg_recall_facts(self) -> list[dict[str, Any]] | None:
         """从 PostgreSQL long_term_memory_facts 加载全租户事实供 rank_facts 排序；不可用时回落文件。"""
@@ -246,8 +252,8 @@ class LongTermMemoryStore:
                         obj_val = parsed.get("value", raw_val)
                         source = str(parsed.get("source") or source)
                         source_refs = list(parsed.get("source_refs") or [])
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        _LOG.warning("解析长期记忆事实载荷失败 (%s): %s", r.get("id"), exc)
                 out.append(
                     {
                         "id": str(r["id"]),
@@ -262,7 +268,8 @@ class LongTermMemoryStore:
                     }
                 )
             return out
-        except Exception:
+        except Exception as exc:
+            record_diagnostic("storage.memory", "fallback", exc)
             return None
 
     def remember_rule(

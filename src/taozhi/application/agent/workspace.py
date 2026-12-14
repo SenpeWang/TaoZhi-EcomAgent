@@ -80,7 +80,18 @@ class AgentWorkspace:
             workspace_mode: 隔离模式。
             root_dir: 自定义数据存储根路径。
         """
-        self.conversation_id = conversation_id or f"sub_{uuid.uuid4().hex[:12]}"
+        raw_cid = (
+            str(conversation_id) if conversation_id is not None else f"sub_{uuid.uuid4().hex[:12]}"
+        )
+        if (
+            not raw_cid
+            or raw_cid in {".", ".."}
+            or "/" in raw_cid
+            or "\\" in raw_cid
+            or "\x00" in raw_cid
+        ):
+            raise ValueError("conversation_id 包含非法路径字符")
+        self.conversation_id = raw_cid
         self.parent_id = parent_id
         self.role = role
         self.depth = depth
@@ -91,7 +102,11 @@ class AgentWorkspace:
 
             root_dir = resolve_runtime_dir() / "brain"
 
-        self.base_dir = root_dir / self.conversation_id
+        root_resolved = root_dir.resolve()
+        candidate_base = (root_resolved / self.conversation_id).resolve()
+        if not candidate_base.is_relative_to(root_resolved) or candidate_base == root_resolved:
+            raise ValueError("工作区目录越界")
+        self.base_dir = candidate_base
         self.scratch_dir = self.base_dir / "scratch"
         self.artifacts_dir = self.base_dir / "artifacts"
 
@@ -108,6 +123,19 @@ class AgentWorkspace:
         if self.workspace_dir:
             self.workspace_dir.mkdir(parents=True, exist_ok=True)
 
+    @staticmethod
+    def _resolve_under(base: Path, rel_path: str) -> Path:
+        """校验相对文件名并解析到指定子目录内，阻止路径穿越或 NUL 注入。"""
+        raw = str(rel_path or "").strip()
+        if not raw or "\x00" in raw or Path(raw).is_absolute():
+            raise ValueError("目标文件名无效")
+        base_resolved = base.resolve()
+        target = (base_resolved / raw).resolve()
+        if not target.is_relative_to(base_resolved) or target == base_resolved:
+            raise ValueError("目标文件路径越界")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target
+
     def write_scratch(self, filename: str, content: str) -> Path:
         """向 scratch 暂存区写入原始数据或临时快照。
 
@@ -118,7 +146,7 @@ class AgentWorkspace:
         Returns:
             Path: 写入后的绝对路径。
         """
-        target = self.scratch_dir / filename
+        target = self._resolve_under(self.scratch_dir, filename)
         target.write_text(content, encoding="utf-8")
         return target
 
@@ -138,11 +166,11 @@ class AgentWorkspace:
         Returns:
             Path: 写入后的绝对路径。
         """
-        target = self.artifacts_dir / filename
+        target = self._resolve_under(self.artifacts_dir, filename)
         target.write_text(content, encoding="utf-8")
 
         if metadata:
-            meta_path = self.artifacts_dir / f"{filename}.meta.json"
+            meta_path = self._resolve_under(self.artifacts_dir, f"{filename}.meta.json")
             meta_path.write_text(
                 json.dumps(metadata.to_dict(), ensure_ascii=False, indent=2),
                 encoding="utf-8",

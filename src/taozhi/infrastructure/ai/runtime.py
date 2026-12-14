@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -79,18 +80,38 @@ class AiModelClient(ModelClient):
         on_attempt: Any = None,
         settings: Any = None,
         allow_overseas: bool = True,
+        tier: Any = "fast",
     ) -> None:
-        """保存 Models、默认模型、运行配置与尝试回调。"""
+        """保存 Models、默认模型、运行配置、档位与尝试回调。"""
         self._models = models
         self._model = model
         self._on_attempt = on_attempt
         self._settings = settings
-        self._allow_overseas = allow_overseas
+        self._allow_overseas = bool(allow_overseas)
+        self._tier = tier_name(tier)
+        self._lock = threading.Lock()
+        self._resolved_cache: dict[tuple[bool, str], tuple[Any, Model]] = {
+            (self._allow_overseas, self._tier): (models, model)
+        }
 
-    def _select_models(self, allow_overseas: bool | None) -> tuple[Any, Model]:
-        """按调用方覆写决定是否启用海外回落通道。"""
-        if allow_overseas is True and not self._allow_overseas and self._settings is not None:
-            return resolve_default_model(self._settings, allow_overseas=True)
+    def _select_models(self, allow_overseas: bool | None, tier: Any = None) -> tuple[Any, Model]:
+        """按调用方海外开关与模型档位选择目标注册表与模型。"""
+        effective_overseas = (
+            self._allow_overseas if allow_overseas is None else bool(allow_overseas)
+        )
+        effective_tier = tier_name(tier) if tier is not None else self._tier
+        key = (effective_overseas, effective_tier)
+        with self._lock:
+            cached = self._resolved_cache.get(key)
+        if cached is not None:
+            return cached
+        if self._settings is not None:
+            resolved = resolve_default_model(
+                self._settings, allow_overseas=effective_overseas, tier=effective_tier
+            )
+            with self._lock:
+                self._resolved_cache[key] = resolved
+            return resolved
         return self._models, self._model
 
     def chat(
@@ -108,7 +129,7 @@ class AiModelClient(ModelClient):
         started_at = time.time()
         started = time.monotonic()
         tier_label = tier_name(tier)
-        models, model = self._select_models(allow_overseas)
+        models, model = self._select_models(allow_overseas, tier=tier)
         context = Context(
             system_prompt=system,
             messages=(UserMessage(content=str(prompt)),),
@@ -311,6 +332,7 @@ class AiModelRuntime(ModelRuntime):
             on_attempt=on_attempt,
             settings=current,
             allow_overseas=allow_overseas,
+            tier=tier_name(tier),
         )
 
     @contextmanager

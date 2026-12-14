@@ -11,6 +11,7 @@ import json
 import logging
 import threading
 import time
+from collections import OrderedDict
 from enum import Enum
 
 import numpy as np
@@ -47,6 +48,8 @@ class DecisionEngine:
     提供线程安全的高性能离散决策原语调用与语义向量缓存。
     """
 
+    _MAX_VECTOR_CACHE = 256
+
     def __init__(
         self,
         semantic_threshold: float = 0.40,
@@ -63,7 +66,7 @@ class DecisionEngine:
         self.semantic_threshold = semantic_threshold
         self.margin_threshold = margin_threshold
         self.temperature = temperature
-        self._vector_cache: dict[str, tuple[list[str], np.ndarray]] = {}
+        self._vector_cache: OrderedDict[str, tuple[list[str], np.ndarray]] = OrderedDict()
         self._cache_lock = threading.Lock()
 
     def _hash_options(self, options: dict[str, str]) -> str:
@@ -72,7 +75,7 @@ class DecisionEngine:
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
     def _get_option_vectors(self, options: dict[str, str]) -> tuple[list[str], np.ndarray]:
-        """获取并缓存候选项的语义向量矩阵。
+        """获取并有界 LRU 缓存候选项的语义向量矩阵。
 
         Args:
             options: 候选项字典 {key: description}。
@@ -83,6 +86,7 @@ class DecisionEngine:
         opt_hash = self._hash_options(options)
         with self._cache_lock:
             if opt_hash in self._vector_cache:
+                self._vector_cache.move_to_end(opt_hash)
                 return self._vector_cache[opt_hash]
 
         keys = list(options.keys())
@@ -93,6 +97,9 @@ class DecisionEngine:
 
         with self._cache_lock:
             self._vector_cache[opt_hash] = (keys, vectors)
+            self._vector_cache.move_to_end(opt_hash)
+            while len(self._vector_cache) > self._MAX_VECTOR_CACHE:
+                self._vector_cache.popitem(last=False)
         return keys, vectors
 
     def choice(
@@ -120,6 +127,7 @@ class DecisionEngine:
             ChoiceResult: 结构化决策结果，包含选择项、置信度、概率分布及耗时。
         """
         start_time = time.monotonic()
+        effective_k = 1 if not multi_select else max(1, int(top_k))
         if not options:
             elapsed = (time.monotonic() - start_time) * 1000
             return ChoiceResult(
@@ -151,7 +159,7 @@ class DecisionEngine:
                 dist = {keys[i]: round(float(probs[i]), 4) for i in sorted_indices}
 
                 if multi_select and not allow_llm:
-                    selected_keys = [keys[i] for i in sorted_indices[:top_k]]
+                    selected_keys = [keys[i] for i in sorted_indices[:effective_k]]
                     elapsed = (time.monotonic() - start_time) * 1000
                     return ChoiceResult(
                         selected=selected_keys,
@@ -180,9 +188,9 @@ class DecisionEngine:
                 logger.warning("语义向量快道匹配异常: %s", e)
 
         if not allow_llm:
-            return self._heuristic_choice(context, options, multi_select, top_k, start_time)
+            return self._heuristic_choice(context, options, multi_select, effective_k, start_time)
 
-        return self._llm_choice(context, options, multi_select, top_k, start_time)
+        return self._llm_choice(context, options, multi_select, effective_k, start_time)
 
     def _heuristic_choice(
         self,
@@ -231,8 +239,9 @@ class DecisionEngine:
         from .prompts import ORCHESTRATION_PROMPTS
 
         options_desc = "\n".join([f"- {k}: {v}" for k, v in options.items()])
+        effective_k = 1 if not multi_select else max(1, int(top_k))
         select_mode = (
-            f"选择 1 到 {top_k} 个最匹配的选项" if multi_select else "选择 1 个最匹配的选项"
+            f"选择 1 到 {effective_k} 个最匹配的选项" if multi_select else "选择 1 个最匹配的选项"
         )
 
         system_prompt, user_prompt = ORCHESTRATION_PROMPTS.render(
@@ -259,7 +268,7 @@ class DecisionEngine:
                 candidates = data.get("selected", [])
                 if isinstance(candidates, str):
                     candidates = [candidates]
-                valid = [c for c in candidates if c in options][:top_k]
+                valid = [c for c in candidates if c in options][:effective_k]
                 if not valid:
                     valid = [list(options.keys())[0]]
 

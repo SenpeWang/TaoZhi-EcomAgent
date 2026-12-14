@@ -68,19 +68,23 @@ class LinkedCancelEvent:
         self._subagent_event.clear()
 
     def wait(self, timeout: float | None = None) -> bool:
-        """在给定超时窗口内轮询复合取消状态。"""
+        """在给定超时窗口内轮询复合取消状态；timeout=None 时持续等待至取消触发。"""
         if self.is_set():
             return True
-        if timeout is None or timeout <= 0:
-            return self.is_set()
-        deadline = time.monotonic() + timeout
+        if timeout is not None and timeout <= 0:
+            return False
+        deadline = None if timeout is None else (time.monotonic() + timeout)
         while True:
             if self.is_set():
                 return True
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                return False
-            self._subagent_event.wait(timeout=min(0.1, remaining))
+            if deadline is None:
+                wait_slice = 0.1
+            else:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                wait_slice = min(0.1, remaining)
+            self._subagent_event.wait(timeout=wait_slice)
 
 
 class MissionBus:
@@ -144,13 +148,14 @@ class MissionBus:
             ]
 
     def write_shared_artifact(self, rel_path: str, content: str) -> Path:
-        """写入线程安全的共享工作区工件并登记索引。"""
+        """写入线程安全的共享工作区工件并按 artifacts/<filename> 登记索引。"""
         clean_name = Path(rel_path).name
         if not clean_name:
             raise ValueError("共享工件文件名不能为空")
+        rel_key = f"artifacts/{clean_name}"
         with self._lock:
             written = self.workspace.write_artifact(clean_name, content)
-            self._artifacts[clean_name] = written
+            self._artifacts[rel_key] = written
             return written
 
     def list_artifacts(self) -> list[str]:
