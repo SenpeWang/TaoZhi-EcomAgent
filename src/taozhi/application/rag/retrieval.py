@@ -14,24 +14,61 @@ from taozhi.domain.rag_verification import RetrievalDecision, is_finance_evidenc
 from taozhi.domain.ranking import fuse_evidence_rounds
 from taozhi.domain.text_guard import detect_injection
 
-from .phases import RagPhase
+from .phases import RagPhase, is_external_llm_allowed
 from .query_expansion import build_hyde_vector
 from .state import State
 
 _EVIDENCE_LIMIT = 10
 
 
-def _hyde_allowed(job: dict) -> bool:
-    """判断任务是否允许调用外部模型生成 HyDE。"""
-    return (
-        bool((job.get("payload") or {}).get("allow_external", True))
-        and int(job.get("input_level", 1)) < 3
-    )
-
-
 def _has_model_budget(conn, job_id: str, max_calls: int) -> bool:
     """检查当前任务是否仍有剩余模型调用预算。"""
     return get_rag_ports().tasks.count_model_calls(conn, job_id) < int(max_calls)
+
+
+def _run_hyde(
+    query: str,
+    *,
+    tenant_id: str,
+    job_id: str,
+    max_model_calls: int,
+    allowed: bool,
+    trace_out: dict,
+) -> object | None:
+    """在释放数据库连接后检查模型预算并执行 HyDE 向量扩展，同时记录任务调用账本。"""
+    if not allowed:
+        return None
+    tasks = getattr(get_rag_ports(), "tasks", None)
+    has_budget = True
+    if tasks is not None:
+        with tasks.connection() as tc:
+            has_budget = _has_model_budget(tc, job_id, max_model_calls)
+    vector = build_hyde_vector(
+        query,
+        ports=get_rag_ports(),
+        allowed=has_budget,
+        trace_out=trace_out,
+    )
+    if (
+        tasks is not None
+        and tenant_id
+        and (trace_out.get("llm_attempts") or trace_out.get("llm_errors"))
+    ):
+        try:
+            with tasks.connection() as tc:
+                call_id = tasks.insert_model_call(tc, tenant_id, job_id, "rag.hyde")
+                if call_id:
+                    tasks.update_model_call(
+                        tc,
+                        call_id,
+                        int(trace_out.get("elapsed_ms") or 0),
+                        int(trace_out.get("prompt_tokens") or 0),
+                        int(trace_out.get("completion_tokens") or 0),
+                        str(trace_out.get("outcome") or "ok"),
+                    )
+        except Exception as exc:
+            telemetry.record_diagnostic("storage.write", "skipped", exc)
+    return vector
 
 
 def _query_context(
@@ -40,7 +77,7 @@ def _query_context(
     """按外发授权检查是否需要用上一轮问题补全检索词，且不把前问写入检查点。"""
     plan = state.get("query_plan") or {}
     base_query = str(plan.get("standalone_query") or state["question"])
-    if plan.get("planner_mode") == "llm" and not retry:
+    if plan.get("planner_mode") == "llm" and plan.get("used_prior_context") and not retry:
         return base_query, None, True
     reference_id = state.get("prior_question_id")
     if not refers_to_previous_question(state["question"]) or (retry and reference_id is None):
@@ -113,7 +150,7 @@ def _document_sources(evidence: list[dict]) -> list[dict]:
 
 
 def _retrieval_metrics(state: State, search: dict, hyde: dict, retry: bool) -> dict:
-    """累加检索耗时与降级标记，供图状态增量写回。"""
+    """累加检索耗时、模型调用账本与降级标记，供图状态增量写回。"""
     timing = state.get("timing", {})
     totals = {
         k: timing.get(k, 0) + search.get(k, 0)
@@ -128,6 +165,23 @@ def _retrieval_metrics(state: State, search: dict, hyde: dict, retry: bool) -> d
     degraded["adaptive_retry"] = retry
     update: dict = {"timing": totals, "degraded": degraded}
     if hyde.get("llm_attempts") or hyde.get("llm_errors"):
+        usage_fields = (
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "cost_usd",
+            "llm_attempts",
+            "llm_errors",
+            "failovers",
+        )
+        record = {
+            "role": "rag.hyde",
+            "elapsed_ms": int(hyde.get("elapsed_ms") or 0),
+            "outcome": str(hyde.get("outcome") or "ok"),
+            **{key: hyde[key] for key in usage_fields if key in hyde},
+        }
+        update["model_calls"] = int(state.get("model_calls") or 0) + 1
+        update["usage"] = [*(state.get("usage") or []), record]
         update["token_usage"] = merge_token_usage(state.get("token_usage"), "hyde", hyde)
     return update
 
@@ -173,12 +227,8 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
         prior_sources = [source for source in recalled_sources if source not in sources]
         sources.extend(prior_sources)
         blocked = (
-            not job["payload"].get("allow_external", True)
+            not is_external_llm_allowed(job, superuser=bool(getattr(principal, "superuser", False)))
             or any(not doc["ai_allowed"] for doc in evidence)
-            or (
-                job["input_level"] >= 3
-                and not (principal.superuser and job["payload"].get("allow_external", False))
-            )
             or (
                 bool(prior_sources)
                 and not get_rag_ports().data.sources_valid(
@@ -232,19 +282,24 @@ def retrieve_evidence(state: State) -> dict:
     sub_queries = list(plan.get("sub_queries") or [state["question"]])
     entities = list(plan.get("entities") or [])
 
+    external_allowed = is_external_llm_allowed(
+        job, superuser=bool(getattr(principal, "superuser", False))
+    )
     search, hyde = {}, {}
     with get_rag_ports().data.connection() as conn:
         query, prior_id, can_use_hyde = _query_context(conn, principal, job, state, retry=False)
-        effective_queries = sub_queries if len(sub_queries) > 1 else [query]
-        vector = None
-        if not cfg.adaptive_hyde and can_use_hyde:
-            vector = build_hyde_vector(
-                query,
-                ports=get_rag_ports(),
-                allowed=_hyde_allowed(job)
-                and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
-                trace_out=hyde,
-            )
+    effective_queries = sub_queries if len(sub_queries) > 1 else [query]
+    vector = None
+    if not cfg.adaptive_hyde and can_use_hyde:
+        vector = _run_hyde(
+            query,
+            tenant_id=str(getattr(principal, "tenant_id", "") or ""),
+            job_id=state["job_id"],
+            max_model_calls=cfg.max_model_calls,
+            allowed=external_allowed,
+            trace_out=hyde,
+        )
+    with get_rag_ports().data.connection() as conn:
         evidence = _collect_documents(
             conn,
             principal,
@@ -255,7 +310,7 @@ def retrieve_evidence(state: State) -> dict:
             metadata_filters=metadata_filters,
         )
 
-    sufficient = any(doc.get("score", 0) >= 0.05 or len(doc["quote"]) > 40 for doc in evidence)
+    sufficient = any(doc.get("score", 0) >= 0.05 for doc in evidence)
     missing_ents = _missing_entities(entities, evidence)
     top_score = max(
         (doc["rerank_score"] for doc in evidence if doc.get("rerank_score") is not None),
@@ -286,28 +341,28 @@ def retrieve_evidence(state: State) -> dict:
                     {**state, "prior_question_id": prior_id},
                     retry=True,
                 )
-                target_q = (
-                    f"{' '.join(missing_ents)} {extract_search_keyword(base_q)}".strip()
-                    if missing_ents
-                    else base_q
+            target_q = (
+                f"{' '.join(missing_ents)} {extract_search_keyword(base_q)}".strip()
+                if missing_ents
+                else base_q
+            )
+            vector = None
+            if cfg.adaptive_hyde and can_use_hyde:
+                vector = _run_hyde(
+                    target_q,
+                    tenant_id=str(getattr(principal, "tenant_id", "") or ""),
+                    job_id=state["job_id"],
+                    max_model_calls=cfg.max_model_calls,
+                    allowed=external_allowed,
+                    trace_out=hyde,
                 )
-                vector = None
-                if cfg.adaptive_hyde and can_use_hyde:
-                    vector = build_hyde_vector(
-                        target_q,
-                        ports=get_rag_ports(),
-                        allowed=_hyde_allowed(job)
-                        and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
-                        trace_out=hyde,
-                    )
-                candidate = target_q if missing_ents else extract_search_keyword(base_q)
-                rewrite = base_q
-                if candidate and not detect_rewrite_deadlock(
-                    candidate, [base_q, state["question"]]
-                ):
-                    rewrite = candidate
-                if rewrite != base_q or vector is not None:
-                    did_retry = True
+            candidate = target_q if missing_ents else extract_search_keyword(base_q)
+            rewrite = base_q
+            if candidate and not detect_rewrite_deadlock(candidate, [base_q, state["question"]]):
+                rewrite = candidate
+            if rewrite != base_q or vector is not None:
+                did_retry = True
+                with get_rag_ports().data.connection() as conn:
                     supplement = _collect_documents(
                         conn,
                         principal,
@@ -317,8 +372,8 @@ def retrieve_evidence(state: State) -> dict:
                         search,
                         metadata_filters=metadata_filters,
                     )
-                    search_count += 1
-                    evidence = fuse_evidence_rounds(evidence, supplement, _EVIDENCE_LIMIT)
+                search_count += 1
+                evidence = fuse_evidence_rounds(evidence, supplement, _EVIDENCE_LIMIT)
         metrics = {
             **metrics,
             **_retrieval_metrics({**state, **metrics}, search, hyde, retry=did_retry),

@@ -10,7 +10,9 @@
 - encode_index（见 index_cache.py）与 encode_query 都以此为基准
 """
 
+import atexit
 import hashlib
+import logging
 import threading
 import time
 from collections import OrderedDict
@@ -29,6 +31,48 @@ FAIL_TTL = 10.0
 
 QUERY_CACHE_MAX = 2048
 _query_cache: OrderedDict = OrderedDict()
+_LOG = logging.getLogger(__name__)
+_HTTP_CLIENT: httpx.Client | None = None
+_REAL_HTTPX_GET = httpx.get
+_REAL_HTTPX_POST = httpx.post
+
+
+def _http_client() -> httpx.Client:
+    """获取复用的本地无代理 httpx 连接池。"""
+    global _HTTP_CLIENT
+    with _lock:
+        if _HTTP_CLIENT is None:
+            _HTTP_CLIENT = httpx.Client(trust_env=False)
+        return _HTTP_CLIENT
+
+
+def _close_http_client() -> None:
+    """进程退出时关闭复用的嵌入 HTTP 客户端。"""
+    global _HTTP_CLIENT
+    with _lock:
+        client, _HTTP_CLIENT = _HTTP_CLIENT, None
+    if client is not None:
+        try:
+            client.close()
+        except Exception:
+            pass
+
+
+atexit.register(_close_http_client)
+
+
+def _do_get(url: str, *, timeout: float):
+    """在测试未替换 httpx.get 时复用连接池，否则委派至 httpx.get。"""
+    if httpx.get is not _REAL_HTTPX_GET:
+        return httpx.get(url, timeout=timeout)
+    return _http_client().get(url, timeout=timeout)
+
+
+def _do_post(url: str, *, json: dict, timeout: float):
+    """在测试未替换 httpx.post 时复用连接池，否则委派至 httpx.post。"""
+    if httpx.post is not _REAL_HTTPX_POST:
+        return httpx.post(url, json=json, timeout=timeout)
+    return _http_client().post(url, json=json, timeout=timeout)
 
 
 def _probe() -> tuple[bool, str, int]:
@@ -43,14 +87,13 @@ def _probe() -> tuple[bool, str, int]:
             return _state["ok"], _state["model"], _state["dim"]
     ok, model, dim = False, "", 0
     try:
-        r = httpx.get(
-            load_config().embed_service_url.rstrip("/") + "/health", timeout=1.5, trust_env=False
-        )
+        r = _do_get(load_config().embed_service_url.rstrip("/") + "/health", timeout=1.5)
         data = r.json() if r.status_code == 200 else {}
         ok = r.status_code == 200 and data.get("status") == "ok"
         model = str(data.get("model") or "")
         dim = int(data.get("dim") or 0)
-    except Exception:
+    except Exception as exc:
+        _LOG.debug("嵌入服务健康探测失败（%s）", type(exc).__name__)
         ok, model, dim = False, "", 0
     with _lock:
         _state["ok"] = ok
@@ -108,11 +151,10 @@ def _post(texts: list[str], instruct: bool) -> np.ndarray:
     """
     operation = "embedding.query" if instruct else "embedding.passages"
     with node_span(operation, "EMBEDDING") as span:
-        response = httpx.post(
+        response = _do_post(
             load_config().embed_service_url.rstrip("/") + "/embed",
             json={"texts": texts, "instruct": instruct},
             timeout=60,
-            trust_env=False,
         )
         response.raise_for_status()
         payload = response.json()
@@ -160,6 +202,10 @@ def encode_query(query: str) -> np.ndarray:
     这不算损失：它省的是一次网络往返，不是离线重算。
     """
     tag = model_signature()
+    if not tag:
+        vec = _post([query], instruct=True)
+        vec.setflags(write=False)
+        return vec
     key = f"{tag}|{digest(query)}"
     with _lock:
         hit = _query_cache.get(key)
@@ -167,6 +213,7 @@ def encode_query(query: str) -> np.ndarray:
             _query_cache.move_to_end(key)
             return hit
     vec = _post([query], instruct=True)
+    vec.setflags(write=False)
     with _lock:
         _query_cache[key] = vec
         _query_cache.move_to_end(key)
@@ -188,11 +235,10 @@ def rerank(query: str, texts: list[str]) -> list[float]:
     ) as span:
         for start in range(0, len(clipped), _MAX_RERANK_BATCH):
             batch = clipped[start : start + _MAX_RERANK_BATCH]
-            response = httpx.post(
+            response = _do_post(
                 url,
                 json={"query": query, "texts": batch},
                 timeout=timeout,
-                trust_env=False,
             )
             response.raise_for_status()
             payload = response.json()

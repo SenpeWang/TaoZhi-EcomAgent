@@ -245,22 +245,26 @@ def _neighbor_context_map(
     doc_ids = list({doc_id for doc_id, _ in targets})
     ordinals = sorted({ord_val for s in targets.values() for ord_val in s})
     try:
-        rows = fetch_all(
-            conn,
-            "SELECT document_id,version,ordinal,text FROM chunks "
-            "WHERE tenant_id=%s AND document_id=ANY(%s) AND ordinal=ANY(%s)",
-            (tenant_id, doc_ids, ordinals),
-        )
-        for row in rows:
-            coord = (
-                str(row.get("document_id")),
-                int(row.get("version") or 0),
-                int(row.get("ordinal") or -1),
+        with conn.transaction():
+            rows = fetch_all(
+                conn,
+                "SELECT document_id,version,ordinal,text FROM chunks "
+                "WHERE tenant_id=%s AND document_id=ANY(%s) AND ordinal=ANY(%s)",
+                (tenant_id, doc_ids, ordinals),
             )
+        for row in rows:
+            raw_ver = row.get("version")
+            raw_ord = row.get("ordinal")
+            ver = int(raw_ver) if raw_ver is not None else -1
+            ord_val = int(raw_ord) if raw_ord is not None else -1
+            if (str(row.get("document_id")), ver) not in targets:
+                continue
+            coord = (str(row.get("document_id")), ver, ord_val)
             if coord in by_coord or not row.get("text"):
                 continue
             by_coord[coord] = str(row["text"])
-    except Exception:
+    except Exception as exc:
+        record_diagnostic("retrieval.search", "skipped", exc)
         return {}
     out: dict[str, tuple[str, str]] = {}
     for c in selected_chunks:
@@ -400,7 +404,8 @@ def _pg_ann(conn, tenant_id, allowed_ids, qv, size=200):
     """PG pgvector ANN（HNSW 近似近邻）：调高 ef_search 并在支持时开启迭代扫描。"""
     with conn.transaction():
         try:
-            conn.execute("SET LOCAL hnsw.ef_search = 100")
+            with conn.transaction():
+                conn.execute("SET LOCAL hnsw.ef_search = 100")
         except Exception:
             pass
         try:
@@ -691,8 +696,9 @@ def search_documents_multi(
             best_rerank.get(cid) if best_rerank.get(cid) is not None else -1.0,
         ),
         reverse=True,
-    )[:limit]
-    merged = [
+    )
+    cfg = load_config()
+    candidates = [
         {
             **best_doc[cid],
             "score": round(rrf_scores[cid], 4),
@@ -702,6 +708,22 @@ def search_documents_multi(
         }
         for cid in ordered
     ]
+    deduped_chunks = dedup_chunks_by_text(
+        [{"id": doc["chunk_id"], "text": doc["quote"]} for doc in candidates]
+    )
+    keep_ids = {item["id"] for item in deduped_chunks}
+    merged: list[dict[str, Any]] = []
+    per_doc: dict[str, int] = {}
+    for doc in candidates:
+        if doc["chunk_id"] not in keep_ids:
+            continue
+        did = str(doc["document_id"])
+        if per_doc.get(did, 0) >= cfg.max_chunks_per_doc:
+            continue
+        per_doc[did] = per_doc.get(did, 0) + 1
+        merged.append(doc)
+        if len(merged) >= limit:
+            break
     agg["final_count"] = len(merged)
     if trace_out is not None:
         trace_out.update(agg)
@@ -916,6 +938,24 @@ def _search_authorized_documents(
                 packed = _semantic_matrix(conn, p.tenant_id, chunks, qv.shape[1])
                 if packed is not None:
                     matrix, present = packed
+                    vecs_list = [matrix[i] if present[i] else None for i in range(len(chunks))]
+                    pre_n = len(chunks)
+                    kept_chunks, _ = _ann_gate(
+                        chunks, vecs_list, qv, cfg.ann_max_distance, hyde_vec=hyde_vector
+                    )
+                    if pre_n > 0 and not kept_chunks:
+                        tr["ann_blocked"] = True
+                        return []
+                    kept_map = {id(c): idx_old for idx_old, c in enumerate(chunks)}
+                    if len(kept_chunks) < pre_n:
+                        keep_rows = [kept_map[id(c)] for c in kept_chunks]
+                        chunks = kept_chunks
+                        matrix = matrix[keep_rows]
+                        present = [present[i] for i in keep_rows]
+                        scores = scores[keep_rows]
+                        dense = dense[keep_rows]
+                        overlap = overlap[keep_rows]
+                        signals = [scores, dense, overlap]
                     idx = [i for i, ok in enumerate(present) if ok]
                     sem = np.zeros(len(chunks))
                     sem[idx] = cosine_similarity(matrix, qv).reshape(-1)

@@ -91,6 +91,9 @@ class BlobStore(Protocol):
     def open(self, tenant_id: str, blob_name: str) -> bytes:
         """读取原件。"""
 
+    def remove(self, tenant_id: str, blob_name: str) -> None:
+        """删除原件（失败回滚补偿）。"""
+
 
 @runtime_checkable
 class EmbeddingEncoder(Protocol):

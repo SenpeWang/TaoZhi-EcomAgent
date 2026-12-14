@@ -31,7 +31,7 @@ from taozhi.domain.question_context import (
 )
 from taozhi.domain.rag_verification import fact_subjects
 
-from .phases import RagPhase
+from .phases import RagPhase, is_external_llm_allowed
 from .prompts import RAG_PROMPTS
 from .state import State
 
@@ -98,6 +98,7 @@ def plan_query(state: State) -> dict:
         "filters": extract_metadata_filters(question),
         "finance_only": finance_only,
         "planner_mode": "deterministic",
+        "used_prior_context": False,
     }
     token_usage = empty_token_usage()
     model_calls = 0
@@ -105,9 +106,8 @@ def plan_query(state: State) -> dict:
 
     settings = taozhi_config.get_settings()
     cfg = taozhi_config.load_config()
-    external_allowed = (
-        bool((job.get("payload") or {}).get("allow_external", True))
-        and int(job.get("input_level", 1)) < 3
+    external_allowed = is_external_llm_allowed(
+        job, superuser=bool(getattr(principal, "superuser", False))
     )
 
     if (
@@ -189,11 +189,7 @@ def plan_query(state: State) -> dict:
                         system=system or "",
                         max_tokens=512,
                     )
-                    parsed = (
-                        raw.model_dump()
-                        if isinstance(raw, QueryPlanOutput)
-                        else QueryPlanOutput(**raw).model_dump()
-                    )
+                    parsed = QueryPlanOutput.model_validate(raw).model_dump()
                     sub_queries = [q.strip() for q in parsed["sub_queries"] if q and q.strip()][:3]
                     if sub_queries:
                         plan.update(
@@ -202,6 +198,7 @@ def plan_query(state: State) -> dict:
                             query_type=parsed["query_type"],
                             needs_multi_hop=bool(parsed["needs_multi_hop"] or len(sub_queries) > 1),
                             planner_mode="llm",
+                            used_prior_context=bool(prior_text),
                         )
                 except Exception as exc:
                     outcome = "failed"

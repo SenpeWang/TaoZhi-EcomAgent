@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import logging
@@ -109,17 +110,27 @@ class SemanticCache:
         self._entries: dict[str, list[CacheEntry]] = {}
         self._matrices: dict[str, np.ndarray] = {}
         self._tenant_epochs: dict[str, int] = {}
+        self._l1_generations: dict[str, int] = {}
         self._inflight: dict[str, threading.Event] = {}
 
         self._hits = 0
         self._misses = 0
 
     def acquire_inflight(
-        self, tenant_id: str, acl_scope_hash: str, query: str
+        self,
+        tenant_id: str,
+        acl_scope_hash: str,
+        query: str,
+        *,
+        input_level: int = 1,
+        allow_external: bool = True,
     ) -> tuple[str, threading.Event, bool]:
-        """同一租户权限域与归一化问句的进程内 single-flight 并发合并。"""
+        """同一租户权限域、密级策略与归一化问句的进程内 single-flight 并发合并。"""
         norm_q = unicodedata.normalize("NFKC", query).strip().rstrip("?。!").strip()
-        key = hashlib.sha256(f"{tenant_id}|{acl_scope_hash}|{norm_q}".encode()).hexdigest()
+        raw_key = (
+            f"{tenant_id}|{acl_scope_hash}|{int(input_level)}|{int(bool(allow_external))}|{norm_q}"
+        )
+        key = hashlib.sha256(raw_key.encode()).hexdigest()
         with self._lock:
             existing = self._inflight.get(key)
             if existing is not None:
@@ -135,17 +146,21 @@ class SemanticCache:
                 self._inflight.pop(key, None)
         evt.set()
 
-    def _sync_epoch_unlocked(self, tenant_id: str, epoch: int | None) -> bool:
-        """在持有锁的前提下比对租户代际版本；发生跨进程撤权或删改时清空旧缓存并通知清理库表。"""
+    def _sync_epoch_unlocked(self, tenant_id: str, epoch: int | None) -> tuple[bool, bool]:
+        """单调递增比对租户代际版本；返回 (是否升级清空, 来路代际是否有效)。"""
         if epoch is None:
-            return False
+            return False, True
+        incoming = int(epoch)
         prev = self._tenant_epochs.get(tenant_id)
-        changed = prev is not None and prev != int(epoch)
+        if prev is not None and incoming < prev:
+            return False, False
+        changed = prev is not None and incoming > prev
         if changed:
             self._entries.pop(tenant_id, None)
             self._matrices.pop(tenant_id, None)
-        self._tenant_epochs[tenant_id] = int(epoch)
-        return changed
+            self._l1_generations[tenant_id] = self._l1_generations.get(tenant_id, 0) + 1
+        self._tenant_epochs[tenant_id] = incoming
+        return changed, True
 
     def _rebuild_matrix(self, tenant_id: str) -> None:
         """重构租户向量矩阵，供矩阵点积批量加速。"""
@@ -181,9 +196,10 @@ class SemanticCache:
         acl_scope_hash: str,
         effective_tag: str,
         epoch: int | None = None,
+        exclude_ids: set[str] | None = None,
     ) -> list[CacheEntry]:
         """跨副本回源查询 PostgreSQL semantic_cache_entries 表，返回达到阈值的所有候选条目。"""
-        if not self._pg_sync or len(q_vec) != 512:
+        if not self._pg_sync:
             return []
         candidates: list[CacheEntry] = []
         try:
@@ -194,17 +210,22 @@ class SemanticCache:
             if epoch is not None:
                 where += " AND tenant_epoch=%s"
                 params.append(int(epoch))
+            if exclude_ids:
+                where += " AND NOT (entry_id = ANY(%s))"
+                params.append(list(exclude_ids))
             params.append(q_vec)
             with database_connection() as conn:
                 with conn.transaction():
                     rows = fetch_all(
                         conn,
-                        "SELECT entry_id,embedding,response_payload,doc_ids,tenant_epoch,hits "
+                        "SELECT entry_id,embedding,response_payload,doc_ids,tenant_epoch,hits,"
+                        "EXTRACT(EPOCH FROM (expires_at - now())) AS remaining_ttl "
                         "FROM semantic_cache_entries "
                         f"{where} "
-                        "ORDER BY embedding <=> %s::vector LIMIT 5",
+                        "ORDER BY embedding <=> %s::vector LIMIT 20",
                         tuple(params),
                     )
+            now_mono = time.monotonic()
             for row in rows:
                 emb = to_vector(row.get("embedding"))
                 if emb is None or len(emb) != len(q_vec):
@@ -212,6 +233,12 @@ class SemanticCache:
                 if float(np.dot(emb, q_vec)) < self.similarity_threshold:
                     continue
                 payload = row.get("response_payload") or {}
+                rem_ttl = row.get("remaining_ttl")
+                age_offset = (
+                    max(0.0, float(self.ttl_seconds) - max(0.0, float(rem_ttl)))
+                    if rem_ttl is not None
+                    else 0.0
+                )
                 candidates.append(
                     CacheEntry(
                         id=str(row["entry_id"]),
@@ -220,7 +247,7 @@ class SemanticCache:
                         citations=list(payload.get("citations") or []),
                         sources=list(payload.get("sources") or []),
                         input_level=int(payload.get("input_level") or 1),
-                        created_at=time.monotonic(),
+                        created_at=now_mono - age_offset,
                         hits=int(row.get("hits") or 0),
                         redacted=bool(payload.get("redacted", False)),
                         entities=tuple(payload.get("entities") or ()),
@@ -341,7 +368,11 @@ class SemanticCache:
             return None
 
         with self._lock:
-            epoch_changed = self._sync_epoch_unlocked(tenant_id, epoch)
+            epoch_changed, epoch_fresh = self._sync_epoch_unlocked(tenant_id, epoch)
+            if not epoch_fresh:
+                self._misses += 1
+                return None
+            generation_before = self._l1_generations.get(tenant_id, 0)
             entries_ref = self._entries.get(tenant_id, [])
             matrix = self._matrices.get(tenant_id)
             snapshot_entries = (
@@ -387,7 +418,12 @@ class SemanticCache:
 
         if matched_entry is None and self._pg_sync:
             for pg_entry in self._pg_lookup(
-                tenant_id, q_vec, acl_scope_hash, effective_tag, epoch=epoch
+                tenant_id,
+                q_vec,
+                acl_scope_hash,
+                effective_tag,
+                epoch=epoch,
+                exclude_ids=exclude_ids,
             ):
                 if exclude_ids and pg_entry.id in exclude_ids:
                     continue
@@ -411,12 +447,14 @@ class SemanticCache:
                         self._entries[tenant_id] = kept
                         self._rebuild_matrix(tenant_id)
                 if matched_entry is not None:
-                    if pg_hit:
+                    same_gen = self._l1_generations.get(tenant_id, 0) == generation_before
+                    if pg_hit and same_gen:
                         self._insert_l1_unlocked(tenant_id, matched_entry)
                     matched_entry.hits += 1
                     self._hits += 1
                     answer = matched_entry.answer
-                    citations = matched_entry.citations
+                    citations = copy.deepcopy(matched_entry.citations)
+                    sources_copy = copy.deepcopy(matched_entry.sources)
                     if not boss and not matched_entry.redacted:
                         answer = redact(answer)
                         citations = [
@@ -431,7 +469,7 @@ class SemanticCache:
                         "similarity": round(best_sim, 4),
                         "answer": answer,
                         "citations": citations,
-                        "sources": matched_entry.sources,
+                        "sources": sources_copy,
                         "latency_ms": round(elapsed, 2),
                     }
         if hit_payload is not None:
@@ -487,7 +525,9 @@ class SemanticCache:
         )
 
         with self._lock:
-            epoch_changed = self._sync_epoch_unlocked(tenant_id, epoch)
+            epoch_changed, epoch_fresh = self._sync_epoch_unlocked(tenant_id, epoch)
+            if not epoch_fresh:
+                return False
             self._insert_l1_unlocked(tenant_id, entry)
 
         if epoch_changed and epoch is not None:

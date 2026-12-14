@@ -32,7 +32,7 @@ from taozhi.domain.rag_verification import (
 )
 
 from .generator import format_evidence_blocks
-from .phases import RagPhase
+from .phases import RagPhase, is_external_llm_allowed
 from .prompts import RAG_PROMPTS
 from .state import State
 
@@ -53,40 +53,87 @@ def _should_excerpt(state: State) -> bool:
     return state.get("retrieval_decision") not in (None, "generate_answer")
 
 
-def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, dict] | None:
-    """在非企业专有事项且已授权外部模型时，使用通用模型能力补充回答。"""
-    if not taozhi_config.get_settings().has_llm:
+def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, dict, dict] | None:
+    """在非企业专有事项且已授权外部模型时，受任务与预算护栏保护调用通用模型补充回答。"""
+    settings = taozhi_config.get_settings()
+    config = taozhi_config.load_config()
+    if not settings.has_llm:
         return None
+    ports = get_rag_ports()
+    tasks = getattr(ports, "tasks", None)
+    call_id = None
+    if tasks is not None:
+        try:
+            with tasks.connection() as c:
+                authorized_running_task(c, state, external=True)
+                current = tasks.lock_running_job(c, state["job_id"], state["run_version"])
+                if tasks.count_model_calls(c, state["job_id"]) >= config.max_model_calls:
+                    return None
+                call_id = tasks.insert_model_call(
+                    c, current["tenant_id"], state["job_id"], "rag.general_knowledge"
+                )
+        except Exception as exc:
+            telemetry.record_diagnostic("rag.general_knowledge", "skipped", exc)
+            return None
+
     system, _ = RAG_PROMPTS.render("rag.general.fallback", {})
     prompt = f"当前系统时间：{current_shanghai_clock()}\n\n用户问题：{redact(question)}"
+    started = time.monotonic()
+    outcome = "ok"
+    reply = ""
     with usage_scope() as usage:
         try:
-            reply = (
-                get_rag_ports()
-                .model.chat(
-                    [{"role": "user", "content": prompt}],
-                    tier="fast",
-                    system=system or "",
-                    max_tokens=1024,
-                )
-                .strip()
-            )
+            reply = ports.model.chat(
+                [{"role": "user", "content": prompt}],
+                tier="fast",
+                system=system or "",
+                max_tokens=1024,
+            ).strip()
         except Exception as exc:
+            outcome = "failed"
             telemetry.record_diagnostic("model.general_fallback", "skipped", exc)
-            return None
-    if not reply:
-        return None
-    merged_usage = merge_token_usage(
-        state.get("token_usage"),
-        "general_knowledge",
-        usage.to_dict(),
-    )
-    return reply, merged_usage
+    elapsed = int((time.monotonic() - started) * 1000)
+    usage_totals = usage.to_dict()
+    if tasks is not None and call_id:
+        try:
+            with tasks.connection() as c:
+                tasks.update_model_call(
+                    c,
+                    call_id,
+                    elapsed,
+                    usage_totals["prompt_tokens"],
+                    usage_totals["completion_tokens"],
+                    outcome,
+                )
+        except Exception as exc:
+            telemetry.record_diagnostic("storage.write", "skipped", exc)
+    record = {
+        "role": "rag.general_knowledge",
+        "elapsed_ms": elapsed,
+        "outcome": outcome,
+        **usage_totals,
+    }
+    return (reply if outcome == "ok" else ""), usage_totals, record
+
+
+def _build_safe_fallback_answer(
+    question: str, evidence: list[dict], safe_limit: list[int]
+) -> tuple[str, dict]:
+    """仅基于非冲突证据片段生成受控兜底答复并执行二次核验。"""
+    safe_findings = [
+        {
+            "evidence_index": idx,
+            "claim": evidence[idx]["quote"],
+            "quote": evidence[idx]["quote"],
+        }
+        for idx in safe_limit
+    ]
+    fallback = "".join(cited_paragraphs(question, evidence, safe_findings))
+    return fallback, verify_grounded_answer(question, fallback, evidence)
 
 
 def _repair_grounded_answer(
     state: State,
-    job: dict,
     draft: str,
     issues: list[str],
     safe_only_indices: list[int] | None = None,
@@ -160,10 +207,8 @@ def _repair_grounded_answer(
                 )
         except Exception as exc:
             telemetry.record_diagnostic("storage.write", "skipped", exc)
-    if outcome != "ok" or not repaired:
-        return None
     record = {"role": "rag.repair", "elapsed_ms": elapsed, "outcome": outcome, **usage_totals}
-    return repaired, usage_totals, record
+    return (repaired if outcome == "ok" else ""), usage_totals, record
 
 
 def _withdraw_draft_if_streamed(state: State, can_stream: bool, was_streamed: bool) -> bool:
@@ -176,7 +221,7 @@ def _withdraw_draft_if_streamed(state: State, can_stream: bool, was_streamed: bo
 
 def verify_and_finalize(state: State) -> dict:
     """校验生成草稿的数字、引文与同范围冲突；必要时撤回修复或确定性降级定稿。"""
-    _, job = validate_task_execution(state, "核验事实并校验发布权限", 92)
+    principal, job = validate_task_execution(state, "核验事实并校验发布权限", 92)
     question = state["question"]
     evidence = list(state.get("evidence") or [])
     missing = list(state.get("missing") or [])
@@ -221,42 +266,28 @@ def verify_and_finalize(state: State) -> dict:
             else:
                 repair_issues = list(report["issues"]) + initial_conflicts
                 safe_limit = report["safe_indices"] if report["conflict_indices"] else None
-                repaired = _repair_grounded_answer(
-                    state, job, draft_answer, repair_issues, safe_limit
-                )
+                repaired = _repair_grounded_answer(state, draft_answer, repair_issues, safe_limit)
+                repaired_text = ""
                 if repaired is not None:
                     repaired_text, u_totals, u_rec = repaired
                     extra_calls += 1
                     extra_usage.append(u_rec)
                     token_usage = merge_token_usage(token_usage, "rag.repair", u_totals)
+                if repaired_text:
                     re_report = verify_grounded_answer(question, repaired_text, evidence)
                     if re_report["ok"] and not re_report["conflict_indices"]:
                         report = re_report
                         active_answer = repaired_text
                     elif safe_limit:
-                        safe_findings = [
-                            {
-                                "evidence_index": idx,
-                                "claim": evidence[idx]["quote"],
-                                "quote": evidence[idx]["quote"],
-                            }
-                            for idx in safe_limit
-                        ]
-                        active_answer = "".join(cited_paragraphs(question, evidence, safe_findings))
-                        report = verify_grounded_answer(question, active_answer, evidence)
+                        active_answer, report = _build_safe_fallback_answer(
+                            question, evidence, safe_limit
+                        )
                     else:
                         active_answer = ""
                 elif safe_limit:
-                    safe_findings = [
-                        {
-                            "evidence_index": idx,
-                            "claim": evidence[idx]["quote"],
-                            "quote": evidence[idx]["quote"],
-                        }
-                        for idx in safe_limit
-                    ]
-                    active_answer = "".join(cited_paragraphs(question, evidence, safe_findings))
-                    report = verify_grounded_answer(question, active_answer, evidence)
+                    active_answer, report = _build_safe_fallback_answer(
+                        question, evidence, safe_limit
+                    )
                 else:
                     active_answer = ""
                 if report["conflicts"]:
@@ -333,23 +364,24 @@ def verify_and_finalize(state: State) -> dict:
             missing = []
         elif (
             job["payload"].get("allow_general_knowledge", False)
-            and job["payload"].get("allow_external", True)
-            and int(job.get("input_level", 1)) < 3
+            and is_external_llm_allowed(job, superuser=bool(getattr(principal, "superuser", False)))
             and not state.get("prior_question_id")
             and not state.get("has_recalled_context")
             and not refers_to_previous_question(question)
             and not recalls_previous_evidence(question, str(state.get("conversation_id") or ""))
             and allows_general_knowledge_fallback(question)
         ):
-            general = _answer_with_general_knowledge(
-                question, {**state, "token_usage": token_usage}
-            )
+            general = _answer_with_general_knowledge(question, state)
             if general is not None:
-                answer, token_usage = general
-                basis = "general_knowledge"
-                guidance = "以下内容由大模型通用能力生成，与企业内部知识库及官方参考无关，不作为本店政策或商品承诺依据。"
-                missing = []
+                reply, u_totals, u_rec = general
                 extra_calls += 1
+                extra_usage.append(u_rec)
+                token_usage = merge_token_usage(token_usage, "general_knowledge", u_totals)
+                if reply:
+                    answer = reply
+                    basis = "general_knowledge"
+                    guidance = "以下内容由大模型通用能力生成，与企业内部知识库及官方参考无关，不作为本店政策或商品承诺依据。"
+                    missing = []
 
     missing = list(dict.fromkeys(missing))
     substantive = basis != "insufficient_evidence"

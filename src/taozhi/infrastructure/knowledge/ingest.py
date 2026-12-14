@@ -12,12 +12,15 @@ from typing import Any
 from taozhi.config import resolve_setting
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.knowledge.chunker import StructureAwareChunker
+from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 
 def validate_upload(name: str, data: bytes) -> str:
     """校验上传附件大小、扩展名与文件魔数，返回 MIME 类型。"""
     if not data or len(data) > 20 * 1024 * 1024:
         raise Denied("附件大小须为 1 字节至 20 MB", "UPLOAD_SIZE", 400)
+    if "." not in name:
+        raise Denied("支持 PDF、Word 和 Markdown 文档", "UPLOAD_FORMAT", 400)
     suffix = name.lower().rsplit(".", 1)[-1]
     if suffix == "pdf":
         if not data.startswith(b"%PDF-"):
@@ -30,7 +33,8 @@ def validate_upload(name: str, data: bytes) -> str:
                     "word/document.xml" not in z.namelist()
                     or sum(x.file_size for x in z.infolist()) > 30 * 1024 * 1024
                     or any(
-                        x.filename.startswith("/") or ".." in x.filename.split("/")
+                        x.filename.startswith(("/", "\\"))
+                        or ".." in x.filename.replace("\\", "/").split("/")
                         for x in z.infolist()
                     )
                 ):
@@ -121,7 +125,17 @@ def _stitch_cross_page_lines(pages: list[tuple[int, str]]) -> list[tuple[int, st
         first_line, *rest = nxt_l.split("\n", 1)
         first_line = first_line.strip()
         if first_line and len(first_line) <= 120:
-            stitched[idx] = (p_num, f"{curr_s}{first_line}")
+            joiner = (
+                " "
+                if (
+                    curr_s[-1].isascii()
+                    and curr_s[-1].isalnum()
+                    and first_line[0].isascii()
+                    and first_line[0].isalnum()
+                )
+                else ""
+            )
+            stitched[idx] = (p_num, f"{curr_s}{joiner}{first_line}")
             stitched[idx + 1] = (next_num, rest[0] if rest else "")
     return [(p, t) for p, t in stitched if t.strip()] or pages
 
@@ -160,11 +174,6 @@ def _format_cleaned_table_markdown(cleaned_rows: list[list[str]]) -> str:
     for data_row in padded[1:]:
         lines.append("| " + " | ".join(data_row) + " |")
     return "\n".join(lines)
-
-
-def _format_matrix_markdown(rows: list[list[Any]]) -> str:
-    """将二维单元格矩阵序列化为 Markdown 表格并过滤全空行。"""
-    return _format_cleaned_table_markdown(_clean_table_rows(rows))
 
 
 def _box_contained(
@@ -284,7 +293,8 @@ def _extract_pdf_page_layout(page: Any, margin_noise: set[str] | None = None) ->
         try:
             table_finder = find_tables()
             detected = list(getattr(table_finder, "tables", None) or table_finder or ())
-        except Exception:
+        except Exception as exc:
+            record_diagnostic("workflow.step", "fallback", exc)
             detected = []
         for table in detected:
             bbox = getattr(table, "bbox", None)
@@ -415,7 +425,12 @@ def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> list[tu
         return _stitch_cross_page_lines(_stitch_cross_page_tables(pages))
     ocr_pages = dict(_ocr_pdf_pages(data, empty_pages))
     merged = [
-        (number, ocr_pages.get(number, text) if number in empty_pages else text)
+        (
+            number,
+            (ocr_pages.get(number) or "").strip() and ocr_pages[number] or text
+            if number in empty_pages
+            else text,
+        )
         for number, text in pages
     ]
     if not any(text.strip() for _, text in merged):
@@ -437,10 +452,10 @@ def _format_docx_table_markdown(table: Any) -> str:
             cells.append(" ".join(cell.text.split()).replace("|", "\\|"))
         if any(cells):
             rows.append(cells)
-    return _format_matrix_markdown(rows)
+    return _format_cleaned_table_markdown(rows)
 
 
-def extract_docx_text_bytes(data: bytes, table_sep: str = " | ") -> str:
+def extract_docx_text_bytes(data: bytes) -> str:
     """按 XML 正文自然顺序提取 DOCX 段落、页眉/页脚与 Markdown 表格。"""
     from docx import Document
     from docx.oxml.table import CT_Tbl
@@ -448,7 +463,6 @@ def extract_docx_text_bytes(data: bytes, table_sep: str = " | ") -> str:
     from docx.table import Table
     from docx.text.paragraph import Paragraph
 
-    _ = table_sep
     doc = Document(io.BytesIO(data))
     parts: list[str] = []
     for section in doc.sections:
@@ -475,7 +489,7 @@ def parse(data: bytes, mime: str) -> tuple[str, list[tuple[int, str]]]:
         text = data.decode("utf-8").lstrip("\ufeff")
         pages = [(0, text)]
     elif "wordprocessingml" in mime:
-        pages = [(0, extract_docx_text_bytes(data, table_sep=" | "))]
+        pages = [(0, extract_docx_text_bytes(data))]
     else:
         raise Denied("不支持的文档格式", "UPLOAD_FORMAT", 400)
     body = "\n\n".join(text for _, text in pages)

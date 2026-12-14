@@ -226,6 +226,8 @@ class LLMModelGateway(ModelGateway):
         """线程安全解析当前模型注册表与档位对应的模型。"""
         with self._lock:
             if self._injected:
+                if self._model is None:
+                    raise ModelUnavailable("模型注册表未配置可用模型")
                 return self._models, self._model
             current_settings = self._explicit_settings or taozhi_config.get_settings()
             if self._cached_settings is not current_settings:
@@ -368,7 +370,12 @@ class LLMModelGateway(ModelGateway):
                 acc.add_json_attempt(is_retry=attempt > 0)
             with node_span("llm.structured_output", "CHAIN"):
                 try:
-                    return parse_model_json(raw, schema)
+                    parsed = parse_model_json(raw, schema)
+                    if hasattr(parsed, "model_dump"):
+                        return parsed.model_dump()
+                    if not isinstance(parsed, dict):
+                        raise ValueError("模型输出非 JSON 对象")
+                    return parsed
                 except Exception as exc:
                     last_error = exc
                     if attempt == 0:

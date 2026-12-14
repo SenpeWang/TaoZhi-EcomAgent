@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import dataclass
 
 from taozhi.domain.interfaces.common import IdGenerator
@@ -15,6 +16,15 @@ from taozhi.domain.interfaces.documents import (
     EmbeddingEncoder,
     LexicalIndex,
 )
+
+_LOG = logging.getLogger(__name__)
+
+_MIME_SUFFIX_MAP = {
+    "application/pdf": ".pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+    "text/markdown": ".md",
+    "text/plain": ".txt",
+}
 
 
 @dataclass(frozen=True)
@@ -68,13 +78,13 @@ class DocumentImportService:
         purged = self._repo.purge_business_documents(tenant_id) if purge else 0
         imported = chunks_total = 0
         for spec, data in documents:
+            suffix = _MIME_SUFFIX_MAP.get(spec.mime_type)
+            if suffix is None:
+                raise ValueError(f"{spec.code} 不支持的文档类型: {spec.mime_type}")
             parsed = self._parser.parse(data, spec.mime_type)
             if not parsed.body.strip():
                 raise ValueError(f"{spec.code} 解析正文为空")
             digest = hashlib.sha256(parsed.body.encode("utf-8")).hexdigest()
-            suffix = ".pdf" if spec.mime_type == "application/pdf" else ".docx"
-            blob_name = self._ids.new("blob") + suffix
-            self._blobs.put(tenant_id, blob_name, data)
             chunks = self._chunker.split(
                 parsed.pages,
                 spec.doc_id,
@@ -90,10 +100,19 @@ class DocumentImportService:
                     for chunk in chunks
                 ]
             )
-            self._repo.save(
-                tenant_id, creator_id, spec, parsed.body, digest, blob_name, chunks, vectors
-            )
-            self._index.replace(tenant_id, spec.doc_id, 1, chunks)
+            blob_name = self._ids.new("blob") + suffix
+            self._blobs.put(tenant_id, blob_name, data)
+            try:
+                self._repo.save(
+                    tenant_id, creator_id, spec, parsed.body, digest, blob_name, chunks, vectors
+                )
+                self._index.replace(tenant_id, spec.doc_id, 1, chunks)
+            except Exception:
+                try:
+                    self._blobs.remove(tenant_id, blob_name)
+                except Exception as cleanup_exc:
+                    _LOG.warning("回滚已写入附件失败 (%s): %s", blob_name, cleanup_exc)
+                raise
             imported += 1
             chunks_total += len(chunks)
         return ImportResult(imported, chunks_total, purged)

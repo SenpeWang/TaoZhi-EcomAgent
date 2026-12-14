@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import time
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from taozhi.application.rag.prompts import RAG_PROMPTS
 from taozhi.domain.interfaces.model import ModelError
 from taozhi.domain.interfaces.rag import RagPorts
-
-if TYPE_CHECKING:
-    pass
 
 
 class HydePassage(BaseModel):

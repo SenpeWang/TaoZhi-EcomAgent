@@ -50,15 +50,18 @@ def process_ingestion_job(store: Any, job: dict[str, Any]) -> None:
         )
     validate_task_execution(state, "建立版本索引与发布申请", 75)
     with store.connection() as c:
-        locked = store.job_repo.get_job_by_id(c, job["id"], for_update=True)
+        locked_job = store.job_repo.get_job_by_id(c, job["id"], for_update=True)
+        locked_doc = store.document_repo.lock_document(c, d["id"])
         d = store.access.get_document(c, p, d["id"])
         if (
-            not locked
-            or locked["run_version"] != job["run_version"]
-            or locked["state"] != "running"
-            or d["current_version"] != v["version"]
+            not locked_job
+            or locked_job["run_version"] != job["run_version"]
+            or locked_job["state"] != "running"
+            or locked_doc["state"] == "deleted"
+            or locked_doc["current_version"] != v["version"]
+            or not store.access.can_write(c, p, d)
         ):
-            raise Denied("执行版本已失效", "STALE", 409)
+            raise Denied("执行版本或权限已失效", "STALE", 409)
         store.document_repo.replace_version_chunks_and_mentions(
             c,
             tenant_id=p.tenant_id,

@@ -11,12 +11,18 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
+from pathlib import Path
+from typing import Any
 
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
 from taozhi.config import load_config
 
 _LOG = logging.getLogger(__name__)
+_STORE_LOCK = threading.Lock()
+_CACHED_STORE_KEY: tuple[Any, ...] | None = None
+_CACHED_STORE: Any = None
 _TRANSIENT_S3_CODES = frozenset(
     {
         "SlowDown",
@@ -60,19 +66,28 @@ class LocalBlobStore:
     def __init__(self, cfg):
         self.cfg = cfg
 
-    def _path(self, tenant_id, name):
-        """解析租户私有目录下的附件路径并确保目录存在。
-
-        Args:
-            tenant_id: 租户编号。
-            name: 附件相对路径。
-
-        Returns:
-            附件的绝对路径。
-        """
-        folder = self.cfg.private_dir / tenant_id
+    def _path(self, tenant_id: str, name: str) -> Path:
+        """解析租户私有目录下的安全附件路径，拦截任意目录穿越或符号链接逃逸。"""
+        clean_tenant = str(tenant_id or "").strip()
+        if (
+            not clean_tenant
+            or "/" in clean_tenant
+            or "\\" in clean_tenant
+            or clean_tenant in (".", "..")
+        ):
+            raise ValueError(f"非法租户存储标识：{tenant_id}")
+        raw_name = str(name or "").strip()
+        if not raw_name or Path(raw_name).is_absolute():
+            raise ValueError(f"非法附件相对路径：{name}")
+        base = self.cfg.private_dir.resolve()
+        folder = (base / clean_tenant).resolve()
+        if not folder.is_relative_to(base):
+            raise ValueError(f"租户存储目录越界：{tenant_id}")
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-        return folder / name
+        target = (folder / raw_name).resolve()
+        if not target.is_relative_to(folder):
+            raise ValueError(f"附件路径越界：{name}")
+        return target
 
     def put_blob(self, tenant_id, name, data: bytes):
         """把字节写入本地私有目录，并收紧为仅属主可读写。
@@ -122,20 +137,21 @@ class LocalBlobStore:
 class MinioBlobStore:
     """基于 MinIO 对象存储的租户隔离附件存储实现。"""
 
-    _retry_attempts = 12
-    _retry_base_wait = 2.0
-    _retry_max_wait = 30.0
+    _retry_attempts = 3
+    _retry_base_wait = 0.5
+    _retry_max_wait = 3.0
 
     def __init__(self, cfg):
         import certifi
         import urllib3
         from minio import Minio
+        from minio.error import S3Error
         from minio.versioningconfig import ENABLED, VersioningConfig
 
         self.cfg = cfg
         secure = getattr(cfg, "minio_secure", True)
         pool_kwargs = {
-            "timeout": urllib3.Timeout(connect=10.0, read=120.0),
+            "timeout": urllib3.Timeout(connect=5.0, read=60.0),
             "maxsize": 10,
             "retries": urllib3.Retry(total=0, connect=0, read=0, status=0),
             "cert_reqs": "CERT_REQUIRED" if secure else "CERT_NONE",
@@ -152,7 +168,13 @@ class MinioBlobStore:
         if not self._run_with_retry(
             "bucket_exists", lambda: self.client.bucket_exists(cfg.minio_bucket)
         ):
-            self._run_with_retry("make_bucket", lambda: self.client.make_bucket(cfg.minio_bucket))
+            try:
+                self._run_with_retry(
+                    "make_bucket", lambda: self.client.make_bucket(cfg.minio_bucket)
+                )
+            except S3Error as exc:
+                if exc.code not in {"BucketAlreadyOwnedByYou", "BucketAlreadyExists"}:
+                    raise
             self._run_with_retry(
                 "set_bucket_versioning",
                 lambda: self.client.set_bucket_versioning(
@@ -239,6 +261,7 @@ class MinioBlobStore:
         except S3Error as exc:
             if exc.code not in {"NoSuchKey", "NoSuchObject"}:
                 _LOG.warning("附件对象清理失败（错误码=%s）", exc.code)
+                raise
 
     def open_blob(self, tenant_id, name) -> bytes:
         """读取 MinIO 对象字节后关闭响应，遇到瞬态故障自动重试。
@@ -284,11 +307,32 @@ class MinioBlobStore:
 
 
 def get_blob_store():
-    """按配置返回存储实现；MinIO 连接失败自动回落本地目录并告警。"""
+    """按配置返回缓存的单例对象存储客户端；生产模式开启 MinIO 时故障快速报错。"""
+    global _CACHED_STORE_KEY, _CACHED_STORE
     cfg = load_config()
-    if cfg.minio_enabled:
-        try:
-            return MinioBlobStore(cfg)
-        except Exception as exc:
-            _LOG.warning("MinIO 不可用，附件回退本地目录（异常类型=%s）", type(exc).__name__)
-    return LocalBlobStore(cfg)
+    key = (
+        cfg.mode,
+        bool(cfg.minio_enabled),
+        cfg.minio_endpoint,
+        cfg.minio_bucket,
+        bool(cfg.minio_secure),
+        str(cfg.private_dir),
+    )
+    with _STORE_LOCK:
+        if _CACHED_STORE is not None and _CACHED_STORE_KEY == key:
+            return _CACHED_STORE
+        if cfg.minio_enabled:
+            try:
+                store = MinioBlobStore(cfg)
+            except Exception as exc:
+                if cfg.mode == "production":
+                    raise
+                _LOG.warning(
+                    "MinIO 不可用，测试模式回退本地目录（异常类型=%s）", type(exc).__name__
+                )
+                store = LocalBlobStore(cfg)
+        else:
+            store = LocalBlobStore(cfg)
+        _CACHED_STORE = store
+        _CACHED_STORE_KEY = key
+        return store

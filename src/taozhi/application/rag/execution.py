@@ -3,17 +3,17 @@
 from __future__ import annotations
 
 import hashlib
-from datetime import datetime, timezone
 from typing import Any
 
 from taozhi.application.common.task_guard import (
     authorized_running_task,
+    elapsed_ms,
     empty_token_usage,
     validate_task_execution,
 )
 from taozhi.application.memory.context import token_profile
 from taozhi.application.memory.recall import digest_claims
-from taozhi.application.rag.phases import RAG_GRAPH_VERSION
+from taozhi.application.rag.phases import RAG_GRAPH_VERSION, is_external_llm_allowed
 from taozhi.application.rag.workflow import build_rag_workflow
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
@@ -21,14 +21,7 @@ from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.memory import merge_digest
-
-
-def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
-    """计算 PostgreSQL 带时区时间戳之间的毫秒差。"""
-    if start_dt is None:
-        return 0
-    end_dt = end_dt if end_dt is not None else datetime.now(timezone.utc)
-    return max(0, int((end_dt - start_dt).total_seconds() * 1000))
+from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
 
 
 def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict[str, Any]) -> None:
@@ -95,13 +88,12 @@ def _try_answer_from_semantic_cache(
     queue_wait_ms: int,
     acl_scope_hash: str,
 ) -> bool:
-    """检索语义缓存并在来源权限实时有效时直接回填问答终态（按条精准驱逐脏缓存）。"""
-    with (
-        telemetry.node_span("knowledge.cache_lookup", "CHAIN"),
-        get_rag_ports().execution.connection() as c,
-    ):
-        p = get_rag_ports().execution.load_principal(c, job["owner_id"])
-        epoch = get_rag_ports().execution.tenant_epoch(c, job["tenant_id"])
+    """检索语义缓存并在来源权限实时有效时直接回填问答终态（避免跨用户误驱逐）。"""
+    ports = get_rag_ports().execution
+    with telemetry.node_span("knowledge.cache_lookup", "CHAIN"):
+        with ports.connection() as c:
+            p = ports.load_principal(c, job["owner_id"])
+            epoch = ports.tenant_epoch(c, job["tenant_id"])
         cached = None
         excluded: set[str] = set()
         for _ in range(5):
@@ -116,15 +108,13 @@ def _try_answer_from_semantic_cache(
             )
             if not cand:
                 break
-            if cand.get("sources") and get_rag_ports().execution.sources_valid(
-                c, p, cand.get("sources", [])
-            ):
-                cached = cand
-                break
+            if cand.get("sources"):
+                with ports.connection() as c:
+                    if ports.sources_valid(c, p, cand.get("sources", [])):
+                        cached = cand
+                        break
             if cand.get("entry_id"):
-                entry_id = str(cand["entry_id"])
-                excluded.add(entry_id)
-                cache.invalidate(job["tenant_id"], entry_id=entry_id)
+                excluded.add(str(cand["entry_id"]))
     if not cached:
         return False
 
@@ -141,7 +131,7 @@ def _try_answer_from_semantic_cache(
             c, p.tenant_id
         ) != epoch or not get_rag_ports().execution.sources_valid(c, p, cached["sources"]):
             return False
-        e2e_ms = _elapsed_ms(job.get("created_at"))
+        e2e_ms = elapsed_ms(job.get("created_at"))
         result = {
             "answer": cached["answer"],
             "answer_basis": "internal_evidence",
@@ -233,29 +223,50 @@ def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
 
 def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_ms: int) -> None:
     """执行知识库 RAG v4 受控问答工作流，启用 single-flight 合并与权限隔离语义缓存。"""
-    cache = get_rag_ports().execution.semantic_cache() if allow_cache else None
+    conversation_id = str(job.get("conversation_id") or "")
+    is_followup = bool(
+        conversation_id
+        and (
+            refers_to_previous_question(job["question"])
+            or recalls_previous_evidence(job["question"], conversation_id)
+        )
+    )
+    cache = (
+        get_rag_ports().execution.semantic_cache() if (allow_cache and not is_followup) else None
+    )
     acl_scope_hash = ""
     inflight_key = ""
     inflight_evt = None
     is_leader = True
     if cache is not None:
         with get_rag_ports().execution.connection() as scope_conn:
-            acl_scope_hash = _principal_scope_hash(
-                get_rag_ports().execution.load_principal(scope_conn, job["owner_id"])
-            )
+            p_scope = get_rag_ports().execution.load_principal(scope_conn, job["owner_id"])
+        acl_scope_hash = _principal_scope_hash(p_scope)
+        input_level = int(job.get("input_level", 1))
+        allow_external = is_external_llm_allowed(
+            job, superuser=bool(getattr(p_scope, "superuser", False))
+        )
         if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
             return
         acquire_fn = getattr(cache, "acquire_inflight", None)
         if callable(acquire_fn):
             inflight_key, inflight_evt, is_leader = acquire_fn(
-                job["tenant_id"], acl_scope_hash, job["question"]
+                job["tenant_id"],
+                acl_scope_hash,
+                job["question"],
+                input_level=input_level,
+                allow_external=allow_external,
             )
             if not is_leader:
                 inflight_evt.wait(timeout=30.0)
                 if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
                     return
                 inflight_key, inflight_evt, is_leader = acquire_fn(
-                    job["tenant_id"], acl_scope_hash, job["question"]
+                    job["tenant_id"],
+                    acl_scope_hash,
+                    job["question"],
+                    input_level=input_level,
+                    allow_external=allow_external,
                 )
 
     try:
@@ -280,7 +291,7 @@ def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_m
             result["timing"] = {
                 **(state.get("timing") or {}),
                 "queue_wait_ms": queue_wait_ms,
-                "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
+                "e2e_ms": elapsed_ms(row.get("created_at") or job.get("created_at")),
             }
             if trace_id:
                 result["trace_id"] = trace_id

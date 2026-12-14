@@ -79,6 +79,11 @@ class _Blobs:
         """open 测试桩。"""
         return b""
 
+    def remove(self, tenant_id: str, blob_name: str) -> None:
+        """remove 测试桩。"""
+        if blob_name in self.names:
+            self.names.remove(blob_name)
+
 
 class _Ids:
     """_Ids 测试桩。"""

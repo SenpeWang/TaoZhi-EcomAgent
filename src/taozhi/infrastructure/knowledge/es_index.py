@@ -68,8 +68,14 @@ def _client():
     cfg = load_config()
     with _CLIENT_LOCK:
         if _ES_CLIENT is None or _ES_URL != cfg.es_url:
+            old = _ES_CLIENT
             _ES_CLIENT = Elasticsearch(cfg.es_url, request_timeout=30, retry_on_timeout=True)
             _ES_URL = cfg.es_url
+            if old is not None:
+                try:
+                    old.close()
+                except Exception:
+                    pass
         return _ES_CLIENT, cfg.es_index
 
 
@@ -159,6 +165,7 @@ def delete_chunks(document_id: str, version=None, *, tenant_id: str | None = Non
     es.delete_by_query(
         index=index,
         query={"bool": {"filter": filters}},
+        conflicts="proceed",
         refresh=True,
     )
 
@@ -171,6 +178,8 @@ def search_bm25(
     preferred_titles: list[str] | None = None,
 ) -> dict:
     """返回 {chunk_id: rank}（BM25 命中，rank 从 1 起）；权限过滤前置，支持指定标题加权。"""
+    if not allowed_doc_ids:
+        return {}
     es, index = _client()
     acl = {
         "bool": {

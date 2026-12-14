@@ -55,6 +55,14 @@ def _route(current: RagNode, target: RagNode) -> str:
     return target.value
 
 
+def is_external_llm_allowed(job: Mapping[str, Any], *, superuser: bool = False) -> bool:
+    """判定任务与主体是否满足外部模型处理及涉密文档外发门禁。"""
+    payload = job.get("payload") or {}
+    if int(job.get("input_level", 1)) >= 3:
+        return bool(superuser and payload.get("allow_external", False))
+    return bool(payload.get("allow_external", True))
+
+
 def route_after_retrieve(state: Mapping[str, Any]) -> str:
     """检索与权限门禁后：外发允许且有授权证据时进入流式生成，否则直接定稿降级。"""
     target = (

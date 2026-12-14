@@ -86,6 +86,8 @@ def _split_markdown_table(lines: list[str], max_tokens: int) -> list[str] | None
     current_tokens = header_tokens
     for row in lines[2:]:
         row_tokens = count_tokens(row)
+        if header_tokens + _SEPARATOR_TOKENS + row_tokens > max_tokens:
+            return None
         if current != header and current_tokens + _SEPARATOR_TOKENS + row_tokens > max_tokens:
             packed.append(current)
             current = f"{header}\n{row}"
@@ -197,8 +199,8 @@ class StructureAwareChunker(DocumentChunker):
                 is_heading_only = bool(
                     "\n" not in block.strip() and _HEADING_LINE_RE.match(block.strip())
                 )
-                active_crumb = breadcrumb if (section_has_heading or breadcrumb) else ""
-                prefix = _compose_chunk_prefix(context_header, active_crumb)
+                section_has_heading or None
+                prefix = _compose_chunk_prefix(context_header, breadcrumb)
                 should_prefix = bool(
                     prefix
                     and (context_header.strip() or not is_heading_only)

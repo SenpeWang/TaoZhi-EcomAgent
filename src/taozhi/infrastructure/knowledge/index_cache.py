@@ -83,12 +83,9 @@ def _store(conn, tenant_id: str, tag: str, dim: int, items) -> None:
 
 
 def encode_index(conn, tenant_id: str, pairs: Sequence[tuple[str, str]]) -> np.ndarray | None:
-    """语料切片编码（带索引缓存），返回与 pairs 对齐的 (n, dim) float32 矩阵。
+    """语料切片编码（带去重索引缓存），返回与 pairs 对齐的 (n, dim) float32 矩阵。
 
-    pairs：[(文档标题, 切片正文), ...]。命中缓存的切片不消耗嵌入算力，
-    只把未命中的那部分送去编码，算完立即写回缓存。
-
-    嵌入服务不可用时返回 None：调用方留空向量，交给检索侧惰性补算。
+    嵌入服务不可用或调用失败时返回 None：调用方留空向量，交给检索侧惰性补算。
     """
     if not pairs:
         return None
@@ -100,16 +97,25 @@ def encode_index(conn, tenant_id: str, pairs: Sequence[tuple[str, str]]) -> np.n
     digests = [digest(x) for x in inputs]
 
     found = _lookup(conn, tenant_id, tag, digests, dim)
-    missing = [i for i, d in enumerate(digests) if d not in found]
-    if missing:
-        vecs = encode_passages([inputs[i] for i in missing])
-        if len(vecs) != len(missing):
+    missing_by_digest: dict[str, str] = {}
+    for d, text_in in zip(digests, inputs):
+        if d not in found and d not in missing_by_digest:
+            missing_by_digest[d] = text_in
+    if missing_by_digest:
+        unique_digests = list(missing_by_digest)
+        unique_inputs = list(missing_by_digest.values())
+        try:
+            vecs = encode_passages(unique_inputs)
+        except Exception as exc:
+            record_diagnostic("retrieval.embedding", "fallback", exc)
+            return None
+        if len(vecs) != len(unique_digests):
             return None
         computed = []
-        for j, i in enumerate(missing):
-            vec = np.asarray(vecs[j], dtype="float32")
-            found[digests[i]] = vec
-            computed.append((digests[i], vec))
+        for d, raw_vec in zip(unique_digests, vecs):
+            vec = np.asarray(raw_vec, dtype="float32")
+            found[d] = vec
+            computed.append((d, vec))
         _store(conn, tenant_id, tag, dim, computed)
 
     return np.stack([found[d] for d in digests]).astype("float32", copy=False)

@@ -22,7 +22,7 @@ from taozhi.infrastructure.knowledge.embedding import (
 )
 from taozhi.infrastructure.knowledge.ingest import parse as ingest_parse
 from taozhi.infrastructure.knowledge.storage import get_blob_store
-from taozhi.infrastructure.persistence import job_repo
+from taozhi.infrastructure.persistence import document_repo, job_repo
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
 
@@ -72,8 +72,11 @@ class ElasticLexicalIndex(LexicalIndex):
     """把切片写入 Elasticsearch BM25 索引。"""
 
     def replace(self, tenant_id: str, doc_id: str, version: int, chunks: list[ChunkSpec]) -> None:
-        """替换一份文档的 ES 索引。"""
+        """替换一份文档的 ES 索引；ES 不可用时入队异步补偿。"""
+        del chunks
         if not es_index.available():
+            with database_connection() as conn, conn.transaction():
+                document_repo.enqueue_es_outbox(conn, tenant_id, doc_id, version, "upsert")
             return
         es_index.delete_chunks(doc_id, version, tenant_id=tenant_id)
         with database_connection() as conn:
@@ -81,8 +84,8 @@ class ElasticLexicalIndex(LexicalIndex):
                 conn,
                 "SELECT c.id,c.tenant_id,c.document_id,c.version,c.ordinal,c.page,c.text,d.title "
                 "FROM chunks c JOIN documents d ON d.id=c.document_id "
-                "WHERE c.document_id=%s AND c.version=%s",
-                (doc_id, version),
+                "WHERE c.tenant_id=%s AND c.document_id=%s AND c.version=%s",
+                (tenant_id, doc_id, version),
             )
         es_index.index_chunks(rows)
 
@@ -112,6 +115,10 @@ class StorageBlobStore(BlobStore):
     def open(self, tenant_id: str, blob_name: str) -> bytes:
         """读取原件。"""
         return self._resolve_store().open_blob(tenant_id, blob_name)
+
+    def remove(self, tenant_id: str, blob_name: str) -> None:
+        """清理原件（用于导入失败补偿）。"""
+        self._resolve_store().remove_blob(tenant_id, blob_name)
 
 
 class JobIdGenerator(IdGenerator):

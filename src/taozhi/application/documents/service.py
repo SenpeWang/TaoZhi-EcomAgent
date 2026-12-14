@@ -24,6 +24,7 @@ _MIME_EXT_MAP = {
     "application/pdf": "pdf",
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
     "text/markdown": "md",
+    "text/plain": "txt",
 }
 
 
@@ -316,7 +317,6 @@ def edit_document(
             policy={k: d[k] for k in ("node_id", "scope", "level")},
         )
         store.admin_repo.invalidate_authorization(c, p.tenant_id)
-        store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
         job = store.job_repo.create_job(
             c,
             p,
@@ -328,31 +328,41 @@ def edit_document(
         store.access.audit(
             c, p, "编辑资料版本", d["id"], d["node_id"], d["level"], detail={"version": next_ver}
         )
+    try:
+        store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
+    except Exception as exc:
+        _LOG.warning("编辑文档后清理语义缓存失败 (%s): %s", d["id"], exc)
     return {"message": "新版本正在解析，等待发布审核", "task_id": job["id"]}
 
 
 def delete_document(store: Any, p: Principal, doc_id: str) -> dict[str, str]:
-    """逻辑删除资料并立即清理语义缓存与 ES 索引切片。"""
+    """逻辑删除资料并在事务提交后清理语义缓存与 ES 索引切片。"""
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
         if not store.access.can_write(c, p, d):
             raise Denied("没有资料删除权限")
+        locked = store.document_repo.lock_document(c, d["id"])
+        if locked["state"] == "deleted":
+            raise Denied("资料不存在或无权访问", "NOT_FOUND", 404)
         store.document_repo.mark_document_deleted(c, d["id"])
         store.admin_repo.invalidate_authorization(c, p.tenant_id)
         store.access.audit(c, p, "删除资料", d["id"], d["node_id"], d["level"])
-        store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
         store.document_repo.enqueue_es_outbox(
             c,
             p.tenant_id,
             d["id"],
-            int(d.get("published_version") or d["current_version"]),
+            int(locked.get("published_version") or locked["current_version"]),
             "delete",
         )
-        try:
-            if store.es_index.available():
-                store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
-        except Exception as exc:
-            _LOG.warning("删除文档时同步清理 ES 切片失败 (%s): %s", d["id"], exc)
+    try:
+        store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
+    except Exception as exc:
+        _LOG.warning("删除文档后清理语义缓存失败 (%s): %s", d["id"], exc)
+    try:
+        if store.es_index.available():
+            store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
+    except Exception as exc:
+        _LOG.warning("删除文档时同步清理 ES 切片失败 (%s): %s", d["id"], exc)
     return {"message": "资料已删除，历史来源不再可用"}
 
 
@@ -480,80 +490,84 @@ def prepare_download(store: Any, p: Principal, doc_id: str) -> dict[str, Any]:
             raise Denied("没有资料下载权限", "NOT_FOUND", 404)
         v = store.document_repo.get_document_version(c, d["id"], d["current_version"])
         store.access.audit(c, p, "下载资料", d["id"], d["node_id"], d["level"])
-        if v["blob_name"]:
-            if not p.superuser:
-                return {
-                    "kind": "text",
-                    "filename": f"{d['title']}.txt",
-                    "content": redact(v["body"]),
-                }
-            cfg = load_config()
-            store = store.blob_store
-            if cfg.minio_public_endpoint:
-                url = store.presign_url(p.tenant_id, v["blob_name"])
-                if url:
-                    return {"kind": "redirect", "url": url}
-            ext = Path(v["blob_name"]).suffix or f".{_MIME_EXT_MAP.get(v['mime_type'], 'bin')}"
-            try:
-                data = store.open_blob(p.tenant_id, v["blob_name"])
-            except Exception as exc:
-                raise Denied("附件不可用", "NOT_FOUND", 404) from exc
+    if v["blob_name"]:
+        if not p.superuser:
             return {
-                "kind": "blob",
-                "data": data,
-                "media_type": v["mime_type"],
-                "filename": d["title"] + ext,
+                "kind": "text",
+                "filename": f"{d['title']}.txt",
+                "content": redact(v["body"]),
             }
+        cfg = load_config()
+        blobs = store.blob_store
+        if cfg.minio_public_endpoint:
+            url = blobs.presign_url(p.tenant_id, v["blob_name"])
+            if url:
+                return {"kind": "redirect", "url": url}
+        ext = Path(v["blob_name"]).suffix or f".{_MIME_EXT_MAP.get(v['mime_type'], 'bin')}"
+        try:
+            data = blobs.open_blob(p.tenant_id, v["blob_name"])
+        except Exception as exc:
+            raise Denied("附件不可用", "NOT_FOUND", 404) from exc
         return {
-            "kind": "text",
-            "filename": f"{d['title']}.txt",
-            "content": v["body"] if p.superuser else redact(v["body"]),
+            "kind": "blob",
+            "data": data,
+            "media_type": v["mime_type"],
+            "filename": d["title"] + ext,
         }
+    return {
+        "kind": "text",
+        "filename": f"{d['title']}.txt",
+        "content": v["body"] if p.superuser else redact(v["body"]),
+    }
 
 
 def prepare_original_preview(store: Any, p: Principal, doc_id: str) -> dict[str, Any]:
-    """校验文档阅读权限后返回归档原件，供浏览器内联查看。
-
-    原件不做脱敏，查看范围与原始文档的阅读权限一致，不额外区分身份。
-    """
+    """校验文档阅读与敏感字段查看权限后返回归档原件，供浏览器内联查看。"""
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
         store.access.require_document_read(c, p, d)
         v = store.document_repo.get_document_version(c, d["id"], d["current_version"])
         if not v["blob_name"]:
             raise Denied("该资料没有归档原件", "NOT_FOUND", 404)
-        try:
-            data = store.blob_store.open_blob(p.tenant_id, v["blob_name"])
-        except Exception as exc:
-            raise Denied("原件不可用", "NOT_FOUND", 404) from exc
+        body = str(v.get("body") or "")
+        if not p.superuser and body != redact(body):
+            raise Denied("资料包含敏感字段，原件查看需要老板身份", "FIELD_READ_RESTRICTED", 403)
         store.access.audit(c, p, "预览资料原件", d["id"], d["node_id"], d["level"])
-        return {
-            "data": data,
-            "media_type": v["mime_type"],
-            "filename": d["title"] + (Path(v["blob_name"]).suffix or ".bin"),
-        }
+    try:
+        data = store.blob_store.open_blob(p.tenant_id, v["blob_name"])
+    except Exception as exc:
+        raise Denied("原件不可用", "NOT_FOUND", 404) from exc
+    return {
+        "data": data,
+        "media_type": v["mime_type"],
+        "filename": d["title"] + (Path(v["blob_name"]).suffix or ".bin"),
+    }
 
 
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
 def _load_docx_original(store: Any, p: Principal, doc_id: str) -> bytes:
-    """校验文档阅读权限后返回当前版本的 DOCX 原件字节。"""
+    """校验文档阅读权限、记录预览审计并返回当前版本的 DOCX 原件字节。"""
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
         store.access.require_document_read(c, p, d)
         v = store.document_repo.get_document_version(c, d["id"], d["current_version"])
         if not v["blob_name"] or v["mime_type"] != _DOCX_MIME:
             raise Denied("该资料没有 DOCX 原件", "NOT_FOUND", 404)
-        try:
-            return store.blob_store.open_blob(p.tenant_id, v["blob_name"])
-        except Exception as exc:
-            raise Denied("原件不可用", "NOT_FOUND", 404) from exc
+        store.access.audit(c, p, "预览 DOCX 原件", d["id"], d["node_id"], d["level"])
+    try:
+        return store.blob_store.open_blob(p.tenant_id, v["blob_name"])
+    except Exception as exc:
+        raise Denied("原件不可用", "NOT_FOUND", 404) from exc
 
 
 def render_document_docx(store: Any, p: Principal, doc_id: str) -> dict[str, str]:
-    """把 DOCX 原件渲染为 HTML 片段，保留标题、段落与表格版式。"""
-    return {"html": store.docx_html.render_docx_html(_load_docx_original(store, p, doc_id))}
+    """把 DOCX 原件渲染为 HTML 片段，非老板视角对敏感字段脱敏。"""
+    html = store.docx_html.render_docx_html(_load_docx_original(store, p, doc_id))
+    if not getattr(p, "superuser", False):
+        html = redact(html)
+    return {"html": html}
 
 
 def list_knowledge_map(store: Any, p: Principal) -> list[dict[str, Any]]:
