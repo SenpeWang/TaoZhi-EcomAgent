@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import time
+
 from taozhi.infrastructure.tools import search_web as sw
 
 
 def test_search_reserves_budget_for_fallback(monkeypatch):
     """单个 MCP 通道不得耗尽全部预算，必须为 DuckDuckGo 留出回退时间。"""
     clock = [0.0]
-    monkeypatch.setattr(sw.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
 
     def slow_mcp(*args, **kwargs):
         """模拟 MCP 慢调用，按分配预算推进时钟后返回空。"""
@@ -29,7 +31,7 @@ def test_search_reserves_budget_for_fallback(monkeypatch):
 def test_search_stops_after_total_deadline(monkeypatch):
     """MCP 通道耗尽量预算后，不再继续调用 DuckDuckGo/Bing。"""
     clock = [0.0]
-    monkeypatch.setattr(sw.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(
         sw, "search_web_via_mcp", lambda *args, **kwargs: clock.__setitem__(0, 10.0) or []
     )
@@ -48,7 +50,7 @@ def test_search_stops_after_total_deadline(monkeypatch):
 def test_search_still_tries_bing_after_duckduckgo_uses_reserved_window(monkeypatch):
     """DuckDuckGo 返回空且消耗主要预算后，仍必须尝试 Bing 兜底。"""
     clock = [0.0]
-    monkeypatch.setattr(sw.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(sw, "search_web_via_mcp", lambda *args, **kwargs: [])
 
     def empty_duck(*args, **kwargs):
