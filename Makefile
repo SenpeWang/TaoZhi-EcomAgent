@@ -14,7 +14,7 @@ TEST_ENV := ECOM_MODE=test PYTHONPATH=$(PROJECT_ROOT)/src
 COMPOSE := docker compose
 COMPOSE_BUILD_ENV := $(shell docker buildx version >/dev/null 2>&1 && echo "" || echo "COMPOSE_BAKE=false")
 
-.PHONY: help start start-prod rebuild rebuild-prod stop status logs check-compose reindex test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
+.PHONY: help start start-prod rebuild rebuild-prod stop status logs check-compose reindex test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format format-py lint-py check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
 
 GIT_SHA ?= $(shell git rev-parse HEAD 2>/dev/null)
 COMMIT_BASE ?= origin/main
@@ -22,6 +22,7 @@ COMMIT_HEAD ?= HEAD
 
 help:
 	@echo "make lint-web / format-web / check-format 前端检查与格式整理"
+	@echo "make lint-py / format-py 后端 Python 代码风格检查与格式化（Ruff）"
 	@echo "make check-commits  检查指定基准到 HEAD 的新增提交"
 	@echo "make install-hooks  启用 Git 提交和推送检查"
 	@echo "make check-repository 检查已提交公开文件和目录登记"
@@ -122,6 +123,14 @@ format-web:
 
 check-format:
 	python3 scripts/check_development.py format-check
+
+format-py:
+	$(PYTHON) -m ruff check --fix src scripts migrations tests evals
+	$(PYTHON) -m ruff format src scripts migrations tests evals
+
+lint-py:
+	$(PYTHON) -m ruff check src scripts migrations tests evals
+	$(PYTHON) -m ruff format --check src scripts migrations tests evals
 
 check-commits:
 	python3 scripts/check_development.py commits --base "$(COMMIT_BASE)" --head "$(COMMIT_HEAD)"
