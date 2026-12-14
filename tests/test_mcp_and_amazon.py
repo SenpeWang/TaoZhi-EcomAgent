@@ -173,19 +173,19 @@ def test_mcp_server_enforces_canonical_tool_names_and_parameters():
             }
         ],
     ) as search:
-        ws_res = server.call_tool("search_1688", {"keyword": "保温杯", "limit": 2})
+        ws_res = server.call_tool("search_1688", {"query": "保温杯", "limit": 2})
         for invalid_arguments in (
-            {"query": "保温杯"},
-            {"keyword": "保温杯", "query": "其他搜索词"},
-            {"keyword": "保温杯", "limit": "2"},
+            {"keyword": "保温杯"},
+            {"query": "保温杯", "keyword": "其他搜索词"},
+            {"query": "保温杯", "limit": "2"},
         ):
             invalid = server.call_tool("search_1688", invalid_arguments)
             assert invalid.isError and "参数不符合" in invalid.content[0].text
-        search.assert_called_once_with(keyword="保温杯", limit=2, timeout=90.0)
+        search.assert_called_once_with(query="保温杯", limit=2, timeout=90.0)
     assert not ws_res.isError
     ws_parsed = json.loads(ws_res.content[0].text)
     assert ws_parsed[0]["title"] == "东莞源头厂保温杯"
-    assert server.call_tool("search_1688_wholesale", {"keyword": "保温杯", "limit": 2}).isError
+    assert server.call_tool("search_1688_wholesale", {"query": "保温杯", "limit": 2}).isError
 
     err_res = server.call_tool("unknown_tool", {})
     assert err_res.isError

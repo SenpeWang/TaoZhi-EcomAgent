@@ -15,7 +15,7 @@ from taozhi.domain.trace_diagnostic import CATALOG
 from taozhi.infrastructure.observability.tracing import record_diagnostic
 from taozhi.infrastructure.tools.outcome import ToolInvocationError
 
-from .protocol import McpCallToolResult, McpContentItem, McpToolDefinition
+from .protocol import McpCallToolResult, McpContentItem, McpToolAnnotations, McpToolDefinition
 from .registry import BUILTIN_TOOLS, RegisteredTool, get_registered_tool
 from .schema import apply_defaults, validate_arguments
 
@@ -39,6 +39,7 @@ class EcommerceMcpServer:
                     description=entry.description,
                     inputSchema=entry.input_schema(),
                     outputSchema=entry.output_schema,
+                    annotations=McpToolAnnotations(**entry.annotations()),
                 ),
                 handler=self._make_handler(entry),
             )

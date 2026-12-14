@@ -412,8 +412,8 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
     adapter = McpClientAdapter(server=EcommerceMcpServer())
     with tracing.job_trace("t", "j", 1, "task.research"):
         with tracing.node_span("research.subagent_worker", "AGENT") as agent:
-            failed = adapter.call_tool("search_1688", {"keyword": "private-keyword"})
-            empty = adapter.call_tool("search_1688", {"keyword": "private-keyword"})
+            failed = adapter.call_tool("search_1688", {"query": "private-keyword"})
+            empty = adapter.call_tool("search_1688", {"query": "private-keyword"})
     assert (failed.status, empty.status) == ("error", "empty")
     tools = [row for row in rows if row["kind"] == "TOOL" and row["ended_at"]]
     assert [row["parent_span_id"] for row in tools] == [

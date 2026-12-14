@@ -23,24 +23,21 @@ from .ranking import tokenize_zh
 from .text_guard import detect_injection
 
 WEB_TOOLS: tuple[str, ...] = ("search_web", "fetch_web_page")
-DOC_TOOLS: tuple[str, ...] = ("search_documents", "list_documents", "read_document_section")
+DOC_TOOLS: tuple[str, ...] = ("search_documents", "read_document_section")
 INTERNAL_DATA_TOOLS: tuple[str, ...] = (
-    "list_business_metrics",
     "query_business_metrics",
     "query_internal_inventory",
 )
 SOURCING_TOOLS: tuple[str, ...] = (
     "search_1688",
     "search_amazon",
-    "fetch_1688_offer_detail",
-    "fetch_amazon_listing",
+    "fetch_product_detail",
 )
 SOURCE_TOOLS: tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
 CLOCK_TOOL = "get_current_time"
 UTILITY_TOOLS: tuple[str, ...] = (
     CLOCK_TOOL,
     "calculate_unit_economics",
-    "calculate_fba_landed_cost",
     "get_exchange_rate",
     "analyze_dataset",
     "read_workspace_artifact",

@@ -224,11 +224,14 @@ def _local_channel(keyword: str, limit: int, timeout: float) -> ChannelResult:
 
 
 def search_1688(
-    keyword: str,
+    query: str,
     limit: int = 20,
     timeout: float = 90.0,
 ) -> list[dict[str, Any]]:
     """搜索 1688 批发平台真实货源（优先网关，其次本地 Playwright 抓手）。"""
+    clean_query = str(query or "").strip()
+    if not clean_query:
+        return []
     safe_limit = max(1, min(int(limit), 50))
     budget = max(1.0, float(timeout))
     specs = []
@@ -236,7 +239,7 @@ def search_1688(
         specs.append(
             ChannelSpec(
                 "1688-gateway",
-                lambda remaining: _gateway_channel(keyword, safe_limit, remaining),
+                lambda remaining: _gateway_channel(clean_query, safe_limit, remaining),
                 timeout=min(30.0, budget),
                 retries=0,
             )
@@ -244,7 +247,7 @@ def search_1688(
     specs.append(
         ChannelSpec(
             "1688-local",
-            lambda remaining: _local_channel(keyword, safe_limit, remaining),
+            lambda remaining: _local_channel(clean_query, safe_limit, remaining),
             timeout=budget,
             retries=0,
         )

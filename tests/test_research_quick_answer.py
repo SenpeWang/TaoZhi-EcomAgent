@@ -83,7 +83,7 @@ def test_quick_answer_rejects_sourcing_tool_and_does_not_fabricate(research_llm)
     scripted(
         mock,
         lead=_lead_quick_script(),
-        quick=[tool_call("search_1688", keyword="保温杯")],
+        quick=[tool_call("search_1688", query="保温杯")],
     )
     with research_llm(mock):
         result = execute_autonomous_agents(keyword="保温杯", user_query="保温杯 全网口碑怎么样？")

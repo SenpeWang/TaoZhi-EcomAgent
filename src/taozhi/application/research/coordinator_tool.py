@@ -53,7 +53,7 @@ def _arguments(state: AutonomousAgentState, spec: dict[str, Any]) -> dict[str, A
     if tool_name == "get_current_time":
         return {"timezone": timezone} if isinstance(timezone, str) and timezone.strip() else {}
     if props:
-        for candidate in ("url", "keyword", "query"):
+        for candidate in ("url", "target", "query"):
             if candidate in props:
                 return {candidate: query_or_url} if query_or_url else {}
         if len(required) == 1:
@@ -61,8 +61,6 @@ def _arguments(state: AutonomousAgentState, spec: dict[str, Any]) -> dict[str, A
         return {}
     if tool_name == "fetch_web_page":
         return {"url": query_or_url} if query_or_url else {}
-    if tool_name == "search_1688":
-        return {"keyword": query_or_url} if query_or_url else {}
     return {"query": query_or_url} if query_or_url else {}
 
 
@@ -120,12 +118,10 @@ def coordinator_tool_node(state: AutonomousAgentState) -> dict[str, Any]:
         enforce_tool_allowed(tool_name, scope, caller=ToolCaller.ORCHESTRATOR)
         required = list((spec.get("inputSchema") or {}).get("required") or [])
         if not required and tool_name != "get_current_time" and not spec:
-            if tool_name in ("fetch_web_page", "fetch_1688_offer_detail"):
+            if tool_name == "fetch_web_page":
                 required = ["url"]
-            elif tool_name == "search_1688":
-                required = ["keyword"]
-            elif tool_name == "fetch_amazon_listing":
-                required = ["asin_or_url"]
+            elif tool_name == "fetch_product_detail":
+                required = ["platform", "target"]
             else:
                 required = ["query"]
         missing = [

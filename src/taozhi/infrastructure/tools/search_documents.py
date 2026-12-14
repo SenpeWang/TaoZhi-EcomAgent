@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
@@ -22,16 +22,69 @@ def _require_principal() -> Any:
     return principal
 
 
-def search_documents(query: str, limit: int = 5, timeout: float = 10.0) -> list[dict]:
-    """在当前主体有权访问的企业文档集内执行混合检索，返回可核对片段。"""
+def search_documents(
+    query: str = "",
+    mode: Literal["search", "list"] = "search",
+    level: int = 0,
+    limit: int = 5,
+    timeout: float = 10.0,
+) -> list[dict[str, Any]]:
+    """在当前主体 RBAC 权限内检索企业文档正文片段或浏览已发布文档目录。"""
     del timeout
-    clean_query = query.strip()
+    clean_mode = str(mode or "search").strip().lower()
+    if clean_mode not in ("search", "list"):
+        raise ValueError("mode 仅支持 search 或 list")
+    filter_level = int(level or 0)
+    if not 0 <= filter_level <= 3:
+        raise ValueError("level 必须在 0-3 区间")
+    principal = _require_principal()
+
+    if clean_mode == "list":
+        safe_limit = max(1, min(int(limit), 50))
+        needle = str(query or "").strip().lower()
+        with database_connection() as conn:
+            allowed = readable_published_documents(conn, principal)
+        items: list[dict[str, Any]] = []
+        for doc_id, doc in allowed.items():
+            title = str(doc.get("title") or "")
+            code = str(doc.get("code") or doc_id)
+            doc_level = int(doc.get("level") or 1)
+            if filter_level and doc_level != filter_level:
+                continue
+            if (
+                needle
+                and needle not in title.lower()
+                and needle not in str(doc_id).lower()
+                and needle not in code.lower()
+            ):
+                continue
+            ver = int(doc.get("published_version") or doc.get("current_version") or 1)
+            scope = str(doc.get("scope") or "company")
+            items.append(
+                {
+                    "doc_id": str(doc_id),
+                    "code": code,
+                    "title": title if principal.superuser else redact(title),
+                    "level": doc_level,
+                    "snippet": f"scope={scope} | version=v{ver}",
+                    "source": "local-document",
+                }
+            )
+        items.sort(key=lambda row: (row["level"], row["doc_id"]))
+        return items[:safe_limit]
+
+    clean_query = str(query or "").strip()
     if not clean_query:
         return []
-    principal = _require_principal()
     safe_limit = max(1, min(int(limit), 20))
     with database_connection() as conn:
-        rows = retrieve_authorized_documents(conn, principal, clean_query, limit=safe_limit)
+        rows = retrieve_authorized_documents(
+            conn,
+            principal,
+            clean_query,
+            limit=max(safe_limit * 2, safe_limit) if filter_level else safe_limit,
+        )
+    filtered = [row for row in rows if not filter_level or int(row["level"]) == filter_level]
     return [
         {
             "doc_id": str(row["document_id"]),
@@ -41,38 +94,8 @@ def search_documents(query: str, limit: int = 5, timeout: float = 10.0) -> list[
             "snippet": str(row["quote"]),
             "source": "local-document",
         }
-        for row in rows[:safe_limit]
+        for row in filtered[:safe_limit]
     ]
-
-
-def list_documents(query: str = "", level: int = 0, limit: int = 20) -> list[dict[str, Any]]:
-    """按主体 RBAC 权限浏览已发布企业文档目录，可按标题关键词或密级过滤。"""
-    principal = _require_principal()
-    safe_limit = max(1, min(int(limit), 50))
-    needle = str(query or "").strip().lower()
-    filter_level = int(level or 0)
-    with database_connection() as conn:
-        allowed = readable_published_documents(conn, principal)
-    items: list[dict[str, Any]] = []
-    for doc_id, doc in allowed.items():
-        title = str(doc.get("title") or "")
-        doc_level = int(doc.get("level") or 1)
-        if filter_level and doc_level != filter_level:
-            continue
-        if needle and needle not in title.lower() and needle not in str(doc_id).lower():
-            continue
-        items.append(
-            {
-                "doc_id": str(doc_id),
-                "title": title if principal.superuser else redact(title),
-                "level": doc_level,
-                "scope": str(doc.get("scope") or "company"),
-                "version": int(doc.get("current_version") or 1),
-                "source": "local-document",
-            }
-        )
-    items.sort(key=lambda row: (row["level"], row["doc_id"]))
-    return items[:safe_limit]
 
 
 def read_document_section(
@@ -88,6 +111,14 @@ def read_document_section(
     clean_id = str(doc_id or "").strip()
     if not clean_id:
         raise ValueError("doc_id 不能为空")
+    p_start = int(page_start or 0)
+    p_end_raw = int(page_end or 0)
+    o_start = int(ordinal_start or 0)
+    o_end_raw = int(ordinal_end or 0)
+    if p_start > 0 and p_end_raw > 0 and p_end_raw < p_start:
+        raise ValueError("page_end 不能小于 page_start")
+    if p_start == 0 and o_end_raw < o_start:
+        raise ValueError("ordinal_end 不能小于 ordinal_start")
     char_limit = max(200, min(int(max_chars), 16000))
     with database_connection() as conn:
         allowed = readable_published_documents(conn, principal)
@@ -95,18 +126,18 @@ def read_document_section(
         if doc is None:
             raise Denied(f"文档 {clean_id} 不存在或当前主体无权访问", "DOCUMENT_FORBIDDEN", 403)
         ver = int(doc.get("published_version") or doc.get("current_version") or 1)
-        if int(page_start or 0) > 0:
-            p_end = max(int(page_start), int(page_end or page_start))
+        if p_start > 0:
+            p_end = max(p_start, p_end_raw or p_start)
             rows = fetch_all(
                 conn,
                 "SELECT ordinal, page, text FROM chunks "
                 "WHERE tenant_id=%s AND document_id=%s AND version=%s AND page BETWEEN %s AND %s "
                 "ORDER BY ordinal",
-                (principal.tenant_id, clean_id, ver, int(page_start), p_end),
+                (principal.tenant_id, clean_id, ver, p_start, p_end),
             )
         else:
-            o_start = max(0, int(ordinal_start))
-            o_end = max(o_start, min(o_start + 20, int(ordinal_end)))
+            o_start = max(0, o_start)
+            o_end = max(o_start, min(o_start + 20, o_end_raw))
             rows = fetch_all(
                 conn,
                 "SELECT ordinal, page, text FROM chunks "

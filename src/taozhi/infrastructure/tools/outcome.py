@@ -60,8 +60,7 @@ _HEAVY_TOOLS = frozenset(
         "fetch_web_page",
         "search_1688",
         "search_amazon",
-        "fetch_amazon_listing",
-        "fetch_1688_offer_detail",
+        "fetch_product_detail",
     }
 )
 

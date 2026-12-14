@@ -17,7 +17,7 @@ from taozhi.infrastructure.tools.channels import _Circuit, _TokenBucket
 from taozhi.infrastructure.tools.dataset_analytics import analyze_dataset
 from taozhi.infrastructure.tools.outcome import ToolOutcome
 from taozhi.infrastructure.tools.truncate import truncate_text
-from taozhi.infrastructure.tools.unit_economics import calculate_fba_landed_cost
+from taozhi.infrastructure.tools.unit_economics import calculate_unit_economics
 from taozhi.infrastructure.tools.workspace_artifact import read_workspace_artifact
 
 
@@ -105,26 +105,32 @@ def test_mission_tool_cache_single_flight_deduplication() -> None:
 
 
 def test_new_production_tools_and_registry_coverage(tmp_path: Path) -> None:
-    """6 项新增生产工具已接入单一宣言注册表且核心核算/工作区分析逻辑准确。"""
-    expected_new = {
-        "list_business_metrics",
-        "list_documents",
+    """整合后的 14 项工具接入单一声明注册表且核心核算/工作区分析逻辑准确。"""
+    expected_consolidated = {
+        "search_documents",
         "read_document_section",
+        "query_business_metrics",
+        "fetch_product_detail",
+        "calculate_unit_economics",
         "read_workspace_artifact",
-        "calculate_fba_landed_cost",
         "analyze_dataset",
     }
-    assert expected_new <= {tool.name for tool in BUILTIN_TOOLS}
+    assert expected_consolidated <= {tool.name for tool in BUILTIN_TOOLS}
     assert get_registered_tool("analyze_dataset").read_only is True
+    assert get_registered_tool("analyze_dataset").open_world is False
 
-    fba = calculate_fba_landed_cost(
+    fba = calculate_unit_economics(
         selling_price=29.99,
         procurement_cost=35.0,
+        mode="fba",
         exchange_rate=0.14,
         unit_weight_kg=0.45,
+        acos_rate=0.15,
     )
+    assert fba["mode"] == "fba"
     assert fba["net_margin_pct"] > 0
     assert fba["landed_cost"] > 0
+    assert fba["size_tier"] is not None
 
     stats = analyze_dataset(
         records=[{"price": 10}, {"price": 20}, {"price": 30}, {"price": 40}],

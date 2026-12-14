@@ -62,35 +62,6 @@ _PEER_NOTE_SCHEMA = {
     },
     "required": ["topic", "summary"],
 }
-_READ_ARTIFACT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "filename": {"type": "string", "description": "共享工作区工件相对路径"},
-    },
-    "required": ["filename"],
-}
-_READ_ONLY_TOOLS = frozenset(
-    {
-        "search_web",
-        "search_documents",
-        "list_documents",
-        "read_document_section",
-        "query_business_metrics",
-        "list_business_metrics",
-        "query_internal_inventory",
-        "search_1688",
-        "fetch_1688_offer_detail",
-        "search_amazon",
-        "fetch_amazon_listing",
-        "fetch_web_page",
-        "get_exchange_rate",
-        "get_current_time",
-        "calculate_unit_economics",
-        "calculate_fba_landed_cost",
-        "analyze_dataset",
-        "read_workspace_artifact",
-    }
-)
 
 
 class _SubagentReAct:
@@ -168,19 +139,6 @@ class _SubagentReAct:
             f"，并共享工件 {artifact_path}" if artifact_path else ""
         )
 
-    def _read_workspace_artifact(self, arguments: Mapping[str, Any]) -> str:
-        """从共享工作区读取兄弟智能体发布的工件内容。"""
-        filename = str(arguments.get("filename") or "").strip()
-        if not filename:
-            raise ValueError("read_workspace_artifact 需要非空 filename")
-        outcome = self.mcp_client.call_tool(
-            "read_workspace_artifact",
-            {"path": filename},
-            remaining_seconds=self._remaining_seconds(),
-            cancel_event=self.cancel_event or self.hooks.cancel_event,
-        )
-        return self._observation("read_workspace_artifact", outcome)
-
     def tools(self) -> tuple[AgentTool, ...]:
         """把本次允许的 MCP 工具、协同通信工具与交卷工具适配为 Agent 工具目录。"""
         mcp_tools = tuple(
@@ -192,7 +150,7 @@ class _SubagentReAct:
                     output_schema=spec.get("outputSchema"),
                 ),
                 execute=self._executor(str(spec["name"])),
-                read_only=str(spec["name"]) in _READ_ONLY_TOOLS,
+                read_only=bool((spec.get("annotations") or {}).get("readOnlyHint", False)),
             )
             for spec in self.mcp_specs
             if spec.get("name")
@@ -213,17 +171,23 @@ class _SubagentReAct:
                 )
             ]
             if not has_read_art:
-                collab.append(
-                    AgentTool(
-                        spec=Tool(
-                            name="read_workspace_artifact",
-                            description="读取共享工作区内兄弟智能体写入的研究工件摘要或表格。",
-                            parameters=_READ_ARTIFACT_SCHEMA,
-                        ),
-                        execute=self._read_workspace_artifact,
-                        read_only=True,
+                art_specs = self.mcp_client.list_tool_specs(["read_workspace_artifact"])
+                if art_specs:
+                    art_spec = art_specs[0]
+                    collab.append(
+                        AgentTool(
+                            spec=Tool(
+                                name="read_workspace_artifact",
+                                description=str(art_spec.get("description") or ""),
+                                parameters=dict(art_spec.get("inputSchema") or {}),
+                                output_schema=art_spec.get("outputSchema"),
+                            ),
+                            execute=self._executor("read_workspace_artifact"),
+                            read_only=bool(
+                                (art_spec.get("annotations") or {}).get("readOnlyHint", True)
+                            ),
+                        )
                     )
-                )
             extra_tools = tuple(collab)
         return (
             mcp_tools

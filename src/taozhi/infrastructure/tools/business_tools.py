@@ -1,8 +1,9 @@
-"""受控企业内部经营指标与库存/订单快照查询 MCP 工具。"""
+"""受控企业内部经营指标（目录与明细查询）与库存/订单快照查询 MCP 工具。"""
 
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Literal
 
 from taozhi.domain.errors import Denied
 from taozhi.domain.ranking import tokenize_zh
@@ -17,6 +18,8 @@ from taozhi.infrastructure.persistence.metric_execution import (
     list_metrics,
 )
 
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
 
 def _require_principal() -> Any:
     """读取当前主体权限，未绑定时立即拒绝越权访问。"""
@@ -26,27 +29,8 @@ def _require_principal() -> Any:
     return principal
 
 
-def list_business_metrics(limit: int = 30) -> list[dict[str, Any]]:
-    """列出当前主体有权查询的已发布经营指标目录。"""
-    principal = _require_principal()
-    safe_limit = max(1, min(int(limit), 100))
-    with database_connection() as conn:
-        visible = list_metrics(conn, principal)
-    return [
-        {
-            "metric_key": str(m.get("metric_key") or ""),
-            "name": str(m.get("name") or ""),
-            "unit": str(m.get("unit") or ""),
-            "level": int(m.get("level") or 1),
-            "dimensions": [str(d) for d in (m.get("dimensions") or [])],
-            "aliases": [str(a) for a in (m.get("aliases") or [])],
-            "source": "enterprise-bi",
-        }
-        for m in visible[:safe_limit]
-    ]
-
-
 def query_business_metrics(
+    action: Literal["query", "list"] = "query",
     query: str = "",
     metric_key: str = "",
     days: int = 30,
@@ -55,15 +39,57 @@ def query_business_metrics(
     end_date: str = "",
     filters: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """在权限控制下查询企业已发布经营指标，支持维度过滤与自定义起止日期。"""
+    """在权限控制下浏览企业已发布经营指标目录或按条件查询明细数据。"""
     principal = _require_principal()
+    clean_action = str(action or "query").strip().lower()
+    if clean_action not in ("query", "list"):
+        raise ValueError("action 仅支持 query 或 list")
+
+    safe_limit = max(1, min(int(limit), 100))
+
+    if clean_action == "list":
+        with database_connection() as conn:
+            visible = list_metrics(conn, principal)
+        catalog = [
+            {
+                "metric_key": str(m.get("metric_key") or ""),
+                "name": str(m.get("name") or ""),
+                "unit": str(m.get("unit") or ""),
+                "level": int(m.get("level") or 1),
+                "dimensions": [str(d) for d in (m.get("dimensions") or [])],
+                "aliases": [str(a) for a in (m.get("aliases") or [])],
+            }
+            for m in visible[:safe_limit]
+        ]
+        return {
+            "action": "list",
+            "metric_key": "",
+            "metric_name": "",
+            "unit": "",
+            "level": 0,
+            "columns": [],
+            "rows": [],
+            "row_count": len(catalog),
+            "catalog": catalog,
+            "source": "enterprise-bi",
+        }
+
     clean_key = str(metric_key or "").strip()
     clean_query = str(query or "").strip()
     if not clean_key and not clean_query:
-        raise ValueError("query 与 metric_key 至少提供一项")
+        raise ValueError("action=query 时 query 与 metric_key 至少提供一项")
+
+    clean_start = str(start_date or "").strip()
+    clean_end = str(end_date or "").strip()
+    if bool(clean_start) != bool(clean_end):
+        raise ValueError("start_date 与 end_date 必须成对传入")
+    if clean_start:
+        if not _DATE_RE.fullmatch(clean_start) or not _DATE_RE.fullmatch(clean_end):
+            raise ValueError("start_date 与 end_date 必须符合 YYYY-MM-DD 格式")
+        if clean_start > clean_end:
+            raise ValueError("start_date 不能晚于 end_date")
 
     safe_days = max(1, min(int(days), 365))
-    safe_limit = max(1, min(int(limit), 100))
 
     with database_connection() as conn:
         metric: dict | None = None
@@ -91,6 +117,7 @@ def query_business_metrics(
                     scored.append((overlap, item))
             if not scored:
                 return {
+                    "action": "query",
                     "metric_key": "",
                     "metric_name": "",
                     "unit": "",
@@ -98,14 +125,15 @@ def query_business_metrics(
                     "columns": [],
                     "rows": [],
                     "row_count": 0,
+                    "catalog": [],
                     "source": "enterprise-bi",
                 }
             scored.sort(key=lambda pair: -pair[0])
             metric = scored[0][1]
 
-    time_range: dict[str, Any] = {"days": safe_days}
-    if str(start_date or "").strip() and str(end_date or "").strip():
-        time_range = {"start": str(start_date).strip(), "end": str(end_date).strip()}
+    time_range: dict[str, Any] = (
+        {"start": clean_start, "end": clean_end} if clean_start else {"days": safe_days}
+    )
 
     clean_filters = {
         str(k).strip(): str(v).strip()
@@ -120,6 +148,7 @@ def query_business_metrics(
         max_rows=safe_limit,
     )
     return {
+        "action": "query",
         "metric_key": str(meta["metric_key"]),
         "metric_name": str(meta["name"]),
         "unit": str(meta.get("unit") or ""),
@@ -127,6 +156,7 @@ def query_business_metrics(
         "columns": [str(c) for c in cols],
         "rows": jsonable_rows(rows)[:safe_limit],
         "row_count": len(rows[:safe_limit]),
+        "catalog": [],
         "source": "enterprise-bi",
     }
 

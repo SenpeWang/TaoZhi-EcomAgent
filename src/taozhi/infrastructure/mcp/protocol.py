@@ -11,6 +11,21 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 
+class McpToolAnnotations(BaseModel):
+    """MCP 工具行为语义注解（严格对齐 MCP ToolAnnotations 规范）。"""
+
+    readOnlyHint: bool = Field(default=True, description="工具是否只读且不修改内部或外部状态")
+    destructiveHint: bool = Field(
+        default=False, description="工具是否可能执行破坏性或不可逆的状态变更"
+    )
+    idempotentHint: bool = Field(
+        default=True, description="相同入参重复调用是否保持等价输出或幂等语义"
+    )
+    openWorldHint: bool = Field(
+        default=False, description="工具是否与外部开放网络或第三方实体的不可控边界交互"
+    )
+
+
 class McpToolDefinition(BaseModel):
     """MCP 工具标准元数据规范。"""
 
@@ -20,6 +35,10 @@ class McpToolDefinition(BaseModel):
     outputSchema: dict[str, Any] | None = Field(
         default=None,
         description="工具返回文本 JSON 的结构定义：搜索类为数组，抓取与时钟为对象",
+    )
+    annotations: McpToolAnnotations = Field(
+        default_factory=McpToolAnnotations,
+        description="MCP 标准行为语义注解",
     )
 
 

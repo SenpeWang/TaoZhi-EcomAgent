@@ -97,6 +97,7 @@ class McpClientAdapter:
                 "name": tool_def.name,
                 "description": tool_def.description,
                 "inputSchema": tool_def.inputSchema,
+                "annotations": tool_def.annotations.model_dump(),
             }
             if tool_def.outputSchema is not None:
                 spec["outputSchema"] = tool_def.outputSchema

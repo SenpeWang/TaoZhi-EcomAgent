@@ -299,7 +299,7 @@ def test_parallel_orchestrator_and_react_query_refinement(research_llm):
             counters["sourcing"] += 1
             step = counters["sourcing"]
         if step == 1:
-            return tool_call("search_1688", keyword="便携充气泵")
+            return tool_call("search_1688", query="便携充气泵")
         return tool_call(
             "submit_findings",
             findings_summary="1688源头工厂出厂价 38 元，起订量 50 个。",

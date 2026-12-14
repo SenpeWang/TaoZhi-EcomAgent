@@ -25,12 +25,11 @@ from taozhi.infrastructure.mcp.adapter import McpClientAdapter
 from taozhi.infrastructure.mcp.protocol import McpToolDefinition
 from taozhi.infrastructure.mcp.server import EcommerceMcpServer
 from taozhi.infrastructure.tools import (
-    amazon_listing,
     business_tools,
     current_time,
     dataset_analytics,
     exchange_rate,
-    offer_1688,
+    product_detail,
     search_1688,
     search_amazon,
     search_documents,
@@ -44,81 +43,59 @@ TOOL_FUNCTIONS = {
     "search_amazon": search_amazon.search_amazon,
     "search_1688": search_1688.search_1688,
     "search_web": search_web.search_web,
+    "fetch_product_detail": product_detail.fetch_product_detail,
     "fetch_web_page": web_scraper.fetch_web_page,
     "search_documents": search_documents.search_documents,
-    "list_documents": search_documents.list_documents,
     "read_document_section": search_documents.read_document_section,
-    "fetch_amazon_listing": amazon_listing.fetch_amazon_listing,
-    "fetch_1688_offer_detail": offer_1688.fetch_1688_offer_detail,
-    "get_exchange_rate": exchange_rate.get_exchange_rate,
-    "calculate_unit_economics": unit_economics.calculate_unit_economics,
-    "calculate_fba_landed_cost": unit_economics.calculate_fba_landed_cost,
-    "list_business_metrics": business_tools.list_business_metrics,
     "query_business_metrics": business_tools.query_business_metrics,
     "query_internal_inventory": business_tools.query_internal_inventory,
-    "read_workspace_artifact": workspace_artifact.read_workspace_artifact,
-    "analyze_dataset": dataset_analytics.analyze_dataset,
+    "get_exchange_rate": exchange_rate.get_exchange_rate,
     "get_current_time": current_time.get_current_time,
+    "calculate_unit_economics": unit_economics.calculate_unit_economics,
+    "analyze_dataset": dataset_analytics.analyze_dataset,
+    "read_workspace_artifact": workspace_artifact.read_workspace_artifact,
 }
 
 DESCRIPTION_KEYWORDS = {
-    "search_web": (
-        "MCP",
-        "Bing",
-        "DuckDuckGo",
-        "空列表",
-        "title",
-        "url",
-        "snippet",
-        "source",
-        "exa-mcp",
-    ),
-    "search_1688": (
-        "1688",
-        "网关",
-        "空列表",
-        "采集器",
-        "title",
-        "url",
-        "price_text",
-        "moq",
-        "shop",
-        "sales",
-        "CNY",
-        "1688-gateway",
-        "1688-local",
-    ),
     "search_amazon": (
         "Amazon",
-        "ASIN",
+        "amazon-gateway",
         "DuckDuckGo",
         "Bing",
-        "空列表",
-        "price_text",
-        "price_value",
-        "rating_value",
-        "price_source",
-        "amazon-gateway",
+        "fetch_product_detail",
+        "search_1688",
     ),
-    "fetch_web_page": (
-        "公网",
-        "正文",
-        "2 MiB",
-        "代理",
-        "回退",
-        "truncated",
-        "status_code",
-        "error_code",
-    ),
+    "search_1688": ("1688", "网关", "采集器", "fetch_product_detail", "search_amazon", "空列表"),
+    "search_web": ("exa-mcp", "Bing", "DuckDuckGo", "fetch_web_page", "search_documents", "空列表"),
+    "fetch_product_detail": ("amazon", "1688", "SSRF", "search_amazon", "fetch_web_page"),
+    "fetch_web_page": ("公网", "2 MiB", "SSRF", "fetch_product_detail", "truncated"),
     "search_documents": (
-        "当前企业文档库",
-        "只读",
-        "不访问外部网络",
-        "doc_id",
-        "snippet",
-        "local-document",
+        "RBAC",
+        "mode=search",
+        "mode=list",
+        "read_document_section",
+        "query_business_metrics",
     ),
-    "get_current_time": ("IANA", "时区", "current_time", "timezone"),
+    "read_document_section": (
+        "doc_id",
+        "RBAC",
+        "search_documents",
+        "read_workspace_artifact",
+        "403",
+    ),
+    "query_business_metrics": (
+        "action=list",
+        "action=query",
+        "RBAC",
+        "query_internal_inventory",
+        "403",
+    ),
+    "query_internal_inventory": ("stock", "orders", "query_business_metrics", "available=false"),
+    "get_exchange_rate": ("ISO 4217", "1.0", "calculate_unit_economics", "1 小时"),
+    "get_current_time": ("IANA", "非幂等", "query_internal_inventory"),
+    "calculate_unit_economics": ("mode=standard", "mode=fba", "analyze_dataset", "实时汇率"),
+    "analyze_dataset": ("P25", "敏感性矩阵", "calculate_unit_economics"),
+    "read_workspace_artifact": ("工作区", "403", "read_document_section", "exists=false"),
 }
 
 
@@ -173,9 +150,11 @@ def test_blank_required_strings_are_rejected():
     for name, arguments in (
         ("search_web", {"query": ""}),
         ("search_amazon", {"query": ""}),
-        ("search_1688", {"keyword": ""}),
+        ("search_1688", {"query": ""}),
         ("fetch_web_page", {"url": ""}),
-        ("search_documents", {"query": ""}),
+        ("fetch_product_detail", {"platform": "amazon", "target": ""}),
+        ("search_documents", {"mode": "search", "query": ""}),
+        ("query_business_metrics", {"action": "query"}),
     ):
         assert server.call_tool(name, arguments).isError, (name, arguments)
 
@@ -376,7 +355,19 @@ def test_mcp_validation_rejects_whitespace_and_returns_specific_errors():
 
     missing = server.call_tool("search_1688", {})
     assert missing.isError
-    assert "keyword" in missing.content[0].text
+    assert "query" in missing.content[0].text
+
+    bad_range = server.call_tool(
+        "read_document_section", {"doc_id": "DOC_001", "page_start": 5, "page_end": 2}
+    )
+    assert bad_range.isError
+    assert "page_end" in bad_range.content[0].text
+
+    unpaired_dates = server.call_tool(
+        "query_business_metrics", {"action": "query", "query": "销售额", "start_date": "2026-01-01"}
+    )
+    assert unpaired_dates.isError
+    assert "start_date" in unpaired_dates.content[0].text
 
     extra = server.call_tool("search_web", {"query": "case", "bogus": 1})
     assert extra.isError
@@ -469,8 +460,8 @@ def test_subagent_and_quick_answer_forward_output_schema():
     assert sub_tools[0].spec.output_schema == specs[0]["outputSchema"]
 
 
-def test_coordinator_tool_maps_search_1688_to_keyword_and_sourcing_channel(monkeypatch):
-    """协调员直接调用 search_1688 时必须映射 keyword 参数并归入 sourcing 渠道。"""
+def test_coordinator_tool_maps_search_1688_to_query_and_sourcing_channel(monkeypatch):
+    """协调员直接调用 search_1688 时必须映射 query 参数并归入 sourcing 渠道。"""
     captured: dict = {}
 
     class _FakeAdapter:
@@ -502,8 +493,93 @@ def test_coordinator_tool_maps_search_1688_to_keyword_and_sourcing_channel(monke
             "hook_run_id": "",
         }
     )
-    assert captured == {"tool_name": "search_1688", "arguments": {"keyword": "不锈钢保温杯"}}
+    assert captured == {"tool_name": "search_1688", "arguments": {"query": "不锈钢保温杯"}}
     evidence = delta["evidence_pool"][0]
     assert evidence["channel"] == "sourcing"
     assert "sourcing" in evidence["platform_items"]
     assert delta["coordinator_tool_calls"] == 1
+
+
+def test_tdqs_server_coherence_count_naming_and_param_consistency():
+    """TDQS Server Coherence：工具数量收敛在 3-15 之间、蛇形命名统一、搜索参数一致且无废弃旧名。"""
+    import re
+
+    tools = _tools()
+    assert 3 <= len(tools) <= 15
+    assert set(tools) == set(TOOL_FUNCTIONS)
+    legacy_names = {
+        "list_documents",
+        "list_business_metrics",
+        "fetch_amazon_listing",
+        "fetch_1688_offer_detail",
+        "calculate_fba_landed_cost",
+    }
+    assert legacy_names.isdisjoint(tools)
+    for name, tool in tools.items():
+        assert re.fullmatch(r"[a-z]+(?:_[a-z0-9]+)+", name), name
+        if name.startswith("search_"):
+            assert "query" in tool.inputSchema["properties"], name
+
+
+def test_tdqs_annotations_complete_and_propagated_without_contradiction():
+    """TDQS 行为透明度：全部工具与适配器必须透传 4 项布尔注解且无自相矛盾。"""
+    adapter = McpClientAdapter()
+    specs = {item["name"]: item for item in adapter.list_tool_specs()}
+    open_world_expected = {
+        "search_amazon",
+        "search_1688",
+        "search_web",
+        "fetch_product_detail",
+        "fetch_web_page",
+        "get_exchange_rate",
+        "calculate_unit_economics",
+    }
+    for name, tool in _tools().items():
+        ann = tool.annotations.model_dump()
+        assert set(ann) == {"readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"}
+        assert all(isinstance(v, bool) for v in ann.values()), name
+        assert ann["readOnlyHint"] is True and ann["destructiveHint"] is False, name
+        assert ann["idempotentHint"] is (name != "get_current_time"), name
+        assert ann["openWorldHint"] is (name in open_world_expected), name
+        assert specs[name]["annotations"] == ann, name
+        if not ann["openWorldHint"]:
+            assert (
+                "不访问外部网络" in tool.description
+                or "不联网" in tool.description
+                or "无外部网络" in tool.description
+            ), name
+
+    from taozhi.config import get_settings
+    from taozhi.domain.research import SubagentTaskSpec
+
+    react = _SubagentReAct(
+        task=SubagentTaskSpec(task_id="t1", role="research.market_intelligence", goal="调研"),
+        scope=classify_research_scope("手机壳价格"),
+        hooks=RuntimeHooks(),
+        workspace=MagicMock(),
+        mcp_client=adapter,
+        mcp_specs=[specs["search_web"], specs["get_current_time"]],
+        keyword="手机壳",
+        query="手机壳价格",
+        settings=get_settings(),
+        timeout_seconds=10.0,
+        started_at=0.0,
+        cancel_event=threading.Event(),
+        steering_messages=[],
+    )
+    by_name = {tool.spec.name: tool for tool in react.tools()}
+    assert by_name["search_web"].read_only is True
+    assert by_name["get_current_time"].read_only is True
+
+
+def test_tdqs_descriptions_and_parameter_coverage_meet_rubric_gates():
+    """TDQS 工具内质量门禁：100% 参数带语义描述，工具描述精炼清晰且含适用/不适用消歧边界。"""
+    for name, tool in _tools().items():
+        desc = tool.description.strip()
+        assert 40 <= len(desc) <= 320, (name, len(desc))
+        assert desc.lower() != name.replace("_", " "), name
+        assert "适用：" in desc and ("不适用：" in desc or "改用" in desc), name
+        props = tool.inputSchema["properties"]
+        assert props, name
+        for prop_name, prop_spec in props.items():
+            assert str(prop_spec.get("description") or "").strip(), (name, prop_name)
