@@ -59,22 +59,25 @@ def build_hyde_vector(
         started = time.perf_counter()
         system, _ = RAG_PROMPTS.render("rag.hyde", {})
         with usage_scope() as hyde_usage:
-            raw_text = ports.model.chat(
-                [{"role": "user", "content": redact(query)}],
-                tier="fast",
-                system=system or "",
-                max_tokens=ports.hyde.max_tokens,
-            )
-            usage = hyde_usage.to_dict()
-        trace.update(
-            prompt_tokens=usage["prompt_tokens"],
-            completion_tokens=usage["completion_tokens"],
-            total_tokens=usage["total_tokens"],
-            cost_usd=usage["cost_usd"],
-            llm_attempts=max(1, usage["llm_attempts"]),
-            llm_errors=usage["llm_errors"],
-            failovers=usage["failovers"],
-        )
+            try:
+                raw_text = ports.model.chat(
+                    [{"role": "user", "content": redact(query)}],
+                    tier="fast",
+                    system=system or "",
+                    max_tokens=ports.hyde.max_tokens,
+                )
+            finally:
+                usage = hyde_usage.to_dict()
+                trace.update(
+                    prompt_tokens=usage["prompt_tokens"],
+                    completion_tokens=usage["completion_tokens"],
+                    total_tokens=usage["total_tokens"],
+                    cost_usd=usage["cost_usd"],
+                    llm_attempts=usage["llm_attempts"],
+                    llm_errors=usage["llm_errors"],
+                    failovers=usage["failovers"],
+                )
+        trace["llm_attempts"] = max(1, trace["llm_attempts"])
         try:
             passage = HydePassage(text=raw_text)
         except ValidationError:
@@ -90,7 +93,6 @@ def build_hyde_vector(
         return ports.embeddings.encode([passage.text[: ports.hyde.passage_chars]])[0]
     except ModelError as exc:
         trace["outcome"] = "failed"
-        trace["llm_attempts"] = max(1, trace["llm_attempts"])
         trace["llm_errors"] = max(1, trace["llm_errors"])
         ports.trace.event("retrieval.hyde", "skipped", exc)
         return None

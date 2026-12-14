@@ -88,7 +88,7 @@ def _try_answer_from_semantic_cache(
     queue_wait_ms: int,
     acl_scope_hash: str,
 ) -> bool:
-    """检索语义缓存并在来源权限实时有效时直接回填问答终态（避免跨用户误驱逐）。"""
+    """检索语义缓存并在来源权限实时有效时直接回填问答终态（按条精准驱逐脏缓存）。"""
     ports = get_rag_ports().execution
     with telemetry.node_span("knowledge.cache_lookup", "CHAIN"):
         with ports.connection() as c:
@@ -114,7 +114,9 @@ def _try_answer_from_semantic_cache(
                         cached = cand
                         break
             if cand.get("entry_id"):
-                excluded.add(str(cand["entry_id"]))
+                entry_id = str(cand["entry_id"])
+                excluded.add(entry_id)
+                cache.invalidate(job["tenant_id"], entry_id=entry_id)
     if not cached:
         return False
 

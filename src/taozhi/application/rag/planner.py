@@ -106,9 +106,7 @@ def plan_query(state: State) -> dict:
 
     settings = taozhi_config.get_settings()
     cfg = taozhi_config.load_config()
-    external_allowed = is_external_llm_allowed(
-        job, superuser=bool(getattr(principal, "superuser", False))
-    )
+    external_allowed = is_external_llm_allowed(job, superuser=False)
 
     if (
         settings.has_llm

@@ -202,10 +202,6 @@ def encode_query(query: str) -> np.ndarray:
     这不算损失：它省的是一次网络往返，不是离线重算。
     """
     tag = model_signature()
-    if not tag:
-        vec = _post([query], instruct=True)
-        vec.setflags(write=False)
-        return vec
     key = f"{tag}|{digest(query)}"
     with _lock:
         hit = _query_cache.get(key)

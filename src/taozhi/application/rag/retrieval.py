@@ -49,11 +49,7 @@ def _run_hyde(
         allowed=has_budget,
         trace_out=trace_out,
     )
-    if (
-        tasks is not None
-        and tenant_id
-        and (trace_out.get("llm_attempts") or trace_out.get("llm_errors"))
-    ):
+    if tasks is not None and tenant_id and trace_out.get("llm_attempts"):
         try:
             with tasks.connection() as tc:
                 call_id = tasks.insert_model_call(tc, tenant_id, job_id, "rag.hyde")
@@ -164,7 +160,7 @@ def _retrieval_metrics(state: State, search: dict, hyde: dict, retry: bool) -> d
     degraded["hyde_used"] = bool(degraded.get("hyde_used") or hyde.get("used"))
     degraded["adaptive_retry"] = retry
     update: dict = {"timing": totals, "degraded": degraded}
-    if hyde.get("llm_attempts") or hyde.get("llm_errors"):
+    if hyde.get("llm_attempts"):
         usage_fields = (
             "prompt_tokens",
             "completion_tokens",
@@ -276,21 +272,20 @@ def retrieve_evidence(state: State) -> dict:
     """多子查询混合检索、自适应缺口定向补查（CRAG）与权限门禁节点。"""
     principal, job = validate_task_execution(state, "检索授权资料", 28)
     cfg = load_config()
+    hyde_enabled = bool(getattr(cfg, "hyde_enabled", True))
     plan = state.get("query_plan") or {}
     preferred_titles = list(plan.get("explicit_titles") or [])
     metadata_filters = plan.get("filters") or None
     sub_queries = list(plan.get("sub_queries") or [state["question"]])
     entities = list(plan.get("entities") or [])
 
-    external_allowed = is_external_llm_allowed(
-        job, superuser=bool(getattr(principal, "superuser", False))
-    )
+    external_allowed = is_external_llm_allowed(job, superuser=False)
     search, hyde = {}, {}
     with get_rag_ports().data.connection() as conn:
         query, prior_id, can_use_hyde = _query_context(conn, principal, job, state, retry=False)
     effective_queries = sub_queries if len(sub_queries) > 1 else [query]
     vector = None
-    if not cfg.adaptive_hyde and can_use_hyde:
+    if hyde_enabled and not cfg.adaptive_hyde and can_use_hyde:
         vector = _run_hyde(
             query,
             tenant_id=str(getattr(principal, "tenant_id", "") or ""),
@@ -310,7 +305,7 @@ def retrieve_evidence(state: State) -> dict:
             metadata_filters=metadata_filters,
         )
 
-    sufficient = any(doc.get("score", 0) >= 0.05 for doc in evidence)
+    sufficient = any(doc.get("score", 0) >= 0.05 or len(doc["quote"]) > 40 for doc in evidence)
     missing_ents = _missing_entities(entities, evidence)
     top_score = max(
         (doc["rerank_score"] for doc in evidence if doc.get("rerank_score") is not None),
@@ -347,7 +342,7 @@ def retrieve_evidence(state: State) -> dict:
                 else base_q
             )
             vector = None
-            if cfg.adaptive_hyde and can_use_hyde:
+            if hyde_enabled and cfg.adaptive_hyde and can_use_hyde:
                 vector = _run_hyde(
                     target_q,
                     tenant_id=str(getattr(principal, "tenant_id", "") or ""),
