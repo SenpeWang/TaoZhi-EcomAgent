@@ -1,14 +1,16 @@
 """调研任务板（子任务）持久化：research_subtasks 等表的 SQL 访问。"""
+
 from __future__ import annotations
 
-from typing import Any
 import uuid
+from typing import Any
 
 from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetch_one
 
 
-def create_tasks(conn: Any, *, tenant_id: str, job_id: str, run_version: int,
-                 briefs: list[dict]) -> list[dict]:
+def create_tasks(
+    conn: Any, *, tenant_id: str, job_id: str, run_version: int, briefs: list[dict]
+) -> list[dict]:
     """按任务板简报批量写入全局唯一主键的子任务行并返回持久化结果。"""
     rows = []
     for index, brief in enumerate(briefs):
@@ -63,8 +65,9 @@ def claim_task(conn: Any, task_id: str, owner_agent: str) -> dict | None:
     )
 
 
-def finish_task(conn: Any, task_id: str, *, status: str, result: Any = None,
-                error: str = "") -> dict | None:
+def finish_task(
+    conn: Any, task_id: str, *, status: str, result: Any = None, error: str = ""
+) -> dict | None:
     """写入子任务终态与结果。"""
     return fetch_one(
         conn,

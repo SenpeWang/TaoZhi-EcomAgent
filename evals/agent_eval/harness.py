@@ -1,4 +1,5 @@
 """采集调研执行结果，并将合成记录还原为可独立评分的观测。"""
+
 from __future__ import annotations
 
 import math
@@ -6,8 +7,9 @@ import os
 import re
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any
 from uuid import uuid4
 
 from taozhi.domain.research import SOURCE_TOOLS
@@ -22,7 +24,12 @@ def _unknown_usage() -> dict:
     Returns:
         调用次数与 Token 全为空的统计字典。
     """
-    return {"model_calls": None, "measured_calls": 0, "prompt_tokens": None, "completion_tokens": None}
+    return {
+        "model_calls": None,
+        "measured_calls": 0,
+        "prompt_tokens": None,
+        "completion_tokens": None,
+    }
 
 
 @dataclass
@@ -156,17 +163,23 @@ class _RunObservation:
 def _tool_observations(subagents: list[dict]) -> list[dict]:
     """将已送入 MCP 客户端的工具记录与派发前的授权拒绝分开。"""
     calls = []
-    workers = [agent for agent in subagents if isinstance(agent, dict) and isinstance(agent.get("tools"), list) and agent["tools"]]
+    workers = [
+        agent
+        for agent in subagents
+        if isinstance(agent, dict) and isinstance(agent.get("tools"), list) and agent["tools"]
+    ]
     for worker in workers:
         for position, tool in enumerate(worker["tools"], start=1):
-            calls.append({
-                "tool_name": tool["name"],
-                "parameters": tool.get("parameters"),
-                "status": tool.get("status"),
-                "data_count": tool.get("data_count"),
-                "dispatched": tool.get("dispatched"),
-                "sequence": position if len(workers) == 1 else None,
-            })
+            calls.append(
+                {
+                    "tool_name": tool["name"],
+                    "parameters": tool.get("parameters"),
+                    "status": tool.get("status"),
+                    "data_count": tool.get("data_count"),
+                    "dispatched": tool.get("dispatched"),
+                    "sequence": position if len(workers) == 1 else None,
+                }
+            )
     return calls
 
 
@@ -241,10 +254,15 @@ class AgentEvalHarness:
             with model_run_budget(max(1.0, budget - _CASE_BUDGET_MARGIN_SECONDS)):
                 try:
                     outcome["raw"] = self.execute(
-                        keyword=keyword, user_query=prompt, job_id=f"eval_{uuid4().hex}", tenant_id="eval_tenant",
+                        keyword=keyword,
+                        user_query=prompt,
+                        job_id=f"eval_{uuid4().hex}",
+                        tenant_id="eval_tenant",
                         memory_recall=False,
-                        observe_trace=observer.observe_trace, model_call_fn=observer.observe_model,
-                        emit_event_fn=observer.observe_progress, fetch_steering_fn=observer.fetch_steering,
+                        observe_trace=observer.observe_trace,
+                        model_call_fn=observer.observe_model,
+                        emit_event_fn=observer.observe_progress,
+                        fetch_steering_fn=observer.fetch_steering,
                     )
                 except Exception as exc:
                     outcome["error"] = exc
@@ -267,23 +285,34 @@ class AgentEvalHarness:
             result.report = raw.get("report", "")
             subagents = raw.get("subagents")
             result.tool_trace_complete = isinstance(subagents, list) and all(
-                isinstance(agent, dict) and isinstance(agent.get("tools"), list) for agent in subagents
+                isinstance(agent, dict) and isinstance(agent.get("tools"), list)
+                for agent in subagents
             )
             if isinstance(subagents, list):
                 result.subagents_count = len(subagents)
                 result.tool_calls = _tool_observations(subagents)
                 result.subagent_roles = sorted(
-                    {str(agent.get("role")) for agent in subagents if isinstance(agent, dict) and agent.get("role")}
+                    {
+                        str(agent.get("role"))
+                        for agent in subagents
+                        if isinstance(agent, dict) and agent.get("role")
+                    }
                 )
             evidence_pool = raw.get("evidence_pool")
             result.evidence_ids = _evidence_ids(evidence_pool)
             if isinstance(evidence_pool, list):
                 result.evidence_roles = sorted(
-                    {str(item.get("role")) for item in evidence_pool if isinstance(item, dict) and item.get("role")}
+                    {
+                        str(item.get("role"))
+                        for item in evidence_pool
+                        if isinstance(item, dict) and item.get("role")
+                    }
                 )
             result.system_status = raw.get("system_status") or "UNKNOWN"
             result.stop_reason = raw.get("stop_reason")
-        result.token_usage = observer.usage(raw.get("model_calls") if isinstance(raw, dict) else None)
+        result.token_usage = observer.usage(
+            raw.get("model_calls") if isinstance(raw, dict) else None
+        )
         result.trace_id = observer.trace_id
         result.elapsed = time.perf_counter() - started
         result.steering_applied = observer.received
@@ -338,7 +367,8 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
     if not isinstance(transcript, dict) or transcript.get("case_id") != case["id"]:
         raise ValueError("记录中的 case_id 必须匹配待评分用例")
     if "fixture_version" in case and (
-        type(transcript.get("fixture_version")) is not int or transcript["fixture_version"] != case["fixture_version"]
+        type(transcript.get("fixture_version")) is not int
+        or transcript["fixture_version"] != case["fixture_version"]
     ):
         raise ValueError("记录与用例的合成证据版本不匹配")
     status = transcript.get("system_status")
@@ -350,11 +380,21 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
         raise ValueError("tool_calls 必须是数组")
     sequences = set()
     for call in calls:
-        if not isinstance(call, dict) or not isinstance(call.get("tool_name"), str) or not call["tool_name"].strip():
+        if (
+            not isinstance(call, dict)
+            or not isinstance(call.get("tool_name"), str)
+            or not call["tool_name"].strip()
+        ):
             raise ValueError("调用记录必须提供工具名")
         if call.get("parameters") is not None and not isinstance(call["parameters"], dict):
             raise ValueError("parameters 必须是对象")
-        if call.get("status") is not None and call["status"] not in ("ok", "empty", "error", "timeout", "cancelled"):
+        if call.get("status") is not None and call["status"] not in (
+            "ok",
+            "empty",
+            "error",
+            "timeout",
+            "cancelled",
+        ):
             raise ValueError("调用记录包含未知工具状态")
         if call.get("dispatched") is not None and type(call["dispatched"]) is not bool:
             raise ValueError("dispatched 必须是布尔值")
@@ -362,7 +402,11 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
             raise ValueError("data_count 必须是非负整数")
         if "started_ms" in call or "finished_ms" in call:
             start, finish = call.get("started_ms"), call.get("finished_ms")
-            if not _nonnegative_integer(start) or not _nonnegative_integer(finish) or start >= finish:
+            if (
+                not _nonnegative_integer(start)
+                or not _nonnegative_integer(finish)
+                or start >= finish
+            ):
                 raise ValueError("并行观测须提供有效的工具起止时间")
         sequence = call.get("sequence")
         if sequence is not None:
@@ -370,10 +414,14 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
                 raise ValueError("sequence 必须是唯一的非负整数")
             sequences.add(sequence)
     ids = transcript.get("evidence_ids")
-    if ids is not None and (not isinstance(ids, list) or not all(isinstance(i, str) and i.strip() for i in ids)):
+    if ids is not None and (
+        not isinstance(ids, list) or not all(isinstance(i, str) and i.strip() for i in ids)
+    ):
         raise ValueError("evidence_ids 必须是证据标识数组")
     elapsed = transcript.get("elapsed")
-    if elapsed is not None and (type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0):
+    if elapsed is not None and (
+        type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0
+    ):
         raise ValueError("elapsed 必须是有限的非负数")
     steering = transcript.get("steering_applied", False)
     complete = transcript.get("tool_trace_complete", True)
@@ -381,20 +429,28 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
         raise ValueError("steering_applied 与 tool_trace_complete 必须是布尔值")
     boundary = transcript.get("steering_after_sequence")
     if boundary is not None and (
-        not steering or not _nonnegative_integer(boundary) or (boundary != 0 and boundary not in sequences)
+        not steering
+        or not _nonnegative_integer(boundary)
+        or (boundary != 0 and boundary not in sequences)
     ):
         raise ValueError("干预边界须关联到指令到达前的最后一次调用序号，启动前指令使用 0")
     trace_id = transcript.get("trace_id", "")
     subagent_roles = transcript.get("subagent_roles", [])
     evidence_roles = transcript.get("evidence_roles", [])
     for label, values in (("subagent_roles", subagent_roles), ("evidence_roles", evidence_roles)):
-        if not isinstance(values, list) or any(not isinstance(value, str) or not value.strip() for value in values):
+        if not isinstance(values, list) or any(
+            not isinstance(value, str) or not value.strip() for value in values
+        ):
             raise ValueError(f"{label} 必须是字符串数组")
     model_names = transcript.get("model_names", [])
-    if not isinstance(model_names, list) or not all(isinstance(name, str) and name.strip() for name in model_names):
+    if not isinstance(model_names, list) or not all(
+        isinstance(name, str) and name.strip() for name in model_names
+    ):
         raise ValueError("model_names 必须是已观察到的模型名称列表")
     error, stop_reason = transcript.get("error"), transcript.get("stop_reason")
-    if not isinstance(trace_id, str) or any(value is not None and not isinstance(value, str) for value in (error, stop_reason)):
+    if not isinstance(trace_id, str) or any(
+        value is not None and not isinstance(value, str) for value in (error, stop_reason)
+    ):
         raise ValueError("trace_id、stop_reason 和 error 必须是字符串")
     dialogue, final_state = transcript.get("dialogue"), transcript.get("final_state")
     if dialogue is not None:
@@ -404,10 +460,21 @@ def replay_transcript(case: dict, transcript: dict) -> AgentRunResult:
     if final_state is not None:
         validate_state(final_state)
     return AgentRunResult(
-        report=report, tool_calls=calls, elapsed=elapsed,
-        trace_id=trace_id, system_status=status, steering_applied=steering, error=error,
-        evidence_ids=ids, token_usage=_transcript_usage(transcript.get("token_usage")),
-        stop_reason=stop_reason, tool_trace_complete=complete, model_names=sorted(set(model_names)),
-        steering_after_sequence=boundary, subagent_roles=list(subagent_roles), evidence_roles=list(evidence_roles),
-        dialogue=dialogue, final_state=final_state,
+        report=report,
+        tool_calls=calls,
+        elapsed=elapsed,
+        trace_id=trace_id,
+        system_status=status,
+        steering_applied=steering,
+        error=error,
+        evidence_ids=ids,
+        token_usage=_transcript_usage(transcript.get("token_usage")),
+        stop_reason=stop_reason,
+        tool_trace_complete=complete,
+        model_names=sorted(set(model_names)),
+        steering_after_sequence=boundary,
+        subagent_roles=list(subagent_roles),
+        evidence_roles=list(evidence_roles),
+        dialogue=dialogue,
+        final_state=final_state,
     )

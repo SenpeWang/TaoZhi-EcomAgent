@@ -1,4 +1,5 @@
 """RAG ModelGateway 的 AI Models 适配测试。"""
+
 from __future__ import annotations
 
 from taozhi.domain.ai.types import AssistantMessage, Model
@@ -14,8 +15,15 @@ class _Models:
 
     def get_model(self, provider_id: str, model_id: str):
         """返回默认模型。"""
-        return Model(id="default", name="default", provider="taozhi", api="openai-completions",
-                     base_url="", context_window=8192, max_tokens=1024)
+        return Model(
+            id="default",
+            name="default",
+            provider="taozhi",
+            api="openai-completions",
+            base_url="",
+            context_window=8192,
+            max_tokens=1024,
+        )
 
     def complete(self, model, context):
         """记录上下文并返回固定结果。"""

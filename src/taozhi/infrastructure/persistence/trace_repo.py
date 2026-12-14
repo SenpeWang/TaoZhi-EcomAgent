@@ -1,4 +1,5 @@
 """从已持久化的问答、调研任务和 OpenTelemetry 节点读取租户轨迹。"""
+
 from __future__ import annotations
 
 import re
@@ -9,7 +10,6 @@ from psycopg.types.json import Jsonb
 
 from taozhi.domain.trace_activity import CHAIN_CATEGORY_BY_NAME
 from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
-
 
 _ACTIVITY_CATEGORY = "CASE WHEN kind='CHAIN' THEN COALESCE((%s::jsonb)->>name,kind) ELSE kind END"
 _TRACE_COLUMNS = """
@@ -24,6 +24,7 @@ _TRACE_FROM = """
 """
 _TRACE_SCOPE = "WHERE j.tenant_id=%s AND j.kind IN ('ask','bi','research')"
 
+
 def _job_scope(tenant_id: str, owner_id: str | None) -> tuple[str, tuple]:
     """生成所有轨迹入口共用的租户及可见发起人条件。"""
     if owner_id is None:
@@ -36,7 +37,9 @@ def _contains(query: str) -> str:
     return "%" + query.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"
 
 
-def list_owners(conn: Any, tenant_id: str, *, query: str, after: str | None, limit: int) -> list[dict]:
+def list_owners(
+    conn: Any, tenant_id: str, *, query: str, after: str | None, limit: int
+) -> list[dict]:
     """以租户内唯一的登录名分页，包括历史提问对应的停用账号。"""
     clauses = ["SELECT id, username, display_name FROM users WHERE tenant_id=%s"]
     params = [tenant_id]
@@ -70,7 +73,9 @@ def list_traces(
     metadata_match = "TRUE"
     if query and not trace_id:
         pattern = _contains(query)
-        metadata_match = "j.id=%s OR u.username ILIKE %s ESCAPE '!' OR u.display_name ILIKE %s ESCAPE '!'"
+        metadata_match = (
+            "j.id=%s OR u.username ILIKE %s ESCAPE '!' OR u.display_name ILIKE %s ESCAPE '!'"
+        )
         params.extend((query, pattern, pattern))
     sources = ", j.sources" if include_sources else ""
     clauses = [
@@ -85,8 +90,10 @@ def list_traces(
         clauses.append("AND j.state = %s")
         params.append(state)
     if trace_id:
-        clauses.append("AND EXISTS (SELECT 1 FROM task_spans s WHERE s.tenant_id=j.tenant_id "
-                       "AND s.job_id=j.id AND s.trace_id=%s)")
+        clauses.append(
+            "AND EXISTS (SELECT 1 FROM task_spans s WHERE s.tenant_id=j.tenant_id "
+            "AND s.job_id=j.id AND s.trace_id=%s)"
+        )
         params.append(trace_id)
     if before:
         clauses.append("AND (j.created_at, j.id) < (%s, %s)")
@@ -104,26 +111,46 @@ def get_trace(conn: Any, tenant_id: str, task_id: str, *, owner_id: str | None) 
     """读取提问及其归属，链路编号由实际采集的节点确定。"""
     scope, params = _job_scope(tenant_id, owner_id)
     sources = ", j.sources" if owner_id is not None else ""
-    return fetch_one(conn, f"SELECT {_TRACE_COLUMNS}{sources} {_TRACE_FROM} {scope} AND j.id=%s", (*params, task_id))
+    return fetch_one(
+        conn,
+        f"SELECT {_TRACE_COLUMNS}{sources} {_TRACE_FROM} {scope} AND j.id=%s",
+        (*params, task_id),
+    )
 
 
 def get_span_job(
-    conn: Any, tenant_id: str, task_id: str, *, owner_id: str | None, trace_id: str | None = None,
+    conn: Any,
+    tenant_id: str,
+    task_id: str,
+    *,
+    owner_id: str | None,
+    trace_id: str | None = None,
 ) -> dict | None:
     """验证任务与链路归属，同时读取执行租约和节点所属版本。"""
     scope, params = _job_scope(tenant_id, owner_id)
-    fields = "j.run_version, j.state, j.lease_until, j.finished_at, clock_timestamp() AS observed_at"
+    fields = (
+        "j.run_version, j.state, j.lease_until, j.finished_at, clock_timestamp() AS observed_at"
+    )
     if trace_id is None:
-        return fetch_one(conn, f"SELECT {fields} FROM jobs j {scope} AND j.id=%s", (*params, task_id))
+        return fetch_one(
+            conn, f"SELECT {fields} FROM jobs j {scope} AND j.id=%s", (*params, task_id)
+        )
     return fetch_one(
-        conn, f"SELECT {fields}, s.run_version AS span_version FROM jobs j JOIN task_spans s "
+        conn,
+        f"SELECT {fields}, s.run_version AS span_version FROM jobs j JOIN task_spans s "
         f"ON (s.tenant_id,s.job_id)=(j.tenant_id,j.id) {scope} AND j.id=%s AND s.trace_id=%s LIMIT 1",
         (*params, task_id, trace_id),
     )
 
 
 def list_span_runs(
-    conn: Any, tenant_id: str, task_id: str, *, before: tuple[int, str] | None, trace_id: str | None, limit: int,
+    conn: Any,
+    tenant_id: str,
+    task_id: str,
+    *,
+    before: tuple[int, str] | None,
+    trace_id: str | None,
+    limit: int,
 ) -> list[dict]:
     """按实际 Trace ID 分组，每条链路独立计算节点分类、根状态与模型用量。"""
     filters = ["tenant_id=%s", "job_id=%s"]
@@ -134,10 +161,12 @@ def list_span_runs(
     if trace_id:
         filters.append("trace_id=%s")
         params.append(trace_id)
-    return fetch_all(conn, f"""
+    return fetch_all(
+        conn,
+        f"""
         WITH page AS (
             SELECT tenant_id,job_id,run_version,trace_id FROM task_spans
-            WHERE {' AND '.join(filters)}
+            WHERE {" AND ".join(filters)}
             GROUP BY tenant_id,job_id,run_version,trace_id ORDER BY run_version DESC,trace_id DESC LIMIT %s
         ), diagnosis AS (
             SELECT run_version,trace_id,jsonb_object_agg(grouped.category,grouped.entries) AS counts
@@ -170,17 +199,27 @@ def list_span_runs(
             COALESCE(diagnosis.counts,'{{}}'::jsonb) AS diagnostic_counts
         FROM totals LEFT JOIN diagnosis USING (run_version,trace_id)
         GROUP BY run_version,trace_id,diagnosis.counts ORDER BY run_version DESC,trace_id DESC
-    """, (*params, limit, Jsonb(CHAIN_CATEGORY_BY_NAME)))
+    """,
+        (*params, limit, Jsonb(CHAIN_CATEGORY_BY_NAME)),
+    )
 
 
 def list_spans(
-    conn: Any, tenant_id: str, task_id: str, trace_id: str, *, kind: str | None, after_id: int, limit: int,
+    conn: Any,
+    tenant_id: str,
+    task_id: str,
+    trace_id: str,
+    *,
+    kind: str | None,
+    after_id: int,
+    limit: int,
 ) -> list[dict]:
     """按采集游标读取这条链路中的节点，类型筛选在分页之前执行。"""
     kind_filter = " AND kind=%s" if kind else ""
     params = (tenant_id, task_id, trace_id, after_id)
     return fetch_all(
-        conn, "SELECT id, trace_id, span_id, parent_span_id, name, kind, started_at, ended_at, "
+        conn,
+        "SELECT id, trace_id, span_id, parent_span_id, name, kind, started_at, ended_at, "
         "duration_ms, status, error_type, attributes, diagnostics FROM task_spans "
         f"WHERE tenant_id=%s AND job_id=%s AND trace_id=%s AND id>%s{kind_filter} ORDER BY id LIMIT %s",
         (*params, kind, limit) if kind else (*params, limit),
@@ -188,8 +227,17 @@ def list_spans(
 
 
 def list_activities(
-    conn: Any, tenant_id: str, task_id: str, trace_id: str, run_version: int, *,
-    category: str | None, diagnostic: str | None, key_steps: tuple[str, ...], after: tuple[datetime, int] | None, limit: int,
+    conn: Any,
+    tenant_id: str,
+    task_id: str,
+    trace_id: str,
+    run_version: int,
+    *,
+    category: str | None,
+    diagnostic: str | None,
+    key_steps: tuple[str, ...],
+    after: tuple[datetime, int] | None,
+    limit: int,
 ) -> list[dict]:
     """按实际开始时刻取一页，并在同一快照中从完整父链解析每条活动的执行者。"""
     filters = ["tenant_id=%s", "job_id=%s", "trace_id=%s", "run_version=%s"]
@@ -198,8 +246,10 @@ def list_activities(
         filters.append(f"({_ACTIVITY_CATEGORY})=%s")
         params.extend([Jsonb(CHAIN_CATEGORY_BY_NAME), category])
     elif not diagnostic:
-        filters.append("(kind IN ('AGENT','TOOL','LLM','RETRIEVER','EMBEDDING','RERANKER') "
-                       "OR diagnostics <> '[]'::jsonb OR (kind='CHAIN' AND name=ANY(%s)))")
+        filters.append(
+            "(kind IN ('AGENT','TOOL','LLM','RETRIEVER','EMBEDDING','RERANKER') "
+            "OR diagnostics <> '[]'::jsonb OR (kind='CHAIN' AND name=ANY(%s)))"
+        )
         params.append(list(key_steps))
     if diagnostic == "all":
         filters.append("diagnostics <> '[]'::jsonb")
@@ -210,9 +260,11 @@ def list_activities(
         filters.append("(started_at,id)>(%s,%s)")
         params.extend(after)
 
-    return fetch_all(conn, f"""
+    return fetch_all(
+        conn,
+        f"""
         WITH page AS (
-            SELECT * FROM task_spans WHERE {' AND '.join(filters)}
+            SELECT * FROM task_spans WHERE {" AND ".join(filters)}
             ORDER BY started_at,id LIMIT %s
         )
         SELECT page.id,page.trace_id,page.span_id,page.parent_span_id,page.name,page.kind,
@@ -237,7 +289,9 @@ def list_activities(
             LIMIT 1
         ) actor ON TRUE
         ORDER BY page.started_at,page.id
-    """, (*params, limit))
+    """,
+        (*params, limit),
+    )
 
 
 def list_events(conn: Any, tenant_id: str, task_id: str, after_id: int, limit: int) -> list[dict]:

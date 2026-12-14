@@ -1,4 +1,5 @@
 """应用端口契约：协议可由 fake 与真实适配器共同满足。"""
+
 from __future__ import annotations
 
 from taozhi.domain.interfaces.common import IdGenerator
@@ -8,6 +9,7 @@ from taozhi.domain.interfaces.model import ModelGateway
 
 class _FakeParser:
     """_FakeParser 测试桩。"""
+
     def parse(self, data: bytes, mime_type: str) -> ParsedDocument:
         """parse 测试桩。"""
         return ParsedDocument(body=data.decode("utf-8"), pages=[(0, data.decode("utf-8"))])
@@ -15,6 +17,7 @@ class _FakeParser:
 
 class _FakeModel:
     """_FakeModel 测试桩。"""
+
     def chat(self, messages, *, tier="fast", system="", max_tokens=None):
         """chat 测试桩。"""
         return "ok"

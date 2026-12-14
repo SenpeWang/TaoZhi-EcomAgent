@@ -1,10 +1,12 @@
 """RAG 端口适配器与组合根配置。"""
+
 from __future__ import annotations
 
 import json
 import threading
 import time
-from typing import Any, Iterator
+from collections.abc import Iterator
+from typing import Any
 
 from openinference.semconv.trace import SpanAttributes
 
@@ -33,7 +35,11 @@ from taozhi.infrastructure.knowledge.retriever import search_documents, search_d
 from taozhi.infrastructure.knowledge.semantic_cache import get_semantic_cache
 from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 from taozhi.infrastructure.persistence import job_repo
-from taozhi.infrastructure.persistence.access_repo import get_tenant_epoch, load_principal, sources_valid
+from taozhi.infrastructure.persistence.access_repo import (
+    get_tenant_epoch,
+    load_principal,
+    sources_valid,
+)
 from taozhi.infrastructure.persistence.checkpoints import postgres_checkpointer
 from taozhi.infrastructure.persistence.database import database_connection
 
@@ -85,18 +91,36 @@ class RagDataStoreAdapter(RagDataStore):
         """返回数据库事务上下文。"""
         return database_connection()
 
-    def conversation_question_reference(self, conn: Any, tenant_id: str, owner_id: str,
-                                        conversation_id: str, before: Any,
-                                        reference_id: str | None = None) -> Any:
+    def conversation_question_reference(
+        self,
+        conn: Any,
+        tenant_id: str,
+        owner_id: str,
+        conversation_id: str,
+        before: Any,
+        reference_id: str | None = None,
+    ) -> Any:
         """返回会话中的问题引用。"""
         return job_repo.conversation_question_reference(
-            conn, tenant_id, owner_id, conversation_id, before, reference_id,
+            conn,
+            tenant_id,
+            owner_id,
+            conversation_id,
+            before,
+            reference_id,
         )
 
-    def search_documents(self, conn: Any, principal: Any, query: str, limit: int,
-                         hyde_vector: Any = None, trace_out: dict | None = None,
-                         preferred_titles: list[str] | None = None,
-                         metadata_filters: dict | None = None) -> list[dict]:
+    def search_documents(
+        self,
+        conn: Any,
+        principal: Any,
+        query: str,
+        limit: int,
+        hyde_vector: Any = None,
+        trace_out: dict | None = None,
+        preferred_titles: list[str] | None = None,
+        metadata_filters: dict | None = None,
+    ) -> list[dict]:
         """执行混合检索。"""
         return search_documents(
             conn,
@@ -109,10 +133,17 @@ class RagDataStoreAdapter(RagDataStore):
             metadata_filters=metadata_filters,
         )
 
-    def search_documents_multi(self, conn: Any, principal: Any, queries: list[str], limit: int,
-                               preferred_titles: list[str] | None = None,
-                               hyde_vector: Any = None, trace_out: dict | None = None,
-                               metadata_filters: dict | None = None) -> list[dict]:
+    def search_documents_multi(
+        self,
+        conn: Any,
+        principal: Any,
+        queries: list[str],
+        limit: int,
+        preferred_titles: list[str] | None = None,
+        hyde_vector: Any = None,
+        trace_out: dict | None = None,
+        metadata_filters: dict | None = None,
+    ) -> list[dict]:
         """对多子查询执行检索与跨查询融合排序。"""
         return search_documents_multi(
             conn,
@@ -149,10 +180,19 @@ class JobTaskExecutionStore(TaskExecutionStore):
         """插入模型调用占位记录。"""
         return job_repo.insert_model_call(conn, tenant_id, job_id, role)
 
-    def update_model_call(self, conn: Any, call_id: str, elapsed_ms: int, prompt_tokens: int,
-                          completion_tokens: int, outcome: str) -> None:
+    def update_model_call(
+        self,
+        conn: Any,
+        call_id: str,
+        elapsed_ms: int,
+        prompt_tokens: int,
+        completion_tokens: int,
+        outcome: str,
+    ) -> None:
         """更新模型调用结果。"""
-        job_repo.update_model_call(conn, call_id, elapsed_ms, prompt_tokens, completion_tokens, outcome)
+        job_repo.update_model_call(
+            conn, call_id, elapsed_ms, prompt_tokens, completion_tokens, outcome
+        )
 
 
 class DiagnosticTraceSink(TraceSink):
@@ -214,9 +254,15 @@ class LLMModelGateway(ModelGateway):
                 converted.append(UserMessage(content=content))
         return tuple(converted)
 
-    def chat(self, messages: list[dict[str, str]], *, tier: str = "fast",
-             system: str = "", max_tokens: int | None = None,
-             response_format: dict[str, Any] | None = None) -> str:
+    def chat(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        tier: str = "fast",
+        system: str = "",
+        max_tokens: int | None = None,
+        response_format: dict[str, Any] | None = None,
+    ) -> str:
         """调用模型并返回正文。"""
         models, model = self._resolve(tier=tier)
         context = Context(
@@ -243,8 +289,14 @@ class LLMModelGateway(ModelGateway):
             raise ModelUnavailable(result.error or "模型调用失败")
         return result.content
 
-    def chat_stream(self, messages: list[dict[str, str]], *, tier: str = "fast",
-                    system: str = "", max_tokens: int | None = None) -> Iterator[str]:
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        tier: str = "fast",
+        system: str = "",
+        max_tokens: int | None = None,
+    ) -> Iterator[str]:
         """以流式增量产出模型文本片段，供真流式答案合成使用。"""
         models, model = self._resolve(tier=tier)
         context = Context(
@@ -285,13 +337,22 @@ class LLMModelGateway(ModelGateway):
                     failover=failover,
                 )
 
-    def chat_json(self, messages: list[dict[str, str]], *, schema: Any,
-                  tier: str = "fast", system: str = "", max_tokens: int = 2048) -> dict[str, Any]:
+    def chat_json(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        schema: Any,
+        tier: str = "fast",
+        system: str = "",
+        max_tokens: int = 2048,
+    ) -> dict[str, Any]:
         """启用 JSON Mode 并带校验错误自纠重试的结构化输出调用。"""
         schema_text = ""
         if schema is not None and hasattr(schema, "model_json_schema"):
             schema_text = json.dumps(schema.model_json_schema(), ensure_ascii=False)
-        guidance = f"{system}\n\n只输出严格 JSON，字段结构：{schema_text}" if schema_text else system
+        guidance = (
+            f"{system}\n\n只输出严格 JSON，字段结构：{schema_text}" if schema_text else system
+        )
         history = list(messages)
         last_error: Exception | None = None
         for attempt in range(2):
@@ -328,8 +389,18 @@ def build_rag_ports() -> RagPorts:
     return RagPorts(
         hyde=HydeSettings(
             enabled=bool(cfg.hyde_enabled),
-            max_tokens=int(getattr(cfg, "hyde_max_tokens", getattr(taozhi_config.Config, "hyde_max_tokens", 220))),
-            passage_chars=int(getattr(cfg, "hyde_passage_chars", getattr(taozhi_config.Config, "hyde_passage_chars", 800))),
+            max_tokens=int(
+                getattr(
+                    cfg, "hyde_max_tokens", getattr(taozhi_config.Config, "hyde_max_tokens", 220)
+                )
+            ),
+            passage_chars=int(
+                getattr(
+                    cfg,
+                    "hyde_passage_chars",
+                    getattr(taozhi_config.Config, "hyde_passage_chars", 800),
+                )
+            ),
         ),
         model=LLMModelGateway(),
         embeddings=EmbeddingPassageEncoder(),

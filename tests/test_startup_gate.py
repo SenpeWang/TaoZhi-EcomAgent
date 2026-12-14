@@ -1,4 +1,5 @@
 """启动依赖闸门的单元测试：依赖清单、重试、超时、目标命令解析与凭据脱敏。"""
+
 from __future__ import annotations
 
 import importlib.util
@@ -39,6 +40,7 @@ def test_wait_retries_until_all_ready() -> None:
         Args:
             name: 名称标识。
         """
+
         def probe() -> None:
             """按尝试次数对数据库探针先失败后成功。"""
             attempts[name] += 1
@@ -126,9 +128,7 @@ def test_main_executes_target_after_dependencies_ready(monkeypatch) -> None:
     monkeypatch.delenv("ECOM_STARTUP_WAIT_SECONDS", raising=False)
     monkeypatch.delenv("ECOM_STARTUP_PROBE_INTERVAL", raising=False)
     executed: list[list[str]] = []
-    monkeypatch.setattr(
-        gate.os, "execvp", lambda program, argv: executed.append(list(argv))
-    )
+    monkeypatch.setattr(gate.os, "execvp", lambda program, argv: executed.append(list(argv)))
     assert gate.main(["--", "uvicorn", "taozhi.interface.api:app"]) == 0
     assert executed == [["uvicorn", "taozhi.interface.api:app"]]
 

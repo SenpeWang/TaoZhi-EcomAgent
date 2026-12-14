@@ -1,16 +1,16 @@
 """调研 Host HTTP 接口契约：消息→Router→Worker→Mission 卡与停止。"""
+
 from __future__ import annotations
 
 import pytest
+from conftest import reset_and_seed_test_db
 from fastapi.testclient import TestClient
 
-from conftest import reset_and_seed_test_db
-
-from taozhi.application.research.host import service as host_service
-from taozhi.application.research.host import worker as host_worker
+from taozhi.application.research.host import service as host_service, worker as host_worker
 from taozhi.domain.interfaces.ports import get_research_store
-from taozhi.infrastructure.persistence.database import database_connection, fetch_all, fetch_one
+from taozhi.infrastructure.persistence.database import database_connection, fetch_one
 from taozhi.interface.api import app
+
 
 @pytest.fixture(autouse=True)
 def reset_database():
@@ -37,16 +37,38 @@ def _fake_result() -> dict:
             "渠道以电商平台为主，评价集中在异味控制与杯盖耐用性；办公室与户外场景复购较稳定。"
             "内容种草与平台评价共同影响决策，用户更看重材质认证与真实续航表现。\n\n"
             "## 2. 风险\n供应链材料波动需关注，来源 https://example.com/a 可核对。"
-            "营销表述需避免夸大未验证参数；结论仅覆盖当前证据范围，缺口需后续补查。"),
+            "营销表述需避免夸大未验证参数；结论仅覆盖当前证据范围，缺口需后续补查。"
+        ),
         "system_status": "COMPLETED",
-        "evidence_pool": [{"evidence_id": "ev_1", "role": "research.market_intelligence",
-                           "channel": "web", "status": "ok", "summary": "主流价格 69 元",
-                           "key_metrics": ["69 元"], "gaps_or_errors": []}],
-        "subagents": [{"role": "research.market_intelligence", "status": "completed",
-                       "tools": [{"name": "search_web", "parameters": {"query": "保温杯"},
-                                  "dispatched": True, "status": "ok", "data_count": 3,
-                                  "result_summary": "3 条结果"}]}],
-        "trace_id": "trace-api", "elapsed": 0.8,
+        "evidence_pool": [
+            {
+                "evidence_id": "ev_1",
+                "role": "research.market_intelligence",
+                "channel": "web",
+                "status": "ok",
+                "summary": "主流价格 69 元",
+                "key_metrics": ["69 元"],
+                "gaps_or_errors": [],
+            }
+        ],
+        "subagents": [
+            {
+                "role": "research.market_intelligence",
+                "status": "completed",
+                "tools": [
+                    {
+                        "name": "search_web",
+                        "parameters": {"query": "保温杯"},
+                        "dispatched": True,
+                        "status": "ok",
+                        "data_count": 3,
+                        "result_summary": "3 条结果",
+                    }
+                ],
+            }
+        ],
+        "trace_id": "trace-api",
+        "elapsed": 0.8,
     }
 
 
@@ -75,25 +97,34 @@ def test_research_api_end_to_end(client, monkeypatch):
     _assign(monkeypatch)
     monkeypatch.setattr(host_worker, "execute_autonomous_agents", lambda **_: _fake_result())
     from taozhi.domain.research_host import AcceptanceOutcome
-    monkeypatch.setattr(host_worker, "run_independent_acceptance",
-                        lambda *_: (AcceptanceOutcome.PASS, "通过", []))
+
+    monkeypatch.setattr(
+        host_worker, "run_independent_acceptance", lambda *_: (AcceptanceOutcome.PASS, "通过", [])
+    )
     store = get_research_store()
-    submitted = client.post("/api/research/conversations/conv-api/messages",
-                            json={"input": "调研保温杯市场", "request_id": "api-req-1"})
+    submitted = client.post(
+        "/api/research/conversations/conv-api/messages",
+        json={"input": "调研保温杯市场", "request_id": "api-req-1"},
+    )
     assert submitted.status_code == 202, submitted.text
     payload = submitted.json()
     assert payload["conversation_id"] == "conv-api"
     _run_pending(store, payload["run_id"])
     with database_connection() as conn:
-        mission = fetch_one(conn, "SELECT * FROM research_missions WHERE conversation_id='conv-api'")
-        worker_run = fetch_one(conn, "SELECT * FROM research_runs WHERE mission_id=%s "
-                                     "AND phase='submitted'", (mission["id"],))
+        mission = fetch_one(
+            conn, "SELECT * FROM research_missions WHERE conversation_id='conv-api'"
+        )
+        worker_run = fetch_one(
+            conn,
+            "SELECT * FROM research_runs WHERE mission_id=%s AND phase='submitted'",
+            (mission["id"],),
+        )
     assert mission is not None
     _run_pending(store, worker_run["id"])
     listing = client.get("/api/research/conversations")
     assert listing.status_code == 200
     assert any(item["conversation_id"] == "conv-api" for item in listing.json()["items"])
-    detail = client.get(f"/api/research/conversations/conv-api")
+    detail = client.get("/api/research/conversations/conv-api")
     assert detail.status_code == 200 and detail.json()["missions"]
     mission_view = client.get(f"/api/research/missions/{mission['id']}")
     assert mission_view.status_code == 200, mission_view.text
@@ -108,23 +139,31 @@ def test_research_api_end_to_end(client, monkeypatch):
 
 def test_message_validation(client):
     """空消息返回 422，不产生任何 Run。"""
-    response = client.post("/api/research/conversations/conv-api/messages",
-                           json={"input": "", "request_id": "empty"})
+    response = client.post(
+        "/api/research/conversations/conv-api/messages", json={"input": "", "request_id": "empty"}
+    )
     assert response.status_code == 422
     with database_connection() as conn:
         count = fetch_one(conn, "SELECT count(*) AS n FROM research_runs")["n"]
     assert count == 0
 
+
 def test_submit_message_is_idempotent_and_conflicts_are_409(client):
     """同一 Idempotency-Key 重放复用同一 Run；同 key 不同内容返回 409 且不重复派工。"""
-    first = client.post("/api/research/conversations/conv-idem/messages",
-                        json={"input": "调研保温杯市场", "request_id": "idem-1"})
-    second = client.post("/api/research/conversations/conv-idem/messages",
-                         json={"input": "调研保温杯市场", "request_id": "idem-1"})
+    first = client.post(
+        "/api/research/conversations/conv-idem/messages",
+        json={"input": "调研保温杯市场", "request_id": "idem-1"},
+    )
+    second = client.post(
+        "/api/research/conversations/conv-idem/messages",
+        json={"input": "调研保温杯市场", "request_id": "idem-1"},
+    )
     assert first.status_code == 202 and second.status_code == 202
     assert first.json()["run_id"] == second.json()["run_id"]
-    conflict = client.post("/api/research/conversations/conv-idem/messages",
-                           json={"input": "不同的调研问题", "request_id": "idem-1"})
+    conflict = client.post(
+        "/api/research/conversations/conv-idem/messages",
+        json={"input": "不同的调研问题", "request_id": "idem-1"},
+    )
     assert conflict.status_code == 409, conflict.text
     with database_connection() as conn:
         runs = fetch_one(conn, "SELECT count(*) AS n FROM research_runs")["n"]

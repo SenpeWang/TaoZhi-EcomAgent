@@ -1,18 +1,18 @@
 """评测任务执行：运行器进度回报、入库终态、超时与取消。"""
+
 from __future__ import annotations
 
 import json
+import sys
+import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import sys
-import threading
-import time
-
+from conftest import reset_and_seed_test_db
 from fastapi.testclient import TestClient
 
-from conftest import reset_and_seed_test_db
 from taozhi.application.evaluation import execution
 from taozhi.domain.interfaces.ports import get_evaluation_store
 from taozhi.infrastructure.persistence import eval_dataset_repo, job_repo
@@ -46,14 +46,22 @@ def _clean_eval_center():
 def _register_dataset() -> None:
     """向评测中心登记测试数据集。"""
     with database_connection() as conn:
-        eval_dataset_repo.upsert_dataset(conn, {
-            "dataset_id": DATASET_ID, "name": "agent_research", "eval_kind": "agent",
-            "version": "v1_20261123", "description": "Agent 调研基准 V1",
-            "source": "live", "suite": "agent_research",
-            "content_sha256": "c" * 64, "case_count": 22,
-            "cases": [{"id": "AGENT-001", "execution_mode": "live"}],
-            "metadata": {"modes": ["live"], "scopes": ["full"]},
-        })
+        eval_dataset_repo.upsert_dataset(
+            conn,
+            {
+                "dataset_id": DATASET_ID,
+                "name": "agent_research",
+                "eval_kind": "agent",
+                "version": "v1_20261123",
+                "description": "Agent 调研基准 V1",
+                "source": "live",
+                "suite": "agent_research",
+                "content_sha256": "c" * 64,
+                "case_count": 22,
+                "cases": [{"id": "AGENT-001", "execution_mode": "live"}],
+                "metadata": {"modes": ["live"], "scopes": ["full"]},
+            },
+        )
 
 
 def _admin() -> TestClient:
@@ -77,14 +85,17 @@ def _fake_materialize_cases(repo, conn, job, work_dir):
         用例文件路径。
     """
     path = work_dir / "cases.json"
-    path.write_text(json.dumps({"cases": [{"id": "FAKE-001", "execution_mode": "live"}]}),
-                    encoding="utf-8")
+    path.write_text(
+        json.dumps({"cases": [{"id": "FAKE-001", "execution_mode": "live"}]}), encoding="utf-8"
+    )
     return path
 
 
 def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
     """没有数据集快照时直接失败，不退回运行器默认数据集。"""
-    store = SimpleNamespace(eval_dataset_repo=SimpleNamespace(dataset_snapshot_row=lambda *args: None))
+    store = SimpleNamespace(
+        eval_dataset_repo=SimpleNamespace(dataset_snapshot_row=lambda *args: None)
+    )
     job = {"tenant_id": "tenant", "payload": {"dataset_snapshot_id": "", "dataset_version": "v1"}}
     with pytest.raises(execution.EvaluationFailed, match="缺少数据集快照"):
         execution._materialize_cases(store, object(), job, tmp_path)
@@ -93,8 +104,15 @@ def test_materialize_cases_requires_snapshot(monkeypatch, tmp_path) -> None:
 def test_validate_report_binding_rejects_other_dataset(tmp_path) -> None:
     """报告数据集版本与任务绑定不一致时在入库前拒绝。"""
     report = tmp_path / "report.json"
-    report.write_text(json.dumps({"dataset": {"version": "agent_v1_20261203", "content_sha256": "b" * 64},
-                                  "dataset_sha256": "b" * 64}), encoding="utf-8")
+    report.write_text(
+        json.dumps(
+            {
+                "dataset": {"version": "agent_v1_20261203", "content_sha256": "b" * 64},
+                "dataset_sha256": "b" * 64,
+            }
+        ),
+        encoding="utf-8",
+    )
     job = {"payload": {"dataset_version": "agent_v3"}}
     with pytest.raises(execution.EvaluationFailed, match="错误的数据集版本"):
         execution._validate_report_binding(report, job, {"content_sha256": "a" * 64})
@@ -111,8 +129,10 @@ def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> No
             ],
         )
     )
-    job = {"tenant_id": "tenant",
-           "payload": {"dataset_snapshot_id": "snap_1", "dataset_version": "agent_v3"}}
+    job = {
+        "tenant_id": "tenant",
+        "payload": {"dataset_snapshot_id": "snap_1", "dataset_version": "agent_v3"},
+    }
     path = execution._materialize_cases(store, object(), job, tmp_path)
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert [case["id"] for case in payload["cases"]] == ["A", "B"]
@@ -120,11 +140,18 @@ def test_materialize_cases_writes_snapshot_payloads(monkeypatch, tmp_path) -> No
 
 def test_runner_command_binds_cases_file_and_dataset_version(tmp_path) -> None:
     """Agent 运行器命令显式携带快照用例与数据集版本。"""
-    job = {"payload": {"eval_kind": "agent", "mode": "live", "scope": "full",
-                       "dataset_version": "agent_v3"}}
+    job = {
+        "payload": {
+            "eval_kind": "agent",
+            "mode": "live",
+            "scope": "full",
+            "dataset_version": "agent_v3",
+        }
+    }
     cases_file = tmp_path / "cases.json"
-    command = execution._runner_command(job, tmp_path / "report",
-                                        tmp_path / "progress.jsonl", cases_file)
+    command = execution._runner_command(
+        job, tmp_path / "report", tmp_path / "progress.jsonl", cases_file
+    )
     assert "--cases-file" in command
     assert str(cases_file) in command
     assert "--dataset-version" in command
@@ -136,7 +163,8 @@ def test_publish_failure_reason_skips_json_summary() -> None:
     import subprocess
 
     publish = subprocess.CompletedProcess(
-        args=[], returncode=1,
+        args=[],
+        returncode=1,
         stdout='失败 report.json（报告内嵌数据集摘要与登记版本不一致）\n{"total":1,"failed":1}',
         stderr="",
     )
@@ -149,10 +177,16 @@ def _queue_job(client: TestClient) -> dict:
     Args:
         client: 测试客户端。
     """
-    response = client.post("/api/evaluations/runs/trigger", json={
-        "eval_kind": "agent", "dataset_id": DATASET_ID, "scope": "full",
-        "mode": "live", "note": "worker 任务测试",
-    })
+    response = client.post(
+        "/api/evaluations/runs/trigger",
+        json={
+            "eval_kind": "agent",
+            "dataset_id": DATASET_ID,
+            "scope": "full",
+            "mode": "live",
+            "note": "worker 任务测试",
+        },
+    )
     assert response.status_code == 202, response.text
     return job_repo.claim_next_job("worker_test")
 
@@ -195,7 +229,14 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
             "(report_dir / 'result.json').write_text(json.dumps(payload), encoding='utf-8')\n"
             "progress.write_text(json.dumps({'stage': '执行用例 1/1', 'progress': 60}) + '\\n', encoding='utf-8')\n"
         )
-        return [sys.executable, "-c", script, str(report_dir), str(progress_file), json.dumps(report)]
+        return [
+            sys.executable,
+            "-c",
+            script,
+            str(report_dir),
+            str(progress_file),
+            json.dumps(report),
+        ]
 
     def fake_publish(job, report_path):
         """替身报告归档入口，返回固定回执。
@@ -204,9 +245,16 @@ def test_process_evaluation_job_reports_progress_and_publishes(monkeypatch) -> N
             job: 任务记录。
             report_path: 报告文件路径。
         """
-        receipt = {"run_id": "run_fake_001", "created": True, "gate_passed": True, "dataset_id": DATASET_ID,
-                   "eval_kind": "agent", "dataset_version": "v1_20261123", "scope": "full",
-                   "mode": "live"}
+        receipt = {
+            "run_id": "run_fake_001",
+            "created": True,
+            "gate_passed": True,
+            "dataset_id": DATASET_ID,
+            "eval_kind": "agent",
+            "dataset_version": "v1_20261123",
+            "scope": "full",
+            "mode": "live",
+        }
         return [sys.executable, "-c", f"import json;print(json.dumps({receipt!r}))"]
 
     monkeypatch.setattr(execution, "_materialize_cases", _fake_materialize_cases)
@@ -228,8 +276,11 @@ def test_process_evaluation_job_times_out(monkeypatch) -> None:
     job = _queue_job(_admin())
     monkeypatch.setenv("ECOM_EVAL_TIMEOUT_SECONDS", "2")
     monkeypatch.setattr(execution, "_materialize_cases", _fake_materialize_cases)
-    monkeypatch.setattr(execution, "_runner_command",
-                        lambda *args: [sys.executable, "-c", "import time; time.sleep(30)"])
+    monkeypatch.setattr(
+        execution,
+        "_runner_command",
+        lambda *args: [sys.executable, "-c", "import time; time.sleep(30)"],
+    )
     execution.process_evaluation_job(get_evaluation_store(), job)
 
     state = _job_state(job["id"])
@@ -243,11 +294,16 @@ def test_process_evaluation_job_cancel(monkeypatch) -> None:
     _register_dataset()
     job = _queue_job(_admin())
     monkeypatch.setattr(execution, "_materialize_cases", _fake_materialize_cases)
-    monkeypatch.setattr(execution, "_runner_command",
-                        lambda *args: [sys.executable, "-c", "import time; time.sleep(30)"])
+    monkeypatch.setattr(
+        execution,
+        "_runner_command",
+        lambda *args: [sys.executable, "-c", "import time; time.sleep(30)"],
+    )
     monkeypatch.setenv("ECOM_EVAL_TIMEOUT_SECONDS", "120")
 
-    worker = threading.Thread(target=execution.process_evaluation_job, args=(get_evaluation_store(), job), daemon=True)
+    worker = threading.Thread(
+        target=execution.process_evaluation_job, args=(get_evaluation_store(), job), daemon=True
+    )
     worker.start()
     for _ in range(30):
         if _job_state(job["id"])["state"] == "running":
@@ -263,15 +319,25 @@ def test_process_evaluation_job_cancel(monkeypatch) -> None:
 
 def _repeat_job(eval_kind: str, repeat: int, mode: str = "live") -> dict:
     """构造最小评测任务载荷，用于断言运行器命令组装。"""
-    return {"payload": {"eval_kind": eval_kind, "dataset_version": "v1", "scope": "full",
-                        "mode": mode, "repeat": repeat}}
+    return {
+        "payload": {
+            "eval_kind": eval_kind,
+            "dataset_version": "v1",
+            "scope": "full",
+            "mode": mode,
+            "repeat": repeat,
+        }
+    }
 
 
 def _repeat_command(tmp_path: Path, eval_kind: str, repeat: int, mode: str = "live") -> list[str]:
     """调用命令组装函数并返回命令参数列表。"""
     return execution._runner_command(
-        _repeat_job(eval_kind, repeat, mode), tmp_path,
-        tmp_path / "progress.jsonl", tmp_path / "cases.json")
+        _repeat_job(eval_kind, repeat, mode),
+        tmp_path,
+        tmp_path / "progress.jsonl",
+        tmp_path / "cases.json",
+    )
 
 
 def test_runner_command_repeat_defaults_to_single_pass(tmp_path: Path) -> None:

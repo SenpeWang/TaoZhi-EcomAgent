@@ -1,19 +1,24 @@
 """通道级工具降级执行器：预算、重试、熔断、限流、隔离、融合与诊断。"""
+
 from __future__ import annotations
 
 import random
 import threading
 import time
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Literal
 
 import httpx
 
 from taozhi.config import get_settings, resolve_setting
 from taozhi.infrastructure.observability.tracing import record_diagnostic
-from .outcome import ToolCancelled, ToolInvocationError, _CANCEL_EVENT
 
-ChannelStatus = Literal["ok", "empty", "blocked", "rate_limited", "timeout", "invalid", "unavailable"]
+from .outcome import _CANCEL_EVENT, ToolCancelled, ToolInvocationError
+
+ChannelStatus = Literal[
+    "ok", "empty", "blocked", "rate_limited", "timeout", "invalid", "unavailable"
+]
 ToolStatus = Literal["ok", "empty", "error"]
 
 _TRANSIENT = frozenset({"timeout", "rate_limited", "unavailable"})
@@ -32,7 +37,7 @@ class ChannelResult:
 
     channel: str
     status: ChannelStatus
-    items: List[dict] = field(default_factory=list)
+    items: list[dict] = field(default_factory=list)
     elapsed: float = 0.0
     error: str = ""
     error_code: str = ""
@@ -45,19 +50,19 @@ class ChannelSpec:
     name: str
     call: Callable[[float], ChannelResult]
     timeout: float = 10.0
-    retries: Optional[int] = None
+    retries: int | None = None
     max_concurrency: int = 2
-    rate_per_second: Optional[float] = None
+    rate_per_second: float | None = None
 
 
 @dataclass(frozen=True)
 class DegradeResult:
     """降级执行结果。"""
 
-    items: List[dict]
+    items: list[dict]
     status: ToolStatus
     error_code: str = ""
-    channels: Tuple[str, ...] = ()
+    channels: tuple[str, ...] = ()
     partial: bool = False
 
 
@@ -135,9 +140,9 @@ class _TokenBucket:
                 time.sleep(need_seconds)
 
 
-_CIRCUITS: Dict[str, _Circuit] = {}
-_BULKHEADS: Dict[str, threading.BoundedSemaphore] = {}
-_RATE_BUCKETS: Dict[str, _TokenBucket] = {}
+_CIRCUITS: dict[str, _Circuit] = {}
+_BULKHEADS: dict[str, threading.BoundedSemaphore] = {}
+_RATE_BUCKETS: dict[str, _TokenBucket] = {}
 _LOCK = threading.Lock()
 
 
@@ -167,14 +172,22 @@ def _bucket(key: str, rate: float) -> _TokenBucket:
         return _RATE_BUCKETS.setdefault(key, _TokenBucket(rate))
 
 
-def _merge(target: List[dict], seen: set[str], items: Sequence[dict]) -> None:
+def _merge(target: list[dict], seen: set[str], items: Sequence[dict]) -> None:
     """按稳定标识去重合并通道条目，保持首次出现顺序。"""
     for item in items:
         if not isinstance(item, dict):
             continue
-        key = str(
-            item.get("url") or item.get("asin") or item.get("offer_id") or item.get("title") or ""
-        ).strip().lower()
+        key = (
+            str(
+                item.get("url")
+                or item.get("asin")
+                or item.get("offer_id")
+                or item.get("title")
+                or ""
+            )
+            .strip()
+            .lower()
+        )
         if not key or key in seen:
             continue
         seen.add(key)
@@ -203,10 +216,10 @@ def degrade(
     """按通道优先级执行降级，返回融合后的条目与降级状态。"""
     settings = get_settings()
     deadline = time.monotonic() + max(0.0, budget_seconds)
-    items: List[dict] = []
+    items: list[dict] = []
     seen: set[str] = set()
-    tried: List[str] = []
-    failures: List[Tuple[str, str]] = []
+    tried: list[str] = []
+    failures: list[tuple[str, str]] = []
     success_seen = False
     cooldown = float(settings.tool_channel_cooldown_seconds)
     threshold = int(settings.tool_channel_failure_threshold)
@@ -241,7 +254,7 @@ def degrade(
 
         tried.append(spec.name)
         retries = default_retries if spec.retries is None else max(0, int(spec.retries))
-        result: Optional[ChannelResult] = None
+        result: ChannelResult | None = None
         try:
             for attempt in range(retries + 1):
                 remaining = deadline - time.monotonic()
@@ -317,9 +330,9 @@ def post_gateway_channel(
     *,
     url_env: str,
     key_env: str,
-    payload: Dict[str, Any],
+    payload: dict[str, Any],
     timeout: float,
-    parse_items: Callable[[Any], List[dict]],
+    parse_items: Callable[[Any], list[dict]],
     url_attr: str = "",
     key_attr: str = "",
 ) -> ChannelResult:

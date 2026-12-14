@@ -1,4 +1,5 @@
 """评测中心分析与对比服务：数据集版本差异、逐例配对比较、指标趋势、回归矩阵与分面聚合。"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -9,10 +10,19 @@ from taozhi.domain.access import visible_owner_id
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 
-_INFRA_ERROR_KINDS = frozenset({
-    "infra", "infra_error", "timeout", "network", "rate_limit",
-    "service_unavailable", "env_error", "environment", "runner_error",
-})
+_INFRA_ERROR_KINDS = frozenset(
+    {
+        "infra",
+        "infra_error",
+        "timeout",
+        "network",
+        "rate_limit",
+        "service_unavailable",
+        "env_error",
+        "environment",
+        "runner_error",
+    }
+)
 
 
 def _load_cases_for_diff(conn: Any, dataset_repo: Any, dataset_row: dict) -> dict[str, dict]:
@@ -57,32 +67,8 @@ def dataset_diff(store: Any, *, base_dataset_id: str, target_dataset_id: str) ->
         base_item = base_map.get(key)
         target_item = target_map.get(key)
         if base_item is None and target_item is not None:
-            added.append({
-                "case_id": target_item["case_id"],
-                "canonical_case_id": target_item["canonical_case_id"],
-                "suite": target_item["suite"],
-                "capability": target_item["capability"],
-                "category": target_item["category"],
-                "difficulty": target_item["difficulty"],
-                "track": target_item["track"],
-                "base_sha256": None,
-                "target_sha256": target_item["case_sha256"],
-            })
-        elif target_item is None and base_item is not None:
-            removed.append({
-                "case_id": base_item["case_id"],
-                "canonical_case_id": base_item["canonical_case_id"],
-                "suite": base_item["suite"],
-                "capability": base_item["capability"],
-                "category": base_item["category"],
-                "difficulty": base_item["difficulty"],
-                "track": base_item["track"],
-                "base_sha256": base_item["case_sha256"],
-                "target_sha256": None,
-            })
-        elif base_item is not None and target_item is not None:
-            if base_item["case_sha256"] != target_item["case_sha256"]:
-                modified.append({
+            added.append(
+                {
                     "case_id": target_item["case_id"],
                     "canonical_case_id": target_item["canonical_case_id"],
                     "suite": target_item["suite"],
@@ -90,9 +76,39 @@ def dataset_diff(store: Any, *, base_dataset_id: str, target_dataset_id: str) ->
                     "category": target_item["category"],
                     "difficulty": target_item["difficulty"],
                     "track": target_item["track"],
-                    "base_sha256": base_item["case_sha256"],
+                    "base_sha256": None,
                     "target_sha256": target_item["case_sha256"],
-                })
+                }
+            )
+        elif target_item is None and base_item is not None:
+            removed.append(
+                {
+                    "case_id": base_item["case_id"],
+                    "canonical_case_id": base_item["canonical_case_id"],
+                    "suite": base_item["suite"],
+                    "capability": base_item["capability"],
+                    "category": base_item["category"],
+                    "difficulty": base_item["difficulty"],
+                    "track": base_item["track"],
+                    "base_sha256": base_item["case_sha256"],
+                    "target_sha256": None,
+                }
+            )
+        elif base_item is not None and target_item is not None:
+            if base_item["case_sha256"] != target_item["case_sha256"]:
+                modified.append(
+                    {
+                        "case_id": target_item["case_id"],
+                        "canonical_case_id": target_item["canonical_case_id"],
+                        "suite": target_item["suite"],
+                        "capability": target_item["capability"],
+                        "category": target_item["category"],
+                        "difficulty": target_item["difficulty"],
+                        "track": target_item["track"],
+                        "base_sha256": base_item["case_sha256"],
+                        "target_sha256": target_item["case_sha256"],
+                    }
+                )
             else:
                 unchanged_count += 1
     return {
@@ -114,17 +130,37 @@ def compare(store: Any, p: Principal, run_id: str, baseline_id: str) -> dict:
             raise Denied("请选择另一个评测批次作为基线", "INVALID_BASELINE", 422)
         comparison = compare_pair(store, conn, p.tenant_id, current, baseline)
         if comparison is None:
-            raise Denied("数据集版本、口径、执行方式和判定器版本必须一致", "INCOMPATIBLE_BASELINE", 422)
+            raise Denied(
+                "数据集版本、口径、执行方式和判定器版本必须一致", "INCOMPATIBLE_BASELINE", 422
+            )
         return comparison
 
 
-def trends(store: Any, p: Principal, *, eval_kind: str | None, dataset_version: str | None, scope: str | None,
-           mode: str | None, limit: int) -> dict:
+def trends(
+    store: Any,
+    p: Principal,
+    *,
+    eval_kind: str | None,
+    dataset_version: str | None,
+    scope: str | None,
+    mode: str | None,
+    limit: int,
+) -> dict:
     """返回批次主指标时间序列、active 基线摘要与相对基线的差值。"""
     with store.connection() as conn:
-        rows = [decorate_run(row) for row in store.eval_run_repo.trend_runs(
-            conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
-            dataset_version=dataset_version, scope=scope, mode=mode, limit=limit)]
+        rows = [
+            decorate_run(row)
+            for row in store.eval_run_repo.trend_runs(
+                conn,
+                p.tenant_id,
+                visible_owner_id(p),
+                eval_kind=eval_kind,
+                dataset_version=dataset_version,
+                scope=scope,
+                mode=mode,
+                limit=limit,
+            )
+        ]
         latest = rows[-1] if rows else None
         resolved_version = dataset_version or (latest or {}).get("dataset_version")
         resolved_scope = scope or (latest or {}).get("scope")
@@ -132,8 +168,13 @@ def trends(store: Any, p: Principal, *, eval_kind: str | None, dataset_version: 
         baseline = None
         if eval_kind and resolved_version and resolved_scope and resolved_mode:
             baseline = store.eval_profile_repo.active_baseline(
-                conn, p.tenant_id, eval_kind=eval_kind, dataset_version=resolved_version,
-                scope=resolved_scope, mode=resolved_mode)
+                conn,
+                p.tenant_id,
+                eval_kind=eval_kind,
+                dataset_version=resolved_version,
+                scope=resolved_scope,
+                mode=resolved_mode,
+            )
     baseline_rate = baseline["pass_rate"] if baseline else None
     items = []
     for row in rows:
@@ -141,29 +182,42 @@ def trends(store: Any, p: Principal, *, eval_kind: str | None, dataset_version: 
         if baseline_rate is not None and row["pass_rate"] is not None:
             delta = round(row["pass_rate"] - baseline_rate, 4)
         summary = evaluation_metrics.extract(
-            eval_kind, row.get("scope") or resolved_scope, row.get("metrics"), row)
+            eval_kind, row.get("scope") or resolved_scope, row.get("metrics"), row
+        )
         run_schema = row.get("metric_schema_version")
         schema_compatible = (
-            run_schema == evaluation_metrics.SCHEMA_VERSION
-            if run_schema is not None
-            else False
+            run_schema == evaluation_metrics.SCHEMA_VERSION if run_schema is not None else False
         )
-        items.append({
-            "summary": summary,
-            "run_id": row["run_id"], "created_at": row["created_at"], "mode": row["mode"],
-            "scope": row["scope"], "dataset_version": row["dataset_version"],
-            "algorithm_version": row["profile_version_tag"], "gate_passed": row["gate_passed"],
-            "pass_rate": row["pass_rate"], "mean_score": row["mean_score"],
-            "latency_p50_ms": row["latency_p50_ms"], "latency_p95_ms": row["latency_p95_ms"],
-            "total_tokens": row["total_tokens"], "is_baseline": row["is_baseline"],
-            "comparable": row["comparable"], "pass_rate_delta": delta,
-            "metric_schema_version": run_schema,
-            "schema_compatible": schema_compatible,
-        })
+        items.append(
+            {
+                "summary": summary,
+                "run_id": row["run_id"],
+                "created_at": row["created_at"],
+                "mode": row["mode"],
+                "scope": row["scope"],
+                "dataset_version": row["dataset_version"],
+                "algorithm_version": row["profile_version_tag"],
+                "gate_passed": row["gate_passed"],
+                "pass_rate": row["pass_rate"],
+                "mean_score": row["mean_score"],
+                "latency_p50_ms": row["latency_p50_ms"],
+                "latency_p95_ms": row["latency_p95_ms"],
+                "total_tokens": row["total_tokens"],
+                "is_baseline": row["is_baseline"],
+                "comparable": row["comparable"],
+                "pass_rate_delta": delta,
+                "metric_schema_version": run_schema,
+                "schema_compatible": schema_compatible,
+            }
+        )
     rates = [row["pass_rate"] for row in rows if row["pass_rate"] is not None]
     return {
-        "metric_schema": evaluation_metrics.schema(eval_kind, resolved_scope) if eval_kind else None,
-        "dataset_version": resolved_version, "scope": resolved_scope, "mode": resolved_mode,
+        "metric_schema": evaluation_metrics.schema(eval_kind, resolved_scope)
+        if eval_kind
+        else None,
+        "dataset_version": resolved_version,
+        "scope": resolved_scope,
+        "mode": resolved_mode,
         "items": items,
         "aggregate": {
             "batches": len(items),
@@ -171,21 +225,39 @@ def trends(store: Any, p: Principal, *, eval_kind: str | None, dataset_version: 
             "best_pass_rate": max(rates) if rates else None,
             "latest_pass_rate": rates[-1] if rates else None,
         },
-        "baseline": None if baseline is None else {
-            "baseline_id": baseline["baseline_id"], "run_id": baseline["run_id"], "note": baseline["note"],
-            "created_at": baseline["baseline_created_at"], "pass_rate": baseline["pass_rate"],
-            "gate_passed": baseline["gate_passed"], "report_sha256": baseline["report_sha256"],
+        "baseline": None
+        if baseline is None
+        else {
+            "baseline_id": baseline["baseline_id"],
+            "run_id": baseline["run_id"],
+            "note": baseline["note"],
+            "created_at": baseline["baseline_created_at"],
+            "pass_rate": baseline["pass_rate"],
+            "gate_passed": baseline["gate_passed"],
+            "report_sha256": baseline["report_sha256"],
         },
     }
 
 
-def run_matrix(store: Any, p: Principal, *, dataset_id: str | None = None,
-               eval_kind: str | None = None, scope: str | None = None, limit: int = 10) -> dict:
+def run_matrix(
+    store: Any,
+    p: Principal,
+    *,
+    dataset_id: str | None = None,
+    eval_kind: str | None = None,
+    scope: str | None = None,
+    limit: int = 10,
+) -> dict:
     """汇总近期多个评测批次的逐例矩阵视图，含跨批次通过率与抖动标记。"""
     with store.connection() as conn:
         run_rows = store.eval_run_repo.matrix_runs(
-            conn, p.tenant_id, visible_owner_id(p),
-            dataset_id=dataset_id, eval_kind=eval_kind, scope=scope, limit=limit,
+            conn,
+            p.tenant_id,
+            visible_owner_id(p),
+            dataset_id=dataset_id,
+            eval_kind=eval_kind,
+            scope=scope,
+            limit=limit,
         )
         run_ids = [row["run_id"] for row in run_rows]
         case_rows = store.eval_run_repo.matrix_case_results(conn, p.tenant_id, run_ids)
@@ -193,7 +265,11 @@ def run_matrix(store: Any, p: Principal, *, dataset_id: str | None = None,
     for row in case_rows:
         suite = row.get("suite") or ""
         canonical = row.get("canonical_case_id") or row["case_id"]
-        key = f"{suite}:{canonical}" if suite in ("retrieval", "behavior", "adversarial") else canonical
+        key = (
+            f"{suite}:{canonical}"
+            if suite in ("retrieval", "behavior", "adversarial")
+            else canonical
+        )
         entry = grouped.get(key)
         if entry is not None and row["run_id"] in entry["cells"]:
             key = f"{suite}:{row['case_id']}"
@@ -244,17 +320,20 @@ def _aggregate_facet_dimension(rows: list[dict], dimension: str) -> list[dict]:
     metric_accum: dict[str, dict[str, list[float]]] = {}
     for row in rows:
         key = str(row.get(dimension) or "")
-        bucket = buckets.setdefault(key, {
-            "key": key,
-            "total": 0,
-            "passed": 0,
-            "failed": 0,
-            "unassessable": 0,
-            "infra_errors": 0,
-            "business_failures": 0,
-            "pass_rate": None,
-            "avg_metric_scores": {},
-        })
+        bucket = buckets.setdefault(
+            key,
+            {
+                "key": key,
+                "total": 0,
+                "passed": 0,
+                "failed": 0,
+                "unassessable": 0,
+                "infra_errors": 0,
+                "business_failures": 0,
+                "pass_rate": None,
+                "avg_metric_scores": {},
+            },
+        )
         bucket["total"] += 1
         status = row["status"]
         if status == "passed":

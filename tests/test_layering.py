@@ -10,6 +10,7 @@
     高层允许依赖低层，低层绝对不能反向依赖高层。
     domain 作为最底层业务基石，必须纯粹，严禁引入第三方技术框架或读取环境配置。
 """
+
 from __future__ import annotations
 
 import ast
@@ -17,7 +18,6 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
-
 
 ROOT = Path(__file__).resolve().parents[1] / "src" / "taozhi"
 
@@ -122,7 +122,11 @@ def _iter_all_imports(rel_path: Path, tree: ast.AST) -> Iterator[tuple[str, int]
                 if name is not None:
                     yield name, node.lineno
         elif isinstance(node, ast.ImportFrom):
-            parent = _relative_import(rel_path, node) if node.level else _package_import(node.module or "")
+            parent = (
+                _relative_import(rel_path, node)
+                if node.level
+                else _package_import(node.module or "")
+            )
             if parent is None:
                 continue
             yield parent, node.lineno
@@ -173,11 +177,15 @@ def test_domain_layer_purity():
                 for a in n.names:
                     mod_name = a.name.split(".")[0]
                     if mod_name in FORBIDDEN_IN_DOMAIN:
-                        violations.append(f"{p.relative_to(ROOT)}:{lineno} (domain) 引入框架 {a.name}")
+                        violations.append(
+                            f"{p.relative_to(ROOT)}:{lineno} (domain) 引入框架 {a.name}"
+                        )
             elif isinstance(n, ast.ImportFrom) and n.module:
                 mod_name = n.module.split(".")[0]
                 if mod_name in FORBIDDEN_IN_DOMAIN:
-                    violations.append(f"{p.relative_to(ROOT)}:{lineno} (domain) 引入框架 {n.module}")
+                    violations.append(
+                        f"{p.relative_to(ROOT)}:{lineno} (domain) 引入框架 {n.module}"
+                    )
     assert not violations, "领域层纯净度违规：\n" + "\n".join(violations)
 
 
@@ -194,16 +202,22 @@ def test_domain_layer_does_not_read_config():
             if isinstance(n, ast.Import):
                 for a in n.names:
                     if a.name == "taozhi.config" or a.name.endswith(".config"):
-                        violations.append(f"{p.relative_to(ROOT)}:{lineno} (domain) 读取配置 {a.name}")
+                        violations.append(
+                            f"{p.relative_to(ROOT)}:{lineno} (domain) 读取配置 {a.name}"
+                        )
             elif isinstance(n, ast.ImportFrom) and n.module:
                 if n.module == "taozhi.config" or n.module.endswith(".config"):
-                    violations.append(f"{p.relative_to(ROOT)}:{lineno} (domain) 读取配置 {n.module}")
+                    violations.append(
+                        f"{p.relative_to(ROOT)}:{lineno} (domain) 读取配置 {n.module}"
+                    )
     assert not violations, "领域层读取配置：\n" + "\n".join(violations)
 
 
 def test_interface_routers_do_not_access_db_directly():
     """HTTP 路由与装配入口不得直接打开数据库连接或执行原始 SQL。"""
-    targets = [ROOT / "interface" / "api.py"] + sorted((ROOT / "interface" / "routers").glob("*.py"))
+    targets = [ROOT / "interface" / "api.py"] + sorted(
+        (ROOT / "interface" / "routers").glob("*.py")
+    )
     violations = []
     for p in targets:
         rel = p.relative_to(ROOT)
@@ -226,10 +240,14 @@ def test_application_does_not_import_fastapi_or_schemas():
             lineno = getattr(n, "lineno", 0)
             if isinstance(n, ast.Import):
                 for a in n.names:
-                    if a.name.split(".")[0] in forbidden_roots or a.name.startswith("taozhi.interface.schemas"):
+                    if a.name.split(".")[0] in forbidden_roots or a.name.startswith(
+                        "taozhi.interface.schemas"
+                    ):
                         violations.append(f"{p.relative_to(ROOT)}:{lineno} 引入 {a.name}")
             elif isinstance(n, ast.ImportFrom) and n.module:
-                if n.module.split(".")[0] in forbidden_roots or n.module.startswith("taozhi.interface.schemas"):
+                if n.module.split(".")[0] in forbidden_roots or n.module.startswith(
+                    "taozhi.interface.schemas"
+                ):
                     violations.append(f"{p.relative_to(ROOT)}:{lineno} 引入 {n.module}")
     assert not violations, "应用层违规依赖 Web/DTO：\n" + "\n".join(violations)
 

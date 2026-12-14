@@ -1,15 +1,16 @@
 """网页深度抓取与正文清洗提取器（内置逐跳 SSRF 校验、隐藏节点过滤与流式读取）。"""
+
 from __future__ import annotations
 
-from html.parser import HTMLParser
 import re
 import time
-from typing import Any, Dict, List
+from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from taozhi.config import proxy_configured, resolve_setting
+from taozhi.config import proxy_configured
 from taozhi.domain.errors import Denied
 from taozhi.domain.url_guard import resolve_all_public_ips, resolve_public_http_target
 from taozhi.infrastructure.mcp.remote_search import fetch_page_via_mcp
@@ -40,7 +41,7 @@ def _error(
     message: str,
     code: str = "",
     status_code: int | None = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """构造统一的抓取错误回执；错误原因不占用正文文本。"""
     return {
         "url": url,
@@ -59,7 +60,7 @@ def _mcp_page_result(
     text: str,
     char_limit: int,
     status_code: int | None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """把远端 MCP 抓取文本归一为工具回执，并执行 2 MiB 上限校验。"""
     if len(text.encode("utf-8")) > _MAX_BYTES:
         record_diagnostic("tool.response_too_large", "failed")
@@ -82,17 +83,19 @@ _PERMANENT_NOT_FOUND = frozenset({404, 410, 451})
 class _PageTextParser(HTMLParser):
     """标准库 HTML 正文提取器：过滤脚本、隐藏防注入节点与版头尾噪音。"""
 
-    _SKIP_TAGS = frozenset({"script", "style", "svg", "noscript", "template", "nav", "footer", "header", "aside"})
+    _SKIP_TAGS = frozenset(
+        {"script", "style", "svg", "noscript", "template", "nav", "footer", "header", "aside"}
+    )
     _MAIN_TAGS = frozenset({"main", "article"})
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self._skip_stack: List[str] = []
+        self._skip_stack: list[str] = []
         self._title_depth = 0
         self._main_depth = 0
-        self._title_parts: List[str] = []
-        self._body_parts: List[str] = []
-        self._main_parts: List[str] = []
+        self._title_parts: list[str] = []
+        self._body_parts: list[str] = []
+        self._main_parts: list[str] = []
 
     @staticmethod
     def _is_hidden_attrs(attrs: list[tuple[str, str | None]]) -> bool:
@@ -186,7 +189,9 @@ def _read_bounded_stream(response: Any, deadline: float) -> bytes | None:
     return b"".join(chunks)
 
 
-def _fetch_with_proxy(url: str, headers: dict[str, str], char_limit: int, deadline: float) -> Dict[str, Any] | None:
+def _fetch_with_proxy(
+    url: str, headers: dict[str, str], char_limit: int, deadline: float
+) -> dict[str, Any] | None:
     """直连受限时通过受控 HTTP 代理抓取公开网页；全解析记录均须公网且流式限流。"""
     if not proxy_configured():
         return None
@@ -211,7 +216,9 @@ def _fetch_with_proxy(url: str, headers: dict[str, str], char_limit: int, deadli
                             return None
                         current_url = urljoin(current_url, location)
                         continue
-                    if response.status_code != 200 or not _content_type_allowed(response.headers.get("content-type", "")):
+                    if response.status_code != 200 or not _content_type_allowed(
+                        response.headers.get("content-type", "")
+                    ):
                         return None
                     raw_body = _read_bounded_stream(response, deadline)
                     if raw_body is None:
@@ -235,7 +242,7 @@ def _fetch_with_proxy(url: str, headers: dict[str, str], char_limit: int, deadli
     return None
 
 
-def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Dict[str, Any]:
+def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> dict[str, Any]:
     """抓取公网目标网页并清洗提取核心正文文本（禁止 SSRF 访问私网）。"""
     headers = {
         "User-Agent": (
@@ -279,7 +286,9 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
                             continue
 
                         if response.status_code != 200:
-                            record_diagnostic("tool.http", "failed", http_status=response.status_code)
+                            record_diagnostic(
+                                "tool.http", "failed", http_status=response.status_code
+                            )
                             if response.status_code in _PERMANENT_NOT_FOUND:
                                 return _error(
                                     current_url,
@@ -287,7 +296,9 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
                                     "NOT_FOUND",
                                     status_code=response.status_code,
                                 )
-                            proxy_result = _fetch_with_proxy(current_url, headers, char_limit, deadline)
+                            proxy_result = _fetch_with_proxy(
+                                current_url, headers, char_limit, deadline
+                            )
                             if proxy_result:
                                 return proxy_result
                             rem_mcp = max(1.0, deadline - time.monotonic())
@@ -348,7 +359,13 @@ def fetch_web_page(url: str, max_chars: int = 4000, timeout: float = 10.0) -> Di
         record_diagnostic("permission.denied" if exc.status == 403 else "tool.error", "failed", exc)
         return _error(url, exc.message, exc.code)
     except Exception as exc:
-        record_diagnostic("tool.timeout" if isinstance(exc, (TimeoutError, httpx.TimeoutException)) else "tool.error", "failed", exc)
+        record_diagnostic(
+            "tool.timeout"
+            if isinstance(exc, (TimeoutError, httpx.TimeoutException))
+            else "tool.error",
+            "failed",
+            exc,
+        )
         proxy_result = _fetch_with_proxy(url, headers, char_limit, deadline)
         if proxy_result:
             return proxy_result

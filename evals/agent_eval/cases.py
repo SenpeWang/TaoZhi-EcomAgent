@@ -1,9 +1,10 @@
 """调研评测目录，包含实际调研任务与固定证据的合成回放任务。"""
+
 from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any
 
 from evals import runtime_snapshot
 
@@ -40,4 +41,4 @@ def _load_benchmark_cases() -> list[dict]:
     return load_cases_for_version(runtime_snapshot.current_dataset_version("agent"))
 
 
-AGENT_BENCHMARK_CASES: List[Dict[str, Any]] = _load_benchmark_cases()
+AGENT_BENCHMARK_CASES: list[dict[str, Any]] = _load_benchmark_cases()

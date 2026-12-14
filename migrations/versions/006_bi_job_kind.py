@@ -1,4 +1,5 @@
 """为智能问数增加独立任务类型 bi 并绑定指标来源与轨迹索引。"""
+
 from __future__ import annotations
 
 from alembic import op

@@ -1,4 +1,5 @@
 """短期上下文窗口：分段渲染、Token 计量与预算构造。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -15,7 +16,9 @@ class ContextWindow:
 
     def tokens(self, *, profile: TokenProfile) -> dict[str, int]:
         """返回每段的 Token 估算。"""
-        return {name: estimate_tokens(text, profile=profile) for name, text in self.sections.items()}
+        return {
+            name: estimate_tokens(text, profile=profile) for name, text in self.sections.items()
+        }
 
     def total_tokens(self, *, profile: TokenProfile) -> int:
         """返回所有段合计 Token。"""

@@ -1,10 +1,12 @@
 """把 AI Models 适配为 ModelRuntime 端口。"""
+
 from __future__ import annotations
 
-from contextlib import contextmanager
 import json
 import time
-from typing import Any, Iterator
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any
 
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
@@ -91,9 +93,17 @@ class AiModelClient(ModelClient):
             return resolve_default_model(self._settings, allow_overseas=True)
         return self._models, self._model
 
-    def chat(self, prompt: str, *, tier: Any = "fast", system: str = "",
-             max_tokens: int | None = None, allow_overseas: bool | None = None,
-             on_delta: Any = None, on_reset: Any = None) -> str:
+    def chat(
+        self,
+        prompt: str,
+        *,
+        tier: Any = "fast",
+        system: str = "",
+        max_tokens: int | None = None,
+        allow_overseas: bool | None = None,
+        on_delta: Any = None,
+        on_reset: Any = None,
+    ) -> str:
         """调用模型并返回正文；支持文本流回调与失败撤回。"""
         started_at = time.time()
         started = time.monotonic()
@@ -152,22 +162,38 @@ class AiModelClient(ModelClient):
                     failover=failover,
                 )
                 if self._on_attempt is not None:
-                    self._on_attempt({
-                        "latency_ms": int(elapsed_s * 1000),
-                        "prompt_tokens": usage.input_tokens if usage is not None else 0,
-                        "completion_tokens": usage.output_tokens if usage is not None else 0,
-                        "outcome": "failed" if failed else "ok",
-                        "started_at": started_at,
-                    })
+                    self._on_attempt(
+                        {
+                            "latency_ms": int(elapsed_s * 1000),
+                            "prompt_tokens": usage.input_tokens if usage is not None else 0,
+                            "completion_tokens": usage.output_tokens if usage is not None else 0,
+                            "outcome": "failed" if failed else "ok",
+                            "started_at": started_at,
+                        }
+                    )
 
-    def chat_json(self, prompt: str, *, schema: Any = None, schema_hint: str = "",
-                  tier: Any = "fast", system: str = "", retries: int = 3,
-                  default: Any = None, max_tokens: int | None = None,
-                  allow_overseas: bool | None = None) -> Any:
+    def chat_json(
+        self,
+        prompt: str,
+        *,
+        schema: Any = None,
+        schema_hint: str = "",
+        tier: Any = "fast",
+        system: str = "",
+        retries: int = 3,
+        default: Any = None,
+        max_tokens: int | None = None,
+        allow_overseas: bool | None = None,
+    ) -> Any:
         """调用模型并解析结构化 JSON。"""
-        hint = schema_hint or (json.dumps(schema.model_json_schema(), ensure_ascii=False)
-                              if schema is not None and hasattr(schema, "model_json_schema") else "")
-        guidance = f"{system}\n\n{_JSON_RULES}\n字段结构：{hint}" if hint else f"{system}\n\n{_JSON_RULES}"
+        hint = schema_hint or (
+            json.dumps(schema.model_json_schema(), ensure_ascii=False)
+            if schema is not None and hasattr(schema, "model_json_schema")
+            else ""
+        )
+        guidance = (
+            f"{system}\n\n{_JSON_RULES}\n字段结构：{hint}" if hint else f"{system}\n\n{_JSON_RULES}"
+        )
         last_error: Exception | None = None
         for attempt in range(max(1, int(retries))):
             raw = self.chat(
@@ -186,13 +212,15 @@ class AiModelClient(ModelClient):
                 last_error = exc
         if default is not None:
             return default
-        raise RuntimeError(f"模型连续 {retries} 次未返回合法 JSON：{type(last_error).__name__}") from last_error
+        raise RuntimeError(
+            f"模型连续 {retries} 次未返回合法 JSON：{type(last_error).__name__}"
+        ) from last_error
 
     def close(self) -> None:
         """无连接需要关闭。"""
         return None
 
-    def __enter__(self) -> "AiModelClient":
+    def __enter__(self) -> AiModelClient:
         """进入上下文。"""
         return self
 
@@ -204,7 +232,9 @@ class AiModelClient(ModelClient):
 class AiAgentModelSession(AgentModelSession):
     """基于 AI Models 的原生工具调用会话。"""
 
-    def __init__(self, models: Any, model: Model, *, tier: str = "fast", on_attempt: Any = None) -> None:
+    def __init__(
+        self, models: Any, model: Model, *, tier: str = "fast", on_attempt: Any = None
+    ) -> None:
         """保存 Models、默认模型、计费档位与尝试回调。"""
         self._models = models
         self._model = model
@@ -223,8 +253,7 @@ class AiAgentModelSession(AgentModelSession):
         usage: Any = None
         failover = False
         failed = False
-        with node_span("llm.chat", "LLM",
-                       {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
+        with node_span("llm.chat", "LLM", {SpanAttributes.LLM_MODEL_NAME: self._model.id}) as span:
             try:
                 for event in self._models.stream(self._model, context):
                     if event.type == "error":
@@ -250,21 +279,29 @@ class AiAgentModelSession(AgentModelSession):
                     failover=failover,
                 )
                 if self._on_attempt is not None:
-                    self._on_attempt({
-                        "latency_ms": int(elapsed_s * 1000),
-                        "prompt_tokens": usage.input_tokens if usage is not None else 0,
-                        "completion_tokens": usage.output_tokens if usage is not None else 0,
-                        "outcome": "failed" if failed else "ok",
-                        "started_at": started_at,
-                    })
+                    self._on_attempt(
+                        {
+                            "latency_ms": int(elapsed_s * 1000),
+                            "prompt_tokens": usage.input_tokens if usage is not None else 0,
+                            "completion_tokens": usage.output_tokens if usage is not None else 0,
+                            "outcome": "failed" if failed else "ok",
+                            "started_at": started_at,
+                        }
+                    )
 
 
 class AiModelRuntime(ModelRuntime):
     """基于 AI Models 的模型运行期。"""
 
     @contextmanager
-    def client(self, *, on_attempt: Any = None, settings: Any = None,
-               allow_overseas: bool = True, tier: Any = "fast") -> Iterator[ModelClient]:
+    def client(
+        self,
+        *,
+        on_attempt: Any = None,
+        settings: Any = None,
+        allow_overseas: bool = True,
+        tier: Any = "fast",
+    ) -> Iterator[ModelClient]:
         """打开模型客户端。"""
         current = settings or taozhi_config.get_settings()
         models, model = resolve_default_model(current, allow_overseas=allow_overseas, tier=tier)
@@ -277,9 +314,14 @@ class AiModelRuntime(ModelRuntime):
         )
 
     @contextmanager
-    def agent_client(self, *, settings: Any = None,
-                     allow_overseas: bool = True, tier: Any = "fast",
-                     on_attempt: Any = None) -> Iterator[AgentModelSession]:
+    def agent_client(
+        self,
+        *,
+        settings: Any = None,
+        allow_overseas: bool = True,
+        tier: Any = "fast",
+        on_attempt: Any = None,
+    ) -> Iterator[AgentModelSession]:
         """打开原生工具调用模型会话。"""
         current = settings or taozhi_config.get_settings()
         models, model = resolve_default_model(current, allow_overseas=allow_overseas, tier=tier)

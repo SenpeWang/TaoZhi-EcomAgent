@@ -1,4 +1,5 @@
 """公开 MCP 检索客户端与搜索降级链路的单元测试。"""
+
 from __future__ import annotations
 
 import importlib
@@ -85,9 +86,13 @@ def test_search_web_via_mcp_returns_empty_without_endpoint(monkeypatch):
 def test_search_web_via_mcp_parses_session_and_content(monkeypatch):
     """初始化拿会话、调用工具并解析 SSE 响应。"""
     monkeypatch.setenv("ECOM_MCP_SEARCH_URL", "https://mcp.test/mcp")
-    sse = "event: message\ndata: " + json.dumps(
-        {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": _SAMPLE}]}}
-    ) + "\n"
+    sse = (
+        "event: message\ndata: "
+        + json.dumps(
+            {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": _SAMPLE}]}}
+        )
+        + "\n"
+    )
     responses = [
         _Resp(headers={"mcp-session-id": "sess-1"}),
         _Resp(),
@@ -102,9 +107,11 @@ def test_search_web_via_mcp_parses_session_and_content(monkeypatch):
 def test_search_web_via_mcp_handles_error_result(monkeypatch):
     """远端返回 isError 时降级为空列表而不是抛异常。"""
     monkeypatch.setenv("ECOM_MCP_SEARCH_URL", "https://mcp.test/mcp")
-    sse = "event: message\ndata: " + json.dumps(
-        {"jsonrpc": "2.0", "id": 2, "result": {"isError": True, "content": []}}
-    ) + "\n"
+    sse = (
+        "event: message\ndata: "
+        + json.dumps({"jsonrpc": "2.0", "id": 2, "result": {"isError": True, "content": []}})
+        + "\n"
+    )
     responses = [
         _Resp(headers={"mcp-session-id": "s1"}),
         _Resp(),
@@ -139,16 +146,25 @@ def test_search_web_prefers_mcp_results(monkeypatch):
     """MCP 返回结果时直接采用，不再调用后续通道。"""
     sw = importlib.import_module("taozhi.infrastructure.tools.search_web")
 
-    monkeypatch.setattr(sw, "search_web_via_mcp", lambda *_a, **_k: [{"title": "t", "snippet": "s", "url": "https://x", "source": "exa-mcp"}])
+    monkeypatch.setattr(
+        sw,
+        "search_web_via_mcp",
+        lambda *_a, **_k: [{"title": "t", "snippet": "s", "url": "https://x", "source": "exa-mcp"}],
+    )
     items = sw.search_web("手机支架", limit=3)
     assert items and items[0]["source"] == "exa-mcp"
+
 
 def test_search_web_via_mcp_sends_initialized_notification(monkeypatch):
     """initialize 成功后必须按 MCP 规范发送 initialized 通知，再调用工具。"""
     monkeypatch.setenv("ECOM_MCP_SEARCH_URL", "https://mcp.test/mcp")
-    sse = "event: message\ndata: " + json.dumps(
-        {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": _SAMPLE}]}}
-    ) + "\n"
+    sse = (
+        "event: message\ndata: "
+        + json.dumps(
+            {"jsonrpc": "2.0", "id": 2, "result": {"content": [{"type": "text", "text": _SAMPLE}]}}
+        )
+        + "\n"
+    )
     responses = [
         _Resp(headers={"mcp-session-id": "sess-1"}),
         _Resp(),

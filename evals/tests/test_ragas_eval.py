@@ -1,10 +1,10 @@
 """Ragas 生成质量评测适配器单元测试。"""
+
 from __future__ import annotations
 
 import math
 
 import pytest
-
 from evals.rag_eval.ragas_eval import (
     RAGAS_METRIC_KEYS,
     build_ragas_dataset,
@@ -140,10 +140,10 @@ def test_build_ragas_metrics_passes_ragas_dataset_validation() -> None:
 
 def test_ragas_token_callback_records_observability_and_summary() -> None:
     """验证 Ragas Token 回调能提取两种返回格式的用量并同步计入全局观测账本。"""
+    from evals.rag_eval.ragas_eval import _RagasTokenCallbackHandler
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, LLMResult
 
-    from evals.rag_eval.ragas_eval import _RagasTokenCallbackHandler
     from taozhi.domain import observability as obs_metrics
 
     before = obs_metrics.token_usage()
@@ -161,7 +161,11 @@ def test_ragas_token_callback_records_observability_and_summary() -> None:
                     ChatGeneration(
                         message=AIMessage(
                             content="ok",
-                            usage_metadata={"input_tokens": 80, "output_tokens": 20, "total_tokens": 100},
+                            usage_metadata={
+                                "input_tokens": 80,
+                                "output_tokens": 20,
+                                "total_tokens": 100,
+                            },
                         )
                     )
                 ]
@@ -182,16 +186,17 @@ def test_ragas_token_callback_records_observability_and_summary() -> None:
 
 def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> None:
     """验证默认调用 ragas.evaluate 时透传回调并汇总返回 Judge Token 消耗。"""
-    from langchain_core.outputs import LLMResult
-
     from evals.rag_eval import ragas_eval
+    from langchain_core.outputs import LLMResult
 
     class _StubResult:
         """模拟带评分列表的评估结果。"""
 
         scores = [{"answer_relevancy": 0.9, "nv_context_relevance": 0.85, "faithfulness": 0.92}]
 
-    def _stub_ragas_evaluate(*, dataset, metrics, llm=None, embeddings=None, callbacks=None, show_progress=False):
+    def _stub_ragas_evaluate(
+        *, dataset, metrics, llm=None, embeddings=None, callbacks=None, show_progress=False
+    ):
         """模拟 ragas.evaluate 并触发回调写入 Token 统计。"""
         assert callbacks and len(callbacks) == 1
         callbacks[0].on_llm_end(
@@ -216,6 +221,7 @@ def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> N
 def test_select_llm_endpoint_uses_catalog_priority() -> None:
     """验证 _select_llm_endpoint 按 catalog 优先级挑选首个可用端点。"""
     from types import SimpleNamespace
+
     from evals.rag_eval.ragas_eval import _select_llm_endpoint
 
     settings = SimpleNamespace(
@@ -226,7 +232,11 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
         base_url="https://cn.example/v1",
         api_key="k-cn",
     )
-    assert _select_llm_endpoint(settings) == ("https://bailian.example/v1", "k-bailian", "deepseek-v4.1-flash")
+    assert _select_llm_endpoint(settings) == (
+        "https://bailian.example/v1",
+        "k-bailian",
+        "deepseek-v4.1-flash",
+    )
 
     fallback_settings = SimpleNamespace(
         model="sensenova-6.8-flash",
@@ -235,4 +245,8 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
         base_url="https://cn.example/v1/",
         api_key="k-cn",
     )
-    assert _select_llm_endpoint(fallback_settings) == ("https://cn.example/v1", "k-cn", "sensenova-6.8-flash")
+    assert _select_llm_endpoint(fallback_settings) == (
+        "https://cn.example/v1",
+        "k-cn",
+        "sensenova-6.8-flash",
+    )

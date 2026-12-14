@@ -1,10 +1,12 @@
 """运行期与评测期共用的 Prompt 目录、渲染与校验工具。"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
 import hashlib
 import re
-from typing import Dict, Iterable, Literal, Mapping, Optional, Tuple
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Literal
 
 _PLACEHOLDER = re.compile(r"\{\{([a-zA-Z_][a-zA-Z0-9_]*)\}\}")
 
@@ -13,7 +15,7 @@ class PromptVariableError(ValueError):
     """渲染 Prompt 时缺少模板变量。"""
 
 
-def _render(template: Optional[str], values: Mapping[str, object]) -> Optional[str]:
+def _render(template: str | None, values: Mapping[str, object]) -> str | None:
     """用 ``{{name}}`` 占位符渲染模板；保留 JSON 花括号原样。"""
     if template is None:
         return None
@@ -50,8 +52,8 @@ class PromptSpec:
     version: str
     purpose: str
     model_tier: str = "fast"
-    system_template: Optional[str] = None
-    user_template: Optional[str] = None
+    system_template: str | None = None
+    user_template: str | None = None
     output_schema: str = "text"
 
     def __post_init__(self) -> None:
@@ -64,7 +66,7 @@ class PromptSpec:
         if self.system_template is None and self.user_template is None:
             raise ValueError("Prompt 至少需要 system_template 或 user_template")
 
-    def render(self, values: Mapping[str, object]) -> Tuple[Optional[str], Optional[str]]:
+    def render(self, values: Mapping[str, object]) -> tuple[str | None, str | None]:
         """返回渲染后的 ``(system, user)``；缺失变量直接报错。"""
         return _render(self.system_template, values), _render(self.user_template, values)
 
@@ -78,7 +80,7 @@ class PromptCatalog:
     """按 ID 注册、渲染和列出 Prompt。"""
 
     def __init__(self, specs: Iterable[PromptSpec]) -> None:
-        self._specs: Dict[str, PromptSpec] = {}
+        self._specs: dict[str, PromptSpec] = {}
         for spec in specs:
             if spec.id in self._specs:
                 raise ValueError(f"重复的 Prompt id：{spec.id}")
@@ -91,15 +93,15 @@ class PromptCatalog:
         except KeyError as exc:
             raise KeyError(f"未注册的 Prompt：{prompt_id}") from exc
 
-    def render(self, prompt_id: str, values: Mapping[str, object]) -> Tuple[Optional[str], Optional[str]]:
+    def render(self, prompt_id: str, values: Mapping[str, object]) -> tuple[str | None, str | None]:
         """按 ID 渲染 Prompt。"""
         return self.get(prompt_id).render(values)
 
-    def all(self) -> Tuple[PromptSpec, ...]:
+    def all(self) -> tuple[PromptSpec, ...]:
         """按 ID 排序返回全部 Prompt。"""
         return tuple(self._specs[key] for key in sorted(self._specs))
 
-    def checksums(self) -> Dict[str, str]:
+    def checksums(self) -> dict[str, str]:
         """返回 ID 到模板摘要的映射。"""
         return {spec.id: spec.checksum() for spec in self.all()}
 

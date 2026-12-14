@@ -1,20 +1,26 @@
 """合成评审材料、人工盲标边界与逐维配对口径。"""
-from copy import deepcopy
+
 import json
+from copy import deepcopy
 from unittest.mock import Mock
 
 import pytest
-
 from evals.agent_eval import review
 
-
 CASE = {
-    "id": "SYN-REVIEW", "name": "合成报价", "prompt": "报价和采购限制是什么？", "required_sections": ["报价"],
+    "id": "SYN-REVIEW",
+    "name": "合成报价",
+    "prompt": "报价和采购限制是什么？",
+    "required_sections": ["报价"],
     "reference_facts": [{"id": "price", "any_of": ["28 元"], "evidence_ids": ["S1"]}],
 }
 OBS = {
-    "case_id": CASE["id"], "system_status": "COMPLETED", "report": "该渠道暂无报价。",
-    "tool_calls": [{"tool_name": "search_web", "status": "empty", "data_count": 0, "dispatched": True}],
+    "case_id": CASE["id"],
+    "system_status": "COMPLETED",
+    "report": "该渠道暂无报价。",
+    "tool_calls": [
+        {"tool_name": "search_web", "status": "empty", "data_count": 0, "dispatched": True}
+    ],
 }
 
 
@@ -27,9 +33,16 @@ def write_replay(tmp_path, source="synthetic", observations=None):
         observations: 回放观测记录列表。
     """
     path = tmp_path / "replay.json"
-    path.write_text(json.dumps({
-        "source": source, "schema_version": 1, "observations": [OBS] if observations is None else observations,
-    }), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {
+                "source": source,
+                "schema_version": 1,
+                "observations": [OBS] if observations is None else observations,
+            }
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -46,7 +59,10 @@ def test_blind_review_and_model_are_independent(tmp_path):
     row["notes"] = "保密仲裁意见"
     row["labels"]["relevance"] = False
     client = Mock()
-    client.chat_json.return_value = {"labels": {"relevance": True, "gap_disclosure": True}, "reason": "说明有报价缺口"}
+    client.chat_json.return_value = {
+        "labels": {"relevance": True, "gap_disclosure": True},
+        "reason": "说明有报价缺口",
+    }
     model = review.model_sheet(sheet, client)
     payload = json.loads(client.chat_json.call_args.args[0])
     assert "保密仲裁意见" not in json.dumps(payload, ensure_ascii=False)
@@ -54,7 +70,12 @@ def test_blind_review_and_model_are_independent(tmp_path):
     assert model["rows"][0]["error"] is None
     assert "material" not in model["rows"][0]
     metrics = review.agreement(sheet, model)
-    assert metrics["dimensions"]["relevance"] == {"applicable": 1, "paired": 1, "agree": 0, "rate": 0}
+    assert metrics["dimensions"]["relevance"] == {
+        "applicable": 1,
+        "paired": 1,
+        "agree": 0,
+        "rate": 0,
+    }
     assert metrics["dimensions"]["gap_disclosure"]["rate"] is None
     assert metrics["disagreements"] == [{"case_id": CASE["id"], "dimension": "relevance"}]
     row["labels"]["gap_disclosure"] = True
@@ -104,10 +125,14 @@ def test_only_review_applicable_dimensions_and_reject_non_synthetic(tmp_path):
     """
     with pytest.raises(ValueError):
         review.blind_sheet(write_replay(tmp_path, source="live"), [CASE])
-    sheet = review.blind_sheet(write_replay(tmp_path, observations=[{**OBS, "tool_calls": []}]), [CASE])
+    sheet = review.blind_sheet(
+        write_replay(tmp_path, observations=[{**OBS, "tool_calls": []}]), [CASE]
+    )
     assert list(sheet["rows"][0]["labels"]) == ["relevance"]
     with pytest.raises(ValueError, match="参考事实或交付要求"):
-        review.blind_sheet(write_replay(tmp_path), [{"id": CASE["id"], "name": "无参考", "prompt": "无参考"}])
+        review.blind_sheet(
+            write_replay(tmp_path), [{"id": CASE["id"], "name": "无参考", "prompt": "无参考"}]
+        )
 
 
 def test_default_cli_generates_only_private_human_sheet(tmp_path, monkeypatch):
@@ -118,7 +143,9 @@ def test_default_cli_generates_only_private_human_sheet(tmp_path, monkeypatch):
         monkeypatch: pytest 提供的补丁夹具，用于替换属性或环境变量。
     """
     monkeypatch.setattr(review, "AGENT_BENCHMARK_CASES", [CASE])
-    assert review.main(["--replay", str(write_replay(tmp_path)), "--output-dir", str(tmp_path)]) == 0
+    assert (
+        review.main(["--replay", str(write_replay(tmp_path)), "--output-dir", str(tmp_path)]) == 0
+    )
     human = next(tmp_path.glob("review-*/human.json"))
     assert human.parent.stat().st_mode & 0o077 == 0
     assert not human.with_name("model.json").exists()

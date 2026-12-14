@@ -1,4 +1,5 @@
 """Markdown 原件上传、解析与按原格式展示的契约测试。"""
+
 from __future__ import annotations
 
 import pytest
@@ -9,7 +10,7 @@ from taozhi.infrastructure.knowledge.ingest import parse, validate_upload
 
 def test_markdown_upload_and_parse() -> None:
     """Markdown 原件按 UTF-8 保存正文，并作为单页文档解析。"""
-    data = "# 退款政策\n\n签收后 7 天内可无理由退货。\n".encode("utf-8")
+    data = "# 退款政策\n\n签收后 7 天内可无理由退货。\n".encode()
     mime = validate_upload("退款政策.md", data)
     assert mime == "text/markdown"
     body, pages = parse(data, mime)

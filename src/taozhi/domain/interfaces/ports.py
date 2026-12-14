@@ -1,4 +1,5 @@
 """数据端口注册表：组合根注入，接口与后台任务读取。"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -17,6 +18,7 @@ def _get(name: str, label: str) -> Any:
     if store is None:
         raise RuntimeError(f"{label} store 未配置；请在组合根注入")
     return store
+
 
 def configure_services_store(store: Any) -> None:
     """注入 services 数据端口。"""

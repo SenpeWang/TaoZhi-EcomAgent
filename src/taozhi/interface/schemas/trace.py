@@ -1,12 +1,12 @@
 """轨迹中心只读响应，显式限定允许跨用户展示的字段。"""
+
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
 
-from taozhi.domain.trace_diagnostic import DiagnosticCategory, DiagnosticOutcome
 from taozhi.domain.trace_activity import ActivityCategory, SpanKind
-
+from taozhi.domain.trace_diagnostic import DiagnosticCategory, DiagnosticOutcome
 
 TraceKind = Literal["ask", "bi", "research"]
 TraceState = Literal["queued", "running", "review", "completed", "cancelled", "failed", "rejected"]

@@ -1,16 +1,21 @@
 """受控企业内部经营指标与库存/订单快照查询 MCP 工具。"""
+
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from taozhi.domain.errors import Denied
-from taozhi.domain.tool_context import current_tool_principal
 from taozhi.domain.ranking import tokenize_zh
+from taozhi.domain.tool_context import current_tool_principal
 from taozhi.infrastructure.business_gateway import lookup as lookup_business_record
 from taozhi.infrastructure.persistence.access_repo import can_read_metric
 from taozhi.infrastructure.persistence.bi_repo import get_published_metric_by_key
 from taozhi.infrastructure.persistence.database import database_connection
-from taozhi.infrastructure.persistence.metric_execution import execute_metric, jsonable_rows, list_metrics
+from taozhi.infrastructure.persistence.metric_execution import (
+    execute_metric,
+    jsonable_rows,
+    list_metrics,
+)
 
 
 def _require_principal() -> Any:
@@ -21,7 +26,7 @@ def _require_principal() -> Any:
     return principal
 
 
-def list_business_metrics(limit: int = 30) -> List[Dict[str, Any]]:
+def list_business_metrics(limit: int = 30) -> list[dict[str, Any]]:
     """列出当前主体有权查询的已发布经营指标目录。"""
     principal = _require_principal()
     safe_limit = max(1, min(int(limit), 100))
@@ -48,8 +53,8 @@ def query_business_metrics(
     limit: int = 20,
     start_date: str = "",
     end_date: str = "",
-    filters: Optional[Dict[str, str]] = None,
-) -> Dict[str, Any]:
+    filters: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """在权限控制下查询企业已发布经营指标，支持维度过滤与自定义起止日期。"""
     principal = _require_principal()
     clean_key = str(metric_key or "").strip()
@@ -72,7 +77,11 @@ def query_business_metrics(
             scored: list[tuple[float, dict]] = []
             for item in visible:
                 haystack = " ".join(
-                    [str(item.get("metric_key") or ""), str(item.get("name") or ""), " ".join(item.get("aliases") or [])]
+                    [
+                        str(item.get("metric_key") or ""),
+                        str(item.get("name") or ""),
+                        " ".join(item.get("aliases") or []),
+                    ]
                 )
                 if item.get("name") and str(item["name"]) in clean_query:
                     scored.append((2.0, item))
@@ -94,7 +103,7 @@ def query_business_metrics(
             scored.sort(key=lambda pair: -pair[0])
             metric = scored[0][1]
 
-    time_range: Dict[str, Any] = {"days": safe_days}
+    time_range: dict[str, Any] = {"days": safe_days}
     if str(start_date or "").strip() and str(end_date or "").strip():
         time_range = {"start": str(start_date).strip(), "end": str(end_date).strip()}
 
@@ -122,7 +131,7 @@ def query_business_metrics(
     }
 
 
-def query_internal_inventory(kind: str, identifier: str) -> Dict[str, Any]:
+def query_internal_inventory(kind: str, identifier: str) -> dict[str, Any]:
     """在权限控制下查询企业内部单品实时库存/售价或订单状态快照。"""
     principal = _require_principal()
     clean_kind = str(kind or "").strip()

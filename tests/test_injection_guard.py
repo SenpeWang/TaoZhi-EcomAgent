@@ -2,6 +2,7 @@
 
 MCP 工具链路与旧 API 一并下线，这里只留与生产链路相关的注入检测。
 """
+
 from taozhi.domain.text_guard import detect_injection, sanitize
 
 

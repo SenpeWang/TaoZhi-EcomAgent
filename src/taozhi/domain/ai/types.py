@@ -1,8 +1,10 @@
 """AI 层公共类型：模型、上下文、消息、工具、事件与用量。"""
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal, Mapping
+from typing import Any, Literal
 
 
 @dataclass(frozen=True)

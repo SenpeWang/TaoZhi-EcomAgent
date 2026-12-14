@@ -1,4 +1,5 @@
 """智能问答、历史调研会话只读查询、任务控制流（取消/重试/审核/SSE）与工具路由。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -9,11 +10,11 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
 from taozhi.application.services import task_output, task_service, tool_service
-from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.errors import Denied
+from taozhi.domain.interfaces.ports import get_services_store
+from taozhi.interface.auth import identity
 from taozhi.interface.schemas.common import Decision
 from taozhi.interface.schemas.task import Question, TaskFeedbackInput, Tool
-from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api", tags=["tasks"])
 
@@ -26,8 +27,11 @@ def ask(
     store=Depends(get_services_store),
 ):
     """提交智能问答任务，内容密级由当前登录主体权限自动确定。"""
-    data = payload.model_dump(exclude={"question", "kind", "node_id", "input_level", "conversation_id"})
-    return task_service.submit_task(store,
+    data = payload.model_dump(
+        exclude={"question", "kind", "node_id", "input_level", "conversation_id"}
+    )
+    return task_service.submit_task(
+        store,
         p,
         question=payload.question,
         node_id=payload.node_id,
@@ -88,18 +92,25 @@ def retry_task(task_id: str, p=Depends(identity), store=Depends(get_services_sto
 @router.post("/tasks/{task_id}/review")
 def review(task_id: str, payload: Decision, p=Depends(identity), store=Depends(get_services_store)):
     """人工审核待确认的业务答案。"""
-    return task_service.review_task(store, p, task_id, approve=payload.approve, comment=payload.comment)
+    return task_service.review_task(
+        store, p, task_id, approve=payload.approve, comment=payload.comment
+    )
 
 
 @router.get("/tasks/{task_id}/events")
 async def events(
-    task_id: str, request: Request, after: int = Query(0, ge=0, le=2**63 - 1),
-    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0, le=2**63 - 1), p=Depends(identity),
+    task_id: str,
+    request: Request,
+    after: int = Query(0, ge=0, le=2**63 - 1),
+    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0, le=2**63 - 1),
+    p=Depends(identity),
     store=Depends(get_services_store),
 ):
     """按稳定游标实时投递阶段和正文，支持浏览器重连后续读及终态回源。"""
     start = max(after, last_event_id or 0)
-    initial = await asyncio.to_thread(task_output.read_stream_page, store, p, task_id, start, draft_visible=start > 0)
+    initial = await asyncio.to_thread(
+        task_output.read_stream_page, store, p, task_id, start, draft_visible=start > 0
+    )
 
     def frame(event: str, data: dict) -> str:
         """把事件记录编码为 SSE 帧。
@@ -158,8 +169,15 @@ async def events(
             try:
                 current = await asyncio.to_thread(identity, request)
                 check_idle = time.monotonic() - checked_at >= 5
-                page = await asyncio.to_thread(task_output.read_stream_page, store, current, task_id, page.cursor,
-                                               draft_visible=displayed, check_idle=check_idle)
+                page = await asyncio.to_thread(
+                    task_output.read_stream_page,
+                    store,
+                    current,
+                    task_id,
+                    page.cursor,
+                    draft_visible=displayed,
+                    check_idle=check_idle,
+                )
                 if check_idle or page.events:
                     checked_at = time.monotonic()
             except Denied:
@@ -167,10 +185,16 @@ async def events(
                 yield frame("done", {"id": task_id, "run_version": previous_version})
                 return
 
-    return StreamingResponse(stream(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.post("/tools")
 def tool(payload: Tool, p=Depends(identity), store=Depends(get_services_store)):
     """前端直接调用的受控业务查询或文档检索工具端点。"""
-    return tool_service.execute_tool(store, p, name=payload.name, query=payload.query, identifier=payload.identifier)
+    return tool_service.execute_tool(
+        store, p, name=payload.name, query=payload.query, identifier=payload.identifier
+    )

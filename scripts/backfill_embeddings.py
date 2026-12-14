@@ -13,6 +13,7 @@
 - 单事务写入：中途失败整体回滚，可安全重跑；只更新 embedding 列；
 - 含历史版本切片（检索只认 current_version，多算无害，保持全库口径一致）。
 """
+
 import argparse
 import sys
 from collections import defaultdict
@@ -31,7 +32,9 @@ def main() -> int:
         0 表示成功；2/3 表示嵌入服务不可用或维度不一致。
     """
     ap = argparse.ArgumentParser(description="按'文档标题+正文'口径全量重算 chunks.embedding")
-    ap.add_argument("--batch", type=int, default=64, help="每批送嵌入服务的切片数（服务端内部再按 32 条分批）")
+    ap.add_argument(
+        "--batch", type=int, default=64, help="每批送嵌入服务的切片数（服务端内部再按 32 条分批）"
+    )
     ap.add_argument("--dry-run", action="store_true", help="只统计规模，不写库")
     args = ap.parse_args()
 
@@ -39,7 +42,10 @@ def main() -> int:
     bootstrap_runtime()
     store = get_document_store()
     if not get_services_store().embedding.available():
-        print(f"嵌入服务不可用（{cfg.embed_service_url} 探测失败），终止；不写半成品向量", file=sys.stderr)
+        print(
+            f"嵌入服务不可用（{cfg.embed_service_url} 探测失败），终止；不写半成品向量",
+            file=sys.stderr,
+        )
         return 2
 
     with store.connection() as conn:
@@ -57,15 +63,18 @@ def main() -> int:
     with store.connection() as conn:
         for tenant_id, items in by_tenant.items():
             for start in range(0, len(items), args.batch):
-                batch = items[start:start + args.batch]
+                batch = items[start : start + args.batch]
                 vecs = store.index_cache.encode_index(
-                    conn, tenant_id, [(r["title"], r["text"]) for r in batch])
+                    conn, tenant_id, [(r["title"], r["text"]) for r in batch]
+                )
                 if vecs is None:
                     print(f"批次 {tenant_id}/{start} 嵌入服务不可用，终止", file=sys.stderr)
                     return 3
                 if vecs.shape[1] != DIM:
-                    print(f"嵌入维度 {vecs.shape[1]} 与 PG 列 vector({DIM}) 不一致，终止",
-                          file=sys.stderr)
+                    print(
+                        f"嵌入维度 {vecs.shape[1]} 与 PG 列 vector({DIM}) 不一致，终止",
+                        file=sys.stderr,
+                    )
                     return 3
                 for r, v in zip(batch, vecs):
                     store.document_repo.update_chunk_embedding(conn, r["id"], v)

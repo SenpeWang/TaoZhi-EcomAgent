@@ -1,7 +1,9 @@
 """企业知识问答四节点受控检索、单次流式生成与防幻觉定稿状态机（v4）。"""
+
 from __future__ import annotations
 
 from taozhi.application.common.task_guard import traced_node
+
 from .generator import generate_answer
 from .phases import TRANSITIONS, RagNode, route_after_retrieve
 from .planner import plan_query

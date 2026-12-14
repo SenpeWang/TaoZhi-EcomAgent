@@ -1,18 +1,22 @@
 """生产级工作流韧性、断点中断重答与事件流水可见性验收测试。"""
+
 from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-from taozhi.infrastructure.persistence.database import database_connection, fetch_one
-from taozhi.interface.api import app
-from taozhi.infrastructure.persistence.job_repo import present_job
+
 from taozhi.infrastructure.persistence.access_repo import load_principal
+from taozhi.infrastructure.persistence.database import database_connection, fetch_one
+from taozhi.infrastructure.persistence.job_repo import present_job
+from taozhi.interface.api import app
 
 
 def _get_client_and_job():
     """以管理员登录并提交调研任务，返回客户端与任务标识。"""
     client = TestClient(app)
-    login_res = client.post("/api/auth/login", json={"username": "admin", "password": "taozhi2026eval"})
+    login_res = client.post(
+        "/api/auth/login", json={"username": "admin", "password": "taozhi2026eval"}
+    )
     if login_res.status_code != 200:
         login_res = client.post("/api/auth/login", json={"username": "admin", "password": "123456"})
     assert login_res.status_code == 200, login_res.text
@@ -53,6 +57,7 @@ def test_present_job_returns_task_events():
 def test_task_cancellation_and_retry_flow(monkeypatch):
     """测试任务在取消后可安全发起 retry（run_version 递增并按 Kafka 开关投递 Outbox）。"""
     from dataclasses import replace
+
     from taozhi.config import load_config
     from taozhi.infrastructure.persistence import job_repo
 
@@ -86,7 +91,10 @@ def test_task_cancellation_and_retry_flow(monkeypatch):
     with database_connection() as c:
         outbox_row = fetch_one(c, "SELECT * FROM task_outbox WHERE job_id=%s", (job_id,))
         assert outbox_row is not None
-        c.execute("UPDATE jobs SET state=%s, run_version=%s WHERE id=%s", (orig_state, orig_version, job_id))
+        c.execute(
+            "UPDATE jobs SET state=%s, run_version=%s WHERE id=%s",
+            (orig_state, orig_version, job_id),
+        )
         c.execute("DELETE FROM task_outbox WHERE job_id=%s", (job_id,))
 
 

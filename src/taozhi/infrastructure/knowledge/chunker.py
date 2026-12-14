@@ -1,4 +1,5 @@
 """基础设施级结构感知切片与精确 Token 计数：基于 tiktoken 与 langchain-text-splitters。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,10 +8,9 @@ import re
 import threading
 from collections import deque
 from collections.abc import Iterator
-from typing import List, Optional, Tuple
 
-from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 import tiktoken
+from langchain_text_splitters import MarkdownHeaderTextSplitter, RecursiveCharacterTextSplitter
 
 from taozhi.domain.context_budget import estimate_tokens
 from taozhi.domain.interfaces.documents import ChunkSpec, DocumentChunker
@@ -73,7 +73,7 @@ def _compose_chunk_prefix(context_header: str, breadcrumb: str) -> str:
     return " | ".join(parts)
 
 
-def _split_markdown_table(lines: List[str], max_tokens: int) -> List[str] | None:
+def _split_markdown_table(lines: list[str], max_tokens: int) -> list[str] | None:
     """切分超长 Markdown 表格，确保每片自动重复表头与分隔线。"""
     if len(lines) < 3 or not (lines[0].startswith("|") and _TABLE_SEP_RE.match(lines[1])):
         return None
@@ -81,7 +81,7 @@ def _split_markdown_table(lines: List[str], max_tokens: int) -> List[str] | None
     header_tokens = count_tokens(header)
     if header_tokens >= max_tokens:
         return None
-    packed: List[str] = []
+    packed: list[str] = []
     current = header
     current_tokens = header_tokens
     for row in lines[2:]:
@@ -98,7 +98,9 @@ def _split_markdown_table(lines: List[str], max_tokens: int) -> List[str] | None
     return packed or None
 
 
-def _split_long_block(block: str, max_tokens: int, text_splitter: RecursiveCharacterTextSplitter) -> List[str]:
+def _split_long_block(
+    block: str, max_tokens: int, text_splitter: RecursiveCharacterTextSplitter
+) -> list[str]:
     """对超出预算的块优先按完整表格行切分，其余交由 RecursiveCharacterTextSplitter。"""
     if count_tokens(block) <= max_tokens:
         return [block]
@@ -109,7 +111,7 @@ def _split_long_block(block: str, max_tokens: int, text_splitter: RecursiveChara
     parts = [part.strip() for part in text_splitter.split_text(block) if part.strip()]
     if parts and all(count_tokens(part) <= max_tokens for part in parts):
         return parts
-    hard_parts: List[str] = []
+    hard_parts: list[str] = []
     for unit in parts or [block]:
         if count_tokens(unit) <= max_tokens:
             hard_parts.append(unit)
@@ -128,9 +130,11 @@ def _split_long_block(block: str, max_tokens: int, text_splitter: RecursiveChara
     return hard_parts
 
 
-def _structural_blocks(section_text: str, max_tokens: int, text_splitter: RecursiveCharacterTextSplitter) -> List[str]:
+def _structural_blocks(
+    section_text: str, max_tokens: int, text_splitter: RecursiveCharacterTextSplitter
+) -> list[str]:
     """保持代码围栏与 Markdown 表格边界完整地拆出可打包段落单元。"""
-    blocks: List[str] = []
+    blocks: list[str] = []
     for part in _FENCE_RE.split(section_text):
         part = part.strip()
         if not part:
@@ -146,7 +150,7 @@ def _structural_blocks(section_text: str, max_tokens: int, text_splitter: Recurs
     return blocks
 
 
-def _update_heading_stack(heading_stack: List[str], metadata: dict) -> bool:
+def _update_heading_stack(heading_stack: list[str], metadata: dict) -> bool:
     """根据 MarkdownHeaderTextSplitter 抽取的标题层级更新跨页标题面包屑栈。"""
     has_heading = False
     for index, key in enumerate(("h1", "h2", "h3")):
@@ -174,7 +178,7 @@ class StructureAwareChunker(DocumentChunker):
         raw_text: str,
         max_tokens: int,
         overlap_tokens: int,
-        heading_stack: List[str],
+        heading_stack: list[str],
         context_header: str,
         text_splitter: RecursiveCharacterTextSplitter,
     ) -> Iterator[str]:
@@ -184,16 +188,22 @@ class StructureAwareChunker(DocumentChunker):
         sections = self._header_splitter.split_text(raw_text)
         if not sections:
             return
-        blocks: deque[Tuple[str, int]] = deque()
+        blocks: deque[tuple[str, int]] = deque()
         size = 0
         for section in sections:
             section_has_heading = _update_heading_stack(heading_stack, section.metadata or {})
             breadcrumb = " > ".join(part for part in heading_stack if part)
             for block in _structural_blocks(section.page_content, max_tokens, text_splitter):
-                is_heading_only = bool("\n" not in block.strip() and _HEADING_LINE_RE.match(block.strip()))
+                is_heading_only = bool(
+                    "\n" not in block.strip() and _HEADING_LINE_RE.match(block.strip())
+                )
                 active_crumb = breadcrumb if (section_has_heading or breadcrumb) else ""
                 prefix = _compose_chunk_prefix(context_header, active_crumb)
-                should_prefix = bool(prefix and (context_header.strip() or not is_heading_only) and prefix not in block)
+                should_prefix = bool(
+                    prefix
+                    and (context_header.strip() or not is_heading_only)
+                    and prefix not in block
+                )
                 effective_block = block
                 if should_prefix and not blocks:
                     candidate_prefix = f"[{prefix}]\n{block}"
@@ -203,7 +213,9 @@ class StructureAwareChunker(DocumentChunker):
                 separator = _SEPARATOR_TOKENS if blocks else 0
                 if blocks and size + separator + block_tokens > max_tokens:
                     yield "\n\n".join(item[0] for item in blocks)
-                    carry_limit = min(overlap_tokens, max(0, max_tokens - block_tokens - _SEPARATOR_TOKENS))
+                    carry_limit = min(
+                        overlap_tokens, max(0, max_tokens - block_tokens - _SEPARATOR_TOKENS)
+                    )
                     while blocks and size > carry_limit:
                         size -= blocks.popleft()[1]
                         if blocks:
@@ -249,7 +261,7 @@ class StructureAwareChunker(DocumentChunker):
             length_function=count_tokens,
             separators=_PROSE_SEPARATORS,
         )
-        result: List[ChunkSpec] = []
+        result: list[ChunkSpec] = []
         heading_stack = ["", "", ""]
         for page, raw_text in pages:
             for text in self._page_chunks(
@@ -261,6 +273,9 @@ class StructureAwareChunker(DocumentChunker):
                 text_splitter,
             ):
                 ordinal = len(result)
-                cid = "chunk_" + hashlib.sha256(f"{doc_id}:{version}:{ordinal}".encode()).hexdigest()[:24]
+                cid = (
+                    "chunk_"
+                    + hashlib.sha256(f"{doc_id}:{version}:{ordinal}".encode()).hexdigest()[:24]
+                )
                 result.append(ChunkSpec(chunk_id=cid, ordinal=ordinal, page=page, text=text))
         return result

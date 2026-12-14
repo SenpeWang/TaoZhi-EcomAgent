@@ -1,4 +1,5 @@
 """用户管理、组织架构与成员任职请求模型。"""
+
 from __future__ import annotations
 
 from typing import Literal

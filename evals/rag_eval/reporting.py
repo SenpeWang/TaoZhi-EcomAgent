@@ -1,4 +1,5 @@
 """RAG 评测报告指标收敛、看板打印、基线配对检验与门禁判定。"""
+
 from __future__ import annotations
 
 from evals import metrics
@@ -41,14 +42,17 @@ def _combine_sut_costs(*layers: dict) -> dict:
         "tokens_per_case": primary.get("tokens_per_case"),
         "tokens_per_uncached_case": primary.get("tokens_per_uncached_case"),
         "cache_hit_rate": primary.get("cache_hit_rate"),
-        "estimated_cache_tokens_saved": sum(int(x.get("estimated_cache_tokens_saved") or 0) for x in active),
+        "estimated_cache_tokens_saved": sum(
+            int(x.get("estimated_cache_tokens_saved") or 0) for x in active
+        ),
         "avg_attempts_per_uncached_case": primary.get("avg_attempts_per_uncached_case"),
         "json_retry_rate": primary.get("json_retry_rate"),
         "failover_rate": primary.get("failover_rate"),
         "llm_error_rate": primary.get("llm_error_rate"),
         "by_role": primary.get("by_role") or {},
         "retrieval": (layers[0].get("sut_cost") if layers and layers[0] else None) or None,
-        "adversarial": (layers[1].get("sut_cost") if len(layers) > 1 and layers[1] else None) or None,
+        "adversarial": (layers[1].get("sut_cost") if len(layers) > 1 and layers[1] else None)
+        or None,
         "behavior": (layers[2].get("sut_cost") if len(layers) > 2 and layers[2] else None) or None,
     }
 
@@ -77,7 +81,9 @@ def six_metrics(result: dict) -> dict:
             "answer_relevance": ragas_summary.get("answer_relevance"),
             "context_relevance": ragas_summary.get("context_relevance"),
             "faithfulness": ragas_summary.get("faithfulness"),
-        } if ragas_summary else None,
+        }
+        if ragas_summary
+        else None,
         "ci95": ret.get("ci95"),
         "mrr_ci95": ret.get("mrr_ci95"),
         "sut_token_cost": sut_summary or None,
@@ -85,11 +91,16 @@ def six_metrics(result: dict) -> dict:
             "total_tokens": judge_tokens or None,
             "cost_usd": round(judge_cost, 6) if judge_tokens else None,
             "tokens_per_case": c_judge.get("tokens_per_case"),
-        } if judge_tokens else None,
+        }
+        if judge_tokens
+        else None,
         "token_cost": {
-            "total_tokens": (sut_summary.get("total_tokens") if sut_summary else None) or (c_ret.get("total_tokens") or None),
+            "total_tokens": (sut_summary.get("total_tokens") if sut_summary else None)
+            or (c_ret.get("total_tokens") or None),
             "cost_usd": sut_summary.get("cost_usd") if sut_summary else c_ret.get("cost_usd"),
-            "tokens_per_case": sut_summary.get("tokens_per_case") if sut_summary else c_ret.get("tokens_per_case"),
+            "tokens_per_case": sut_summary.get("tokens_per_case")
+            if sut_summary
+            else c_ret.get("tokens_per_case"),
             "retrieval": c_ret or None,
             "judge": c_judge or None,
         },
@@ -111,16 +122,28 @@ def six_metrics(result: dict) -> dict:
             "sla_breach_rate": primary_slo.get("sla_breach_rate"),
             "stage_p50_ms": primary_slo.get("stage_p50_ms"),
             "stage_p95_ms": primary_slo.get("stage_p95_ms"),
-        } if primary_slo.get("n") else None,
+        }
+        if primary_slo.get("n")
+        else None,
         "reliability": {
-            "task_failure_rate": beh.get("task_failure_rate") if beh else adv.get("task_failure_rate"),
+            "task_failure_rate": beh.get("task_failure_rate")
+            if beh
+            else adv.get("task_failure_rate"),
             "timeout_rate": beh.get("timeout_rate") if beh else adv.get("timeout_rate"),
-            "es_fallback_rate": deg.get("es_fallback_rate") if deg else ret_deg.get("es_fallback_rate"),
-            "rerank_fallback_rate": deg.get("rerank_fallback_rate") if deg else ret_deg.get("rerank_fallback_rate"),
-            "ann_blocked_rate": deg.get("ann_blocked_rate") if deg else ret_deg.get("ann_blocked_rate"),
+            "es_fallback_rate": deg.get("es_fallback_rate")
+            if deg
+            else ret_deg.get("es_fallback_rate"),
+            "rerank_fallback_rate": deg.get("rerank_fallback_rate")
+            if deg
+            else ret_deg.get("rerank_fallback_rate"),
+            "ann_blocked_rate": deg.get("ann_blocked_rate")
+            if deg
+            else ret_deg.get("ann_blocked_rate"),
             "json_retry_rate": sut_summary.get("json_retry_rate"),
             "failover_rate": sut_summary.get("failover_rate"),
-            "pass_pow_k": beh.get("pass_pow_k") if beh.get("pass_pow_k") is not None else adv.get("pass_pow_k"),
+            "pass_pow_k": beh.get("pass_pow_k")
+            if beh.get("pass_pow_k") is not None
+            else adv.get("pass_pow_k"),
         },
         "quality_extended": {
             "citation_in_bounds_rate": (beh.get("citation") or {}).get("in_bounds_rate"),
@@ -134,6 +157,7 @@ def six_metrics(result: dict) -> dict:
 
 def print_six(six: dict) -> None:
     """生产级评测看板人类可读输出。"""
+
     def f(v, nd: int = 3) -> str:
         """格式化浮点指标，空值显示为破折号。"""
         return "—" if v is None else (f"{v:.{nd}f}" if isinstance(v, float) else str(v))
@@ -143,7 +167,7 @@ def print_six(six: dict) -> None:
         return "—" if v is None else f"{v * 100:.1f}%"
 
     r, nd, pr = six["recall@k"], six["ndcg@k"], six["precision@k"]
-    c, l = six["token_cost"], six["latency_s"]
+    c, latency_s = six["token_cost"], six["latency_s"]
     rg = six.get("ragas") or {}
     sut = six.get("sut_token_cost") or {}
     jdg = six.get("judge_token_cost") or {}
@@ -167,10 +191,16 @@ def print_six(six: dict) -> None:
         return f"{f(stat.get('mean'))}{ci_txt} (n={stat.get('n') or 0})"
 
     print("\n=== RAG 评测核心指标（Retrieval + Ragas）===")
-    print(f"1 Recall@K          @1 {f(r.get('1'))} | @3 {f(r.get('3'))} | @8 {f(r.get('8'))}{ci_s('recall@8')}")
-    print(f"2 Precision@K       @1 {f(pr.get('1'))} | @3 {f(pr.get('3'))} | @8 {f(pr.get('8'))}{ci_s('precision@8')}")
+    print(
+        f"1 Recall@K          @1 {f(r.get('1'))} | @3 {f(r.get('3'))} | @8 {f(r.get('8'))}{ci_s('recall@8')}"
+    )
+    print(
+        f"2 Precision@K       @1 {f(pr.get('1'))} | @3 {f(pr.get('3'))} | @8 {f(pr.get('8'))}{ci_s('precision@8')}"
+    )
     print(f"3 MRR               {f(six['mrr'])}")
-    print(f"4 NDCG@K            @1 {f(nd.get('1'))} | @3 {f(nd.get('3'))} | @8 {f(nd.get('8'))}{ci_s('ndcg@8')}")
+    print(
+        f"4 NDCG@K            @1 {f(nd.get('1'))} | @3 {f(nd.get('3'))} | @8 {f(nd.get('8'))}{ci_s('ndcg@8')}"
+    )
     print(f"5 Answer Relevance  {ragas_s('answer_relevance')}")
     print(f"6 Context Relevance {ragas_s('context_relevance')}")
     print(f"7 Faithfulness      {ragas_s('faithfulness')}")
@@ -203,8 +233,8 @@ def print_six(six: dict) -> None:
             f"（单题 {jdg.get('tokens_per_case')}，与 SUT 分账）"
         )
     print(
-        f"9 裸检索延迟(s)     p50 {f(l.get('p50'), 2)} | p95 {f(l.get('p95'), 2)}"
-        f" | 均值 {f(l.get('mean'), 2)} (n={l.get('n')})"
+        f"9 裸检索延迟(s)     p50 {f(latency_s.get('p50'), 2)} | p95 {f(latency_s.get('p95'), 2)}"
+        f" | 均值 {f(latency_s.get('mean'), 2)} (n={latency_s.get('n')})"
     )
     if e2e:
         print(
@@ -244,9 +274,7 @@ def _retrieval_series(layer: dict) -> dict:
 def _behavior_series(layer: dict) -> dict:
     """{case_id: 1/0}；只含真正走到 judge 的用例，权限拦截等不计入。"""
     return {
-        d["id"]: (1.0 if d.get("pass") else 0.0)
-        for d in (layer.get("detail") or [])
-        if d.get("id")
+        d["id"]: (1.0 if d.get("pass") else 0.0) for d in (layer.get("detail") or []) if d.get("id")
     }
 
 
@@ -265,15 +293,17 @@ def compare(current: dict, baseline: dict) -> list:
         res = metrics.paired_delta(base_vals, cur_vals)
         if res["delta"] is None:
             return
-        rows.append({
-            "metric": metric,
-            "n": res["n"],
-            "base": sum(base_vals) / len(base_vals),
-            "cur": sum(cur_vals) / len(cur_vals),
-            "delta": res["delta"],
-            "ci95": [res["ci95_low"], res["ci95_high"]],
-            "verdict": res["verdict"],
-        })
+        rows.append(
+            {
+                "metric": metric,
+                "n": res["n"],
+                "base": sum(base_vals) / len(base_vals),
+                "cur": sum(cur_vals) / len(cur_vals),
+                "delta": res["delta"],
+                "ci95": [res["ci95_low"], res["ci95_high"]],
+                "verdict": res["verdict"],
+            }
+        )
 
     cur_r = _retrieval_series(current.get("retrieval") or {})
     base_r = _retrieval_series(baseline.get("retrieval") or {})
@@ -355,14 +385,19 @@ def gate_check(six: dict) -> tuple:
 
 def compact_baseline_payload(result: dict) -> dict:
     """生成只含常用对比指标的基线快照，剥离逐例回答、引文与非常用指标。"""
-    out = {key: result.get(key) for key in ("schema_version", "at", "git", "scope", "dataset", "algorithm")}
+    out = {
+        key: result.get(key)
+        for key in ("schema_version", "at", "git", "scope", "dataset", "algorithm")
+    }
     per_case = []
     for item in (result.get("retrieval") or {}).get("per_case") or []:
         case_metrics = item.get("metrics") or {}
-        per_case.append({
-            "case_id": item.get("case_id"),
-            "metrics": {key: case_metrics.get(key) for key in RETRIEVAL_METRICS},
-        })
+        per_case.append(
+            {
+                "case_id": item.get("case_id"),
+                "metrics": {key: case_metrics.get(key) for key in RETRIEVAL_METRICS},
+            }
+        )
     behavior = result.get("behavior") or {}
     ragas_summary = behavior.get("ragas") or {}
     out["retrieval"] = {"per_case": per_case}
@@ -372,10 +407,7 @@ def compact_baseline_payload(result: dict) -> dict:
             for item in (behavior.get("detail") or [])
         ],
         "pass_rate": behavior.get("pass_rate"),
-        "ragas": {
-            key: {"mean": (ragas_summary.get(key) or {}).get("mean")}
-            for key in RAGAS_KEYS
-        },
+        "ragas": {key: {"mean": (ragas_summary.get(key) or {}).get("mean")} for key in RAGAS_KEYS},
     }
     adversarial = result.get("adversarial") or {}
     out["adversarial"] = {
@@ -384,10 +416,7 @@ def compact_baseline_payload(result: dict) -> dict:
     }
     six = result.get("six_metrics") or {}
     out["six_metrics"] = {
-        "ragas": {
-            key: {"mean": (ragas_summary.get(key) or {}).get("mean")}
-            for key in RAGAS_KEYS
-        },
+        "ragas": {key: {"mean": (ragas_summary.get(key) or {}).get("mean")} for key in RAGAS_KEYS},
         "adversarial": {"pass_rate": adversarial.get("pass_rate")},
         "latency_e2e_s": {"p95": (six.get("latency_e2e_s") or {}).get("p95")},
         "token_cost": {"total_tokens": (six.get("token_cost") or {}).get("total_tokens")},

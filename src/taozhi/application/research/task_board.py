@@ -1,15 +1,16 @@
 """调研任务板应用服务：把执行态写入持久任务板。"""
+
 from __future__ import annotations
 
-
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict
-from typing import Any, Iterator, Sequence
+from typing import Any
 
 from taozhi.domain.research import SubagentTaskSpec
 
-_CURRENT: ContextVar["TaskBoard | None"] = ContextVar("research_task_board", default=None)
+_CURRENT: ContextVar[TaskBoard | None] = ContextVar("research_task_board", default=None)
 
 
 def _brief(spec: SubagentTaskSpec) -> dict[str, Any]:
@@ -65,11 +66,15 @@ class TaskBoard:
         """把任务置为 done 并写入结果。"""
         return self._finish(task_key, "done", result=result)
 
-    def fail(self, task_key: str, error: str, result: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def fail(
+        self, task_key: str, error: str, result: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         """把任务置为 failed。"""
         return self._finish(task_key, "failed", result=result, error=error)
 
-    def block(self, task_key: str, error: str, result: dict[str, Any] | None = None) -> dict[str, Any] | None:
+    def block(
+        self, task_key: str, error: str, result: dict[str, Any] | None = None
+    ) -> dict[str, Any] | None:
         """把任务置为 blocked（缺输入/依赖）。"""
         return self._finish(task_key, "blocked", result=result, error=error)
 

@@ -1,11 +1,12 @@
 """文档切分、分词、版本时效与多实体多样性排序纯领域算法（无配置/IO依赖）。"""
+
 from __future__ import annotations
 
 import hashlib
 import re
 from collections import deque
 from collections.abc import Iterator
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any
 
 from .context_budget import TokenProfile, estimate_tokens
 from .entity_extraction import extract_entities
@@ -16,12 +17,16 @@ _FENCE_RE = re.compile(r"(```[\s\S]*?```)", re.MULTILINE)
 _HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
 _TABLE_SEP_RE = re.compile(r"^\|(?:\s*:?-+:?\s*\|)+\s*$")
 _HISTORY_QUERY_RE = re.compile(r"什么时候|以前|旧版|历史|差异|区别|变更|调整|改了")
-_VERSION_TAG_RE = re.compile(r"(?<![A-Za-z0-9])V([0-9]{1,9}(?:\.[0-9]{1,9})*)(?![A-Za-z0-9])", re.IGNORECASE)
+_VERSION_TAG_RE = re.compile(
+    r"(?<![A-Za-z0-9])V([0-9]{1,9}(?:\.[0-9]{1,9})*)(?![A-Za-z0-9])", re.IGNORECASE
+)
 _DATE_TAG_RE = re.compile(r"(\d{4}-\d{2}-\d{2})")
-_BASE_TITLE_STRIP_RE = re.compile(r"(?:V\d+(?:\.\d+)*|\d{4}-\d{2}-\d{2}|（[^）]*）|\([^\)]*\)|\s+)", re.IGNORECASE)
+_BASE_TITLE_STRIP_RE = re.compile(
+    r"(?:V\d+(?:\.\d+)*|\d{4}-\d{2}-\d{2}|（[^）]*）|\([^\)]*\)|\s+)", re.IGNORECASE
+)
 
 
-def tokenize_zh(text: str) -> List[str]:
+def tokenize_zh(text: str) -> list[str]:
     """中文分词并返回规范化词条列表。"""
     import jieba
 
@@ -33,7 +38,7 @@ DEFAULT_TOKEN_PROFILE = TokenProfile(cjk_weight=1.0, other_chars_per_token=3.5)
 _SEPARATOR_TOKENS = 1
 
 
-def _take_prefix(text: str, max_tokens: int, profile: TokenProfile) -> Tuple[str, str]:
+def _take_prefix(text: str, max_tokens: int, profile: TokenProfile) -> tuple[str, str]:
     """按 Token 预算二分切出最长前缀，返回 (前缀, 剩余)。
 
     Args:
@@ -54,7 +59,9 @@ def _take_prefix(text: str, max_tokens: int, profile: TokenProfile) -> Tuple[str
     return text[:low], text[low:]
 
 
-def _split_markdown_table(lines: List[str], max_tokens: int, profile: TokenProfile) -> List[str] | None:
+def _split_markdown_table(
+    lines: list[str], max_tokens: int, profile: TokenProfile
+) -> list[str] | None:
     """识别 Markdown 表格并在超预算切分时在每个新片重复表头与分隔线。"""
     if len(lines) < 3 or not (lines[0].startswith("|") and _TABLE_SEP_RE.match(lines[1])):
         return None
@@ -62,7 +69,7 @@ def _split_markdown_table(lines: List[str], max_tokens: int, profile: TokenProfi
     header_tokens = estimate_tokens(header, profile=profile)
     if header_tokens >= max_tokens:
         return None
-    packed: List[str] = []
+    packed: list[str] = []
     current = header
     current_tokens = header_tokens
     for row in lines[2:]:
@@ -79,7 +86,7 @@ def _split_markdown_table(lines: List[str], max_tokens: int, profile: TokenProfi
     return packed or None
 
 
-def _split_long_block(block: str, max_tokens: int, profile: TokenProfile) -> List[str]:
+def _split_long_block(block: str, max_tokens: int, profile: TokenProfile) -> list[str]:
     """对超出预算的单块按表格表头、换行或中文句末标点细分，尽量不截断完整行或句子。"""
     if estimate_tokens(block, profile=profile) <= max_tokens:
         return [block]
@@ -87,7 +94,7 @@ def _split_long_block(block: str, max_tokens: int, profile: TokenProfile) -> Lis
     table_chunks = _split_markdown_table(raw_lines, max_tokens, profile)
     if table_chunks is not None:
         return table_chunks
-    units: List[str] = []
+    units: list[str] = []
     for line in raw_lines:
         if estimate_tokens(line, profile=profile) <= max_tokens:
             units.append(line)
@@ -103,7 +110,7 @@ def _split_long_block(block: str, max_tokens: int, profile: TokenProfile) -> Lis
             while remaining:
                 prefix, remaining = _take_prefix(remaining, max_tokens, profile)
                 units.append(prefix)
-    packed: List[str] = []
+    packed: list[str] = []
     current = ""
     current_tokens = 0
     for unit in units:
@@ -120,9 +127,9 @@ def _split_long_block(block: str, max_tokens: int, profile: TokenProfile) -> Lis
     return packed
 
 
-def _structural_blocks(text: str, max_tokens: int, profile: TokenProfile) -> List[str]:
+def _structural_blocks(text: str, max_tokens: int, profile: TokenProfile) -> list[str]:
     """保持代码块、表格块与段落边界完整地拆出基础语义单元。"""
-    blocks: List[str] = []
+    blocks: list[str] = []
     for part in _FENCE_RE.split(text):
         part = part.strip()
         if not part:
@@ -152,17 +159,19 @@ def _page_chunks(
     max_tokens: int,
     overlap_tokens: int,
     profile: TokenProfile,
-    heading_stack: Optional[List[str]] = None,
+    heading_stack: list[str] | None = None,
     context_header: str = "",
 ) -> Iterator[str]:
     """在页内聚合完整段落，跟踪章节标题面包屑与文档上下文并保留结尾重叠。"""
     trail = heading_stack if heading_stack is not None else ["", "", ""]
-    blocks: deque[Tuple[str, int]] = deque()
+    blocks: deque[tuple[str, int]] = deque()
     size = 0
     chunk_breadcrumb = ""
     has_heading = False
     for block in _structural_blocks(text, max_tokens, profile):
-        heading_match = _HEADING_RE.match(block.splitlines()[0].strip()) if "\n" not in block.strip() else None
+        heading_match = (
+            _HEADING_RE.match(block.splitlines()[0].strip()) if "\n" not in block.strip() else None
+        )
         if heading_match:
             has_heading = True
             level = len(heading_match.group(1))
@@ -171,7 +180,9 @@ def _page_chunks(
                 trail[idx] = ""
             chunk_breadcrumb = " > ".join(part for part in trail if part)
         prefix = _compose_chunk_prefix(context_header, chunk_breadcrumb if has_heading else "")
-        should_prefix = bool(prefix and (context_header.strip() or not heading_match) and prefix not in block)
+        should_prefix = bool(
+            prefix and (context_header.strip() or not heading_match) and prefix not in block
+        )
         effective_block = block
         if should_prefix and not blocks:
             candidate_prefix = f"[{prefix}]\n{block}"
@@ -198,20 +209,20 @@ def _page_chunks(
 
 
 def split_document_chunks(
-    pages: List[Tuple[int, str]],
+    pages: list[tuple[int, str]],
     doc_id: str,
     version: int,
     max_tokens: int,
     overlap_tokens: int,
-    profile: Optional[TokenProfile] = None,
+    profile: TokenProfile | None = None,
     context_header: str = "",
-) -> List[dict]:
+) -> list[dict]:
     """按 token 预算、段落/表格/代码块边界聚合切片，注入文档上下文并保留相邻重叠。"""
     active_profile = profile or DEFAULT_TOKEN_PROFILE
     limit = max(64, int(max_tokens))
     overlap_budget = max(0, min(limit // 2, int(overlap_tokens)))
 
-    result: List[dict] = []
+    result: list[dict] = []
     heading_stack = ["", "", ""]
     for page, raw_text in pages:
         for text in _page_chunks(
@@ -223,8 +234,10 @@ def split_document_chunks(
             context_header=context_header,
         ):
             ordinal = len(result)
-            cid = "chunk_" + hashlib.sha256(f"{doc_id}:{version}:{ordinal}".encode()).hexdigest()[:24]
-            result.append(dict(id=cid, ordinal=ordinal, page=page, text=text))
+            cid = (
+                "chunk_" + hashlib.sha256(f"{doc_id}:{version}:{ordinal}".encode()).hexdigest()[:24]
+            )
+            result.append({"id": cid, "ordinal": ordinal, "page": page, "text": text})
     return result
 
 
@@ -247,7 +260,9 @@ def fuse_evidence_rounds(first: list[dict], second: list[dict], limit: int) -> l
                 continue
             seen.add(chunk_id)
             documents.setdefault(chunk_id, document)
-            prior_scores[chunk_id] = max(prior_scores.get(chunk_id, 0.0), float(document.get("score") or 0.0))
+            prior_scores[chunk_id] = max(
+                prior_scores.get(chunk_id, 0.0), float(document.get("score") or 0.0)
+            )
             scores[chunk_id] = scores.get(chunk_id, 0.0) + 1.0 / (RRF_K + rank)
     ranked_ids = sorted(
         scores,
@@ -255,15 +270,19 @@ def fuse_evidence_rounds(first: list[dict], second: list[dict], limit: int) -> l
         reverse=True,
     )
     return [
-        ({**documents[chunk_id], "score": round(scores[chunk_id], 4)} if "score" in documents[chunk_id] else documents[chunk_id])
+        (
+            {**documents[chunk_id], "score": round(scores[chunk_id], 4)}
+            if "score" in documents[chunk_id]
+            else documents[chunk_id]
+        )
         for chunk_id in ranked_ids[:limit]
     ]
 
 
-def dedup_chunks_by_text(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def dedup_chunks_by_text(chunks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """文本级去重：归一化指纹相同的切片只保留排序靠前的第一条。"""
     seen = set()
-    out: List[Dict[str, Any]] = []
+    out: list[dict[str, Any]] = []
     for c in chunks:
         key = norm_chunk_key(c["text"])
         if key in seen:
@@ -273,7 +292,7 @@ def dedup_chunks_by_text(chunks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return out
 
 
-def chunk_title(chunk: Dict[str, Any], allowed: Optional[Dict[str, Any]] = None) -> str:
+def chunk_title(chunk: dict[str, Any], allowed: dict[str, Any] | None = None) -> str:
     """读取切片所属文档标题。"""
     if chunk.get("doc_title"):
         return str(chunk["doc_title"])
@@ -285,16 +304,20 @@ def chunk_title(chunk: Dict[str, Any], allowed: Optional[Dict[str, Any]] = None)
 def version_tuple(title: str, text: str) -> tuple:
     """提取文档版本与生效日期元信息：(major_ver, date_str)。"""
     probe = f"{title}\n{text[:200]}"
-    versions = [tuple(int(part) for part in match.split(".")) for match in _VERSION_TAG_RE.findall(probe)]
+    versions = [
+        tuple(int(part) for part in match.split(".")) for match in _VERSION_TAG_RE.findall(probe)
+    ]
     dates = _DATE_TAG_RE.findall(probe)
     return (max(versions, default=()), max(dates) if dates else "")
 
 
-def apply_recency_tiebreak(query: str, ranked: list, chunks: list, allowed: dict, boost: float) -> list:
+def apply_recency_tiebreak(
+    query: str, ranked: list, chunks: list, allowed: dict, boost: float
+) -> list:
     """非历史对比问句下，同系列多版本文档温和提升最新版本权重。"""
     if boost <= 0 or len(ranked) < 2 or _HISTORY_QUERY_RE.search(query):
         return ranked
-    families: Dict[str, Dict[str, tuple]] = {}
+    families: dict[str, dict[str, tuple]] = {}
     for i, _ in ranked:
         c = chunks[int(i)]
         title = chunk_title(c, allowed)
@@ -305,7 +328,7 @@ def apply_recency_tiebreak(query: str, ranked: list, chunks: list, allowed: dict
         if ver != ((), ""):
             families.setdefault(base, {})[c["document_id"]] = ver
 
-    multi_ver_docs: Dict[str, float] = {}
+    multi_ver_docs: dict[str, float] = {}
     for _, doc_vers in families.items():
         unique_vers = set(doc_vers.values())
         if len(unique_vers) < 2:
@@ -351,7 +374,7 @@ def apply_entity_diversity(
 
     selected = []
     selected_indices = set()
-    per_doc: Dict[str, int] = {}
+    per_doc: dict[str, int] = {}
     for ent in entities:
         ent_u = ent.upper()
         picked = False
@@ -364,7 +387,9 @@ def apply_entity_diversity(
                 if did not in allowed or per_doc.get(did, 0) >= max_per_doc:
                     continue
                 title_u = chunk_title(c, allowed).upper()
-                matched = ent_u in title_u if title_only else ent_u in f"{title_u}\n{c['text']}".upper()
+                matched = (
+                    ent_u in title_u if title_only else ent_u in f"{title_u}\n{c['text']}".upper()
+                )
                 if matched:
                     selected.append((idx, score))
                     selected_indices.add(idx)

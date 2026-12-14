@@ -1,21 +1,29 @@
 """市场调研自治多智能体 LangGraph 编排图组装与执行入口。"""
-from __future__ import annotations
 
-from taozhi.domain import telemetry
+from __future__ import annotations
 
 import time
 import uuid
-from typing import Any, Callable, Dict, List, Optional
+from collections.abc import Callable
+from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
 from taozhi.application.agent.interfaces import AgentSessionPort, get_agent_session_factory
+from taozhi.application.memory.recall import recall_long_term
 from taozhi.config import get_settings
+from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.interfaces.memory import get_conversation_memory
-from taozhi.application.memory.recall import recall_long_term
 from taozhi.domain.research import ResearchStatus, StopReason
-from .hooks import RuntimeHooks, emit_progress, normalize_steering_item, register_hooks, unregister_hooks
+
+from .hooks import (
+    RuntimeHooks,
+    emit_progress,
+    normalize_steering_item,
+    register_hooks,
+    unregister_hooks,
+)
 from .lead_agent import lead_agent_node
 from .reporter import archive_research
 from .schemas import AutonomousAgentState
@@ -49,7 +57,9 @@ def _recall_long_term(*, tenant_id: str, keyword: str, memory_recall: bool) -> l
     )
 
 
-def build_autonomous_agent_graph(checkpointer: Any = None, *, require_checkpointer: bool = False) -> Any:
+def build_autonomous_agent_graph(
+    checkpointer: Any = None, *, require_checkpointer: bool = False
+) -> Any:
     """编译真·自治多智能体 Supervisor Loop 状态图。
 
     Args:
@@ -94,12 +104,20 @@ def _resume_from_prior_checkpoint(
             telemetry.record_diagnostic("storage.checkpoint", "skipped", exc)
             vals = {}
         if vals and (vals.get("evidence_pool") or vals.get("outline") or vals.get("audit_trail")):
-            for list_k in ("evidence_pool", "invalidated_evidence_ids", "outline", "audit_trail", "artifacts"):
+            for list_k in (
+                "evidence_pool",
+                "invalidated_evidence_ids",
+                "outline",
+                "audit_trail",
+                "artifacts",
+            ):
                 if vals.get(list_k):
                     init_state[list_k] = list(vals.get(list_k) or [])
             if vals.get("working_memory"):
                 init_state["working_memory"] = dict(vals.get("working_memory") or {})
-            for txt, eid in zip(vals.get("steering_inbox") or [], vals.get("steering_event_ids") or []):
+            for txt, eid in zip(
+                vals.get("steering_inbox") or [], vals.get("steering_event_ids") or []
+            ):
                 if eid not in seen_init_ids:
                     seen_init_ids.add(eid)
                     init_state["steering_inbox"].append(txt)
@@ -107,21 +125,25 @@ def _resume_from_prior_checkpoint(
             prior_turn = int(vals.get("turn_count") or 0)
             if prior_turn > 0:
                 init_state["turn_count"] = min(prior_turn, max(0, max_turns - 1))
-            emit_progress(hooks, f"[system] [检查点续跑] 已从上一版本检查点恢复 {len(init_state['evidence_pool'])} 份黑板证据，继续推进", 5)
+            emit_progress(
+                hooks,
+                f"[system] [检查点续跑] 已从上一版本检查点恢复 {len(init_state['evidence_pool'])} 份黑板证据，继续推进",
+                5,
+            )
             break
 
 
 def _build_research_result_payload(
     *,
-    merged_state: Dict[str, Any],
+    merged_state: dict[str, Any],
     keyword: str,
     conversation_id: str,
     total_elapsed: float,
     session: AgentSessionPort,
     hooks: RuntimeHooks,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """聚合并发子智能体证据池与审计轨迹，同时沉淀 AgentSession 长效记忆。"""
-    subagents_trace: List[Dict[str, Any]] = []
+    subagents_trace: list[dict[str, Any]] = []
     for tr in merged_state.get("audit_trail", []):
         tool_records = tr.get("tools", [])
         subagents_trace.append(
@@ -145,16 +167,22 @@ def _build_research_result_payload(
                     for t in tool_records
                 ],
                 "scratch_files": tr["scratch_files"],
-                "summary": tool_records[0]["result_summary"] if tool_records else tr["decision_reason"],
+                "summary": tool_records[0]["result_summary"]
+                if tool_records
+                else tr["decision_reason"],
             }
         )
 
     invalidated = set(merged_state.get("invalidated_evidence_ids") or [])
-    active_ev = [ev for ev in (merged_state.get("evidence_pool") or []) if ev.get("evidence_id") not in invalidated]
-    web_items: List[Dict[str, Any]] = []
-    sourcing_items: List[Dict[str, Any]] = []
-    web_briefs: List[str] = []
-    sourcing_briefs: List[str] = []
+    active_ev = [
+        ev
+        for ev in (merged_state.get("evidence_pool") or [])
+        if ev.get("evidence_id") not in invalidated
+    ]
+    web_items: list[dict[str, Any]] = []
+    sourcing_items: list[dict[str, Any]] = []
+    web_briefs: list[str] = []
+    sourcing_briefs: list[str] = []
 
     for ev in active_ev:
         p_items = ev.get("platform_items") or {}
@@ -204,7 +232,9 @@ def _build_research_result_payload(
                     obj=str(ev["summary"])[: int(settings.memory_evidence_excerpt_chars)],
                     source=str(ev.get("evidence_id") or conversation_id or "research"),
                 )
-        emit_progress(hooks, f"[agent_end] 协同调研已完成，终审报告已生成（总耗时 {total_elapsed}s）", 100)
+        emit_progress(
+            hooks, f"[agent_end] 协同调研已完成，终审报告已生成（总耗时 {total_elapsed}s）", 100
+        )
 
     return {
         "report": merged_state.get("report", ""),
@@ -235,24 +265,24 @@ def execute_autonomous_agents(
     conversation_id: str = "",
     memory_recall: bool = True,
     checkpointer: Any = None,
-    emit_event_fn: Optional[Callable[[str, int], None]] = None,
-    initial_steering: Optional[List[Any]] = None,
+    emit_event_fn: Callable[[str, int], None] | None = None,
+    initial_steering: list[Any] | None = None,
     timeout_seconds: float = 180.0,
     max_turns: int = 5,
     max_parallel_subagents: int = 4,
     max_subagent_steps: int = 3,
     max_coordinator_tool_calls: int = 2,
-    check_cancel_fn: Optional[Callable[[], bool]] = None,
-    fetch_steering_fn: Optional[Callable[[], List[Any]]] = None,
+    check_cancel_fn: Callable[[], bool] | None = None,
+    fetch_steering_fn: Callable[[], list[Any]] | None = None,
     require_checkpointer: bool = False,
-    model_call_fn: Optional[Callable[[str, Dict[str, Any]], None]] = None,
-    result_delta_fn: Optional[Callable[[str], None]] = None,
-    result_reset_fn: Optional[Callable[[], None]] = None,
-    working_memory_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
+    model_call_fn: Callable[[str, dict[str, Any]], None] | None = None,
+    result_delta_fn: Callable[[str], None] | None = None,
+    result_reset_fn: Callable[[], None] | None = None,
+    working_memory_fn: Callable[[dict[str, Any]], None] | None = None,
     mandate_scope: str = "",
-    recovery_snapshot: Optional[Dict[str, Any]] = None,
-    save_recovery_fn: Optional[Callable[[Dict[str, Any]], None]] = None,
-) -> Dict[str, Any]:
+    recovery_snapshot: dict[str, Any] | None = None,
+    save_recovery_fn: Callable[[dict[str, Any]], None] | None = None,
+) -> dict[str, Any]:
     """在 AgentSession 与检查点保护下启动电商市场自主协同调研系统。
 
     Args:
@@ -288,10 +318,14 @@ def execute_autonomous_agents(
 
     hook_run_id = f"run_{uuid.uuid4().hex[:12]}"
     hooks = RuntimeHooks(
-        check_cancel_fn=check_cancel_fn, fetch_steering_fn=fetch_steering_fn,
-        emit_fn=emit_event_fn, model_call_fn=model_call_fn,
-        result_delta_fn=result_delta_fn, result_reset_fn=result_reset_fn,
-        working_memory_fn=working_memory_fn, save_recovery_fn=save_recovery_fn,
+        check_cancel_fn=check_cancel_fn,
+        fetch_steering_fn=fetch_steering_fn,
+        emit_fn=emit_event_fn,
+        model_call_fn=model_call_fn,
+        result_delta_fn=result_delta_fn,
+        result_reset_fn=result_reset_fn,
+        working_memory_fn=working_memory_fn,
+        save_recovery_fn=save_recovery_fn,
     )
     session = get_agent_session_factory().create(
         conversation_id=conversation_id or job_id or hook_run_id,
@@ -299,8 +333,8 @@ def execute_autonomous_agents(
     )
 
     started_at = time.time()
-    init_steering_texts: List[str] = []
-    init_steering_ids: List[str] = []
+    init_steering_texts: list[str] = []
+    init_steering_ids: list[str] = []
     seen_init_ids: set[str] = set()
     for raw_item in initial_steering or []:
         norm = normalize_steering_item(raw_item)
@@ -340,13 +374,20 @@ def execute_autonomous_agents(
         "artifacts": [],
         "report": "",
         "long_term_memory": _recall_long_term(
-            tenant_id=tenant_id, keyword=keyword, memory_recall=memory_recall),
+            tenant_id=tenant_id, keyword=keyword, memory_recall=memory_recall
+        ),
         "working_memory": {},
         "compactions": [],
         "context_stats": {},
     }
     if recovery_snapshot and isinstance(recovery_snapshot, dict):
-        for list_k in ("evidence_pool", "invalidated_evidence_ids", "outline", "audit_trail", "artifacts"):
+        for list_k in (
+            "evidence_pool",
+            "invalidated_evidence_ids",
+            "outline",
+            "audit_trail",
+            "artifacts",
+        ):
             if recovery_snapshot.get(list_k):
                 init_state[list_k] = list(recovery_snapshot.get(list_k) or [])
         if recovery_snapshot.get("working_memory"):
@@ -355,7 +396,9 @@ def execute_autonomous_agents(
         if prior_turn > 0:
             init_state["turn_count"] = min(prior_turn, max(0, max_turns - 1))
 
-    graph = build_autonomous_agent_graph(checkpointer=checkpointer, require_checkpointer=require_checkpointer)
+    graph = build_autonomous_agent_graph(
+        checkpointer=checkpointer, require_checkpointer=require_checkpointer
+    )
     _resume_from_prior_checkpoint(
         graph=graph,
         checkpointer=checkpointer,
@@ -369,9 +412,16 @@ def execute_autonomous_agents(
 
     thread_id = f"research_{job_id}_{run_version}" if job_id else f"research_{int(time.time())}"
     config = {"configurable": {"thread_id": thread_id}}
-    list_fields = ("steering_inbox", "steering_event_ids", "evidence_pool", "invalidated_evidence_ids",
-                   "audit_trail", "artifacts", "compactions")
-    merged_state: Dict[str, Any] = dict(init_state)
+    list_fields = (
+        "steering_inbox",
+        "steering_event_ids",
+        "evidence_pool",
+        "invalidated_evidence_ids",
+        "audit_trail",
+        "artifacts",
+        "compactions",
+    )
+    merged_state: dict[str, Any] = dict(init_state)
     for list_key in list_fields:
         merged_state[list_key] = list(init_state[list_key])
 

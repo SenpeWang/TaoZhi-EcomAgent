@@ -1,4 +1,5 @@
 """文档导入服务 TDD：使用 fake ports 验证用例，不访问数据库。"""
+
 from __future__ import annotations
 
 from taozhi.application.documents.import_service import DocumentImportService
@@ -8,6 +9,7 @@ from taozhi.infrastructure.knowledge.chunker import StructureAwareChunker
 
 class _Repo:
     """_Repo 测试桩。"""
+
     def __init__(self):
         """__init__ 测试桩。"""
         self.saved = []
@@ -31,6 +33,7 @@ class _Repo:
 
 class _Parser:
     """_Parser 测试桩。"""
+
     def parse(self, data: bytes, mime_type: str) -> ParsedDocument:
         """parse 测试桩。"""
         text = data.decode("utf-8")
@@ -39,6 +42,7 @@ class _Parser:
 
 class _Embeddings:
     """_Embeddings 测试桩。"""
+
     def encode(self, texts: list[str]) -> list[list[float]]:
         """encode 测试桩。"""
         return [[0.1, 0.2] for _ in texts]
@@ -46,6 +50,7 @@ class _Embeddings:
 
 class _Index:
     """_Index 测试桩。"""
+
     def __init__(self):
         """__init__ 测试桩。"""
         self.replaced = []
@@ -61,6 +66,7 @@ class _Index:
 
 class _Blobs:
     """_Blobs 测试桩。"""
+
     def __init__(self):
         """__init__ 测试桩。"""
         self.names = []
@@ -76,6 +82,7 @@ class _Blobs:
 
 class _Ids:
     """_Ids 测试桩。"""
+
     def new(self, prefix: str) -> str:
         """new 测试桩。"""
         return f"{prefix}_1"
@@ -84,10 +91,15 @@ class _Ids:
 def _service(repo=None, index=None, blobs=None):
     """_service 测试桩。"""
     return DocumentImportService(
-        repository=repo or _Repo(), parser=_Parser(), embeddings=_Embeddings(),
-        index=index or _Index(), blobs=blobs or _Blobs(), ids=_Ids(),
+        repository=repo or _Repo(),
+        parser=_Parser(),
+        embeddings=_Embeddings(),
+        index=index or _Index(),
+        blobs=blobs or _Blobs(),
+        ids=_Ids(),
         chunker=StructureAwareChunker(),
-        chunk_max_tokens=200, chunk_overlap_tokens=0,
+        chunk_max_tokens=200,
+        chunk_overlap_tokens=0,
     )
 
 
@@ -95,8 +107,17 @@ def test_import_parses_and_persists_without_repository_access():
     """服务通过端口完成解析、切片、向量、归档与索引编排。"""
     repo, index, blobs = _Repo(), _Index(), _Blobs()
     service = _service(repo, index, blobs)
-    spec = DocumentSpec("DOC_001", "GOV-001", "制度", "企业治理", 2, "company", True,
-                        "application/pdf", "documents/GOV-001.pdf")
+    spec = DocumentSpec(
+        "DOC_001",
+        "GOV-001",
+        "制度",
+        "企业治理",
+        2,
+        "company",
+        True,
+        "application/pdf",
+        "documents/GOV-001.pdf",
+    )
     result = service.import_documents("mofa", [(spec, "# 标题\n\n正文内容".encode())], purge=True)
     assert result.imported == 1 and result.purged == 3 and result.chunks == 1
     assert repo.saved[0][0].doc_id == "DOC_001"
@@ -140,7 +161,9 @@ def test_es_ensure_index_ignores_concurrent_already_exists(monkeypatch):
 
     def create_already_exists(**kwargs):
         """模拟 ES 超时重试返回索引已存在异常。"""
-        raise RuntimeError("BadRequestError(400, 'resource_already_exists_exception', 'index [chunks] already exists')")
+        raise RuntimeError(
+            "BadRequestError(400, 'resource_already_exists_exception', 'index [chunks] already exists')"
+        )
 
     fake_es = SimpleNamespace(
         indices=SimpleNamespace(
@@ -236,7 +259,9 @@ def test_es_drop_index_ignores_timeout_retry_not_found(monkeypatch):
 
     def delete_not_found(**kwargs):
         """模拟首次删除成功但超时重试触发 404。"""
-        raise RuntimeError("NotFoundError(404, 'index_not_found_exception', 'no such index [chunks]')")
+        raise RuntimeError(
+            "NotFoundError(404, 'index_not_found_exception', 'no such index [chunks]')"
+        )
 
     fake_es = SimpleNamespace(
         indices=SimpleNamespace(

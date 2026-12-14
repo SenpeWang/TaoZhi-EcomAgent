@@ -1,4 +1,5 @@
 """通用编排决策 Prompt 目录。"""
+
 from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec

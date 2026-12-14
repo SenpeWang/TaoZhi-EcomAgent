@@ -4,6 +4,7 @@
 负责持久化与模型调用。命名与 Orbit 的 Task/TaskWorker/MessageEnvelope/Delivery/
 CheckReceipt/Acceptance/Operation 对应，但使用本仓库既有的 Python 命名风格。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -13,10 +14,9 @@ from enum import Enum
 from typing import Any
 
 
-
-
 class MissionStatus(str, Enum):
     """Mission 生命周期：active/completed/stopped。"""
+
     ACTIVE = "active"
     COMPLETED = "completed"
     STOPPED = "stopped"
@@ -24,6 +24,7 @@ class MissionStatus(str, Enum):
 
 class RunPhase(str, Enum):
     """Run 生命周期：排队、提交、运行、终态与暂停。"""
+
     QUEUED = "queued"
     SUBMITTED = "submitted"
     RUNNING = "running"
@@ -36,6 +37,7 @@ class RunPhase(str, Enum):
 
 class DeliveryStatus(str, Enum):
     """Worker 交付状态：进度、可交付、阻塞、失败。"""
+
     PROGRESS = "progress"
     READY = "ready"
     BLOCKED = "blocked"
@@ -44,6 +46,7 @@ class DeliveryStatus(str, Enum):
 
 class CheckType(str, Enum):
     """通用检查类型（与设计规格 §8 对齐）。"""
+
     CITATION_GROUNDED = "citation_grounded"
     NUMBERS_SUPPORTED = "numbers_supported"
     TOOL_TRACE_COMPLETE = "tool_trace_complete"
@@ -53,6 +56,7 @@ class CheckType(str, Enum):
 
 class CheckOutcome(str, Enum):
     """检查结果：通过、失败、无法判定。"""
+
     PASS = "pass"
     FAIL = "fail"
     UNKNOWN = "unknown"
@@ -60,6 +64,7 @@ class CheckOutcome(str, Enum):
 
 class AcceptanceOutcome(str, Enum):
     """独立验收结果。"""
+
     PASS = "pass"
     FAIL = "fail"
     UNKNOWN = "unknown"
@@ -67,6 +72,7 @@ class AcceptanceOutcome(str, Enum):
 
 class MessagePurpose(str, Enum):
     """消息用途；决定是否对用户可见、是否触发 Worker 模型调用。"""
+
     USER_REQUEST = "execute_user_request"
     USER_FOLLOWUP = "user_followup"
     STEERING = "steering"
@@ -75,12 +81,9 @@ class MessagePurpose(str, Enum):
     SYSTEM_EVENT = "system_event"
 
 
-
-
-
-
 class InputDecision(str, Enum):
     """Router 对一次输入的处理决定。"""
+
     ACCEPT = "accept"
     IGNORE = "ignore"
     STOP = "stop"
@@ -96,10 +99,10 @@ DEFAULT_REQUIRED_CHECKS = (
 )
 
 
-
 @dataclass(frozen=True)
 class MissionPolicy:
     """Mission 的不可变执行与交付策略。"""
+
     independent_acceptance: bool = True
     required_checks: tuple[str, ...] = DEFAULT_REQUIRED_CHECKS
     tool_preset: str = "engineering"
@@ -115,13 +118,15 @@ class MissionPolicy:
         }
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any] | None) -> "MissionPolicy":
+    def from_dict(cls, raw: dict[str, Any] | None) -> MissionPolicy:
         """从数据库 JSON 恢复策略；缺省字段使用规格默认值。"""
         data = dict(raw or {})
         checks = data.get("required_checks")
         return cls(
             independent_acceptance=bool(data.get("independent_acceptance", True)),
-            required_checks=tuple(checks) if isinstance(checks, list) and checks else DEFAULT_REQUIRED_CHECKS,
+            required_checks=tuple(checks)
+            if isinstance(checks, list) and checks
+            else DEFAULT_REQUIRED_CHECKS,
             tool_preset=str(data.get("tool_preset") or "engineering"),
             require_confirmation=bool(data.get("require_confirmation", False)),
         )
@@ -130,6 +135,7 @@ class MissionPolicy:
 @dataclass(frozen=True)
 class Mission:
     """长期调研任务：原始授权、策略与状态。"""
+
     id: str
     router_thread_id: str
     conversation_id: str
@@ -147,6 +153,7 @@ class Mission:
 @dataclass(frozen=True)
 class Run:
     """一次执行尝试，同时承担 run admission 的持久身份。"""
+
     id: str
     thread_id: str
     mission_id: str | None
@@ -160,6 +167,7 @@ class Run:
 @dataclass(frozen=True)
 class MessageEnvelope:
     """不可变消息信封；id 由来源身份稳定推导，重复投递必须内容一致。"""
+
     source: str
     source_event_id: str
     event_version: str
@@ -172,13 +180,15 @@ class MessageEnvelope:
     @property
     def id(self) -> str:
         """返回稳定的消息编号。"""
-        return message_identity(self.source, self.source_event_id,
-                                self.target_thread_id, self.event_version)
+        return message_identity(
+            self.source, self.source_event_id, self.target_thread_id, self.event_version
+        )
 
 
 @dataclass(frozen=True)
 class Delivery:
     """Worker 报告/问题交付；ready 必须携带非空自检。"""
+
     id: str
     mission_id: str
     run_id: str
@@ -193,6 +203,7 @@ class Delivery:
 @dataclass(frozen=True)
 class Check:
     """一次通用检查回执。"""
+
     id: str
     mission_id: str
     run_id: str
@@ -206,6 +217,7 @@ class Check:
 @dataclass(frozen=True)
 class Acceptance:
     """独立验收回执，绑定交付 revision。"""
+
     id: str
     mission_id: str
     delivery_id: str
@@ -215,15 +227,17 @@ class Acceptance:
     evidence: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
 
-def message_identity(source: str, source_event_id: str, target_thread_id: str,
-                     event_version: str) -> str:
+def message_identity(
+    source: str, source_event_id: str, target_thread_id: str, event_version: str
+) -> str:
     """按来源事件与目标推导稳定消息编号。"""
     payload = [source, source_event_id, target_thread_id, event_version]
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
-def mission_transition_allowed(current: MissionStatus, target: MissionStatus,
-                               *, by_user: bool = False) -> bool:
+def mission_transition_allowed(
+    current: MissionStatus, target: MissionStatus, *, by_user: bool = False
+) -> bool:
     """判断 Mission 状态转换是否合法。
 
     Args:
@@ -248,10 +262,20 @@ def run_transition_allowed(current: RunPhase, target: RunPhase) -> bool:
     table = {
         RunPhase.QUEUED: {RunPhase.SUBMITTED, RunPhase.CANCELLED, RunPhase.ERROR},
         RunPhase.SUBMITTED: {RunPhase.RUNNING, RunPhase.CANCELLED, RunPhase.ERROR},
-        RunPhase.RUNNING: {RunPhase.SUCCEEDED, RunPhase.ERROR, RunPhase.TIMEOUT,
-                           RunPhase.CANCELLED, RunPhase.INTERRUPTED},
-        RunPhase.INTERRUPTED: {RunPhase.RUNNING, RunPhase.SUCCEEDED, RunPhase.ERROR,
-                               RunPhase.TIMEOUT, RunPhase.CANCELLED},
+        RunPhase.RUNNING: {
+            RunPhase.SUCCEEDED,
+            RunPhase.ERROR,
+            RunPhase.TIMEOUT,
+            RunPhase.CANCELLED,
+            RunPhase.INTERRUPTED,
+        },
+        RunPhase.INTERRUPTED: {
+            RunPhase.RUNNING,
+            RunPhase.SUCCEEDED,
+            RunPhase.ERROR,
+            RunPhase.TIMEOUT,
+            RunPhase.CANCELLED,
+        },
     }
     if current == target:
         return True
@@ -263,8 +287,9 @@ def ready_requires_self_check(delivery: Delivery) -> bool:
     return delivery.status != DeliveryStatus.READY or bool(delivery.self_check)
 
 
-def mission_delivered(*, policy: MissionPolicy, delivery: Delivery,
-                      checks: list[Check], acceptance: Acceptance | None) -> bool:
+def mission_delivered(
+    *, policy: MissionPolicy, delivery: Delivery, checks: list[Check], acceptance: Acceptance | None
+) -> bool:
     """按规格判断 Mission 是否满足完成条件。
 
     Args:
@@ -283,13 +308,16 @@ def mission_delivered(*, policy: MissionPolicy, delivery: Delivery,
         return False
     if not policy.independent_acceptance:
         return True
-    return bool(acceptance and acceptance.outcome == AcceptanceOutcome.PASS
-                and acceptance.delivery_revision == delivery.revision)
+    return bool(
+        acceptance
+        and acceptance.outcome == AcceptanceOutcome.PASS
+        and acceptance.delivery_revision == delivery.revision
+    )
 
 
 def delivery_revision(run_id: str, report_sha256: str) -> str:
     """由 run 与报告摘要推导交付 revision。"""
-    return hashlib.sha256(f"{run_id}:{report_sha256}".encode("utf-8")).hexdigest()[:32]
+    return hashlib.sha256(f"{run_id}:{report_sha256}".encode()).hexdigest()[:32]
 
 
 def truncate_message_content(content: str) -> tuple[str, bool]:

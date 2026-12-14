@@ -1,4 +1,5 @@
 """企业知识缺口聚类、治理流转与回归用例草案生成服务。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -80,7 +81,9 @@ def list_knowledge_gaps(
         safe_guidance = guidance_raw if p.superuser else redact(guidance_raw)
         reasons = [str(r) for r in (row.get("reasons") or []) if r]
         created_at = row.get("created_at")
-        asked_iso = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at or "")
+        asked_iso = (
+            created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at or "")
+        )
 
         cluster = clusters.get(fp)
         if cluster is None:
@@ -102,7 +105,9 @@ def list_knowledge_gaps(
                 "linked_document_id": str(res.get("linked_document_id") or ""),
                 "note": str(res.get("note") or ""),
                 "updated_by": str(res.get("updated_by") or ""),
-                "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at,
+                "updated_at": updated_at.isoformat()
+                if hasattr(updated_at, "isoformat")
+                else updated_at,
             }
         else:
             cluster["ask_count"] += 1
@@ -187,7 +192,9 @@ def build_gap_eval_draft(store: Any, p: Principal, fingerprint: str) -> dict[str
         "source_fingerprint": fingerprint,
         "question": match["sample_question"],
         "expected_behavior": (
-            "answer_with_verified_citation" if match.get("linked_document_id") or has_unhelpful else "abstain_or_cite_newly_added_doc"
+            "answer_with_verified_citation"
+            if match.get("linked_document_id") or has_unhelpful
+            else "abstain_or_cite_newly_added_doc"
         ),
         "gap_types": match["gap_types"],
         "suggested_guidance": match["latest_guidance"],

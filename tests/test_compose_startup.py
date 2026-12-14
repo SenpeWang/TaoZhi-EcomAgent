@@ -1,4 +1,5 @@
 """Compose 启动韧性契约：入口闸门、健康检查宽限期与重启策略不得被回退。"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -30,7 +31,7 @@ SERVICES = {name: merged(service) for name, service in RAW["services"].items()}
 def test_api_and_worker_start_through_dependency_gate() -> None:
     """API 与 Worker 的启动命令都先经过依赖闸门。"""
     assert SERVICES["api"]["command"][: len(GATE)] == GATE
-    assert SERVICES["api"]["command"][len(GATE):] == [
+    assert SERVICES["api"]["command"][len(GATE) :] == [
         "uvicorn",
         "taozhi.interface.api:app",
         "--host",
@@ -42,7 +43,7 @@ def test_api_and_worker_start_through_dependency_gate() -> None:
         "--no-access-log",
     ]
     assert SERVICES["worker"]["command"][: len(GATE)] == GATE
-    assert SERVICES["worker"]["command"][len(GATE):] == [
+    assert SERVICES["worker"]["command"][len(GATE) :] == [
         "python",
         "-m",
         "taozhi.interface.worker",
@@ -132,7 +133,9 @@ def test_production_hardening_limits_and_security_options() -> None:
 
 def test_prod_override_isolates_network_and_binds_api_for_bridge_proxy() -> None:
     """生产隔离覆盖必须收敛中间件端口、清空代理并让 API 监听 0.0.0.0 以接通端口映射。"""
-    prod = yaml.load((PROJECT / "docker-compose.prod.yml").read_text(encoding="utf-8"), Loader=_ProdComposeLoader)
+    prod = yaml.load(
+        (PROJECT / "docker-compose.prod.yml").read_text(encoding="utf-8"), Loader=_ProdComposeLoader
+    )
     services = prod["services"]
     for middleware in ("postgres", "minio", "kafka", "elasticsearch", "embedding"):
         assert services[middleware]["ports"] == [], middleware
@@ -140,7 +143,9 @@ def test_prod_override_isolates_network_and_binds_api_for_bridge_proxy() -> None
         assert services[app_svc]["network_mode"] is None, app_svc
         assert "ecom-net" in services[app_svc]["networks"], app_svc
         env = services[app_svc]["environment"]
-        assert env["HTTP_PROXY"] == "" and env["HTTPS_PROXY"] == "" and env["NO_PROXY"] == "", app_svc
+        assert env["HTTP_PROXY"] == "" and env["HTTPS_PROXY"] == "" and env["NO_PROXY"] == "", (
+            app_svc
+        )
     assert services["api"]["ports"] == ["127.0.0.1:18080:18080"]
     api_cmd = services["api"]["command"]
     assert api_cmd[api_cmd.index("--host") + 1] == "0.0.0.0"

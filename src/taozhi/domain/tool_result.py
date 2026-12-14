@@ -1,8 +1,9 @@
 """工具执行结果领域对象：跨接口/应用共享的稳定回执。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal
+from typing import Any, Literal
 
 ToolStatus = Literal["ok", "empty", "error", "timeout", "cancelled"]
 
@@ -14,7 +15,7 @@ class ToolOutcome:
     tool_name: str
     status: ToolStatus
     dispatched: bool
-    items: List[Dict[str, Any]] = field(default_factory=list)
+    items: list[dict[str, Any]] = field(default_factory=list)
     text_preview: str = ""
     data_count: int = 0
     elapsed: float = 0.0

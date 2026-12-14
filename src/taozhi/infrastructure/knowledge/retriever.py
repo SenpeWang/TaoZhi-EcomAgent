@@ -8,24 +8,24 @@
 - ANN 距离闸门：top-k 中无任何切片余弦距离 <= ann_max_distance 即判资料不足；无查询向量时闸门不生效。
 - Rerank 精排：带文档标题送入本地交叉编码器 bge-reranker-v2-m3 重排，并结合版本/多实体策略微调排序。
 """
+
 from __future__ import annotations
 
+import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from datetime import date, datetime
-import re
-import time
-from typing import Any, Dict, List, Optional
-
+from typing import Any
 
 import numpy as np
-
 from rank_bm25 import BM25Okapi
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from taozhi.domain.observability import record_retrieval
+from taozhi.config import Config, load_config
 from taozhi.domain.entity_extraction import extract_entities
+from taozhi.domain.observability import record_retrieval
 from taozhi.domain.privacy import redact
 from taozhi.domain.ranking import (
     RRF_K,
@@ -35,18 +35,16 @@ from taozhi.domain.ranking import (
     dedup_chunks_by_text,
     tokenize_zh,
 )
-from taozhi.infrastructure.persistence.document_repo import readable_published_documents
-from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
-from taozhi.config import Config, load_config
-from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 from taozhi.infrastructure.knowledge.embedding import to_vector
 from taozhi.infrastructure.knowledge.index_cache import encode_index
+from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
+from taozhi.infrastructure.persistence.database import fetch_all
+from taozhi.infrastructure.persistence.document_repo import readable_published_documents
 
 RRF_FLOOR = 0.0022
 BACKFILL_LIMIT = 256
 SEMANTIC_DIM = 512
 GATE_MARGIN = 0.06
-
 
 
 def _ranks(scores):
@@ -125,7 +123,15 @@ def _rerank_text(title: str, text: str, max_chars: int) -> str:
     return f"{text[: max_chars - len(suffix)]}{suffix}"
 
 
-def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[str, Any]] = None, *, cfg: Config | None = None):
+def _rerank_order(
+    query,
+    chunks,
+    fused,
+    allowed=None,
+    trace_out: dict[str, Any] | None = None,
+    *,
+    cfg: Config | None = None,
+):
     """RRF 融合后的候选精排，返回 [(下标, 精排分或 None)]，输入附带文档标题以消除盲区。"""
     cfg = cfg or load_config()
     fused_order = [int(i) for i in np.argsort(-fused, kind="mergesort") if fused[i] >= RRF_FLOOR]
@@ -146,12 +152,20 @@ def _rerank_order(query, chunks, fused, allowed=None, trace_out: Optional[Dict[s
         ]
         scores = np.asarray(rerank_client(query, rerank_texts), dtype="float32")
         if trace_out is not None:
-            trace_out.update(rerank_ms=int((time.perf_counter() - t0) * 1000), rerank_used=True, rerank_fallback=False)
+            trace_out.update(
+                rerank_ms=int((time.perf_counter() - t0) * 1000),
+                rerank_used=True,
+                rerank_fallback=False,
+            )
         return [(cand[j], float(scores[j])) for j in np.argsort(-scores, kind="mergesort")]
     except Exception as exc:
         record_diagnostic("retrieval.rerank", "fallback", exc)
         if trace_out is not None:
-            trace_out.update(rerank_ms=int((time.perf_counter() - t0) * 1000), rerank_used=False, rerank_fallback=True)
+            trace_out.update(
+                rerank_ms=int((time.perf_counter() - t0) * 1000),
+                rerank_used=False,
+                rerank_fallback=True,
+            )
         return [(i, None) for i in cand]
 
 
@@ -163,7 +177,7 @@ def _split_section_prefix(text: str) -> tuple[str, str]:
     matched = _SECTION_PREFIX_RE.match(text)
     if not matched:
         return "", text
-    return matched.group(1).strip(), text[matched.end():]
+    return matched.group(1).strip(), text[matched.end() :]
 
 
 def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_chars: int) -> str:
@@ -179,12 +193,14 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
         prev_sec, prev_body = _split_section_prefix(prev_txt)
         same_section = not curr_sec or not prev_sec or curr_sec == prev_sec
         if same_section and prev_body.strip() and prev_body.strip() not in raw_text:
-            lines = [ln for ln in prev_body.splitlines() if ln.strip() and ln.strip() not in raw_text]
+            lines = [
+                ln for ln in prev_body.splitlines() if ln.strip() and ln.strip() not in raw_text
+            ]
             tail_source = "\n".join(lines).strip()
             if curr_first and tail_source.endswith(curr_first):
                 tail_source = tail_source[: -len(curr_first)].strip()
             if len(tail_source) >= 8:
-                tail = tail_source[-min(len(tail_source), budget_left // 2):].strip()
+                tail = tail_source[-min(len(tail_source), budget_left // 2) :].strip()
                 if tail:
                     parts.append(tail)
                     budget_left -= len(tail)
@@ -193,18 +209,22 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
         next_sec, next_body = _split_section_prefix(next_txt)
         same_section = not curr_sec or not next_sec or curr_sec == next_sec
         if same_section and next_body.strip() and next_body.strip() not in raw_text:
-            lines = [ln for ln in next_body.splitlines() if ln.strip() and ln.strip() not in raw_text]
+            lines = [
+                ln for ln in next_body.splitlines() if ln.strip() and ln.strip() not in raw_text
+            ]
             head_source = "\n".join(lines).strip()
             if curr_last and head_source.startswith(curr_last):
-                head_source = head_source[len(curr_last):].strip()
+                head_source = head_source[len(curr_last) :].strip()
             if len(head_source) >= 8:
-                head = head_source[:min(len(head_source), budget_left)].strip()
+                head = head_source[: min(len(head_source), budget_left)].strip()
                 if head:
                     parts.append(head)
     return "\n".join(parts)
 
 
-def _neighbor_context_map(conn: Any, tenant_id: str, selected_chunks: list[dict]) -> dict[str, tuple[str, str]]:
+def _neighbor_context_map(
+    conn: Any, tenant_id: str, selected_chunks: list[dict]
+) -> dict[str, tuple[str, str]]:
     """为高分命中切片读取同文档同版本相邻序号（ordinal ± 1）片段，用于上下文补全。"""
     if conn is None or not selected_chunks:
         return {}
@@ -232,7 +252,11 @@ def _neighbor_context_map(conn: Any, tenant_id: str, selected_chunks: list[dict]
             (tenant_id, doc_ids, ordinals),
         )
         for row in rows:
-            coord = (str(row.get("document_id")), int(row.get("version") or 0), int(row.get("ordinal") or -1))
+            coord = (
+                str(row.get("document_id")),
+                int(row.get("version") or 0),
+                int(row.get("ordinal") or -1),
+            )
             if coord in by_coord or not row.get("text"):
                 continue
             by_coord[coord] = str(row["text"])
@@ -259,7 +283,7 @@ def _finalize(
     limit,
     allowed,
     p,
-    trace_out: Optional[Dict[str, Any]] = None,
+    trace_out: dict[str, Any] | None = None,
     *,
     cfg: Config | None = None,
     conn: Any = None,
@@ -273,9 +297,17 @@ def _finalize(
         kept = [(i, s) for i, s in ranked if s is not None and s >= floor]
         ranked = kept or ranked[:1]
 
-    ranked = apply_recency_tiebreak(query, ranked, chunks, allowed, float(getattr(cfg, "recency_boost", 0.08)))
+    ranked = apply_recency_tiebreak(
+        query, ranked, chunks, allowed, float(getattr(cfg, "recency_boost", 0.08))
+    )
     ranked = apply_entity_diversity(
-        query, ranked, chunks, allowed, limit, cfg.max_chunks_per_doc, int(getattr(cfg, "entity_quota", 2))
+        query,
+        ranked,
+        chunks,
+        allowed,
+        limit,
+        cfg.max_chunks_per_doc,
+        int(getattr(cfg, "entity_quota", 2)),
     )
 
     ordered_chunks = [chunks[int(i)] for i, _ in ranked]
@@ -284,7 +316,7 @@ def _finalize(
     if trace_out is not None:
         trace_out["rerank_count"] = len(ranked)
 
-    per_doc: Dict[str, int] = {}
+    per_doc: dict[str, int] = {}
     picked: list[tuple[dict, float | None, float]] = []
     for i, score in ranked:
         if len(picked) >= limit:
@@ -311,24 +343,24 @@ def _finalize(
         if truncated:
             text = text[: cfg.quote_max_chars] + "…（正文过长已截断）"
         result.append(
-            dict(
-                document_id=d["id"],
-                version=c["version"],
-                acl_version=d["acl_version"],
-                chunk_id=c["id"],
-                title=d["title"],
-                mime_type=d.get("mime_type") or "",
-                quote=text,
-                page=c["page"],
-                level=d["level"],
-                node_id=d["node_id"],
-                tenant_id=p.tenant_id,
-                ai_allowed=d["ai_allowed"],
-                score=round(fused_score, 4),
-                kind="document",
-                rerank_score=None if score is None else round(score, 4),
-                truncated=truncated,
-            )
+            {
+                "document_id": d["id"],
+                "version": c["version"],
+                "acl_version": d["acl_version"],
+                "chunk_id": c["id"],
+                "title": d["title"],
+                "mime_type": d.get("mime_type") or "",
+                "quote": text,
+                "page": c["page"],
+                "level": d["level"],
+                "node_id": d["node_id"],
+                "tenant_id": p.tenant_id,
+                "ai_allowed": d["ai_allowed"],
+                "score": round(fused_score, 4),
+                "kind": "document",
+                "rerank_score": None if score is None else round(score, 4),
+                "truncated": truncated,
+            }
         )
     if trace_out is not None:
         trace_out["final_count"] = len(result)
@@ -386,11 +418,13 @@ def _pg_ann(conn, tenant_id, allowed_ids, qv, size=200):
     return {r["id"]: rank for rank, r in enumerate(rows, 1)}
 
 
-def _mention_chunk_ids(conn, tenant_id: str, allowed_ids: list, entities: List[str], quota: int) -> List[str]:
+def _mention_chunk_ids(
+    conn, tenant_id: str, allowed_ids: list, entities: list[str], quota: int
+) -> list[str]:
     """按提问中的多实体查询 knowledge_mentions，补充高概率专属文档切片进入第一阶段候选。"""
     if len(entities) < 2 or not allowed_ids or quota <= 0:
         return []
-    out: List[str] = []
+    out: list[str] = []
     for ent in entities:
         rows = fetch_all(
             conn,
@@ -466,7 +500,7 @@ def _coerce_date(value: Any) -> date | None:
 
 def _filter_documents_by_metadata(
     allowed: dict[str, dict],
-    metadata_filters: Optional[Dict[str, Any]],
+    metadata_filters: dict[str, Any] | None,
     *,
     today: date | None = None,
 ) -> tuple[dict[str, dict], bool]:
@@ -504,7 +538,12 @@ def _filter_documents_by_metadata(
     channel_matched: dict[str, dict] = {}
     for doc_id, doc in lifecycle_ok.items():
         doc_channel = str(doc.get("channel") or "").strip().lower()
-        if not doc_channel or doc_channel in {"all", "通用"} or channel_query in doc_channel or doc_channel in channel_query:
+        if (
+            not doc_channel
+            or doc_channel in {"all", "通用"}
+            or channel_query in doc_channel
+            or doc_channel in channel_query
+        ):
             channel_matched[doc_id] = doc
     if channel_matched:
         return channel_matched, False
@@ -517,13 +556,13 @@ def search_documents(
     query,
     limit=8,
     hyde_vector=None,
-    trace_out: Optional[Dict[str, Any]] = None,
-    doc_id_prefix: Optional[str] = None,
-    preferred_titles: Optional[List[str]] = None,
-    metadata_filters: Optional[Dict[str, Any]] = None,
+    trace_out: dict[str, Any] | None = None,
+    doc_id_prefix: str | None = None,
+    preferred_titles: list[str] | None = None,
+    metadata_filters: dict[str, Any] | None = None,
 ):
     """授权文档集内执行元数据前置过滤与混合检索（ES BM25 + PG pgvector + 词重叠 + TF-IDF + HyDE）。"""
-    local_trace: Dict[str, Any] = trace_out if trace_out is not None else {}
+    local_trace: dict[str, Any] = trace_out if trace_out is not None else {}
     with node_span("knowledge.search", "RETRIEVER") as span:
         documents = _search_authorized_documents(
             conn,
@@ -539,7 +578,14 @@ def search_documents(
         record_retrieval(len(documents))
         if span is not None:
             span.set_attribute("retrieval.result_count", len(documents))
-            for key in ("bm25_count", "ann_count", "hyde_count", "fused_count", "rerank_count", "final_count"):
+            for key in (
+                "bm25_count",
+                "ann_count",
+                "hyde_count",
+                "fused_count",
+                "rerank_count",
+                "final_count",
+            ):
                 if key in local_trace:
                     span.set_attribute(f"retrieval.{key}", int(local_trace[key]))
         return documents
@@ -548,13 +594,13 @@ def search_documents(
 def search_documents_multi(
     conn,
     p,
-    queries: List[str],
+    queries: list[str],
     limit: int = 8,
     *,
-    preferred_titles: Optional[List[str]] = None,
+    preferred_titles: list[str] | None = None,
     hyde_vector=None,
-    trace_out: Optional[Dict[str, Any]] = None,
-    metadata_filters: Optional[Dict[str, Any]] = None,
+    trace_out: dict[str, Any] | None = None,
+    metadata_filters: dict[str, Any] | None = None,
 ) -> list[dict]:
     """对拆解后的多子查询分别检索并以 RRF 融合排序，保持同一事务连接安全执行。"""
     cleaned: list[str] = []
@@ -576,7 +622,7 @@ def search_documents_multi(
             metadata_filters=metadata_filters,
         )
     sub_results: list[list[dict]] = []
-    agg: Dict[str, Any] = {
+    agg: dict[str, Any] = {
         "embed_ms": 0,
         "es_ms": 0,
         "pg_ann_ms": 0,
@@ -596,7 +642,7 @@ def search_documents_multi(
         "final_count": 0,
     }
     for sub_q in cleaned[:3]:
-        sub_tr: Dict[str, Any] = {}
+        sub_tr: dict[str, Any] = {}
         rows = search_documents(
             conn,
             p,
@@ -618,9 +664,9 @@ def search_documents_multi(
         agg["rerank_fallback"] = agg["rerank_fallback"] or bool(sub_tr.get("rerank_fallback"))
         agg["ann_blocked"] = agg["ann_blocked"] and bool(sub_tr.get("ann_blocked"))
 
-    rrf_scores: Dict[str, float] = {}
-    best_rerank: Dict[str, float | None] = {}
-    best_doc: Dict[str, dict] = {}
+    rrf_scores: dict[str, float] = {}
+    best_rerank: dict[str, float | None] = {}
+    best_doc: dict[str, dict] = {}
     for round_docs in sub_results:
         seen_chunk: set[str] = set()
         for rank, doc in enumerate(round_docs, start=1):
@@ -633,19 +679,26 @@ def search_documents_multi(
             if r_score is not None:
                 prev_r = best_rerank.get(cid)
                 best_rerank[cid] = float(r_score) if prev_r is None else max(prev_r, float(r_score))
-            if cid not in best_doc or float(doc.get("score") or 0.0) > float(best_doc[cid].get("score") or 0.0):
+            if cid not in best_doc or float(doc.get("score") or 0.0) > float(
+                best_doc[cid].get("score") or 0.0
+            ):
                 best_doc[cid] = doc
 
     ordered = sorted(
         rrf_scores,
-        key=lambda cid: (round(rrf_scores[cid], 8), best_rerank.get(cid) if best_rerank.get(cid) is not None else -1.0),
+        key=lambda cid: (
+            round(rrf_scores[cid], 8),
+            best_rerank.get(cid) if best_rerank.get(cid) is not None else -1.0,
+        ),
         reverse=True,
     )[:limit]
     merged = [
         {
             **best_doc[cid],
             "score": round(rrf_scores[cid], 4),
-            "rerank_score": best_rerank[cid] if best_rerank.get(cid) is not None else best_doc[cid].get("rerank_score"),
+            "rerank_score": best_rerank[cid]
+            if best_rerank.get(cid) is not None
+            else best_doc[cid].get("rerank_score"),
         }
         for cid in ordered
     ]
@@ -668,7 +721,7 @@ def _search_authorized_documents(
 ):
     """在授权文档集内执行元数据前置过滤、并发混合召回与融合排序。"""
     t_total = time.perf_counter()
-    tr: Dict[str, Any] = {
+    tr: dict[str, Any] = {
         "embed_ms": 0,
         "es_ms": 0,
         "pg_ann_ms": 0,
@@ -706,7 +759,10 @@ def _search_authorized_documents(
             t_start = time.perf_counter()
             vec = None
             try:
-                from taozhi.infrastructure.knowledge.embedding import available as embed_available, encode_query
+                from taozhi.infrastructure.knowledge.embedding import (
+                    available as embed_available,
+                    encode_query,
+                )
 
                 if embed_available():
                     vec = encode_query(query)
@@ -753,7 +809,9 @@ def _search_authorized_documents(
         if qv is not None:
             t_ann = time.perf_counter()
             try:
-                ann_rank = _pg_ann(conn, p.tenant_id, list(allowed), np.asarray(qv, dtype="float32").reshape(-1))
+                ann_rank = _pg_ann(
+                    conn, p.tenant_id, list(allowed), np.asarray(qv, dtype="float32").reshape(-1)
+                )
             except Exception as exc:
                 record_diagnostic("retrieval.vector", "skipped", exc)
                 ann_rank = None
@@ -762,7 +820,12 @@ def _search_authorized_documents(
         if hyde_vector is not None:
             t_hy = time.perf_counter()
             try:
-                hyde_rank = _pg_ann(conn, p.tenant_id, list(allowed), np.asarray(hyde_vector, dtype="float32").reshape(-1))
+                hyde_rank = _pg_ann(
+                    conn,
+                    p.tenant_id,
+                    list(allowed),
+                    np.asarray(hyde_vector, dtype="float32").reshape(-1),
+                )
             except Exception as exc:
                 record_diagnostic("retrieval.vector", "skipped", exc)
                 hyde_rank = None
@@ -777,7 +840,14 @@ def _search_authorized_documents(
             mention_ids = _mention_chunk_ids(
                 conn, p.tenant_id, list(allowed), entities, int(getattr(cfg, "entity_quota", 2))
             )
-            ids = list(dict.fromkeys(list(bm25_rank or {}) + list(ann_rank or {}) + list(hyde_rank or {}) + mention_ids))
+            ids = list(
+                dict.fromkeys(
+                    list(bm25_rank or {})
+                    + list(ann_rank or {})
+                    + list(hyde_rank or {})
+                    + mention_ids
+                )
+            )
             chunks = fetch_all(
                 conn,
                 "SELECT c.*, d.title AS doc_title FROM chunks c "
@@ -797,9 +867,8 @@ def _search_authorized_documents(
             tr["fused_count"] = len(chunks)
             tfidf_cap = int(getattr(cfg, "tfidf_max_features", Config.tfidf_max_features))
             _, _, overlap, dense = _lexical_signals(query, chunks, tfidf_cap)
-            fused = (
-                _rrf_from_ranks(bm25_rank or {}, chunks)
-                + _rrf_from_ranks(ann_rank or {}, chunks)
+            fused = _rrf_from_ranks(bm25_rank or {}, chunks) + _rrf_from_ranks(
+                ann_rank or {}, chunks
             )
             signals = [overlap, dense]
             if hyde_rank:
@@ -810,12 +879,16 @@ def _search_authorized_documents(
                     matrix = np.stack([v for v, ok in zip(vecs, present) if ok])
                     idx = [i for i, ok in enumerate(present) if ok]
                     hy = np.zeros(len(chunks))
-                    hy[idx] = cosine_similarity(matrix, np.asarray(hyde_vector, dtype="float32").reshape(1, -1)).reshape(-1)
+                    hy[idx] = cosine_similarity(
+                        matrix, np.asarray(hyde_vector, dtype="float32").reshape(1, -1)
+                    ).reshape(-1)
                     signals.append(hy)
             for s in signals:
                 if np.max(s) > np.min(s):
                     fused += 1.0 / (RRF_K + _ranks(s))
-            return _finalize(query, chunks, fused, limit, allowed, p, trace_out=tr, cfg=cfg, conn=conn)
+            return _finalize(
+                query, chunks, fused, limit, allowed, p, trace_out=tr, cfg=cfg, conn=conn
+            )
 
         chunks = fetch_all(
             conn,
@@ -849,7 +922,9 @@ def _search_authorized_documents(
                     signals.append(sem)
                     if hyde_vector is not None:
                         hy = np.zeros(len(chunks))
-                        hy[idx] = cosine_similarity(matrix, np.asarray(hyde_vector, dtype="float32").reshape(1, -1)).reshape(-1)
+                        hy[idx] = cosine_similarity(
+                            matrix, np.asarray(hyde_vector, dtype="float32").reshape(1, -1)
+                        ).reshape(-1)
                         signals.append(hy)
             except Exception as exc:
                 record_diagnostic("retrieval.score", "fallback", exc)

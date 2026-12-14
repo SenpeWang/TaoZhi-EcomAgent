@@ -1,4 +1,5 @@
 """批量持久化任务执行中或已结束的 OpenTelemetry Span。"""
+
 from __future__ import annotations
 
 from taozhi.infrastructure.persistence.database import as_jsonb, database_connection
@@ -35,7 +36,14 @@ _UPSERT = """
 
 def write_spans(batch: list[dict]) -> None:
     """独立写线程按接收顺序批量提交，重试保持幂等，任务已删除时跳过。"""
-    rows = [{**span, "attributes": as_jsonb(span["attributes"]), "diagnostics": as_jsonb(span.get("diagnostics", []))} for span in batch]
+    rows = [
+        {
+            **span,
+            "attributes": as_jsonb(span["attributes"]),
+            "diagnostics": as_jsonb(span.get("diagnostics", [])),
+        }
+        for span in batch
+    ]
     with database_connection() as conn:
         conn.execute("SET LOCAL lock_timeout = '1s'")
         conn.execute("SET LOCAL statement_timeout = '3s'")

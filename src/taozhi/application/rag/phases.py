@@ -5,10 +5,12 @@
     query_planned ──retrieve_evidence──▶ evidence_ready ──generate_answer──▶ answer_generated ──verify_and_finalize──▶ answer_finalized
     evidence_ready ──verify_and_finalize──▶ answer_finalized
 """
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from enum import Enum
-from typing import Any, Mapping
+from typing import Any
 
 
 class RagNode(str, Enum):

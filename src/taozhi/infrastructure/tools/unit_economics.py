@@ -1,7 +1,8 @@
 """电商单品利润、FBA 跨境头程与落地成本精算工具（纯确定性财务公式）。"""
+
 from __future__ import annotations
 
-from typing import Any, Dict
+from typing import Any
 
 from .exchange_rate import get_exchange_rate
 
@@ -26,7 +27,7 @@ def calculate_unit_economics(
     platform_fee_rate: float = 0.15,
     ad_cost: float = 0.0,
     return_rate: float = 0.03,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """核算跨境/电商单件商品的毛利率、净利率、ROI、盈亏平衡售价与最大允许 CPA。"""
     if selling_price <= 0:
         raise ValueError("selling_price 必须大于 0")
@@ -54,7 +55,9 @@ def calculate_unit_economics(
     roi_pct = ((net_profit / invested) * 100.0) if invested > 0 else 0.0
 
     contribution_ratio = 1.0 - float(platform_fee_rate) - float(return_rate)
-    breakeven_price = (landed_cost + float(ad_cost)) / contribution_ratio if contribution_ratio > 0 else 0.0
+    breakeven_price = (
+        (landed_cost + float(ad_cost)) / contribution_ratio if contribution_ratio > 0 else 0.0
+    )
     max_cpa = max(0.0, gross_profit - return_loss)
 
     return {
@@ -76,7 +79,9 @@ def calculate_unit_economics(
     }
 
 
-def _estimate_fba_fulfillment_usd(billable_weight_kg: float, length_cm: float, width_cm: float, height_cm: float) -> tuple[str, float]:
+def _estimate_fba_fulfillment_usd(
+    billable_weight_kg: float, length_cm: float, width_cm: float, height_cm: float
+) -> tuple[str, float]:
     """按重量段与体积估算美国站 FBA 尾程配送费（美元）与尺寸分段。"""
     dims = sorted([max(0.0, length_cm), max(0.0, width_cm), max(0.0, height_cm)], reverse=True)
     is_oversize = dims[0] > 45.0 or dims[1] > 35.0 or dims[2] > 20.0 or billable_weight_kg > 9.0
@@ -111,7 +116,7 @@ def calculate_fba_landed_cost(
     monthly_storage_fee: float = 0.15,
     acos_rate: float = 0.15,
     return_rate: float = 0.03,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """确定性跨境 FBA 全链路落地成本与单件净利精算器（含体积重、头程、关税、VAT、尾程配送与 ACOS）。"""
     if selling_price <= 0:
         raise ValueError("selling_price 必须大于 0")
@@ -119,7 +124,13 @@ def calculate_fba_landed_cost(
         raise ValueError("重量与尺寸参数必须大于 0")
     if procurement_cost < 0 or freight_rate_per_kg < 0 or monthly_storage_fee < 0:
         raise ValueError("成本与费率不能为负数")
-    if not 0 <= duty_rate <= 1.0 or not 0 <= vat_rate <= 0.5 or not 0 <= referral_fee_rate < 0.8 or not 0 <= acos_rate < 0.8 or not 0 <= return_rate < 0.5:
+    if (
+        not 0 <= duty_rate <= 1.0
+        or not 0 <= vat_rate <= 0.5
+        or not 0 <= referral_fee_rate < 0.8
+        or not 0 <= acos_rate < 0.8
+        or not 0 <= return_rate < 0.5
+    ):
         raise ValueError("税率/佣金/ACOS/退货率超出合法区间")
 
     sell_ccy = str(selling_currency or "USD").strip().upper()
@@ -132,14 +143,24 @@ def calculate_fba_landed_cost(
     first_leg_freight = billable_weight_kg * float(freight_rate_per_kg)
     customs_duty = unit_cost * float(duty_rate)
     vat_amount = float(selling_price) * float(vat_rate)
-    size_tier, estimated_fba = _estimate_fba_fulfillment_usd(billable_weight_kg, length_cm, width_cm, height_cm)
+    size_tier, estimated_fba = _estimate_fba_fulfillment_usd(
+        billable_weight_kg, length_cm, width_cm, height_cm
+    )
     fba_fee = float(fba_fulfillment_fee) if fba_fulfillment_fee > 0 else estimated_fba
 
     landed_cost = unit_cost + first_leg_freight + customs_duty
     referral_fee = float(selling_price) * float(referral_fee_rate)
     ad_spend = float(selling_price) * float(acos_rate)
     return_loss = float(selling_price) * float(return_rate)
-    total_cost = landed_cost + fba_fee + float(monthly_storage_fee) + referral_fee + vat_amount + ad_spend + return_loss
+    total_cost = (
+        landed_cost
+        + fba_fee
+        + float(monthly_storage_fee)
+        + referral_fee
+        + vat_amount
+        + ad_spend
+        + return_loss
+    )
     net_profit = float(selling_price) - total_cost
     net_margin_pct = (net_profit / float(selling_price)) * 100.0
     roi_pct = ((net_profit / landed_cost) * 100.0) if landed_cost > 0 else 0.0

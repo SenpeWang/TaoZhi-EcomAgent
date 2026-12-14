@@ -1,4 +1,5 @@
 """通道降级执行器的预算、重试、熔断、融合与诊断回归。"""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -105,7 +106,9 @@ def test_results_are_fused_and_deduplicated(monkeypatch):
             ],
         )
 
-    result = degrade("t", [ChannelSpec("first", first), ChannelSpec("second", second)], limit=5, budget_seconds=5)
+    result = degrade(
+        "t", [ChannelSpec("first", first), ChannelSpec("second", second)], limit=5, budget_seconds=5
+    )
     assert [item["title"] for item in result.items] == ["A", "B"]
     assert result.partial is False
 

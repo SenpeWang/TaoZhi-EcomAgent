@@ -1,4 +1,5 @@
 """验证企业知识问答 RAG 与 ChatBI 受控问数工作流已按接口、任务类型与状态机完全解耦。"""
+
 from __future__ import annotations
 
 import ast
@@ -28,7 +29,9 @@ def test_rag_and_bi_graphs_and_services_are_decoupled():
 
     rag_graph = build_rag_workflow(MemorySaver())
     rag_nodes = set(rag_graph.get_graph().nodes.keys())
-    assert {"plan_query", "retrieve_evidence", "generate_answer", "verify_and_finalize"}.issubset(rag_nodes)
+    assert {"plan_query", "retrieve_evidence", "generate_answer", "verify_and_finalize"}.issubset(
+        rag_nodes
+    )
     assert "data_query" not in rag_nodes
     assert "fetch_live_data" not in rag_nodes
 
@@ -43,7 +46,9 @@ def test_rag_and_bi_graphs_and_services_are_decoupled():
     imported = [
         node.module
         for node in ast.walk(tree)
-        if isinstance(node, ast.ImportFrom) and node.module and node.module.startswith("taozhi.application.bi")
+        if isinstance(node, ast.ImportFrom)
+        and node.module
+        and node.module.startswith("taozhi.application.bi")
     ]
     assert imported == []
 
@@ -53,7 +58,10 @@ def test_detect_data_intent_skips_non_bi_and_flags_denied_metric():
     principal = SimpleNamespace(tenant_id="t1", id="u1")
     conn = MagicMock()
 
-    assert detect_data_intent(get_bi_store(), conn, principal, "这款切割机的切幅和材质说明是什么？") is None
+    assert (
+        detect_data_intent(get_bi_store(), conn, principal, "这款切割机的切幅和材质说明是什么？")
+        is None
+    )
 
     restricted_metric = {
         "id": "m_profit",
@@ -101,7 +109,8 @@ def test_bi_workflow_executes_independently_end_to_end():
         ),
         metric_execution=SimpleNamespace(
             execute_metric=lambda *args, **kwargs: (
-                ["日期", "销售额"], [["2026-11-19", 12800]],
+                ["日期", "销售额"],
+                [["2026-11-19", 12800]],
                 {"unit": "元", "elapsed_ms": 12, "level": 1},
             ),
             jsonable_rows=lambda rows: rows,
@@ -109,12 +118,18 @@ def test_bi_workflow_executes_independently_end_to_end():
         ),
     )
     flow = build_bi_workflow(MemorySaver(), store)
-    with patch("taozhi.application.bi.workflow.validate_task_execution", return_value=(principal, job)):
+    with patch(
+        "taozhi.application.bi.workflow.validate_task_execution", return_value=(principal, job)
+    ):
         final_state = flow.invoke(
             {
                 "job_id": "job_bi_1",
                 "run_version": 1,
-                "data_intent": {"metric_key": "gmv", "metric_id": "m_gmv", "intent": {"metric_key": "gmv"}},
+                "data_intent": {
+                    "metric_key": "gmv",
+                    "metric_id": "m_gmv",
+                    "intent": {"metric_key": "gmv"},
+                },
             },
             {"configurable": {"thread_id": "job_bi_1:1"}},
         )

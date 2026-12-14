@@ -1,22 +1,21 @@
 """速答 Worker：原生工具调用，最多一次工具调用，Harness 负责账本与循环。"""
+
 from __future__ import annotations
 
 import json
 import time
+from collections.abc import Mapping
 from contextlib import ExitStack
-from typing import Any, Dict, List, Mapping
-
-from taozhi.domain import telemetry
+from typing import Any
 
 from taozhi.application.agent.contracts import AgentTool
 from taozhi.application.agent.harness import AgentHarness
+from taozhi.domain import telemetry
+from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool, ToolCall
+from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
-from taozhi.domain.text_guard import sanitize_tool_preview
-from taozhi.domain.tool_result import ToolOutcome
-from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
     SOURCING_TOOLS,
     AgentRunState,
@@ -27,12 +26,15 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
+from taozhi.domain.text_guard import sanitize_tool_preview
+from taozhi.domain.tool_result import ToolOutcome
+
 from .evidence import build_evidence, build_transition, publish_board
 from .hooks import get_hooks, is_cancelled
 from .progress import agent_finished, agent_started
 from .prompts import RESEARCH_PROMPTS
-from .task_board import current_task_board
 from .schemas import AutonomousAgentState
+from .task_board import current_task_board
 
 _INSUFFICIENT = "当前没有足够的授权资料，暂时无法确认这一问题的结论。"
 
@@ -60,8 +62,8 @@ class _QuickAnswerRun:
         self.role = agent_display_name("research.quick_answer")
         self.harness = AgentHarness()
         self.channel = "direct"
-        self.platform_items: Dict[str, List[Dict[str, Any]]] = {}
-        self.time_references: List[str] = []
+        self.platform_items: dict[str, list[dict[str, Any]]] = {}
+        self.time_references: list[str] = []
         self.refused = False
 
     @property
@@ -69,7 +71,7 @@ class _QuickAnswerRun:
         """返回本次运行的工具账本。"""
         return self.harness.ledger
 
-    def tools(self, specs: List[Dict[str, Any]]) -> tuple[AgentTool, ...]:
+    def tools(self, specs: list[dict[str, Any]]) -> tuple[AgentTool, ...]:
         """把本次允许的 MCP 工具适配为 Agent 工具目录。"""
         return tuple(
             AgentTool(
@@ -113,7 +115,7 @@ class _QuickAnswerRun:
         )
         return exc.message
 
-    def run_tool(self, tool_name: str, arguments: Dict[str, Any]) -> str:
+    def run_tool(self, tool_name: str, arguments: dict[str, Any]) -> str:
         """执行一次授权工具并采集观测、渠道与缺口。"""
         try:
             enforce_tool_allowed(tool_name, self.scope, caller=ToolCaller.QUICK_ANSWER)
@@ -138,8 +140,9 @@ class _QuickAnswerRun:
         except Exception as exc:
             self.ledger.note_gap(f"{tool_name or '速答工具'} 调用失败：{type(exc).__name__}")
             telemetry.record_diagnostic("tool.error", "failed", exc)
-            return json.dumps({"tool": tool_name, "status": "error", "preview": ""},
-                              ensure_ascii=False)
+            return json.dumps(
+                {"tool": tool_name, "status": "error", "preview": ""}, ensure_ascii=False
+            )
 
     def _observation(self, tool_name: str, outcome: ToolOutcome) -> str:
         """净化外部预览并返回给模型的原生工具结果。"""
@@ -148,12 +151,15 @@ class _QuickAnswerRun:
             self.ledger.note_gap(
                 f"{tool_name} 返回内容触发外部注入警告（{','.join(injection_hits)}）"
             )
-        return json.dumps({
-            "tool": tool_name,
-            "status": outcome.status,
-            "data_count": outcome.data_count,
-            "preview": text_preview,
-        }, ensure_ascii=False)
+        return json.dumps(
+            {
+                "tool": tool_name,
+                "status": outcome.status,
+                "data_count": outcome.data_count,
+                "preview": text_preview,
+            },
+            ensure_ascii=False,
+        )
 
     def _collect_channel(self, tool_name: str, outcome: ToolOutcome) -> None:
         """按工具回执归集渠道、时间参照与平台条目。"""
@@ -186,7 +192,7 @@ class _QuickAnswerRun:
         return "empty"
 
 
-def quick_answer_worker_node(state: AutonomousAgentState) -> Dict[str, Any]:
+def quick_answer_worker_node(state: AutonomousAgentState) -> dict[str, Any]:
     """速答 Worker：一次问答，最多一次工具调用，直接给出简洁回答并回写证据。"""
     hooks = get_hooks(state.get("hook_run_id", ""))
     query = str(state.get("user_query") or state.get("keyword") or "")

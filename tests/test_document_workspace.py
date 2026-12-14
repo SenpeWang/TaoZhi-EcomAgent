@@ -1,4 +1,5 @@
 """在 Vue 渲染器中验证跨页面资料详情、切片视图和撤权后的可见状态。"""
+
 import subprocess
 from pathlib import Path
 
@@ -154,6 +155,9 @@ try {
 }
 """
     subprocess.run(
-        ["node", "--input-type=module"], input=script, text=True, check=True,
+        ["node", "--input-type=module"],
+        input=script,
+        text=True,
+        check=True,
         cwd=Path(__file__).resolve().parents[1] / "web",
     )

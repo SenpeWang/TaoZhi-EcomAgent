@@ -1,11 +1,10 @@
 """FastAPI 应用装配入口：全局安全响应头、异常映射、分领域路由与前端静态托管。"""
+
 from __future__ import annotations
 
-from taozhi.interface.container import bootstrap_runtime, shutdown_runtime
-
-from contextlib import asynccontextmanager
 import logging
 import secrets
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -14,7 +13,19 @@ from fastapi.staticfiles import StaticFiles
 
 from taozhi.config import PROJECT_ROOT
 from taozhi.domain.errors import Denied
-from taozhi.interface.routers import admin, auth, bi, documents, evaluations, knowledge, research, system, tasks, traces
+from taozhi.interface.container import bootstrap_runtime, shutdown_runtime
+from taozhi.interface.routers import (
+    admin,
+    auth,
+    bi,
+    documents,
+    evaluations,
+    knowledge,
+    research,
+    system,
+    tasks,
+    traces,
+)
 
 if not logging.getLogger().handlers:
     logging.basicConfig(
@@ -54,7 +65,11 @@ async def request_id(request: Request, call_next):
 async def denied(request: Request, exc: Denied):
     """将领域拒绝异常映射为统一 JSON 错误码结构。"""
     return JSONResponse(
-        {"code": exc.code, "message": exc.message, "request_id": getattr(request.state, "request_id", "")},
+        {
+            "code": exc.code,
+            "message": exc.message,
+            "request_id": getattr(request.state, "request_id", ""),
+        },
         status_code=exc.status,
     )
 
@@ -79,7 +94,10 @@ async def unexpected(request: Request, exc: Exception):
     route = request.scope.get("route")
     logging.getLogger(__name__).error(
         "接口处理失败，请求编号=%s，方法=%s，接口=%s，异常类型=%s",
-        request_id, request.method, getattr(route, "path", "未匹配"), type(exc).__name__,
+        request_id,
+        request.method,
+        getattr(route, "path", "未匹配"),
+        type(exc).__name__,
     )
     return JSONResponse(
         {
@@ -117,5 +135,7 @@ def spa(path: str):
     if path.startswith("api/"):
         raise Denied("接口不存在", "NOT_FOUND", 404)
     if not (dist / "index.html").exists():
-        return Response("中文工作台正在准备", media_type="text/plain; charset=utf-8", status_code=503)
+        return Response(
+            "中文工作台正在准备", media_type="text/plain; charset=utf-8", status_code=503
+        )
     return FileResponse(dist / "index.html", headers={"Cache-Control": "no-cache"})

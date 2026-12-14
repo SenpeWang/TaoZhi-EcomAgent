@@ -1,4 +1,5 @@
 """研究运行的确定性降级与越权拒绝契约。"""
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock

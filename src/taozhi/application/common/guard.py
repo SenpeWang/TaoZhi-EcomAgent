@@ -1,4 +1,5 @@
 """任务守卫端口：当前任务、主体与来源权限的数据访问。"""
+
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
@@ -19,8 +20,16 @@ class GuardStore(Protocol):
         """按任务编号读取任务。"""
         ...
 
-    def update_job_stage(self, conn: Any, tenant_id: str, job_id: str, run_version: int,
-                         stage: str, progress: int, status: str = "running") -> None:
+    def update_job_stage(
+        self,
+        conn: Any,
+        tenant_id: str,
+        job_id: str,
+        run_version: int,
+        stage: str,
+        progress: int,
+        status: str = "running",
+    ) -> None:
         """推进任务阶段。"""
         ...
 
@@ -28,8 +37,9 @@ class GuardStore(Protocol):
         """加载主体。"""
         ...
 
-    def sources_valid(self, conn: Any, p: Principal, sources: list[dict[str, Any]],
-                      external: bool = False) -> bool:
+    def sources_valid(
+        self, conn: Any, p: Principal, sources: list[dict[str, Any]], external: bool = False
+    ) -> bool:
         """校验来源访问权限。"""
         ...
 

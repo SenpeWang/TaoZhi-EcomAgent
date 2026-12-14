@@ -1,6 +1,6 @@
 """资料上传、版本编辑、权限策略与知识地图应用服务。"""
-from __future__ import annotations
 
+from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timezone
@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any
 
 from taozhi.config import load_config
-from taozhi.domain.access import evaluate_download_permission, evaluate_read_permission, evaluate_write_permission
+from taozhi.domain.access import (
+    evaluate_download_permission,
+    evaluate_read_permission,
+    evaluate_write_permission,
+)
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
@@ -55,9 +59,20 @@ def list_documents(store: Any, p: Principal, *, title_query: str = "") -> list[d
             item = {
                 key: document[key]
                 for key in (
-                    "id", "title", "scope", "node_id", "level", "state", "current_version",
-                    "acl_version", "ai_allowed", "download_allowed", "updated_at", "error",
-                    "mime_type", "doc_kind",
+                    "id",
+                    "title",
+                    "scope",
+                    "node_id",
+                    "level",
+                    "state",
+                    "current_version",
+                    "acl_version",
+                    "ai_allowed",
+                    "download_allowed",
+                    "updated_at",
+                    "error",
+                    "mime_type",
+                    "doc_kind",
                 )
             }
             item.update(
@@ -65,13 +80,16 @@ def list_documents(store: Any, p: Principal, *, title_query: str = "") -> list[d
                 node_name=p.nodes.get(document["node_id"], {}).get("name", ""),
                 can_write=evaluate_write_permission(p, document, grant),
                 can_download=evaluate_download_permission(p, document, grant),
-                can_policy=p.superuser or is_system_admin(p.role_level) or p.manages(document["node_id"]),
+                can_policy=p.superuser
+                or is_system_admin(p.role_level)
+                or p.manages(document["node_id"]),
             )
             result.append(item)
         return result
 
 
-def create_document_draft(store: Any,
+def create_document_draft(
+    store: Any,
     p: Principal,
     *,
     title: str,
@@ -119,12 +137,15 @@ def create_document_draft(store: Any,
             channel=channel.strip(),
             category=category.strip(),
         )
-        job = store.job_repo.create_job(c, p, "ingest", node_id, dict(document_id=did, version=1), level=level)
+        job = store.job_repo.create_job(
+            c, p, "ingest", node_id, {"document_id": did, "version": 1}, level=level
+        )
         store.access.audit(c, p, "创建资料草稿", did, node_id, level)
-    return dict(id=did, task_id=job["id"], message="资料正在解析，审核发布后才可见")
+    return {"id": did, "task_id": job["id"], "message": "资料正在解析，审核发布后才可见"}
 
 
-def upload_document_blob(store: Any,
+def upload_document_blob(
+    store: Any,
     p: Principal,
     *,
     filename: str,
@@ -145,7 +166,8 @@ def upload_document_blob(store: Any,
     blob_store = store.blob_store
     blob_store.put_blob(p.tenant_id, blob_name, content)
     try:
-        return create_document_draft(store,
+        return create_document_draft(
+            store,
             p,
             title=title,
             body="待解析附件",
@@ -191,7 +213,8 @@ def get_document_detail(store: Any, p: Principal, doc_id: str) -> dict[str, Any]
             },
             **_governance_metadata(d),
             body=v["body"] if p.superuser else redacted_body,
-            can_write=evaluate_write_permission(p, d, grant) and (p.superuser or v["body"] == redacted_body),
+            can_write=evaluate_write_permission(p, d, grant)
+            and (p.superuser or v["body"] == redacted_body),
             can_download=evaluate_download_permission(p, d, grant),
             mime_type=v["mime_type"],
             has_original=bool(v["blob_name"]),
@@ -210,7 +233,9 @@ def get_document_chunks(store: Any, p: Principal, doc_id: str) -> dict[str, Any]
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
         store.access.require_document_read(c, p, d)
-        rows = store.document_repo.list_version_chunks_with_vectors(c, d["id"], d["current_version"])
+        rows = store.document_repo.list_version_chunks_with_vectors(
+            c, d["id"], d["current_version"]
+        )
     items: list[dict[str, Any]] = []
     dim = 0
     for row in rows:
@@ -219,28 +244,30 @@ def get_document_chunks(store: Any, p: Principal, doc_id: str) -> dict[str, Any]
         if has_vector:
             dim = len(vector)
         items.append(
-            dict(
-                id=row["id"],
-                ordinal=row["ordinal"],
-                page=row["page"],
-                chars=len(row["text"]),
-                text=row["text"] if p.superuser else redact(row["text"]),
-                embedded=has_vector,
-                dim=len(vector) if has_vector else 0,
-                preview=(
-                    [round(float(v), 4) for v in vector[:_VECTOR_PREVIEW_DIMS]] if has_vector else []
+            {
+                "id": row["id"],
+                "ordinal": row["ordinal"],
+                "page": row["page"],
+                "chars": len(row["text"]),
+                "text": row["text"] if p.superuser else redact(row["text"]),
+                "embedded": has_vector,
+                "dim": len(vector) if has_vector else 0,
+                "preview": (
+                    [round(float(v), 4) for v in vector[:_VECTOR_PREVIEW_DIMS]]
+                    if has_vector
+                    else []
                 ),
-            )
+            }
         )
     embedded = sum(1 for item in items if item["embedded"])
-    return dict(
-        version=d["current_version"],
-        state=d["state"],
-        total=len(items),
-        embedded=embedded,
-        dim=dim,
-        items=items,
-    )
+    return {
+        "version": d["current_version"],
+        "state": d["state"],
+        "total": len(items),
+        "embedded": embedded,
+        "dim": dim,
+        "items": items,
+    }
 
 
 def list_document_versions(store: Any, p: Principal, doc_id: str) -> list[dict[str, Any]]:
@@ -251,7 +278,9 @@ def list_document_versions(store: Any, p: Principal, doc_id: str) -> list[dict[s
         result = []
         for v in store.document_repo.list_document_versions(c, p.tenant_id, d["id"]):
             historic = {**d, **v["policy"]}
-            if v["version"] == d["current_version"] or evaluate_read_permission(p, historic, grant, include_draft=True):
+            if v["version"] == d["current_version"] or evaluate_read_permission(
+                p, historic, grant, include_draft=True
+            ):
                 item = {k: v[k] for k in ("version", "title", "body", "created_at", "content_hash")}
                 if not p.superuser:
                     item["body"] = redact(item["body"])
@@ -259,14 +288,18 @@ def list_document_versions(store: Any, p: Principal, doc_id: str) -> list[dict[s
         return result
 
 
-def edit_document(store: Any, p: Principal, doc_id: str, *, title: str, body: str, version: int) -> dict[str, str]:
+def edit_document(
+    store: Any, p: Principal, doc_id: str, *, title: str, body: str, version: int
+) -> dict[str, str]:
     """基于乐观锁创建资料新修订版本、失效缓存并重新解析索引。"""
     with store.connection() as c:
         d = store.access.get_document(c, p, doc_id)
         if not store.access.can_write(c, p, d):
             raise Denied("没有资料写权限")
         locked = store.document_repo.lock_document(c, d["id"])
-        original = store.document_repo.get_document_version(c, d["id"], locked["current_version"])["body"]
+        original = store.document_repo.get_document_version(c, d["id"], locked["current_version"])[
+            "body"
+        ]
         if not p.superuser and original != redact(original):
             raise Denied("资料包含敏感字段，原文编辑需要老板身份", "FIELD_WRITE_RESTRICTED", 403)
         if locked["current_version"] != version:
@@ -284,8 +317,17 @@ def edit_document(store: Any, p: Principal, doc_id: str, *, title: str, body: st
         )
         store.admin_repo.invalidate_authorization(c, p.tenant_id)
         store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
-        job = store.job_repo.create_job(c, p, "ingest", d["node_id"], dict(document_id=d["id"], version=next_ver), level=d["level"])
-        store.access.audit(c, p, "编辑资料版本", d["id"], d["node_id"], d["level"], detail={"version": next_ver})
+        job = store.job_repo.create_job(
+            c,
+            p,
+            "ingest",
+            d["node_id"],
+            {"document_id": d["id"], "version": next_ver},
+            level=d["level"],
+        )
+        store.access.audit(
+            c, p, "编辑资料版本", d["id"], d["node_id"], d["level"], detail={"version": next_ver}
+        )
     return {"message": "新版本正在解析，等待发布审核", "task_id": job["id"]}
 
 
@@ -299,7 +341,13 @@ def delete_document(store: Any, p: Principal, doc_id: str) -> dict[str, str]:
         store.admin_repo.invalidate_authorization(c, p.tenant_id)
         store.access.audit(c, p, "删除资料", d["id"], d["node_id"], d["level"])
         store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
-        store.document_repo.enqueue_es_outbox(c, p.tenant_id, d["id"], int(d.get("published_version") or d["current_version"]), "delete")
+        store.document_repo.enqueue_es_outbox(
+            c,
+            p.tenant_id,
+            d["id"],
+            int(d.get("published_version") or d["current_version"]),
+            "delete",
+        )
         try:
             if store.es_index.available():
                 store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
@@ -333,7 +381,9 @@ def request_policy_change(store: Any, p: Principal, doc_id: str, data: dict[str,
             p,
             "document_policy",
             d["id"],
-            dict(**normalized, expected_acl=d["acl_version"], expected_version=d["current_version"]),
+            dict(
+                **normalized, expected_acl=d["acl_version"], expected_version=d["current_version"]
+            ),
             d["node_id"],
         )
 
@@ -346,7 +396,17 @@ def get_permission_status(store: Any, p: Principal, doc_id: str) -> dict[str, An
         store.access.audit(c, p, "查询资料授权配置", d["id"], system=True)
         return {
             k: d[k]
-            for k in ("id", "scope", "node_id", "level", "state", "current_version", "acl_version", "ai_allowed", "download_allowed")
+            for k in (
+                "id",
+                "scope",
+                "node_id",
+                "level",
+                "state",
+                "current_version",
+                "acl_version",
+                "ai_allowed",
+                "download_allowed",
+            )
         }
 
 
@@ -359,7 +419,8 @@ def list_grants(store: Any, p: Principal, doc_id: str) -> list[dict[str, Any]]:
         return store.document_repo.list_document_grants(c, p.tenant_id, d["id"])
 
 
-def request_grant_change(store: Any,
+def request_grant_change(
+    store: Any,
     p: Principal,
     doc_id: str,
     *,
@@ -381,7 +442,9 @@ def request_grant_change(store: Any,
             p,
             "grant",
             d["id"],
-            dict(**payload_json, expected_acl=d["acl_version"], expected_version=d["current_version"]),
+            dict(
+                **payload_json, expected_acl=d["acl_version"], expected_version=d["current_version"]
+            ),
             d["node_id"],
         )
 
@@ -396,14 +459,14 @@ def request_document_access(store: Any, p: Principal, doc_id: str) -> dict[str, 
                 p,
                 "grant",
                 doc_id,
-                dict(
-                    user_id=p.id,
-                    can_download=False,
-                    can_write=False,
-                    effect="allow",
-                    expected_acl=d["acl_version"],
-                    expected_version=d["current_version"],
-                ),
+                {
+                    "user_id": p.id,
+                    "can_download": False,
+                    "can_write": False,
+                    "effect": "allow",
+                    "expected_acl": d["acl_version"],
+                    "expected_version": d["current_version"],
+                },
                 d["node_id"],
             )
     return {"message": "申请已提交，资料负责人确认后可开放访问"}
@@ -419,7 +482,11 @@ def prepare_download(store: Any, p: Principal, doc_id: str) -> dict[str, Any]:
         store.access.audit(c, p, "下载资料", d["id"], d["node_id"], d["level"])
         if v["blob_name"]:
             if not p.superuser:
-                return {"kind": "text", "filename": f"{d['title']}.txt", "content": redact(v["body"])}
+                return {
+                    "kind": "text",
+                    "filename": f"{d['title']}.txt",
+                    "content": redact(v["body"]),
+                }
             cfg = load_config()
             store = store.blob_store
             if cfg.minio_public_endpoint:

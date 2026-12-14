@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-from taozhi.domain import telemetry
-
 import json
 import shutil
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
+from taozhi.domain import telemetry
 
 from .protocol import WorkspaceMode
 
@@ -34,7 +33,7 @@ class ArtifactMetadata:
         self.user_facing = user_facing
         self.request_feedback = request_feedback
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """序列化为字典。
 
         Returns:
@@ -64,12 +63,12 @@ class AgentWorkspace:
 
     def __init__(
         self,
-        conversation_id: Optional[str] = None,
-        parent_id: Optional[str] = None,
+        conversation_id: str | None = None,
+        parent_id: str | None = None,
         role: str = "Assistant",
         depth: int = 1,
         workspace_mode: WorkspaceMode = WorkspaceMode.BRANCH,
-        root_dir: Optional[Path] = None,
+        root_dir: Path | None = None,
     ) -> None:
         """初始化智能体执行工作区。
 
@@ -96,7 +95,7 @@ class AgentWorkspace:
         self.scratch_dir = self.base_dir / "scratch"
         self.artifacts_dir = self.base_dir / "artifacts"
 
-        self.workspace_dir: Optional[Path] = None
+        self.workspace_dir: Path | None = None
         if self.workspace_mode == WorkspaceMode.BRANCH:
             self.workspace_dir = self.base_dir / "workspace"
 
@@ -127,7 +126,7 @@ class AgentWorkspace:
         self,
         filename: str,
         content: str,
-        metadata: Optional[ArtifactMetadata] = None,
+        metadata: ArtifactMetadata | None = None,
     ) -> Path:
         """向 artifacts 交付区写入正式成果文档，并附带元数据。
 
@@ -150,7 +149,7 @@ class AgentWorkspace:
             )
         return target
 
-    def get_scratch_files(self) -> List[str]:
+    def get_scratch_files(self) -> list[str]:
         """获取当前 scratch 目录下的全部文件路径列表。
 
         Returns:
@@ -160,7 +159,7 @@ class AgentWorkspace:
             return []
         return [str(p.resolve()) for p in self.scratch_dir.iterdir() if p.is_file()]
 
-    def get_artifacts(self) -> List[str]:
+    def get_artifacts(self) -> list[str]:
         """获取当前 artifacts 目录下的全部文件路径列表（过滤元数据文件）。
 
         Returns:

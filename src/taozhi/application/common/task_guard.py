@@ -1,16 +1,17 @@
 """工作流公共节点守卫、Token 用量聚合与 OpenTelemetry 节点级埋点包装。"""
-from __future__ import annotations
 
-from taozhi.domain import telemetry
+from __future__ import annotations
 
 import functools
 import time
-from typing import Any, Callable, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
+from taozhi.application.common.guard_context import current_guard_store
 from taozhi.config import load_config
+from taozhi.domain import telemetry
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.application.common.guard_context import current_guard_store
 
 
 def empty_token_usage() -> dict:
@@ -32,7 +33,15 @@ def merge_token_usage(base: dict | None, role_key: str, u: dict) -> dict:
     """将单次模型调用消耗并入任务级累计与按角色分桶账本。"""
     out = empty_token_usage()
     if base:
-        for k in ("prompt_tokens", "completion_tokens", "total_tokens", "llm_attempts", "llm_errors", "failovers", "json_retries"):
+        for k in (
+            "prompt_tokens",
+            "completion_tokens",
+            "total_tokens",
+            "llm_attempts",
+            "llm_errors",
+            "failovers",
+            "json_retries",
+        ):
             out[k] = int(base.get(k, 0) or 0)
         out["cost_usd"] = round(float(base.get("cost_usd", 0.0) or 0.0), 6)
         out["by_role"] = {rk: dict(rv) for rk, rv in (base.get("by_role") or {}).items()}
@@ -54,7 +63,14 @@ def merge_token_usage(base: dict | None, role_key: str, u: dict) -> dict:
     out["json_retries"] += jrt
     rb = out["by_role"].setdefault(
         role_key,
-        {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0, "llm_attempts": 0, "json_retries": 0},
+        {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+            "llm_attempts": 0,
+            "json_retries": 0,
+        },
     )
     rb["prompt_tokens"] += pt
     rb["completion_tokens"] += ct
@@ -65,7 +81,9 @@ def merge_token_usage(base: dict | None, role_key: str, u: dict) -> dict:
     return out
 
 
-def authorized_running_task(conn: Any, state: Mapping[str, Any], *, external: bool = False) -> tuple[Principal, dict]:
+def authorized_running_task(
+    conn: Any, state: Mapping[str, Any], *, external: bool = False
+) -> tuple[Principal, dict]:
     """读取有效执行中的任务，复核主体、来源和当前外发权限。"""
     job = current_guard_store().get_job_by_id(conn, state["job_id"])
     if (
@@ -84,16 +102,24 @@ def authorized_running_task(conn: Any, state: Mapping[str, Any], *, external: bo
         raise Denied("人员权限已变化，请重新提交", "PERMISSION_CHANGED", 409)
     if not current_guard_store().sources_valid(conn, p, state.get("sources", []), external):
         raise Denied("资料来源或访问权限已变化", "SOURCE_CHANGED", 409)
-    if external and (not job["payload"].get("allow_external", True) or job["input_level"] >= 3 and not p.superuser):
+    if external and (
+        not job["payload"].get("allow_external", True)
+        or job["input_level"] >= 3
+        and not p.superuser
+    ):
         raise Denied("当前问题不允许发送外部模型", "EXTERNAL_BLOCKED", 409)
     return p, job
 
 
-def validate_task_execution(state: Mapping[str, Any], stage: str, progress: int, external: bool = False) -> tuple[Principal, dict]:
+def validate_task_execution(
+    state: Mapping[str, Any], stage: str, progress: int, external: bool = False
+) -> tuple[Principal, dict]:
     """校验当前任务并推进节点执行进度。"""
     with current_guard_store().connection() as c:
         p, job = authorized_running_task(c, state, external=external)
-        current_guard_store().update_job_stage(c, p.tenant_id, job["id"], job["run_version"], stage, progress)
+        current_guard_store().update_job_stage(
+            c, p.tenant_id, job["id"], job["run_version"], stage, progress
+        )
         return p, job
 
 
@@ -115,7 +141,11 @@ def traced_node(name: str, func: Callable[[Any], Any], span_prefix: str = "pipel
             result = func(state)
             node_ms = int((time.perf_counter() - t0) * 1000)
             if isinstance(result, dict):
-                result["timing"] = {**(state.get("timing") or {}), **(result.get("timing") or {}), f"{name}_ms": node_ms}
+                result["timing"] = {
+                    **(state.get("timing") or {}),
+                    **(result.get("timing") or {}),
+                    f"{name}_ms": node_ms,
+                }
             try:
                 if span is not None:
                     r = result or {}
@@ -128,7 +158,9 @@ def traced_node(name: str, func: Callable[[Any], Any], span_prefix: str = "pipel
                     if "retrieval_decision" in r:
                         span.set_attribute("rag.retrieval_decision", r["retrieval_decision"])
                     if "retrieval_search_count" in r:
-                        span.set_attribute("rag.retrieval_search_count", r["retrieval_search_count"])
+                        span.set_attribute(
+                            "rag.retrieval_search_count", r["retrieval_search_count"]
+                        )
                     if isinstance(r.get("query_plan"), dict):
                         qp = r["query_plan"]
                         if qp.get("query_type"):

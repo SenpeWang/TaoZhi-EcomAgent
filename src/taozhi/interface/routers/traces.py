@@ -1,4 +1,5 @@
 """工作台成员可见的提问、执行记录和管理员发起人筛选。"""
+
 from __future__ import annotations
 
 from typing import Annotated, Literal
@@ -9,8 +10,17 @@ from taozhi.application.services import trace_service
 from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.domain.trace_activity import ActivityCategory, SpanKind
 from taozhi.domain.trace_diagnostic import DiagnosticCategory
-from taozhi.interface.schemas.trace import TraceActivityPage, TraceDetail, TraceKind, TraceOwnerPage, TracePage, TraceRunPage, TraceSpanPage, TraceState
 from taozhi.interface.auth import identity
+from taozhi.interface.schemas.trace import (
+    TraceActivityPage,
+    TraceDetail,
+    TraceKind,
+    TraceOwnerPage,
+    TracePage,
+    TraceRunPage,
+    TraceSpanPage,
+    TraceState,
+)
 
 router = APIRouter(prefix="/api/admin/traces", tags=["traces"])
 TaskId = Annotated[str, Path(min_length=1, max_length=128, pattern=r"^[^\x00]+$")]
@@ -28,7 +38,9 @@ def traces(
     store=Depends(get_services_store),
 ):
     """成员搜索本人任务，管理员可检索全租户或指定发起人的问答与调研。"""
-    return trace_service.list_traces(store, p, kind=kind, state=state, query=q, cursor=cursor, limit=limit, owner_id=owner_id)
+    return trace_service.list_traces(
+        store, p, kind=kind, state=state, query=q, cursor=cursor, limit=limit, owner_id=owner_id
+    )
 
 
 @router.get("/owners", response_model=TraceOwnerPage)
@@ -52,7 +64,9 @@ def trace(
     store=Depends(get_services_store),
 ):
     """获取该提问跨执行版本的一页状态事件。"""
-    return trace_service.get_trace(store, p, task_id, after_event_id=after_event_id, event_limit=event_limit)
+    return trace_service.get_trace(
+        store, p, task_id, after_event_id=after_event_id, event_limit=event_limit
+    )
 
 
 @router.get("/{task_id}/runs", response_model=TraceRunPage)
@@ -79,7 +93,9 @@ def trace_spans(
     store=Depends(get_services_store),
 ):
     """读取指定 Trace ID 的实际节点，按 OpenInference 类型独立翻页。"""
-    return trace_service.list_spans(store, p, task_id, trace_id, kind=kind, after_id=cursor, limit=limit)
+    return trace_service.list_spans(
+        store, p, task_id, trace_id, kind=kind, after_id=cursor, limit=limit
+    )
 
 
 @router.get("/{task_id}/runs/{trace_id}/activities", response_model=TraceActivityPage)
@@ -94,4 +110,13 @@ def trace_activities(
     store=Depends(get_services_store),
 ):
     """按开始时间读取关键行动，可按行动类别查看该链路的具体执行者。"""
-    return trace_service.list_activities(store, p, task_id, trace_id, category=category, diagnostic=diagnostic, cursor=cursor, limit=limit)
+    return trace_service.list_activities(
+        store,
+        p,
+        task_id,
+        trace_id,
+        category=category,
+        diagnostic=diagnostic,
+        cursor=cursor,
+        limit=limit,
+    )

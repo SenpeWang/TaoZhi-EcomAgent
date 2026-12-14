@@ -1,8 +1,10 @@
 """声明式 MCP 工具注册表（单一事实源：入参模型、出参契约与执行元数据）。"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -29,7 +31,7 @@ class _StrictInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     @model_validator(mode="after")
-    def _reject_blank_required_strings(self) -> "_StrictInput":
+    def _reject_blank_required_strings(self) -> _StrictInput:
         """对 min_length >= 1 的字符串字段拒绝纯空白字符。"""
         schema_props = type(self).model_json_schema().get("properties") or {}
         for field_name, spec in schema_props.items():
@@ -42,41 +44,61 @@ class _StrictInput(BaseModel):
 
 class SearchAmazonInput(_StrictInput):
     """Amazon 商品关键词搜索入参。"""
+
     query: str = Field(min_length=1, description="英文或中文检索关键词（例如 iphone 16 case）")
-    limit: int = Field(default=10, ge=1, le=20, description="返回商品条数上限；商品页单页通常不超过 20 条")
-    timeout: float = Field(default=12.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置")
+    limit: int = Field(
+        default=10, ge=1, le=20, description="返回商品条数上限；商品页单页通常不超过 20 条"
+    )
+    timeout: float = Field(
+        default=12.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置"
+    )
 
 
 class Search1688Input(_StrictInput):
     """1688 批发货源关键词检索入参。"""
+
     keyword: str = Field(min_length=1, description="1688 检索关键词")
     limit: int = Field(default=20, ge=1, le=50, description="返回条目上限")
-    timeout: float = Field(default=90.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置")
+    timeout: float = Field(
+        default=90.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置"
+    )
 
 
 class SearchWebInput(_StrictInput):
     """全网公开资讯与口碑检索入参。"""
+
     query: str = Field(min_length=1, description="搜索关键词或调研主题")
-    limit: int = Field(default=10, ge=1, le=20, description="返回条数上限；单通道单页通常不超过 10 条")
-    timeout: float = Field(default=12.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置")
+    limit: int = Field(
+        default=10, ge=1, le=20, description="返回条数上限；单通道单页通常不超过 10 条"
+    )
+    timeout: float = Field(
+        default=12.0, ge=1, le=120, description="单次请求超时时间（秒），通常无需设置"
+    )
 
 
 class SearchDocumentsInput(_StrictInput):
     """企业内部受控知识库检索入参。"""
+
     query: str = Field(min_length=1, description="文档编号、标题或正文关键词")
     limit: int = Field(default=5, ge=1, le=20, description="返回文档数上限")
-    timeout: float = Field(default=10.0, ge=1, le=60, description="单次检索超时时间（秒），通常无需设置")
+    timeout: float = Field(
+        default=10.0, ge=1, le=60, description="单次检索超时时间（秒），通常无需设置"
+    )
 
 
 class ListDocumentsInput(_StrictInput):
     """已发布企业文档目录浏览入参。"""
+
     query: str = Field(default="", description="可选标题或编号过滤词")
-    level: int = Field(default=0, ge=0, le=3, description="可选密级过滤（0 表示不限，1-3 表示 L1-L3）")
+    level: int = Field(
+        default=0, ge=0, le=3, description="可选密级过滤（0 表示不限，1-3 表示 L1-L3）"
+    )
     limit: int = Field(default=20, ge=1, le=50, description="最多返回文档条目数")
 
 
 class ReadDocumentSectionInput(_StrictInput):
     """企业文档指定页码或切片深读入参。"""
+
     doc_id: str = Field(min_length=1, description="企业文档编号（如 DOC_001）")
     page_start: int = Field(default=0, ge=0, description="起始页码（>0 时按页码范围读取）")
     page_end: int = Field(default=0, ge=0, description="结束页码")
@@ -87,88 +109,142 @@ class ReadDocumentSectionInput(_StrictInput):
 
 class FetchWebPageInput(_StrictInput):
     """受控公网网页正文抓取入参。"""
+
     url: str = Field(min_length=1, description="目标网页 URL（仅公网 HTTP/HTTPS）")
     max_chars: int = Field(default=4000, ge=200, le=20000, description="最多截取的纯文字数")
-    timeout: float = Field(default=10.0, ge=1, le=60, description="单跳请求超时时间（秒），通常无需设置")
+    timeout: float = Field(
+        default=10.0, ge=1, le=60, description="单跳请求超时时间（秒），通常无需设置"
+    )
 
 
 class FetchAmazonListingInput(_StrictInput):
     """Amazon 单品详情页解析入参。"""
-    asin_or_url: str = Field(min_length=1, description="10 位 Amazon ASIN 或包含 /dp/<ASIN> 的商品页链接")
+
+    asin_or_url: str = Field(
+        min_length=1, description="10 位 Amazon ASIN 或包含 /dp/<ASIN> 的商品页链接"
+    )
     timeout: float = Field(default=12.0, ge=1, le=60, description="请求超时时间（秒）")
 
 
 class Fetch1688OfferDetailInput(_StrictInput):
     """1688 商品详情与阶梯报价解析入参。"""
+
     url: str = Field(min_length=1, description="1688 商品详情页链接（detail.1688.com）")
     timeout: float = Field(default=12.0, ge=1, le=60, description="请求超时时间（秒）")
 
 
 class GetExchangeRateInput(_StrictInput):
     """实时货币汇率查询入参。"""
-    base_currency: str = Field(default="USD", min_length=3, max_length=3, description="源货币三位代码，默认 USD")
-    target_currency: str = Field(default="CNY", min_length=3, max_length=3, description="目标货币三位代码，默认 CNY")
+
+    base_currency: str = Field(
+        default="USD", min_length=3, max_length=3, description="源货币三位代码，默认 USD"
+    )
+    target_currency: str = Field(
+        default="CNY", min_length=3, max_length=3, description="目标货币三位代码，默认 CNY"
+    )
     timeout: float = Field(default=8.0, ge=1, le=30, description="请求超时时间（秒）")
 
 
 class CalculateUnitEconomicsInput(_StrictInput):
     """跨境电商单品毛利与盈亏平衡测算入参。"""
-    selling_price: float = Field(ge=0.01, description="单件销售价格（按 selling_currency 计价，大于 0）")
-    procurement_cost: float = Field(ge=0.0, description="单件采购出厂价（按 procurement_currency 计价）")
-    selling_currency: str = Field(default="USD", min_length=3, max_length=3, description="销售币种 ISO 代码，默认 USD")
-    procurement_currency: str = Field(default="CNY", min_length=3, max_length=3, description="采购币种 ISO 代码，默认 CNY")
-    exchange_rate: float = Field(default=0.0, ge=0.0, description="1 单位采购币折算销售币的汇率；<=0 时自动调用实时汇率")
-    shipping_cost: float = Field(default=0.0, ge=0.0, description="头程+尾程单件运费（按 selling_currency 计价）")
-    platform_fee_rate: float = Field(default=0.15, ge=0.0, le=0.79, description="平台佣金比例（0-0.79，默认 0.15）")
-    ad_cost: float = Field(default=0.0, ge=0.0, description="单件广告推广费 CPA（按 selling_currency 计价）")
-    return_rate: float = Field(default=0.03, ge=0.0, le=0.49, description="退换货损耗率（0-0.49，默认 0.03）")
+
+    selling_price: float = Field(
+        ge=0.01, description="单件销售价格（按 selling_currency 计价，大于 0）"
+    )
+    procurement_cost: float = Field(
+        ge=0.0, description="单件采购出厂价（按 procurement_currency 计价）"
+    )
+    selling_currency: str = Field(
+        default="USD", min_length=3, max_length=3, description="销售币种 ISO 代码，默认 USD"
+    )
+    procurement_currency: str = Field(
+        default="CNY", min_length=3, max_length=3, description="采购币种 ISO 代码，默认 CNY"
+    )
+    exchange_rate: float = Field(
+        default=0.0, ge=0.0, description="1 单位采购币折算销售币的汇率；<=0 时自动调用实时汇率"
+    )
+    shipping_cost: float = Field(
+        default=0.0, ge=0.0, description="头程+尾程单件运费（按 selling_currency 计价）"
+    )
+    platform_fee_rate: float = Field(
+        default=0.15, ge=0.0, le=0.79, description="平台佣金比例（0-0.79，默认 0.15）"
+    )
+    ad_cost: float = Field(
+        default=0.0, ge=0.0, description="单件广告推广费 CPA（按 selling_currency 计价）"
+    )
+    return_rate: float = Field(
+        default=0.03, ge=0.0, le=0.49, description="退换货损耗率（0-0.49，默认 0.03）"
+    )
 
 
 class CalculateFbaLandedCostInput(_StrictInput):
     """Amazon FBA 到岸成本与净利润精准估算入参。"""
+
     selling_price: float = Field(ge=0.01, description="销售单价（按 selling_currency 计价）")
-    procurement_cost: float = Field(ge=0.0, description="采购出厂价（按 procurement_currency 计价）")
-    selling_currency: str = Field(default="USD", min_length=3, max_length=3, description="销售币种 ISO 代码")
-    procurement_currency: str = Field(default="CNY", min_length=3, max_length=3, description="采购币种 ISO 代码")
+    procurement_cost: float = Field(
+        ge=0.0, description="采购出厂价（按 procurement_currency 计价）"
+    )
+    selling_currency: str = Field(
+        default="USD", min_length=3, max_length=3, description="销售币种 ISO 代码"
+    )
+    procurement_currency: str = Field(
+        default="CNY", min_length=3, max_length=3, description="采购币种 ISO 代码"
+    )
     exchange_rate: float = Field(default=0.0, ge=0.0, description="汇率；<=0 时自动查实时汇率")
     unit_weight_kg: float = Field(default=0.3, gt=0.0, description="单件实重（千克）")
     length_cm: float = Field(default=20.0, gt=0.0, description="包装长度（厘米）")
     width_cm: float = Field(default=15.0, gt=0.0, description="包装宽度（厘米）")
     height_cm: float = Field(default=5.0, gt=0.0, description="包装高度（厘米）")
-    freight_rate_per_kg: float = Field(default=6.0, ge=0.0, description="头程物流单价（按 selling_currency/kg）")
+    freight_rate_per_kg: float = Field(
+        default=6.0, ge=0.0, description="头程物流单价（按 selling_currency/kg）"
+    )
     duty_rate: float = Field(default=0.05, ge=0.0, le=1.0, description="关税税率（0-1.0）")
     vat_rate: float = Field(default=0.0, ge=0.0, le=0.5, description="VAT/消费税率（0-0.5）")
     referral_fee_rate: float = Field(default=0.15, ge=0.0, le=0.79, description="平台类目佣金比例")
-    fba_fulfillment_fee: float = Field(default=0.0, ge=0.0, description="显式指定 FBA 配送费；<=0 时按尺寸重量段估算")
+    fba_fulfillment_fee: float = Field(
+        default=0.0, ge=0.0, description="显式指定 FBA 配送费；<=0 时按尺寸重量段估算"
+    )
     monthly_storage_fee: float = Field(default=0.15, ge=0.0, description="单件月度仓储费")
-    acos_rate: float = Field(default=0.15, ge=0.0, le=0.79, description="广告花费占比 ACOS（0-0.79）")
+    acos_rate: float = Field(
+        default=0.15, ge=0.0, le=0.79, description="广告花费占比 ACOS（0-0.79）"
+    )
     return_rate: float = Field(default=0.03, ge=0.0, le=0.49, description="退货损耗率（0-0.49）")
 
 
 class ListBusinessMetricsInput(_StrictInput):
     """已授权企业经营指标目录列表入参。"""
+
     limit: int = Field(default=30, ge=1, le=100, description="最多返回的已授权指标条目数")
 
 
 class QueryBusinessMetricsInput(_StrictInput):
     """受控企业经营语义指标查询入参。"""
-    query: str = Field(default="", description="指标自然语言描述（如 销售额、退货率）；未传 metric_key 时按关键词匹配")
+
+    query: str = Field(
+        default="",
+        description="指标自然语言描述（如 销售额、退货率）；未传 metric_key 时按关键词匹配",
+    )
     metric_key: str = Field(default="", description="精确语义指标键（如 biz.gsv、biz.order_count）")
     days: int = Field(default=30, ge=1, le=365, description="统计最近天数（1-365）")
     limit: int = Field(default=20, ge=1, le=100, description="最多返回行数（1-100）")
     start_date: str = Field(default="", description="可选起始日期 YYYY-MM-DD")
     end_date: str = Field(default="", description="可选结束日期 YYYY-MM-DD")
-    filters: Optional[Dict[str, str]] = Field(default=None, description="可选维度等值过滤字典")
+    filters: dict[str, str] | None = Field(default=None, description="可选维度等值过滤字典")
 
 
 class QueryInternalInventoryInput(_StrictInput):
     """受控内部库存与订单状态查询入参。"""
-    kind: str = Field(pattern="^(stock|orders)$", description="查询类型：stock（商品库存与售价）或 orders（订单状态）")
+
+    kind: str = Field(
+        pattern="^(stock|orders)$",
+        description="查询类型：stock（商品库存与售价）或 orders（订单状态）",
+    )
     identifier: str = Field(min_length=1, description="SKU 编号或订单编号（非空）")
 
 
 class ReadWorkspaceArtifactInput(_StrictInput):
     """智能体共享工作区产物文件分页读取入参。"""
+
     artifact_path: str = Field(min_length=1, description="工作区产物相对路径")
     offset_lines: int = Field(default=0, ge=0, description="起始行偏移（0-based）")
     limit_lines: int = Field(default=80, ge=1, le=300, description="本次读取行数")
@@ -178,11 +254,16 @@ class ReadWorkspaceArtifactInput(_StrictInput):
 
 class AnalyzeDatasetInput(_StrictInput):
     """结构化调研数据集分布与敏感性矩阵计算入参。"""
-    records: List[Dict[str, Any]] = Field(description="待统计分析的字典记录列表（如搜索条目或报价列表）")
-    metric_field: str = Field(default="price_value", description="统计字段名（如 price_value、rating_value）")
+
+    records: list[dict[str, Any]] = Field(
+        description="待统计分析的字典记录列表（如搜索条目或报价列表）"
+    )
+    metric_field: str = Field(
+        default="price_value", description="统计字段名（如 price_value、rating_value）"
+    )
     group_by: str = Field(default="", description="可选分组字段名（如 source、shop）")
-    selling_prices: Optional[List[float]] = Field(default=None, description="可选敏感性矩阵售价网格")
-    unit_costs: Optional[List[float]] = Field(default=None, description="可选敏感性矩阵单件成本网格")
+    selling_prices: list[float] | None = Field(default=None, description="可选敏感性矩阵售价网格")
+    unit_costs: list[float] | None = Field(default=None, description="可选敏感性矩阵单件成本网格")
     platform_fee_rate: float = Field(default=0.15, ge=0.0, le=0.79, description="平台佣金比例")
     shipping_cost: float = Field(default=0.0, ge=0.0, description="单件物流运费")
     acos_rate: float = Field(default=0.12, ge=0.0, le=0.79, description="广告占比 ACOS")
@@ -191,10 +272,15 @@ class AnalyzeDatasetInput(_StrictInput):
 
 class GetCurrentTimeInput(_StrictInput):
     """当前时间与时区查询入参。"""
-    timezone: str = Field(default=current_time.DEFAULT_TIMEZONE, min_length=1, description="IANA 时区名称，如 Asia/Shanghai 或 UTC")
+
+    timezone: str = Field(
+        default=current_time.DEFAULT_TIMEZONE,
+        min_length=1,
+        description="IANA 时区名称，如 Asia/Shanghai 或 UTC",
+    )
 
 
-def _closed_object(properties: Dict[str, Any]) -> Dict[str, Any]:
+def _closed_object(properties: dict[str, Any]) -> dict[str, Any]:
     """构造严格闭合的对象输出 Schema。"""
     return {
         "type": "object",
@@ -204,12 +290,12 @@ def _closed_object(properties: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def _closed_array(properties: Dict[str, Any]) -> Dict[str, Any]:
+def _closed_array(properties: dict[str, Any]) -> dict[str, Any]:
     """构造元素为严格闭合对象的数组输出 Schema。"""
     return {"type": "array", "items": _closed_object(properties)}
 
 
-def _schema_from_model(model: type[BaseModel]) -> Dict[str, Any]:
+def _schema_from_model(model: type[BaseModel]) -> dict[str, Any]:
     """把 Pydantic 模型转换为无冗余 title 的标准 JSON Schema。"""
     raw = model.model_json_schema()
     raw.pop("title", None)
@@ -247,18 +333,18 @@ class RegisteredTool:
     name: str
     description: str
     input_model: type[BaseModel]
-    output_schema: Dict[str, Any]
+    output_schema: dict[str, Any]
     handler: Callable[..., Any]
     heavy: bool = False
     read_only: bool = True
     idempotent: bool = True
     cache_ttl_seconds: int = 0
 
-    def input_schema(self) -> Dict[str, Any]:
+    def input_schema(self) -> dict[str, Any]:
         """生成标准入参 JSON Schema。"""
         return _schema_from_model(self.input_model)
 
-    def annotations(self) -> Dict[str, bool]:
+    def annotations(self) -> dict[str, bool]:
         """生成 MCP 工具语义注解。"""
         return {
             "readOnlyHint": self.read_only,
@@ -278,19 +364,21 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "amazon-gateway、amazon、amazon-ddg、amazon-bing；仅支持 amazon.com 与美元。"
         ),
         input_model=SearchAmazonInput,
-        output_schema=_closed_array({
-            "title": {"type": "string"},
-            "url": {"type": "string"},
-            "asin": {"type": ["string", "null"]},
-            "price_text": {"type": ["string", "null"]},
-            "price_value": {"type": ["number", "null"]},
-            "currency": {"type": ["string", "null"]},
-            "rating_value": {"type": ["number", "null"]},
-            "reviews_count": {"type": ["integer", "null"]},
-            "is_prime": {"type": ["boolean", "null"]},
-            "price_source": {"type": "string"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_array(
+            {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "asin": {"type": ["string", "null"]},
+                "price_text": {"type": ["string", "null"]},
+                "price_value": {"type": ["number", "null"]},
+                "currency": {"type": ["string", "null"]},
+                "rating_value": {"type": ["number", "null"]},
+                "reviews_count": {"type": ["integer", "null"]},
+                "is_prime": {"type": ["boolean", "null"]},
+                "price_source": {"type": "string"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(search_amazon, "search_amazon"),
         heavy=True,
         cache_ttl_seconds=180,
@@ -305,17 +393,19 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "source 取值 1688-gateway、1688-local；缺 url 的条目会被丢弃，未知值为 null。"
         ),
         input_model=Search1688Input,
-        output_schema=_closed_array({
-            "title": {"type": "string"},
-            "url": {"type": "string"},
-            "price_text": {"type": ["string", "null"]},
-            "price_value": {"type": ["number", "null"]},
-            "currency": {"type": ["string", "null"]},
-            "moq": {"type": ["integer", "null"]},
-            "shop": {"type": ["string", "null"]},
-            "sales": {"type": ["integer", "null"]},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_array(
+            {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "price_text": {"type": ["string", "null"]},
+                "price_value": {"type": ["number", "null"]},
+                "currency": {"type": ["string", "null"]},
+                "moq": {"type": ["integer", "null"]},
+                "shop": {"type": ["string", "null"]},
+                "sales": {"type": ["integer", "null"]},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(search_1688, "search_1688"),
         heavy=True,
         cache_ttl_seconds=180,
@@ -329,12 +419,14 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "gateway、bing、duckduckgo；实际返回条数受通道单页上限约束（通常不超过 10 条）。"
         ),
         input_model=SearchWebInput,
-        output_schema=_closed_array({
-            "title": {"type": "string"},
-            "url": {"type": "string"},
-            "snippet": {"type": ["string", "null"]},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_array(
+            {
+                "title": {"type": "string"},
+                "url": {"type": "string"},
+                "snippet": {"type": ["string", "null"]},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(search_web, "search_web"),
         cache_ttl_seconds=180,
     ),
@@ -346,14 +438,16 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "输出字段：doc_id、code、title、level（文档密级整数）、snippet、source（local-document）。"
         ),
         input_model=SearchDocumentsInput,
-        output_schema=_closed_array({
-            "doc_id": {"type": "string"},
-            "code": {"type": "string"},
-            "title": {"type": "string"},
-            "level": {"type": "integer"},
-            "snippet": {"type": "string"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_array(
+            {
+                "doc_id": {"type": "string"},
+                "code": {"type": "string"},
+                "title": {"type": "string"},
+                "level": {"type": "integer"},
+                "snippet": {"type": "string"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(search_documents, "search_documents"),
         cache_ttl_seconds=120,
     ),
@@ -361,14 +455,16 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
         name="list_documents",
         description="按主体 RBAC 权限浏览当前已发布企业文档目录，可按标题关键词或密级筛选，只读返回 doc_id、title、level 与 scope。",
         input_model=ListDocumentsInput,
-        output_schema=_closed_array({
-            "doc_id": {"type": "string"},
-            "title": {"type": "string"},
-            "level": {"type": "integer"},
-            "scope": {"type": "string"},
-            "version": {"type": "integer"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_array(
+            {
+                "doc_id": {"type": "string"},
+                "title": {"type": "string"},
+                "level": {"type": "integer"},
+                "scope": {"type": "string"},
+                "version": {"type": "integer"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(search_documents, "list_documents"),
         cache_ttl_seconds=120,
     ),
@@ -376,16 +472,18 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
         name="read_document_section",
         description="在主体 RBAC 权限约束下连续深读指定 doc_id 的页码区间或切片区间，保留完整表格与条款上下文。",
         input_model=ReadDocumentSectionInput,
-        output_schema=_closed_object({
-            "doc_id": {"type": "string"},
-            "title": {"type": "string"},
-            "level": {"type": "integer"},
-            "version": {"type": "integer"},
-            "chunk_count": {"type": "integer"},
-            "content": {"type": "string"},
-            "truncated": {"type": "boolean"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "doc_id": {"type": "string"},
+                "title": {"type": "string"},
+                "level": {"type": "integer"},
+                "version": {"type": "integer"},
+                "chunk_count": {"type": "integer"},
+                "content": {"type": "string"},
+                "truncated": {"type": "boolean"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(search_documents, "read_document_section"),
         cache_ttl_seconds=120,
     ),
@@ -398,16 +496,18 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "中文原因，正文被 max_chars 截断时 truncated 为 true；解析不到公网地址的域名会被拒绝。"
         ),
         input_model=FetchWebPageInput,
-        output_schema=_closed_object({
-            "url": {"type": "string"},
-            "status": {"type": "string", "enum": ["ok", "error"]},
-            "title": {"type": "string"},
-            "text": {"type": "string"},
-            "truncated": {"type": "boolean"},
-            "status_code": {"type": ["integer", "null"]},
-            "error": {"type": ["string", "null"]},
-            "error_code": {"type": ["string", "null"]},
-        }),
+        output_schema=_closed_object(
+            {
+                "url": {"type": "string"},
+                "status": {"type": "string", "enum": ["ok", "error"]},
+                "title": {"type": "string"},
+                "text": {"type": "string"},
+                "truncated": {"type": "boolean"},
+                "status_code": {"type": ["integer", "null"]},
+                "error": {"type": ["string", "null"]},
+                "error_code": {"type": ["string", "null"]},
+            }
+        ),
         handler=_dynamic(web_scraper, "fetch_web_page"),
         heavy=True,
         cache_ttl_seconds=300,
@@ -419,22 +519,24 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "评论数、Prime 与五点卖点；固定公网 IP 防 SSRF，被反爬时降级抓取并如实标注状态。"
         ),
         input_model=FetchAmazonListingInput,
-        output_schema=_closed_object({
-            "asin": {"type": "string"},
-            "url": {"type": "string"},
-            "status": {"type": "string", "enum": ["ok", "error"]},
-            "title": {"type": "string"},
-            "brand": {"type": ["string", "null"]},
-            "price_text": {"type": ["string", "null"]},
-            "price_value": {"type": ["number", "null"]},
-            "currency": {"type": ["string", "null"]},
-            "rating_value": {"type": ["number", "null"]},
-            "reviews_count": {"type": ["integer", "null"]},
-            "is_prime": {"type": ["boolean", "null"]},
-            "bullet_points": {"type": "array", "items": {"type": "string"}},
-            "error": {"type": ["string", "null"]},
-            "error_code": {"type": ["string", "null"]},
-        }),
+        output_schema=_closed_object(
+            {
+                "asin": {"type": "string"},
+                "url": {"type": "string"},
+                "status": {"type": "string", "enum": ["ok", "error"]},
+                "title": {"type": "string"},
+                "brand": {"type": ["string", "null"]},
+                "price_text": {"type": ["string", "null"]},
+                "price_value": {"type": ["number", "null"]},
+                "currency": {"type": ["string", "null"]},
+                "rating_value": {"type": ["number", "null"]},
+                "reviews_count": {"type": ["integer", "null"]},
+                "is_prime": {"type": ["boolean", "null"]},
+                "bullet_points": {"type": "array", "items": {"type": "string"}},
+                "error": {"type": ["string", "null"]},
+                "error_code": {"type": ["string", "null"]},
+            }
+        ),
         handler=_dynamic(amazon_listing, "fetch_amazon_listing"),
         heavy=True,
         cache_ttl_seconds=300,
@@ -446,19 +548,21 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "支持详情网关或公网抓包，字段缺失时为 null，绝不虚构报价。"
         ),
         input_model=Fetch1688OfferDetailInput,
-        output_schema=_closed_object({
-            "offer_id": {"type": ["string", "null"]},
-            "url": {"type": "string"},
-            "status": {"type": "string", "enum": ["ok", "error"]},
-            "title": {"type": "string"},
-            "price_text": {"type": ["string", "null"]},
-            "price_tiers": {"type": "array", "items": {"type": "string"}},
-            "moq": {"type": ["integer", "null"]},
-            "shop": {"type": ["string", "null"]},
-            "location": {"type": ["string", "null"]},
-            "error": {"type": ["string", "null"]},
-            "error_code": {"type": ["string", "null"]},
-        }),
+        output_schema=_closed_object(
+            {
+                "offer_id": {"type": ["string", "null"]},
+                "url": {"type": "string"},
+                "status": {"type": "string", "enum": ["ok", "error"]},
+                "title": {"type": "string"},
+                "price_text": {"type": ["string", "null"]},
+                "price_tiers": {"type": "array", "items": {"type": "string"}},
+                "moq": {"type": ["integer", "null"]},
+                "shop": {"type": ["string", "null"]},
+                "location": {"type": ["string", "null"]},
+                "error": {"type": ["string", "null"]},
+                "error_code": {"type": ["string", "null"]},
+            }
+        ),
         handler=_dynamic(offer_1688, "fetch_1688_offer_detail"),
         heavy=True,
         cache_ttl_seconds=300,
@@ -470,13 +574,15 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "同币种返回 1.0，网络不可用时明确报错而非返回虚假汇率。"
         ),
         input_model=GetExchangeRateInput,
-        output_schema=_closed_object({
-            "base_currency": {"type": "string"},
-            "target_currency": {"type": "string"},
-            "rate": {"type": "number"},
-            "as_of": {"type": "string"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "base_currency": {"type": "string"},
+                "target_currency": {"type": "string"},
+                "rate": {"type": "number"},
+                "as_of": {"type": "string"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(exchange_rate, "get_exchange_rate"),
         cache_ttl_seconds=600,
     ),
@@ -487,66 +593,72 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "平台佣金、广告与退货损耗核算毛利率、净利率、ROI、盈亏平衡售价及最大允许 CPA。"
         ),
         input_model=CalculateUnitEconomicsInput,
-        output_schema=_closed_object({
-            "currency": {"type": "string"},
-            "selling_price": {"type": "number"},
-            "fx_rate_used": {"type": "number"},
-            "fx_source": {"type": "string"},
-            "unit_cost": {"type": "number"},
-            "landed_cost": {"type": "number"},
-            "platform_fee": {"type": "number"},
-            "return_loss": {"type": "number"},
-            "gross_profit": {"type": "number"},
-            "net_profit": {"type": "number"},
-            "gross_margin_pct": {"type": "number"},
-            "net_margin_pct": {"type": "number"},
-            "roi_pct": {"type": "number"},
-            "breakeven_price": {"type": "number"},
-            "max_cpa": {"type": "number"},
-        }),
+        output_schema=_closed_object(
+            {
+                "currency": {"type": "string"},
+                "selling_price": {"type": "number"},
+                "fx_rate_used": {"type": "number"},
+                "fx_source": {"type": "string"},
+                "unit_cost": {"type": "number"},
+                "landed_cost": {"type": "number"},
+                "platform_fee": {"type": "number"},
+                "return_loss": {"type": "number"},
+                "gross_profit": {"type": "number"},
+                "net_profit": {"type": "number"},
+                "gross_margin_pct": {"type": "number"},
+                "net_margin_pct": {"type": "number"},
+                "roi_pct": {"type": "number"},
+                "breakeven_price": {"type": "number"},
+                "max_cpa": {"type": "number"},
+            }
+        ),
         handler=_dynamic(unit_economics, "calculate_unit_economics"),
     ),
     RegisteredTool(
         name="calculate_fba_landed_cost",
         description="确定性跨境 FBA 全链路落地成本精算器：计算体积重、头程运费、关税、VAT、FBA 尺寸分段尾程费与单件净利。",
         input_model=CalculateFbaLandedCostInput,
-        output_schema=_closed_object({
-            "currency": {"type": "string"},
-            "selling_price": {"type": "number"},
-            "fx_rate_used": {"type": "number"},
-            "fx_source": {"type": "string"},
-            "size_tier": {"type": "string"},
-            "volumetric_weight_kg": {"type": "number"},
-            "billable_weight_kg": {"type": "number"},
-            "unit_cost": {"type": "number"},
-            "first_leg_freight": {"type": "number"},
-            "customs_duty": {"type": "number"},
-            "vat_amount": {"type": "number"},
-            "fba_fulfillment_fee": {"type": "number"},
-            "monthly_storage_fee": {"type": "number"},
-            "referral_fee": {"type": "number"},
-            "ad_spend": {"type": "number"},
-            "return_loss": {"type": "number"},
-            "landed_cost": {"type": "number"},
-            "net_profit": {"type": "number"},
-            "net_margin_pct": {"type": "number"},
-            "roi_pct": {"type": "number"},
-        }),
+        output_schema=_closed_object(
+            {
+                "currency": {"type": "string"},
+                "selling_price": {"type": "number"},
+                "fx_rate_used": {"type": "number"},
+                "fx_source": {"type": "string"},
+                "size_tier": {"type": "string"},
+                "volumetric_weight_kg": {"type": "number"},
+                "billable_weight_kg": {"type": "number"},
+                "unit_cost": {"type": "number"},
+                "first_leg_freight": {"type": "number"},
+                "customs_duty": {"type": "number"},
+                "vat_amount": {"type": "number"},
+                "fba_fulfillment_fee": {"type": "number"},
+                "monthly_storage_fee": {"type": "number"},
+                "referral_fee": {"type": "number"},
+                "ad_spend": {"type": "number"},
+                "return_loss": {"type": "number"},
+                "landed_cost": {"type": "number"},
+                "net_profit": {"type": "number"},
+                "net_margin_pct": {"type": "number"},
+                "roi_pct": {"type": "number"},
+            }
+        ),
         handler=_dynamic(unit_economics, "calculate_fba_landed_cost"),
     ),
     RegisteredTool(
         name="list_business_metrics",
         description="在主体 RBAC 权限约束下浏览可用的企业语义层经营指标目录、支持维度与计量单位。",
         input_model=ListBusinessMetricsInput,
-        output_schema=_closed_array({
-            "metric_key": {"type": "string"},
-            "name": {"type": "string"},
-            "unit": {"type": "string"},
-            "level": {"type": "integer"},
-            "dimensions": {"type": "array", "items": {"type": "string"}},
-            "aliases": {"type": "array", "items": {"type": "string"}},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_array(
+            {
+                "metric_key": {"type": "string"},
+                "name": {"type": "string"},
+                "unit": {"type": "string"},
+                "level": {"type": "integer"},
+                "dimensions": {"type": "array", "items": {"type": "string"}},
+                "aliases": {"type": "array", "items": {"type": "string"}},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(business_tools, "list_business_metrics"),
         cache_ttl_seconds=120,
     ),
@@ -557,16 +669,18 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "支持起止日期与维度过滤，仅返回当前用户有权查看的指标行，未授权直接拒绝。"
         ),
         input_model=QueryBusinessMetricsInput,
-        output_schema=_closed_object({
-            "metric_key": {"type": "string"},
-            "metric_name": {"type": "string"},
-            "unit": {"type": "string"},
-            "level": {"type": "integer"},
-            "columns": {"type": "array", "items": {"type": "string"}},
-            "rows": {"type": "array", "items": {"type": "array"}},
-            "row_count": {"type": "integer"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "metric_key": {"type": "string"},
+                "metric_name": {"type": "string"},
+                "unit": {"type": "string"},
+                "level": {"type": "integer"},
+                "columns": {"type": "array", "items": {"type": "string"}},
+                "rows": {"type": "array", "items": {"type": "array"}},
+                "row_count": {"type": "integer"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(business_tools, "query_business_metrics"),
         cache_ttl_seconds=60,
     ),
@@ -577,14 +691,16 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
             "校验租户与组织节点归属并按角色脱敏。"
         ),
         input_model=QueryInternalInventoryInput,
-        output_schema=_closed_object({
-            "kind": {"type": "string", "enum": ["stock", "orders"]},
-            "identifier": {"type": "string"},
-            "available": {"type": "boolean"},
-            "record": {"type": "object"},
-            "reason": {"type": "string"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "kind": {"type": "string", "enum": ["stock", "orders"]},
+                "identifier": {"type": "string"},
+                "available": {"type": "boolean"},
+                "record": {"type": "object"},
+                "reason": {"type": "string"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(business_tools, "query_internal_inventory"),
         cache_ttl_seconds=30,
     ),
@@ -592,45 +708,51 @@ BUILTIN_TOOLS: tuple[RegisteredTool, ...] = (
         name="read_workspace_artifact",
         description="按行偏移或关键词分页回读当前调研工作区中已落盘的超长工具原始输出文件。",
         input_model=ReadWorkspaceArtifactInput,
-        output_schema=_closed_object({
-            "artifact_path": {"type": "string"},
-            "exists": {"type": "boolean"},
-            "total_lines": {"type": "integer"},
-            "returned_lines": {"type": "integer"},
-            "content": {"type": "string"},
-            "truncated": {"type": "boolean"},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "artifact_path": {"type": "string"},
+                "exists": {"type": "boolean"},
+                "total_lines": {"type": "integer"},
+                "returned_lines": {"type": "integer"},
+                "content": {"type": "string"},
+                "truncated": {"type": "boolean"},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(workspace_artifact, "read_workspace_artifact"),
     ),
     RegisteredTool(
         name="analyze_dataset",
         description="对已采集的商品/报价/经营记录执行确定性分位数（P25/中位数/P75）统计与二维售价-成本利润敏感性计算。",
         input_model=AnalyzeDatasetInput,
-        output_schema=_closed_object({
-            "metric_field": {"type": "string"},
-            "total_records": {"type": "integer"},
-            "summary": {"type": "object"},
-            "groups": {"type": "object"},
-            "sensitivity_matrix": {"type": "array", "items": {"type": "object"}},
-            "source": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "metric_field": {"type": "string"},
+                "total_records": {"type": "integer"},
+                "summary": {"type": "object"},
+                "groups": {"type": "object"},
+                "sensitivity_matrix": {"type": "array", "items": {"type": "object"}},
+                "source": {"type": "string"},
+            }
+        ),
         handler=_dynamic(dataset_analytics, "analyze_dataset"),
     ),
     RegisteredTool(
         name="get_current_time",
         description="读取当前日期和时间，可指定 IANA 时区；输出 current_time（ISO 8601，含 UTC 偏移）与 timezone 两个字段。",
         input_model=GetCurrentTimeInput,
-        output_schema=_closed_object({
-            "current_time": {"type": "string"},
-            "timezone": {"type": "string"},
-        }),
+        output_schema=_closed_object(
+            {
+                "current_time": {"type": "string"},
+                "timezone": {"type": "string"},
+            }
+        ),
         handler=_dynamic(current_time, "get_current_time"),
         idempotent=False,
     ),
 )
 
-_BY_NAME: Dict[str, RegisteredTool] = {item.name: item for item in BUILTIN_TOOLS}
+_BY_NAME: dict[str, RegisteredTool] = {item.name: item for item in BUILTIN_TOOLS}
 
 
 def get_registered_tool(name: str) -> RegisteredTool | None:

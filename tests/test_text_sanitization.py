@@ -1,4 +1,5 @@
 """非法 Unicode 字符清洗与 JSONB 写入安全性的单元测试。"""
+
 from __future__ import annotations
 
 from taozhi.domain.text_guard import strip_invalid_text

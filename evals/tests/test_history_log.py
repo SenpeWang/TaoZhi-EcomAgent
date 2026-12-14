@@ -1,4 +1,5 @@
 """验证评测台账增量追加器：严禁覆盖已有记录，且完整记录技术栈与指标。"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -47,7 +48,11 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
     assert "编排与存储栈" in content
     assert "Recall@8" in content and "Precision@8" in content and "nDCG@8" in content
     assert "0.888" in content and "0.425" in content and "0.861" in content
-    assert "Answer Relevance" in content and "Context Relevance" in content and "Faithfulness" in content
+    assert (
+        "Answer Relevance" in content
+        and "Context Relevance" in content
+        and "Faithfulness" in content
+    )
     assert "0.904" in content and "0.875" in content and "0.924" in content
 
 
@@ -100,8 +105,14 @@ def test_append_eval_records_are_idempotent(tmp_path: Path) -> None:
         "git": "def5678",
         "report_sha256": "a" * 64,
         "config": {"repeat": 1, "concurrency": 1, "corpus_scope": "all"},
-        "retrieval": {"n": 10, "recall@8": 0.9, "precision@8": 0.4, "mrr": 0.85, "ndcg@8": 0.88,
-                      "latency": {"p50_s": 1.0, "p95_s": 2.0}},
+        "retrieval": {
+            "n": 10,
+            "recall@8": 0.9,
+            "precision@8": 0.4,
+            "mrr": 0.85,
+            "ndcg@8": 0.88,
+            "latency": {"p50_s": 1.0, "p95_s": 2.0},
+        },
         "adversarial": {"n": 20, "pass_rate": 0.95, "canary_leaks": 2},
     }
     append_rag_eval_record(rag_result, tmp_path / "rag_report.json", log_path=rag_log)
@@ -135,5 +146,7 @@ def test_append_eval_records_are_idempotent(tmp_path: Path) -> None:
     assert agent_log.read_text(encoding="utf-8") == first_agent
     assert first_agent.count("## 自动评测记录") == 1
 
-    append_agent_eval_record({**agent_report, "run_id": "run_idem_10"}, tmp_path / "a10.json", log_path=agent_log)
+    append_agent_eval_record(
+        {**agent_report, "run_id": "run_idem_10"}, tmp_path / "a10.json", log_path=agent_log
+    )
     assert agent_log.read_text(encoding="utf-8").count("## 自动评测记录") == 2

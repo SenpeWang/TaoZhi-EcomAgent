@@ -1,4 +1,5 @@
 """数据中心经营看板与独立指标智能问数 HTTP 路由。"""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Header, Query
@@ -13,7 +14,9 @@ router = APIRouter(prefix="/api/bi", tags=["bi"])
 
 
 @router.get("/dashboard")
-def bi_dashboard(days: int = Query(30, ge=7, le=365), p=Depends(identity), bi_store=Depends(get_bi_store)):
+def bi_dashboard(
+    days: int = Query(30, ge=7, le=365), p=Depends(identity), bi_store=Depends(get_bi_store)
+):
     """数据中台经营看板：全部指标源自语义层受控执行。"""
     return get_bi_dashboard(bi_store, p, days)
 

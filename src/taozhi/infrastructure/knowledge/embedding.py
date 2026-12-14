@@ -9,11 +9,11 @@
 - to_vector：库里读回的向量还原
 - encode_index（见 index_cache.py）与 encode_query 都以此为基准
 """
+
 import hashlib
 import threading
 import time
 from collections import OrderedDict
-from typing import Optional, Tuple
 
 import httpx
 import numpy as np
@@ -31,7 +31,7 @@ QUERY_CACHE_MAX = 2048
 _query_cache: OrderedDict = OrderedDict()
 
 
-def _probe() -> Tuple[bool, str, int]:
+def _probe() -> tuple[bool, str, int]:
     """探测嵌入服务，返回 (可用, 模型名, 维度)，结果 TTL 缓存。
 
     一并取回模型标识：索引缓存必须知道"这批向量是哪个模型算的"，
@@ -43,8 +43,9 @@ def _probe() -> Tuple[bool, str, int]:
             return _state["ok"], _state["model"], _state["dim"]
     ok, model, dim = False, "", 0
     try:
-        r = httpx.get(load_config().embed_service_url.rstrip("/") + "/health",
-                  timeout=1.5, trust_env=False)
+        r = httpx.get(
+            load_config().embed_service_url.rstrip("/") + "/health", timeout=1.5, trust_env=False
+        )
         data = r.json() if r.status_code == 200 else {}
         ok = r.status_code == 200 and data.get("status") == "ok"
         model = str(data.get("model") or "")
@@ -75,7 +76,7 @@ def digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
-def to_vector(raw) -> Optional[np.ndarray]:
+def to_vector(raw) -> np.ndarray | None:
     """将 pgvector 原生向量或文本表示归一为 float32 数组。"""
     if raw is None:
         return None
@@ -107,8 +108,12 @@ def _post(texts: list[str], instruct: bool) -> np.ndarray:
     """
     operation = "embedding.query" if instruct else "embedding.passages"
     with node_span(operation, "EMBEDDING") as span:
-        response = httpx.post(load_config().embed_service_url.rstrip("/") + "/embed",
-                              json={"texts": texts, "instruct": instruct}, timeout=60, trust_env=False)
+        response = httpx.post(
+            load_config().embed_service_url.rstrip("/") + "/embed",
+            json={"texts": texts, "instruct": instruct},
+            timeout=60,
+            trust_env=False,
+        )
         response.raise_for_status()
         payload = response.json()
         if span is not None and payload.get("model"):
@@ -124,7 +129,7 @@ def embedding_input(title: str, text: str) -> str:
     正文（展示、精排、事实抽取不受影响），也不进 ES（BM25 与向量是互补信号）。
     入库、检索侧惰性补算、全量回填脚本三处必须共用本函数，保证向量口径一致。
     """
-    title=(title or "").strip()
+    title = (title or "").strip()
     return f"{title}\n{text}" if title else text
 
 
@@ -141,7 +146,7 @@ def encode_passages(texts: list[str]) -> np.ndarray:
     if len(clipped) <= _MAX_PASSAGE_BATCH:
         return _post(clipped, instruct=False)
     batches = [
-        _post(clipped[start:start + _MAX_PASSAGE_BATCH], instruct=False)
+        _post(clipped[start : start + _MAX_PASSAGE_BATCH], instruct=False)
         for start in range(0, len(clipped), _MAX_PASSAGE_BATCH)
     ]
     return np.vstack(batches).astype("float32", copy=False)
@@ -178,9 +183,11 @@ def rerank(query: str, texts: list[str]) -> list[float]:
     url = load_config().embed_service_url.rstrip("/") + "/rerank"
     timeout = load_config().rerank_timeout
     scores: list[float] = []
-    with node_span("reranker.rerank", "RERANKER", {"rerank.total_candidates": len(clipped)}) as span:
+    with node_span(
+        "reranker.rerank", "RERANKER", {"rerank.total_candidates": len(clipped)}
+    ) as span:
         for start in range(0, len(clipped), _MAX_RERANK_BATCH):
-            batch = clipped[start:start + _MAX_RERANK_BATCH]
+            batch = clipped[start : start + _MAX_RERANK_BATCH]
             response = httpx.post(
                 url,
                 json={"query": query, "texts": batch},

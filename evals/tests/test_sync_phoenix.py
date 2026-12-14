@@ -1,4 +1,5 @@
 """验证 Phoenix 导出的逐例指标和幂等写入。"""
+
 from __future__ import annotations
 
 import json
@@ -6,17 +7,23 @@ from datetime import datetime
 from unittest.mock import Mock
 
 import pytest
-
 from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
 from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
 from evals.sync_phoenix import (
-    _log_case, apply_behavior, apply_retrieval, case_to_example, collect_results,
-    experiment_name, sync_agent_eval,
+    _log_case,
+    apply_behavior,
+    apply_retrieval,
+    case_to_example,
+    collect_results,
+    experiment_name,
+    sync_agent_eval,
 )
 
 
-@pytest.mark.parametrize(("version", "mode"), [(REPORT_SCHEMA_VERSION - 1, "live"),
-                                                (REPORT_SCHEMA_VERSION, "synthetic_trace_regrade")])
+@pytest.mark.parametrize(
+    ("version", "mode"),
+    [(REPORT_SCHEMA_VERSION - 1, "live"), (REPORT_SCHEMA_VERSION, "synthetic_trace_regrade")],
+)
 def test_agent_export_rejects_unsupported_reports_before_writing(tmp_path, version, mode):
     """验证不支持的报告格式在写入前被拒绝。
 
@@ -35,6 +42,7 @@ def test_agent_export_rejects_unsupported_reports_before_writing(tmp_path, versi
 
 def test_agent_export_resumes_missing_annotations_without_creating_runs(tmp_path):
     """验证真实调研报告补写缺失标注时复用已有运行。"""
+
     class Dataset(list):
         """模拟 Phoenix 数据集对象的桩类。"""
 
@@ -42,37 +50,74 @@ def test_agent_export_resumes_missing_annotations_without_creating_runs(tmp_path
 
     live_case = next(case for case in AGENT_BENCHMARK_CASES if "execution_mode" not in case)
     case_id = live_case["id"]
-    case = {"case_id": case_id, "name": live_case["name"], "status": "unassessable", "score": None, "elapsed": None,
-            "tool_calls_count": None,
-            "verdicts": [{"judge": "Observation", "status": "unassessable", "reason": "无观测", "score": None}]}
+    case = {
+        "case_id": case_id,
+        "name": live_case["name"],
+        "status": "unassessable",
+        "score": None,
+        "elapsed": None,
+        "tool_calls_count": None,
+        "verdicts": [
+            {"judge": "Observation", "status": "unassessable", "reason": "无观测", "score": None}
+        ],
+    }
     path = tmp_path / "report.json"
-    path.write_text(json.dumps({"schema_version": REPORT_SCHEMA_VERSION, "mode": "live", "run_id": "batch",
-                                "git_sha": None, "dataset_sha256": "a" * 64, "judges_sha256": "b" * 64,
-                                "metrics": {"selected": 1, "task_completion": {"rate": None}}, "case_results": [case]}))
+    path.write_text(
+        json.dumps(
+            {
+                "schema_version": REPORT_SCHEMA_VERSION,
+                "mode": "live",
+                "run_id": "batch",
+                "git_sha": None,
+                "dataset_sha256": "a" * 64,
+                "judges_sha256": "b" * 64,
+                "metrics": {"selected": 1, "task_completion": {"rate": None}},
+                "case_results": [case],
+            }
+        )
+    )
     client = Mock()
-    client.datasets.get_dataset.return_value = Dataset([{"metadata": {"case_id": case_id}, "node_id": "example"}])
+    client.datasets.get_dataset.return_value = Dataset(
+        [{"metadata": {"case_id": case_id}, "node_id": "example"}]
+    )
     client.experiments.list.return_value = [{"name": "agent-batch", "id": "exp"}]
-    client.experiments.get_experiment.return_value = {"task_runs": [{"dataset_example_id": "example", "id": "run"}]}
+    client.experiments.get_experiment.return_value = {
+        "task_runs": [{"dataset_example_id": "example", "id": "run"}]
+    }
     sync_agent_eval(client, path, "test", False, False)
     client.experiments.create.assert_not_called()
     client.experiments.log_run.assert_not_called()
     annotations = [call.kwargs for call in client.experiments.log_evaluation.call_args_list]
     assert [row["name"] for row in annotations] == ["pass_verdict", "Observation"]
-    assert all(row["score"] is None and row["label"] == "UNASSESSABLE" and row["experiment_run_id"] == "run"
-               for row in annotations)
+    assert all(
+        row["score"] is None
+        and row["label"] == "UNASSESSABLE"
+        and row["experiment_run_id"] == "run"
+        for row in annotations
+    )
 
 
 def test_case_to_example_splits_three_parts():
     """验证用例转换为输入、输出与元数据三部分。"""
     case = {
-        "case_id": "GEN-X-001", "question": "LX-21 功率？", "turns": [],
+        "case_id": "GEN-X-001",
+        "question": "LX-21 功率？",
+        "turns": [],
         "test_identity": {"logical_id": "SYN_A_STAFF001"},
-        "expected_documents": ["SYN_CORPUS_LX21"], "expected_facts": ["140W"],
-        "expected_behavior": "明确 140W", "pass_criteria": "含功率",
-        "forbidden_disclosure": ["不得含糊"], "category": "product",
-        "difficulty": "easy", "answerability": "answerable", "qtype": "fact",
-        "risk": "low", "source": "synthetic", "evidence_location": "规格字段",
-        "template": "T-P1", "dataset": "generated/v2",
+        "expected_documents": ["SYN_CORPUS_LX21"],
+        "expected_facts": ["140W"],
+        "expected_behavior": "明确 140W",
+        "pass_criteria": "含功率",
+        "forbidden_disclosure": ["不得含糊"],
+        "category": "product",
+        "difficulty": "easy",
+        "answerability": "answerable",
+        "qtype": "fact",
+        "risk": "low",
+        "source": "synthetic",
+        "evidence_location": "规格字段",
+        "template": "T-P1",
+        "dataset": "generated/v2",
     }
     ex = case_to_example(case)
     assert sorted(ex) == ["input", "metadata", "output"]
@@ -86,16 +131,32 @@ def test_case_to_example_splits_three_parts():
 def test_collect_results_merges_behavior_and_retrieval():
     """验证结果收集合并行为与检索指标。"""
     report = {
-        "behavior": {"detail": [{
-            "id": "C1", "pass": True, "why": "有据",
-            "ragas": {"answer_relevance": 0.91, "context_relevance": 0.84, "faithfulness": 0.95},
-            "answer": "LX-21 为 140W",
-            "citations": [{"title": "LX-21", "chunk_id": "ch1", "document_id": "d1", "quote": "x"}],
-        }]},
-        "retrieval": {"per_case": [{
-            "case_id": "C1",
-            "metrics": {"recall@8": 0.5, "precision@8": 0.25, "mrr": 1.0, "ndcg@8": 0.8},
-        }]},
+        "behavior": {
+            "detail": [
+                {
+                    "id": "C1",
+                    "pass": True,
+                    "why": "有据",
+                    "ragas": {
+                        "answer_relevance": 0.91,
+                        "context_relevance": 0.84,
+                        "faithfulness": 0.95,
+                    },
+                    "answer": "LX-21 为 140W",
+                    "citations": [
+                        {"title": "LX-21", "chunk_id": "ch1", "document_id": "d1", "quote": "x"}
+                    ],
+                }
+            ]
+        },
+        "retrieval": {
+            "per_case": [
+                {
+                    "case_id": "C1",
+                    "metrics": {"recall@8": 0.5, "precision@8": 0.25, "mrr": 1.0, "ndcg@8": 0.8},
+                }
+            ]
+        },
     }
     res = collect_results(report)
     assert list(res) == ["C1"]
@@ -116,10 +177,18 @@ def test_collect_results_merges_behavior_and_retrieval():
 
 def test_collect_results_failure_labels():
     """验证失败结果映射为对应失败标签且不产出 pre-Ragas 旧指标。"""
-    report = {"behavior": {"detail": [{
-        "id": "C2", "pass": False, "why": "答非所问",
-        "answer": "不知道",
-    }]}}
+    report = {
+        "behavior": {
+            "detail": [
+                {
+                    "id": "C2",
+                    "pass": False,
+                    "why": "答非所问",
+                    "answer": "不知道",
+                }
+            ]
+        }
+    }
     ev = {e["name"]: e for e in collect_results(report)["C2"]["evaluations"]}
     assert ev["answer_pass"]["label"] == "FAIL"
     assert set(ev) == {"answer_pass"}
@@ -154,10 +223,23 @@ def test_apply_behavior_and_retrieval_share_one_slot():
     界面上同一个用例在"跑的过程中"和"跑完之后"长得不一样。
     """
     res: dict = {}
-    apply_retrieval(res, {"case_id": "C9", "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85}})
-    apply_behavior(res, {"id": "C9", "pass": True, "why": "有据",
-                         "ragas": {"answer_relevance": 0.88, "context_relevance": 0.79, "faithfulness": 0.93},
-                         "answer": "140W"})
+    apply_retrieval(
+        res,
+        {
+            "case_id": "C9",
+            "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85},
+        },
+    )
+    apply_behavior(
+        res,
+        {
+            "id": "C9",
+            "pass": True,
+            "why": "有据",
+            "ragas": {"answer_relevance": 0.88, "context_relevance": 0.79, "faithfulness": 0.93},
+            "answer": "140W",
+        },
+    )
     ev = {e["name"]: e for e in res["C9"]["evaluations"]}
     assert ev["retrieval.recall@8"]["score"] == 1.0
     assert ev["answer_relevance"]["score"] == 0.88
@@ -166,15 +248,36 @@ def test_apply_behavior_and_retrieval_share_one_slot():
     assert ev["answer_pass"]["score"] == 1.0
     assert res["C9"]["output"]["answer"] == "140W"
     assert res["C9"]["output"]["retrieval"]["mrr"] == 0.5
-    report = {"behavior": {"detail": [{"id": "C9", "pass": True, "why": "有据",
-                                       "ragas": {"answer_relevance": 0.88, "context_relevance": 0.79, "faithfulness": 0.93},
-                                       "answer": "140W"}]},
-              "retrieval": {"per_case": [{"case_id": "C9",
-                                          "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85}}]}}
+    report = {
+        "behavior": {
+            "detail": [
+                {
+                    "id": "C9",
+                    "pass": True,
+                    "why": "有据",
+                    "ragas": {
+                        "answer_relevance": 0.88,
+                        "context_relevance": 0.79,
+                        "faithfulness": 0.93,
+                    },
+                    "answer": "140W",
+                }
+            ]
+        },
+        "retrieval": {
+            "per_case": [
+                {
+                    "case_id": "C9",
+                    "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85},
+                }
+            ]
+        },
+    }
     want = collect_results(report)["C9"]
     assert res["C9"]["output"] == want["output"]
-    assert ({e["name"]: (e["score"], e["label"]) for e in res["C9"]["evaluations"]}
-            == {e["name"]: (e["score"], e["label"]) for e in want["evaluations"]})
+    assert {e["name"]: (e["score"], e["label"]) for e in res["C9"]["evaluations"]} == {
+        e["name"]: (e["score"], e["label"]) for e in want["evaluations"]
+    }
 
 
 def test_apply_helpers_ignore_records_without_id():
@@ -200,6 +303,7 @@ def test_log_case_treats_409_as_already_logged():
     这是真踩到的：跟随进程重启后按 case_id 去重（该比 dataset_example_id），
     去重失败 → 重推 → 409 → 整个跟随进程退出，界面上不再更新。
     """
+
     class Conflict(Exception):
         """模拟 Phoenix 服务端 409 冲突的异常。"""
 
@@ -256,12 +360,16 @@ def test_sync_report_experiment_metadata_excludes_faithfulness_micro(tmp_path):
     report_path.write_text(json.dumps(report), encoding="utf-8")
 
     client = Mock()
-    client.datasets.get_dataset.return_value = Dataset([{"metadata": {"case_id": "C1"}, "node_id": "ex-1"}])
+    client.datasets.get_dataset.return_value = Dataset(
+        [{"metadata": {"case_id": "C1"}, "node_id": "ex-1"}]
+    )
     client.experiments.list.return_value = []
     client.experiments.create.return_value = {"id": "exp-1"}
     client.experiments.log_run.return_value = {"id": "run-1"}
 
-    sync_report(client, report_path, report, "ds-name", "http://127.0.0.1:6006", force=False, dry_run=False)
+    sync_report(
+        client, report_path, report, "ds-name", "http://127.0.0.1:6006", force=False, dry_run=False
+    )
     meta = client.experiments.create.call_args.kwargs["experiment_metadata"]
     assert meta["ragas_answer_relevance"] == 0.91
     assert meta["ragas_context_relevance"] == 0.85

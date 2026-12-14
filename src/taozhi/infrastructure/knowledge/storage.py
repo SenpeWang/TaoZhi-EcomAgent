@@ -5,6 +5,7 @@
 - 非 boss 下载永远走应用侧脱敏流式输出，不适用预签名直链；
 - 预签名 URL 只在审计落库后签发，短时效（默认 600 秒）。
 """
+
 from __future__ import annotations
 
 import io
@@ -16,17 +17,19 @@ from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_expo
 from taozhi.config import load_config
 
 _LOG = logging.getLogger(__name__)
-_TRANSIENT_S3_CODES = frozenset({
-    "SlowDown",
-    "InternalError",
-    "ServiceUnavailable",
-    "RequestTimeout",
-    "InsufficientWriteQuorum",
-    "XMinioStorageFull",
-    "IncompleteBody",
-    "SlowDownWrite",
-    "SlowDownRead",
-})
+_TRANSIENT_S3_CODES = frozenset(
+    {
+        "SlowDown",
+        "InternalError",
+        "ServiceUnavailable",
+        "RequestTimeout",
+        "InsufficientWriteQuorum",
+        "XMinioStorageFull",
+        "IncompleteBody",
+        "SlowDownWrite",
+        "SlowDownRead",
+    }
+)
 
 
 def _is_transient_minio_error(exc: BaseException) -> bool:
@@ -42,14 +45,21 @@ def _is_transient_minio_error(exc: BaseException) -> bool:
     from urllib3.exceptions import HTTPError
 
     if isinstance(exc, S3Error):
-        status = getattr(getattr(exc, "response", None), "status", None) or getattr(exc, "status", None) or 0
+        status = (
+            getattr(getattr(exc, "response", None), "status", None)
+            or getattr(exc, "status", None)
+            or 0
+        )
         return exc.code in _TRANSIENT_S3_CODES or status >= 500
     return isinstance(exc, (HTTPError, OSError, TimeoutError))
 
+
 class LocalBlobStore:
     """回退实现：沿用 data/private/<mode>/<tenant>/ 目录。"""
+
     def __init__(self, cfg):
         self.cfg = cfg
+
     def _path(self, tenant_id, name):
         """解析租户私有目录下的附件路径并确保目录存在。
 
@@ -63,6 +73,7 @@ class LocalBlobStore:
         folder = self.cfg.private_dir / tenant_id
         folder.mkdir(parents=True, exist_ok=True, mode=0o700)
         return folder / name
+
     def put_blob(self, tenant_id, name, data: bytes):
         """把字节写入本地私有目录，并收紧为仅属主可读写。
 
@@ -75,6 +86,7 @@ class LocalBlobStore:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.write_bytes(data)
         path.chmod(0o600)
+
     def remove_blob(self, tenant_id, name):
         """删除本地附件文件；文件不存在时忽略。
 
@@ -83,6 +95,7 @@ class LocalBlobStore:
             name: 附件相对路径。
         """
         self._path(tenant_id, name).unlink(missing_ok=True)
+
     def open_blob(self, tenant_id, name) -> bytes:
         """读取本地附件字节。
 
@@ -100,6 +113,7 @@ class LocalBlobStore:
         if not path.is_file():
             raise FileNotFoundError(name)
         return path.read_bytes()
+
     def presign_url(self, tenant_id, name, ttl=None):
         """本地磁盘存储不提供直链，返回 None 由下载接口回退文件流。"""
         return None
@@ -135,11 +149,15 @@ class MinioBlobStore:
             secure=secure,
             http_client=urllib3.PoolManager(**pool_kwargs),
         )
-        if not self._run_with_retry("bucket_exists", lambda: self.client.bucket_exists(cfg.minio_bucket)):
+        if not self._run_with_retry(
+            "bucket_exists", lambda: self.client.bucket_exists(cfg.minio_bucket)
+        ):
             self._run_with_retry("make_bucket", lambda: self.client.make_bucket(cfg.minio_bucket))
             self._run_with_retry(
                 "set_bucket_versioning",
-                lambda: self.client.set_bucket_versioning(cfg.minio_bucket, VersioningConfig(ENABLED)),
+                lambda: self.client.set_bucket_versioning(
+                    cfg.minio_bucket, VersioningConfig(ENABLED)
+                ),
             )
 
     def _run_with_retry(self, operation: str, fn):
@@ -152,6 +170,7 @@ class MinioBlobStore:
         Returns:
             操作返回值。
         """
+
         def _log_retry(retry_state) -> None:
             """记录重试前的瞬态异常信息。"""
             exc = retry_state.outcome.exception() if retry_state.outcome else None
@@ -243,6 +262,7 @@ class MinioBlobStore:
                 resp.release_conn()
 
         return self._run_with_retry("open_blob", _read_once)
+
     def presign_url(self, tenant_id, name, ttl=None):
         """签发短时效的附件下载直链。
 
@@ -255,7 +275,13 @@ class MinioBlobStore:
             预签名 GET URL。
         """
         from datetime import timedelta
-        return self.client.presigned_get_object(self.cfg.minio_bucket, self._key(tenant_id, name), expires=timedelta(seconds=ttl or self.cfg.presign_ttl))
+
+        return self.client.presigned_get_object(
+            self.cfg.minio_bucket,
+            self._key(tenant_id, name),
+            expires=timedelta(seconds=ttl or self.cfg.presign_ttl),
+        )
+
 
 def get_blob_store():
     """按配置返回存储实现；MinIO 连接失败自动回落本地目录并告警。"""

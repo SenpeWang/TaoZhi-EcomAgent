@@ -1,4 +1,5 @@
 """RAG v4 问答运行期 Prompt 目录（查询规划、HyDE 扩展、受控流式生成与纠错修复）。"""
+
 from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec

@@ -1,7 +1,9 @@
 """长期记忆召回与会话摘要渲染：只做端口调用与文本编排。"""
+
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from collections.abc import Mapping, Sequence
+from typing import Any
 
 from taozhi.domain import telemetry
 from taozhi.domain.interfaces.memory import MemoryStore
@@ -28,8 +30,9 @@ def recall_long_term(
         排序后的长期事实列表。
     """
     try:
-        return store.recall_facts(query=query, limit=limit, min_confidence=min_confidence,
-                                  half_life_days=half_life_days)
+        return store.recall_facts(
+            query=query, limit=limit, min_confidence=min_confidence, half_life_days=half_life_days
+        )
     except Exception as exc:
         telemetry.record_diagnostic("storage.memory", "skipped", exc)
         return []
@@ -73,8 +76,9 @@ def render_digest(digest: Mapping[str, Any] | None, *, max_chars: int) -> str:
     return content
 
 
-def digest_claims(findings: Sequence[Mapping[str, Any]],
-                  evidence: Sequence[Mapping[str, Any]]) -> list[dict]:
+def digest_claims(
+    findings: Sequence[Mapping[str, Any]], evidence: Sequence[Mapping[str, Any]]
+) -> list[dict]:
     """把本轮专家结论整理为会话摘要条目，保留对应文档编号。
 
     Args:

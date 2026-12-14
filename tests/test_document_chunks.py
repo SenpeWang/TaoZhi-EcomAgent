@@ -1,4 +1,5 @@
 """验证知识文档「切片与词嵌入」视图的权限、脱敏与向量摘要。"""
+
 from types import SimpleNamespace
 
 import numpy as np
@@ -25,7 +26,11 @@ def _principal(boss: bool) -> Principal:
     Args:
         boss: 是否为老板身份。
     """
-    memberships = [{"node_id": "org_root", "role": "boss"}] if boss else [{"node_id": "team", "role": "staff"}]
+    memberships = (
+        [{"node_id": "org_root", "role": "boss"}]
+        if boss
+        else [{"node_id": "team", "role": "staff"}]
+    )
     return Principal(
         "user_1",
         "tenant_1",
@@ -44,12 +49,19 @@ def _principal(boss: bool) -> Principal:
 
 def _document() -> dict:
     """返回用于切片测试的已发布文档字典。"""
-    return {"id": "doc_1", "title": "doc_1", "node_id": "team", "level": 1,
-            "current_version": 2, "state": "published"}
+    return {
+        "id": "doc_1",
+        "title": "doc_1",
+        "node_id": "team",
+        "level": 1,
+        "current_version": 2,
+        "state": "published",
+    }
 
 
 def _patch_store(monkeypatch, *, rows=None, version=None, denied=False, blob_store=None):
     """把文档服务替换为可控的 DocumentStore 端口桩。"""
+
     def _denied(*_args):
         """模拟权限拒绝服务桩。"""
         raise Denied("没有阅读权限", "NOT_FOUND", 404)
@@ -143,6 +155,7 @@ def test_original_preview_requires_read_permission(monkeypatch):
 
 def test_original_preview_streams_blob_for_reader(monkeypatch):
     """具备阅读权限的非老板成员可读取归档原件，并保留原始 MIME 与扩展名。"""
+
     class _Store:
         """文档服务测试用的对象存储桩，返回固定 PDF 字节。"""
 
@@ -155,8 +168,11 @@ def test_original_preview_streams_blob_for_reader(monkeypatch):
             """
             return b"%PDF-1.4 demo"
 
-    store = _patch_store(monkeypatch, version={"blob_name": "blob_demo.pdf", "mime_type": "application/pdf"},
-                 blob_store=_Store())
+    store = _patch_store(
+        monkeypatch,
+        version={"blob_name": "blob_demo.pdf", "mime_type": "application/pdf"},
+        blob_store=_Store(),
+    )
 
     spec = service.prepare_original_preview(store, _principal(boss=False), "doc_1")
 

@@ -1,4 +1,5 @@
 """评测批次、逐例判定、原始报告元数据、回归矩阵与分面查询 SQL 仓储。"""
+
 from __future__ import annotations
 
 from typing import Any
@@ -51,19 +52,36 @@ def _scope(tenant_id: str, owner_id: str | None) -> tuple[list[str], list]:
     return clauses, params
 
 
-def runs(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str | None = None,
-         mode: str | None, gate: bool | None, dataset_id: str | None = None,
-         dataset_version: str | None = None, profile_id: str | None = None,
-         scope: str | None = None, algorithm_version: str | None = None,
-         baseline_only: bool = False, before: tuple | None, limit: int) -> list[dict]:
+def runs(
+    conn: Any,
+    tenant_id: str,
+    owner_id: str | None,
+    *,
+    eval_kind: str | None = None,
+    mode: str | None,
+    gate: bool | None,
+    dataset_id: str | None = None,
+    dataset_version: str | None = None,
+    profile_id: str | None = None,
+    scope: str | None = None,
+    algorithm_version: str | None = None,
+    baseline_only: bool = False,
+    before: tuple | None,
+    limit: int,
+) -> list[dict]:
     """按可见范围、评测类型、数据集、算法版本与口径筛选批次。"""
     clauses, params = _scope(tenant_id, owner_id)
     if eval_kind is not None:
         clauses.append("AND r.eval_kind=%s")
         params.append(eval_kind)
-    for column, value in (("r.mode", mode), ("r.dataset_id", dataset_id),
-                          ("r.dataset_version", dataset_version), ("r.profile_id", profile_id),
-                          ("r.scope", scope), ("p.version_tag", algorithm_version)):
+    for column, value in (
+        ("r.mode", mode),
+        ("r.dataset_id", dataset_id),
+        ("r.dataset_version", dataset_version),
+        ("r.profile_id", profile_id),
+        ("r.scope", scope),
+        ("p.version_tag", algorithm_version),
+    ):
         if value is not None:
             clauses.append(f"AND {column}=%s")
             params.append(value)
@@ -79,8 +97,17 @@ def runs(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str | No
     return fetch_all(conn, " ".join(clauses), (*params, limit))
 
 
-def trend_runs(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str | None,
-               dataset_version: str | None, scope: str | None, mode: str | None, limit: int) -> list[dict]:
+def trend_runs(
+    conn: Any,
+    tenant_id: str,
+    owner_id: str | None,
+    *,
+    eval_kind: str | None,
+    dataset_version: str | None,
+    scope: str | None,
+    mode: str | None,
+    limit: int,
+) -> list[dict]:
     """按时间正序取最近批次的主指标序列，供趋势与基线差值计算。"""
     clauses, params = _scope(tenant_id, owner_id)
     if eval_kind is not None:
@@ -100,30 +127,54 @@ def trend_runs(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: st
     return list(reversed(rows))
 
 
-def insert_run_report(conn: Any, tenant_id: str, run_id: str, *, object_key: str, digest: str,
-                      byte_size: int, content_type: str = "application/json") -> bool:
+def insert_run_report(
+    conn: Any,
+    tenant_id: str,
+    run_id: str,
+    *,
+    object_key: str,
+    digest: str,
+    byte_size: int,
+    content_type: str = "application/json",
+) -> bool:
     """登记原始报告对象元数据；重复登记内容不一致时拒绝。"""
-    existing = fetch_one(conn, "SELECT sha256 FROM eval_run_reports WHERE tenant_id=%s AND run_id=%s",
-                         (tenant_id, run_id))
+    existing = fetch_one(
+        conn,
+        "SELECT sha256 FROM eval_run_reports WHERE tenant_id=%s AND run_id=%s",
+        (tenant_id, run_id),
+    )
     if existing is not None:
         if existing["sha256"] != digest:
             raise ValueError("同一批次的原始报告内容不一致，拒绝覆盖")
         return False
-    conn.execute("""
+    conn.execute(
+        """
         INSERT INTO eval_run_reports(tenant_id, run_id, object_key, sha256, byte_size, content_type)
         VALUES (%s, %s, %s, %s, %s, %s)
-    """, (tenant_id, run_id, object_key, digest, byte_size, content_type))
+    """,
+        (tenant_id, run_id, object_key, digest, byte_size, content_type),
+    )
     return True
 
 
 def run_report(conn: Any, tenant_id: str, run_id: str) -> dict | None:
     """读取批次原始报告的对象位置与校验摘要。"""
-    return fetch_one(conn, "SELECT object_key, sha256, byte_size, content_type FROM eval_run_reports "
-                           "WHERE tenant_id=%s AND run_id=%s", (tenant_id, run_id))
+    return fetch_one(
+        conn,
+        "SELECT object_key, sha256, byte_size, content_type FROM eval_run_reports "
+        "WHERE tenant_id=%s AND run_id=%s",
+        (tenant_id, run_id),
+    )
 
 
-def get_run(conn: Any, tenant_id: str, owner_id: str | None, *, run_id: str | None = None,
-            report_digest: str | None = None) -> dict | None:
+def get_run(
+    conn: Any,
+    tenant_id: str,
+    owner_id: str | None,
+    *,
+    run_id: str | None = None,
+    report_digest: str | None = None,
+) -> dict | None:
     """按批次编号或报告摘要读取可见范围内的评测批次。
 
     Args:
@@ -151,37 +202,59 @@ def run_by_id(conn: Any, tenant_id: str, run_id: str) -> dict | None:
     return fetch_one(conn, " ".join([_RUN, "AND r.run_id=%s"]), (tenant_id, run_id))
 
 
-def next_run_seq(conn: Any, tenant_id: str, dataset_id: str, eval_kind: str, scope: str,
-                 mode: str) -> int:
+def next_run_seq(
+    conn: Any, tenant_id: str, dataset_id: str, eval_kind: str, scope: str, mode: str
+) -> int:
     """分配同一分组内的下一个运行序号（调用方负责事务与并发锁）。"""
-    row = fetch_one(conn, """
+    row = fetch_one(
+        conn,
+        """
         SELECT COALESCE(MAX(run_seq), 0) + 1 AS next_seq
         FROM eval_runs
         WHERE tenant_id=%s AND dataset_id=%s AND eval_kind=%s AND scope=%s AND mode=%s
-    """, (tenant_id, dataset_id, eval_kind, scope, mode))
+    """,
+        (tenant_id, dataset_id, eval_kind, scope, mode),
+    )
     return int(row["next_seq"])
 
 
 def runs_missing_snapshot(conn: Any, tenant_id: str) -> list[dict]:
     """读取尚未关联数据集内容快照的存量批次，按分组与创建时间排序。"""
-    return fetch_all(conn, """
+    return fetch_all(
+        conn,
+        """
         SELECT run_id, dataset_id, dataset_version, eval_kind, scope, mode, created_at
         FROM eval_runs
         WHERE tenant_id=%s AND dataset_snapshot_id IS NULL
         ORDER BY dataset_id, eval_kind, scope, mode, created_at, run_id
-    """, (tenant_id,))
+    """,
+        (tenant_id,),
+    )
 
 
-def set_run_snapshot(conn: Any, tenant_id: str, run_id: str, snapshot_id: str, run_seq: int) -> None:
+def set_run_snapshot(
+    conn: Any, tenant_id: str, run_id: str, snapshot_id: str, run_seq: int
+) -> None:
     """把批次关联到数据集内容快照并写入分配到的运行序号。"""
-    conn.execute("""
+    conn.execute(
+        """
         UPDATE eval_runs SET dataset_snapshot_id=%s, run_seq=%s
         WHERE tenant_id=%s AND run_id=%s
-    """, (snapshot_id, run_seq, tenant_id, run_id))
+    """,
+        (snapshot_id, run_seq, tenant_id, run_id),
+    )
 
 
-def cases(conn: Any, tenant_id: str, run_id: str, *, status: str | None, suite: str | None,
-          after: str | None, limit: int) -> list[dict]:
+def cases(
+    conn: Any,
+    tenant_id: str,
+    run_id: str,
+    *,
+    status: str | None,
+    suite: str | None,
+    after: str | None,
+    limit: int,
+) -> list[dict]:
     """按状态与用例分组读取批次逐例判定，case_id 正序分页。"""
     clauses = [f"SELECT {_CASE} FROM eval_case_results WHERE tenant_id=%s AND run_id=%s"]
     params: list[Any] = [tenant_id, run_id]
@@ -210,8 +283,12 @@ def case_detail(conn: Any, tenant_id: str, run_id: str, case_id: str) -> dict | 
     Returns:
         用例判定行；不存在时返回 None。
     """
-    return fetch_one(conn, f"SELECT {_CASE},expected,observed,steps_complete,verdicts,trace_id FROM eval_case_results "
-                     "WHERE tenant_id=%s AND run_id=%s AND case_id=%s", (tenant_id, run_id, case_id))
+    return fetch_one(
+        conn,
+        f"SELECT {_CASE},expected,observed,steps_complete,verdicts,trace_id FROM eval_case_results "
+        "WHERE tenant_id=%s AND run_id=%s AND case_id=%s",
+        (tenant_id, run_id, case_id),
+    )
 
 
 def comparison_rows(conn: Any, tenant_id: str, run_id: str) -> list[dict]:
@@ -225,8 +302,12 @@ def comparison_rows(conn: Any, tenant_id: str, run_id: str) -> list[dict]:
     Returns:
         按用例编号排序的逐例状态行。
     """
-    return fetch_all(conn, "SELECT case_id,case_sha256,suite,status FROM eval_case_results "
-                     "WHERE tenant_id=%s AND run_id=%s ORDER BY case_id", (tenant_id, run_id))
+    return fetch_all(
+        conn,
+        "SELECT case_id,case_sha256,suite,status FROM eval_case_results "
+        "WHERE tenant_id=%s AND run_id=%s ORDER BY case_id",
+        (tenant_id, run_id),
+    )
 
 
 def trace_link(conn: Any, tenant_id: str, owner_id: str | None, trace_id: str) -> dict | None:
@@ -241,9 +322,11 @@ def trace_link(conn: Any, tenant_id: str, owner_id: str | None, trace_id: str) -
     Returns:
         含 task_id 与 trace_id 的关联行；命中不唯一时返回 None。
     """
-    sql = ("SELECT DISTINCT j.id AS task_id, s.trace_id FROM task_spans s "
-           "JOIN jobs j ON (j.tenant_id,j.id)=(s.tenant_id,s.job_id) "
-           "WHERE s.tenant_id=%s AND s.trace_id=%s AND j.kind IN ('ask','research')")
+    sql = (
+        "SELECT DISTINCT j.id AS task_id, s.trace_id FROM task_spans s "
+        "JOIN jobs j ON (j.tenant_id,j.id)=(s.tenant_id,s.job_id) "
+        "WHERE s.tenant_id=%s AND s.trace_id=%s AND j.kind IN ('ask','research')"
+    )
     params = [tenant_id, trace_id]
     if owner_id is not None:
         sql += " AND j.owner_id=%s"
@@ -252,17 +335,27 @@ def trace_link(conn: Any, tenant_id: str, owner_id: str | None, trace_id: str) -
     return rows[0] if len(rows) == 1 else None
 
 
-def matrix_runs(conn: Any, tenant_id: str, owner_id: str | None, *, dataset_id: str | None = None,
-                eval_kind: str | None = None, scope: str | None = None, limit: int = 10) -> list[dict]:
+def matrix_runs(
+    conn: Any,
+    tenant_id: str,
+    owner_id: str | None,
+    *,
+    dataset_id: str | None = None,
+    eval_kind: str | None = None,
+    scope: str | None = None,
+    limit: int = 10,
+) -> list[dict]:
     """读取多批次回归矩阵的近期批次列表（按时间正序排列）。"""
-    clauses = ["""
+    clauses = [
+        """
         SELECT r.run_id, r.created_at, r.eval_kind, r.dataset_id, r.dataset_version,
                r.scope, r.mode, r.profile_id, p.version_tag AS profile_version_tag,
                r.gate_passed, r.pass_rate, r.run_seq
         FROM eval_runs r
         LEFT JOIN eval_profiles p ON p.profile_id=r.profile_id
         WHERE r.tenant_id=%s
-    """]
+    """
+    ]
     params: list[Any] = [tenant_id]
     if owner_id is not None:
         clauses.append("AND r.owner_id=%s")
@@ -285,29 +378,39 @@ def matrix_case_results(conn: Any, tenant_id: str, run_ids: list[str]) -> list[d
     """批量读取指定批次集合的逐例判定摘要，供回归矩阵组装。"""
     if not run_ids:
         return []
-    return fetch_all(conn, """
+    return fetch_all(
+        conn,
+        """
         SELECT run_id, case_id, canonical_case_id, name, suite, status, score,
                capability, difficulty, track, error_kind, metric_scores
         FROM eval_case_results
         WHERE tenant_id=%s AND run_id=ANY(%s)
         ORDER BY case_id, run_id
-    """, (tenant_id, run_ids))
+    """,
+        (tenant_id, run_ids),
+    )
 
 
 def run_case_facets_rows(conn: Any, tenant_id: str, run_id: str) -> list[dict]:
     """读取单个批次的逐例分面与指标得分明细。"""
-    return fetch_all(conn, """
+    return fetch_all(
+        conn,
+        """
         SELECT case_id, canonical_case_id, status, score, capability, difficulty,
                track, error_kind, metric_scores
         FROM eval_case_results
         WHERE tenant_id=%s AND run_id=%s
         ORDER BY case_id
-    """, (tenant_id, run_id))
+    """,
+        (tenant_id, run_id),
+    )
 
 
 def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: list[dict]) -> bool:
     """在调用者的事务中原子导入批次、逐例判定与数据集登记，拒绝覆盖或更换归属。"""
-    if not fetch_one(conn, "SELECT id FROM users WHERE tenant_id=%s AND id=%s", (tenant_id, owner_id)):
+    if not fetch_one(
+        conn, "SELECT id FROM users WHERE tenant_id=%s AND id=%s", (tenant_id, owner_id)
+    ):
         raise ValueError("评测发起人不属于指定租户")
     existing_by_sha = fetch_one(
         conn,
@@ -322,23 +425,26 @@ def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: 
     eval_kind = report.get("eval_kind", "agent")
     dataset_id = report["dataset_id"]
     dataset_version = report.get("dataset_version") or "v1"
-    upsert_dataset(conn, {
-        "dataset_id": dataset_id,
-        "name": report["dataset_name"],
-        "eval_kind": eval_kind,
-        "version": dataset_version,
-        "description": report.get("dataset_description") or "",
-        "source": report["mode"],
-        "suite": report.get("dataset_suite") or "",
-        "status": report.get("dataset_status") or "frozen",
-        "source_corpus_sha256": report.get("dataset_source_corpus_sha256") or "",
-        "content_sha256": report.get("dataset_content_sha256") or "",
-        "case_count": report.get("dataset_case_count") or (
-            report["passed_cases"] + report["failed_cases"] + report["unassessable_cases"]),
-        "cases": report.get("cases") or [],
-        "metadata": report.get("dataset_metadata") or {},
-        "schema_version": report["schema_version"],
-    })
+    upsert_dataset(
+        conn,
+        {
+            "dataset_id": dataset_id,
+            "name": report["dataset_name"],
+            "eval_kind": eval_kind,
+            "version": dataset_version,
+            "description": report.get("dataset_description") or "",
+            "source": report["mode"],
+            "suite": report.get("dataset_suite") or "",
+            "status": report.get("dataset_status") or "frozen",
+            "source_corpus_sha256": report.get("dataset_source_corpus_sha256") or "",
+            "content_sha256": report.get("dataset_content_sha256") or "",
+            "case_count": report.get("dataset_case_count")
+            or (report["passed_cases"] + report["failed_cases"] + report["unassessable_cases"]),
+            "cases": report.get("cases") or [],
+            "metadata": report.get("dataset_metadata") or {},
+            "schema_version": report["schema_version"],
+        },
+    )
     target = {
         "tenant_id": tenant_id,
         "owner_id": owner_id,
@@ -355,7 +461,8 @@ def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: 
         "metrics": Jsonb(report["metrics"]),
         "judges": Jsonb(report["judges"]),
     }
-    inserted = conn.execute("""
+    inserted = conn.execute(
+        """
         INSERT INTO eval_runs(tenant_id,run_id,owner_id,created_at,mode,eval_kind,profile_id,git_sha,dataset_sha256,judges_sha256,
                               report_sha256,baseline_sha256,metrics,gate_passed,passed_cases,failed_cases,unassessable_cases,
                               dataset_id,dataset_version,scope,pass_rate,mean_score,latency_p50_ms,latency_p95_ms,total_tokens,judges,
@@ -366,7 +473,9 @@ def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: 
                 %(latency_p50_ms)s,%(latency_p95_ms)s,%(total_tokens)s,%(judges)s,
                 %(dataset_snapshot_id)s,%(run_seq)s,%(parent_run_id)s,%(trigger_note)s,%(metric_schema_version)s)
         ON CONFLICT DO NOTHING RETURNING run_id
-    """, target).fetchone()
+    """,
+        target,
+    ).fetchone()
     if inserted is None:
         existing_by_sha = fetch_one(
             conn,
@@ -381,7 +490,8 @@ def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: 
         existing = get_run(conn, tenant_id, owner_id, run_id=report["run_id"])
         if existing is None or existing["report_sha256"] != report["report_sha256"]:
             raise ValueError("同一批次编号已经归属于其他发起人或对应不同内容")
-        conn.execute("""
+        conn.execute(
+            """
             UPDATE eval_runs SET dataset_id=COALESCE(dataset_id,%s),
                    dataset_version=CASE WHEN dataset_version='' THEN %s ELSE dataset_version END,
                    scope=CASE WHEN scope='' THEN %s ELSE scope END,
@@ -390,30 +500,49 @@ def insert_report(conn: Any, tenant_id: str, owner_id: str, report: dict, rows: 
                    total_tokens=COALESCE(total_tokens,%s), judges=COALESCE(judges,%s),
                    metric_schema_version=COALESCE(metric_schema_version,%s)
             WHERE tenant_id=%s AND run_id=%s
-        """, (report["dataset_id"], dataset_version, target["scope"], report["pass_rate"], report["mean_score"],
-              report["latency_p50_ms"], report["latency_p95_ms"], report["total_tokens"], Jsonb(report["judges"]),
-              report.get("metric_schema_version"), tenant_id, report["run_id"]))
+        """,
+            (
+                report["dataset_id"],
+                dataset_version,
+                target["scope"],
+                report["pass_rate"],
+                report["mean_score"],
+                report["latency_p50_ms"],
+                report["latency_p95_ms"],
+                report["total_tokens"],
+                Jsonb(report["judges"]),
+                report.get("metric_schema_version"),
+                tenant_id,
+                report["run_id"],
+            ),
+        )
         return False
     with conn.cursor() as cursor:
-        cursor.executemany("""
+        cursor.executemany(
+            """
             INSERT INTO eval_case_results(tenant_id,run_id,case_id,canonical_case_id,case_sha256,name,category,suite,
                                           status,score,hard_failure,trace_id,capability,difficulty,track,error_kind,
                                           metric_scores,expected,observed,steps_complete,verdicts)
             VALUES (%(tenant_id)s,%(run_id)s,%(case_id)s,%(canonical_case_id)s,%(case_sha256)s,%(name)s,%(category)s,
                     %(suite)s,%(status)s,%(score)s,%(hard_failure)s,%(trace_id)s,%(capability)s,%(difficulty)s,
                     %(track)s,%(error_kind)s,%(metric_scores)s,%(expected)s,%(observed)s,%(steps_complete)s,%(verdicts)s)
-        """, ({
-            **row,
-            "tenant_id": tenant_id,
-            "run_id": report["run_id"],
-            "canonical_case_id": row.get("canonical_case_id") or row["case_id"],
-            "capability": row.get("capability") or "",
-            "difficulty": row.get("difficulty") or "",
-            "track": row.get("track") or "",
-            "error_kind": row.get("error_kind") or "",
-            "metric_scores": Jsonb(row.get("metric_scores") or {}),
-            "expected": Jsonb(row["expected"]),
-            "observed": Jsonb(row["observed"]) if row["observed"] is not None else None,
-            "verdicts": Jsonb(row["verdicts"]),
-        } for row in rows))
+        """,
+            (
+                {
+                    **row,
+                    "tenant_id": tenant_id,
+                    "run_id": report["run_id"],
+                    "canonical_case_id": row.get("canonical_case_id") or row["case_id"],
+                    "capability": row.get("capability") or "",
+                    "difficulty": row.get("difficulty") or "",
+                    "track": row.get("track") or "",
+                    "error_kind": row.get("error_kind") or "",
+                    "metric_scores": Jsonb(row.get("metric_scores") or {}),
+                    "expected": Jsonb(row["expected"]),
+                    "observed": Jsonb(row["observed"]) if row["observed"] is not None else None,
+                    "verdicts": Jsonb(row["verdicts"]),
+                }
+                for row in rows
+            ),
+        )
     return True

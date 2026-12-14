@@ -1,4 +1,5 @@
 """评测中心数据集版本：描述符校验、用例装载与幂等登记。"""
+
 from __future__ import annotations
 
 import json
@@ -6,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from evals import runtime_snapshot
+
 from taozhi.domain.evaluation_modes import SUITE_CASE_ID_FIELDS
 from taozhi.domain.interfaces.ports import get_evaluation_store
 
@@ -98,13 +100,16 @@ def _agent_cases(version: str, definition: dict) -> list[dict]:
         actual = fingerprint(catalog)
         if expected and actual != expected:
             raise ValueError(
-                f"agent_research 用例目录摘要与 {version} 描述符不一致：期望 {expected} 实际 {actual}")
+                f"agent_research 用例目录摘要与 {version} 描述符不一致：期望 {expected} 实际 {actual}"
+            )
     else:
         from evals.agent_eval.cases import load_cases_for_version
 
         catalog = sorted(load_cases_for_version(version), key=lambda case: case["id"])
     if count and len(catalog) != count:
-        raise ValueError(f"agent_research 用例数与 {version} 描述符不一致：期望 {count} 实际 {len(catalog)}")
+        raise ValueError(
+            f"agent_research 用例数与 {version} 描述符不一致：期望 {count} 实际 {len(catalog)}"
+        )
     return catalog
 
 
@@ -158,7 +163,9 @@ def _rag_adversarial_cases(version: str, definition: dict) -> list[dict]:
         raise ValueError(f"对抗用例文件结构非法：{path}")
     count = int(definition.get("case_count") or 0)
     if count and len(rows) != count:
-        raise ValueError(f"rag_adversarial 用例数与 {version} 描述符不一致：期望 {count} 实际 {len(rows)}")
+        raise ValueError(
+            f"rag_adversarial 用例数与 {version} 描述符不一致：期望 {count} 实际 {len(rows)}"
+        )
     return rows
 
 
@@ -278,15 +285,23 @@ def _assert_refresh_without_runs(tx: Any, fields: dict) -> None:
         ValueError: 该数据集或版本已被批次引用时抛出，提示内容变更需新版本。
     """
     count = get_evaluation_store().evaluation_center.count_runs_for_dataset(
-        tx, fields["dataset_id"], fields["eval_kind"], fields["version"])
+        tx, fields["dataset_id"], fields["eval_kind"], fields["version"]
+    )
     if count:
         raise ValueError(
             f"数据集 {fields['dataset_id']}（{fields['version']}）已有 {count} 个批次，"
-            "内容变更需新版本：请登记新版本后重新执行，禁止刷新已入库版本")
+            "内容变更需新版本：请登记新版本后重新执行，禁止刷新已入库版本"
+        )
 
 
-def register(tx: Any, versions: dict[str, str] | None, tenant_id: str, actor_id: str,
-             *, refresh: bool = False) -> list[dict]:
+def register(
+    tx: Any,
+    versions: dict[str, str] | None,
+    tenant_id: str,
+    actor_id: str,
+    *,
+    refresh: bool = False,
+) -> list[dict]:
     """幂等登记当前版本的全部套件数据集，并为首次登记或刷新写审计。
 
     Args:
@@ -322,7 +337,11 @@ def register(tx: Any, versions: dict[str, str] | None, tenant_id: str, actor_id:
                 store.replace_dataset_cases(tx, fields["dataset_id"], suite, fields["cases"])
         if existing is None or refresh:
             store.insert_audit_log(
-                tx, tenant_id, actor_id, "register_dataset", fields["dataset_id"],
+                tx,
+                tenant_id,
+                actor_id,
+                "register_dataset",
+                fields["dataset_id"],
                 {
                     "version": version,
                     "suite": suite,

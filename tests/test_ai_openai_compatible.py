@@ -1,4 +1,5 @@
 """OpenAI-compatible Provider 的事件流与错误归一测试。"""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -9,15 +10,26 @@ from taozhi.infrastructure.ai.openai_compatible import OpenAICompatibleProvider,
 
 def _model() -> Model:
     """构造测试模型。"""
-    return Model(id="m1", name="M1", provider="fake", api="openai-completions",
-                 base_url="http://fake", context_window=8192, max_tokens=1024)
+    return Model(
+        id="m1",
+        name="M1",
+        provider="fake",
+        api="openai-completions",
+        base_url="http://fake",
+        context_window=8192,
+        max_tokens=1024,
+    )
 
 
 def _chunk(content=None, tool_calls=None, finish_reason=None):
     """构造单个 OpenAI chunk。"""
     return SimpleNamespace(
-        choices=[SimpleNamespace(delta=SimpleNamespace(content=content, tool_calls=tool_calls),
-                                 finish_reason=finish_reason)],
+        choices=[
+            SimpleNamespace(
+                delta=SimpleNamespace(content=content, tool_calls=tool_calls),
+                finish_reason=finish_reason,
+            )
+        ],
         usage=None,
     )
 
@@ -46,7 +58,9 @@ def _provider(chunks):
     """构造 provider 与请求记录。"""
     completions = _Completions(chunks)
     provider = OpenAICompatibleProvider(
-        ProviderConfig(id="fake", name="Fake", base_url="http://fake", api_key="k", models=(_model(),)),
+        ProviderConfig(
+            id="fake", name="Fake", base_url="http://fake", api_key="k", models=(_model(),)
+        ),
         client_factory=lambda: _Client(completions),
     )
     return provider, completions
@@ -54,15 +68,24 @@ def _provider(chunks):
 
 def test_text_stream_and_usage() -> None:
     """文本增量与 usage 归一为 StreamEvent。"""
-    provider, completions = _provider([
-        _chunk("你"),
-        _chunk("好"),
-        SimpleNamespace(choices=[], usage=SimpleNamespace(
-            prompt_tokens=10, completion_tokens=2, total_tokens=12,
-            prompt_tokens_details=SimpleNamespace(cached_tokens=4),
-        )),
-    ])
-    events = list(provider.stream(_model(), Context(system_prompt="sys", messages=(UserMessage("hi"),))))
+    provider, completions = _provider(
+        [
+            _chunk("你"),
+            _chunk("好"),
+            SimpleNamespace(
+                choices=[],
+                usage=SimpleNamespace(
+                    prompt_tokens=10,
+                    completion_tokens=2,
+                    total_tokens=12,
+                    prompt_tokens_details=SimpleNamespace(cached_tokens=4),
+                ),
+            ),
+        ]
+    )
+    events = list(
+        provider.stream(_model(), Context(system_prompt="sys", messages=(UserMessage("hi"),)))
+    )
     assert [event.type for event in events] == ["text_delta", "text_delta", "done"]
     assert events[0].delta == "你"
     assert events[-1].usage.input_tokens == 10
@@ -74,16 +97,31 @@ def test_text_stream_and_usage() -> None:
 
 def test_tool_call_is_emitted_after_stream() -> None:
     """分片工具调用聚合为单个 tool_call 事件。"""
-    calls = [SimpleNamespace(index=0, id="c1", function=SimpleNamespace(name="search", arguments='{"q":'))]
-    second = [SimpleNamespace(index=0, id=None, function=SimpleNamespace(name=None, arguments='"x"}'))]
-    provider, _ = _provider([
-        _chunk(tool_calls=calls),
-        _chunk(tool_calls=second, finish_reason="tool_calls"),
-        SimpleNamespace(choices=[], usage=None),
-    ])
-    events = list(provider.stream(_model(), Context(system_prompt="sys", messages=(), tools=(
-        Tool(name="search", description="search", parameters={"type": "object"}),
-    ))))
+    calls = [
+        SimpleNamespace(
+            index=0, id="c1", function=SimpleNamespace(name="search", arguments='{"q":')
+        )
+    ]
+    second = [
+        SimpleNamespace(index=0, id=None, function=SimpleNamespace(name=None, arguments='"x"}'))
+    ]
+    provider, _ = _provider(
+        [
+            _chunk(tool_calls=calls),
+            _chunk(tool_calls=second, finish_reason="tool_calls"),
+            SimpleNamespace(choices=[], usage=None),
+        ]
+    )
+    events = list(
+        provider.stream(
+            _model(),
+            Context(
+                system_prompt="sys",
+                messages=(),
+                tools=(Tool(name="search", description="search", parameters={"type": "object"}),),
+            ),
+        )
+    )
     tool_events = [event for event in events if event.type == "tool_call"]
     assert len(tool_events) == 1
     assert tool_events[0].tool_call.name == "search"
@@ -93,12 +131,16 @@ def test_tool_call_is_emitted_after_stream() -> None:
 def test_provider_error_is_encoded_in_stream() -> None:
     """请求异常必须变成 error + done 事件，不向外抛出。"""
     completions = _Completions([])
+
     def boom(**_kwargs):
         """模拟上游请求失败。"""
         raise RuntimeError("upstream down")
+
     completions.create = boom
     provider = OpenAICompatibleProvider(
-        ProviderConfig(id="fake", name="Fake", base_url="http://fake", api_key="k", models=(_model(),)),
+        ProviderConfig(
+            id="fake", name="Fake", base_url="http://fake", api_key="k", models=(_model(),)
+        ),
         client_factory=lambda: _Client(completions),
     )
     events = list(provider.stream(_model(), Context(system_prompt="sys", messages=())))
@@ -135,7 +177,7 @@ def test_complete_uses_openai_sdk_for_text_tool_calls_and_errors() -> None:
         ),
     )
     provider, completions = _provider([])
-    completions.create = lambda **kwargs: (completions.requests.append(kwargs) or response)
+    completions.create = lambda **kwargs: completions.requests.append(kwargs) or response
     msg = provider.complete(_model(), Context(system_prompt="sys", messages=(UserMessage("hi"),)))
     assert completions.requests[0]["stream"] is False
     assert "stream_options" not in completions.requests[0]

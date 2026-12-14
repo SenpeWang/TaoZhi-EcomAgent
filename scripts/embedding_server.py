@@ -12,6 +12,7 @@
       EMBED_MODEL_PATH、RERANK_MODEL_PATH、
       EMBED_DEVICE（默认优先 GPU cuda:0，无可用 GPU 时回退 cpu）。
 """
+
 import os
 import shutil
 import subprocess
@@ -28,7 +29,9 @@ from transformers import AutoModel, AutoModelForSequenceClassification, AutoToke
 
 ROOT = Path(__file__).resolve().parents[1]
 MODEL_PATH = Path(os.environ.get("EMBED_MODEL_PATH", ROOT.parent / "models/bge-small-zh-v1.5"))
-RERANK_MODEL_PATH = Path(os.environ.get("RERANK_MODEL_PATH", ROOT.parent / "models/bge-reranker-v2-m3"))
+RERANK_MODEL_PATH = Path(
+    os.environ.get("RERANK_MODEL_PATH", ROOT.parent / "models/bge-reranker-v2-m3")
+)
 HOST = os.environ.get("EMBED_HOST", "127.0.0.1")
 PORT = int(os.environ.get("EMBED_PORT", "18555"))
 MAX_BATCH = 256
@@ -51,8 +54,11 @@ def _gpu_probe() -> None:
         os.environ.get("EMBED_GPU_PROBE_BIN")
         or shutil.which("nvidia-smi")
         or next(
-            (cand for cand in ("/usr/lib/wsl/lib/nvidia-smi", "/usr/bin/nvidia-smi")
-             if os.access(cand, os.X_OK)),
+            (
+                cand
+                for cand in ("/usr/lib/wsl/lib/nvidia-smi", "/usr/bin/nvidia-smi")
+                if os.access(cand, os.X_OK)
+            ),
             None,
         )
     )
@@ -60,10 +66,13 @@ def _gpu_probe() -> None:
         raise RuntimeError(
             "找不到 nvidia-smi（PATH 与 WSL 暂存目录均无），无法探测 GPU（可用 EMBED_GPU_PROBE_BIN 指定）"
         )
-    r = subprocess.run([exe, "--query-gpu=name", "--format=csv,noheader"],
-                       capture_output=True, timeout=10)
+    r = subprocess.run(
+        [exe, "--query-gpu=name", "--format=csv,noheader"], capture_output=True, timeout=10
+    )
     if r.returncode != 0:
-        raise RuntimeError((r.stderr or b"").decode(errors="ignore").strip()[:120] or "nvidia-smi 非零退出")
+        raise RuntimeError(
+            (r.stderr or b"").decode(errors="ignore").strip()[:120] or "nvidia-smi 非零退出"
+        )
 
 
 def _wait_for_cuda() -> None:
@@ -112,9 +121,15 @@ def gpu_watchdog() -> None:
             _gpu_probe()
         except Exception as exc:
             if not confirmed and time.monotonic() - started_at < GPU_BOOT_GRACE_SECONDS:
-                print(f"[embed] GPU 尚未就绪（{type(exc).__name__}: {exc}），启动宽限期内继续重试", flush=True)
+                print(
+                    f"[embed] GPU 尚未就绪（{type(exc).__name__}: {exc}），启动宽限期内继续重试",
+                    flush=True,
+                )
                 continue
-            print(f"[embed] GPU 探测失败（{type(exc).__name__}: {exc}），退出进程交由容器重启策略重启", flush=True)
+            print(
+                f"[embed] GPU 探测失败（{type(exc).__name__}: {exc}），退出进程交由容器重启策略重启",
+                flush=True,
+            )
             os._exit(1)
         if not confirmed:
             confirmed = True
@@ -166,8 +181,10 @@ def encode(texts: list[str], instruct: bool) -> list[list[float]]:
     out = []
     with _INFER_LOCK, _autocast_context():
         for start in range(0, len(prepared), 32):
-            batch = prepared[start:start + 32]
-            enc = _tokenizer(batch, padding=True, truncation=True, max_length=512, return_tensors="pt").to(DEVICE)
+            batch = prepared[start : start + 32]
+            enc = _tokenizer(
+                batch, padding=True, truncation=True, max_length=512, return_tensors="pt"
+            ).to(DEVICE)
             hidden = _model(**enc).last_hidden_state
             mask = enc["attention_mask"].unsqueeze(-1).to(hidden.dtype)
             pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
@@ -190,8 +207,13 @@ def health():
     Returns:
         健康状态字典。
     """
-    return {"status": "ok", "model": MODEL_PATH.name, "device": DEVICE, "dim": _dim,
-            "rerank": RERANK_MODEL_PATH.name if _rerank_model is not None else None}
+    return {
+        "status": "ok",
+        "model": MODEL_PATH.name,
+        "device": DEVICE,
+        "dim": _dim,
+        "rerank": RERANK_MODEL_PATH.name if _rerank_model is not None else None,
+    }
 
 
 def load_reranker():
@@ -204,7 +226,11 @@ def load_reranker():
             if not (RERANK_MODEL_PATH / "config.json").is_file():
                 raise RuntimeError(f"精排模型权重不存在：{RERANK_MODEL_PATH}")
             _rerank_tokenizer = AutoTokenizer.from_pretrained(str(RERANK_MODEL_PATH))
-            _rerank_model = AutoModelForSequenceClassification.from_pretrained(str(RERANK_MODEL_PATH)).to(DEVICE).eval()
+            _rerank_model = (
+                AutoModelForSequenceClassification.from_pretrained(str(RERANK_MODEL_PATH))
+                .to(DEVICE)
+                .eval()
+            )
         except Exception as exc:
             print(f"[embed] 精排模型不可用（{type(exc).__name__}: {exc}）", flush=True)
             _rerank_failed = True
@@ -217,9 +243,15 @@ def rerank_scores(query: str, texts: list[str]) -> list[float]:
     out = []
     with _INFER_LOCK, _autocast_context():
         for start in range(0, len(texts), 16):
-            batch = texts[start:start + 16]
-            enc = _rerank_tokenizer([query] * len(batch), batch, padding=True, truncation=True,
-                                    max_length=1024, return_tensors="pt").to(DEVICE)
+            batch = texts[start : start + 16]
+            enc = _rerank_tokenizer(
+                [query] * len(batch),
+                batch,
+                padding=True,
+                truncation=True,
+                max_length=1024,
+                return_tensors="pt",
+            ).to(DEVICE)
             logits = _rerank_model(**enc).logits.reshape(-1)
             out.extend(torch.sigmoid(logits.float()).cpu().tolist())
     return out
@@ -256,8 +288,12 @@ def rerank(req: RerankRequest):
         raise HTTPException(status_code=400, detail="单条文本须为非空且不超过 4000 字符")
     scores = rerank_scores(req.query, texts)
     if req.top_n is not None:
-        order = np.argsort(-np.asarray(scores, dtype="float32"))[:req.top_n]
-        return {"model": RERANK_MODEL_PATH.name, "scores": [scores[int(i)] for i in order], "indices": [int(i) for i in order]}
+        order = np.argsort(-np.asarray(scores, dtype="float32"))[: req.top_n]
+        return {
+            "model": RERANK_MODEL_PATH.name,
+            "scores": [scores[int(i)] for i in order],
+            "indices": [int(i) for i in order],
+        }
     return {"model": RERANK_MODEL_PATH.name, "scores": scores}
 
 
@@ -288,5 +324,8 @@ if __name__ == "__main__":
     load_reranker()
     if DEVICE.startswith("cuda"):
         threading.Thread(target=gpu_watchdog, daemon=True).start()
-        print(f"[embed] 设备 {DEVICE}，GPU 看门狗已启动（每 {GPU_WATCHDOG_INTERVAL:.0f}s 探测一次）", flush=True)
+        print(
+            f"[embed] 设备 {DEVICE}，GPU 看门狗已启动（每 {GPU_WATCHDOG_INTERVAL:.0f}s 探测一次）",
+            flush=True,
+        )
     uvicorn.run(app, host=HOST, port=PORT, log_level="warning")

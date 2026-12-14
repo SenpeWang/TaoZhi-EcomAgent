@@ -1,4 +1,5 @@
 """按租户存储长期事实与规则，通过文件锁串行化并发更新。"""
+
 from __future__ import annotations
 
 import datetime
@@ -10,7 +11,7 @@ import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from taozhi.domain.memory import rank_facts
 
@@ -58,10 +59,10 @@ class LongTermMemoryStore:
 
     def __init__(
         self,
-        storage_dir: Optional[Path] = None,
+        storage_dir: Path | None = None,
         tenant_id: str = "default",
         *,
-        use_postgres: Optional[bool] = None,
+        use_postgres: bool | None = None,
     ) -> None:
         """初始化指定租户的持久化记忆库。
 
@@ -97,14 +98,17 @@ class LongTermMemoryStore:
                     if not path.exists():
                         _write_entries(path, [])
 
-    def _pg_remember_rule(self, entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    def _pg_remember_rule(self, entry: dict[str, Any]) -> dict[str, Any] | None:
         """在启用 PG 多副本模式时将规则幂等写入 long_term_memory_rules；失败静默回落文件。"""
         if not self._use_pg:
             return None
         try:
             from taozhi.infrastructure.persistence.database import database_connection, fetch_one
 
-            rule_id = "rule_" + hashlib.sha256(f"{self.tenant_id}|{entry['text']}".encode("utf-8")).hexdigest()[:20]
+            rule_id = (
+                "rule_"
+                + hashlib.sha256(f"{self.tenant_id}|{entry['text']}".encode()).hexdigest()[:20]
+            )
             with database_connection() as conn, conn.transaction():
                 row = fetch_one(
                     conn,
@@ -112,7 +116,14 @@ class LongTermMemoryStore:
                     "VALUES(%s,%s,%s,%s,%s,%s) "
                     "ON CONFLICT (id) DO UPDATE SET topic=EXCLUDED.topic, updated_at=now() "
                     "RETURNING id,tenant_id,topic,content,evidence_excerpt,source_run_id,created_at",
-                    (rule_id, self.tenant_id, entry["category"], entry["text"], entry["source"], ""),
+                    (
+                        rule_id,
+                        self.tenant_id,
+                        entry["category"],
+                        entry["text"],
+                        entry["source"],
+                        "",
+                    ),
                 )
             if row:
                 return {
@@ -122,13 +133,15 @@ class LongTermMemoryStore:
                     "category": str(row["topic"]),
                     "source": str(row["evidence_excerpt"]),
                     "confidence": entry["confidence"],
-                    "learned_at": row["created_at"].isoformat() if row.get("created_at") else entry["learned_at"],
+                    "learned_at": row["created_at"].isoformat()
+                    if row.get("created_at")
+                    else entry["learned_at"],
                 }
         except Exception:
             return None
         return None
 
-    def _pg_recall_rules(self, *, category: Optional[str], limit: int) -> Optional[List[Dict[str, Any]]]:
+    def _pg_recall_rules(self, *, category: str | None, limit: int) -> list[dict[str, Any]] | None:
         """从 PostgreSQL long_term_memory_rules 读取租户规则，不可用时返回 None 回落文件。"""
         if not self._use_pg:
             return None
@@ -165,7 +178,7 @@ class LongTermMemoryStore:
         except Exception:
             return None
 
-    def _pg_remember_fact(self, entry: Dict[str, Any], *, allow_overwrite: bool) -> None:
+    def _pg_remember_fact(self, entry: dict[str, Any], *, allow_overwrite: bool) -> None:
         """在启用 PG 多副本模式时同步写入 long_term_memory_facts（失败不影响本地提交）。"""
         if not self._use_pg:
             return
@@ -173,23 +186,41 @@ class LongTermMemoryStore:
             from taozhi.infrastructure.persistence.database import database_connection
 
             fact_id = (
-                "fact_" + hashlib.sha256(f"{self.tenant_id}|{entry['subject']}|{entry['predicate']}".encode("utf-8")).hexdigest()[:20]
+                "fact_"
+                + hashlib.sha256(
+                    f"{self.tenant_id}|{entry['subject']}|{entry['predicate']}".encode()
+                ).hexdigest()[:20]
                 if allow_overwrite
                 else str(entry["id"])
             )
-            payload = json.dumps({"value": entry["object"], "source": entry["source"], "source_refs": entry["source_refs"]}, ensure_ascii=False)
+            payload = json.dumps(
+                {
+                    "value": entry["object"],
+                    "source": entry["source"],
+                    "source_refs": entry["source_refs"],
+                },
+                ensure_ascii=False,
+            )
             with database_connection() as conn, conn.transaction():
                 conn.execute(
                     "INSERT INTO long_term_memory_facts(id,tenant_id,subject,attribute,value,source_url,confidence) "
                     "VALUES(%s,%s,%s,%s,%s,%s,%s) "
                     "ON CONFLICT (id) DO UPDATE SET value=EXCLUDED.value,source_url=EXCLUDED.source_url,"
                     "confidence=EXCLUDED.confidence,verified_at=now(),updated_at=now()",
-                    (fact_id, self.tenant_id, entry["subject"], entry["predicate"], payload, entry["source"], float(entry["confidence"])),
+                    (
+                        fact_id,
+                        self.tenant_id,
+                        entry["subject"],
+                        entry["predicate"],
+                        payload,
+                        entry["source"],
+                        float(entry["confidence"]),
+                    ),
                 )
         except Exception:
             pass
 
-    def _pg_recall_facts(self) -> Optional[List[Dict[str, Any]]]:
+    def _pg_recall_facts(self) -> list[dict[str, Any]] | None:
         """从 PostgreSQL long_term_memory_facts 加载全租户事实供 rank_facts 排序；不可用时回落文件。"""
         if not self._use_pg:
             return None
@@ -203,7 +234,7 @@ class LongTermMemoryStore:
                     "FROM long_term_memory_facts WHERE tenant_id=%s ORDER BY updated_at DESC LIMIT 500",
                     (self.tenant_id,),
                 )
-            out: List[Dict[str, Any]] = []
+            out: list[dict[str, Any]] = []
             for r in rows:
                 raw_val = str(r.get("value") or "")
                 obj_val: Any = raw_val
@@ -217,17 +248,19 @@ class LongTermMemoryStore:
                         source_refs = list(parsed.get("source_refs") or [])
                     except Exception:
                         pass
-                out.append({
-                    "id": str(r["id"]),
-                    "tenant_id": self.tenant_id,
-                    "subject": str(r["subject"]),
-                    "predicate": str(r["attribute"]),
-                    "object": obj_val,
-                    "confidence": float(r.get("confidence") or 0.8),
-                    "source": source,
-                    "source_refs": source_refs,
-                    "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else "",
-                })
+                out.append(
+                    {
+                        "id": str(r["id"]),
+                        "tenant_id": self.tenant_id,
+                        "subject": str(r["subject"]),
+                        "predicate": str(r["attribute"]),
+                        "object": obj_val,
+                        "confidence": float(r.get("confidence") or 0.8),
+                        "source": source,
+                        "source_refs": source_refs,
+                        "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else "",
+                    }
+                )
             return out
         except Exception:
             return None
@@ -238,7 +271,7 @@ class LongTermMemoryStore:
         category: str = "general",
         source: str = "user_instruction",
         confidence: float = 1.0,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """沉淀一条持久化学习规则。"""
         rule_text = text.strip()
         with _write_lock(self.rules_file):
@@ -261,7 +294,7 @@ class LongTermMemoryStore:
         pg_entry = self._pg_remember_rule(entry)
         return pg_entry or entry
 
-    def recall_rules(self, *, category: Optional[str] = None, limit: int = 20) -> List[Dict[str, Any]]:
+    def recall_rules(self, *, category: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         """按类别与时间倒序返回租户规则。"""
         pg_items = self._pg_recall_rules(category=category, limit=limit)
         if pg_items is not None:
@@ -281,22 +314,37 @@ class LongTermMemoryStore:
         source: str = "agent_discovery",
         allow_overwrite: bool = True,
         source_refs: Sequence[str] = (),
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """记录一条实体知识三元组事实。"""
         subject, predicate = subject.strip(), predicate.strip()
         refs = [str(item) for item in source_refs if item]
         with _write_lock(self.facts_file):
             facts = _read_entries(self.facts_file)
-            entry = next((
-                fact for fact in facts
-                if allow_overwrite and fact.get("subject") == subject and fact.get("predicate") == predicate
-            ), None)
+            entry = next(
+                (
+                    fact
+                    for fact in facts
+                    if allow_overwrite
+                    and fact.get("subject") == subject
+                    and fact.get("predicate") == predicate
+                ),
+                None,
+            )
             if entry is None:
-                entry = {"id": _next_id("fact", facts), "tenant_id": self.tenant_id,
-                         "subject": subject, "predicate": predicate}
+                entry = {
+                    "id": _next_id("fact", facts),
+                    "tenant_id": self.tenant_id,
+                    "subject": subject,
+                    "predicate": predicate,
+                }
                 facts.append(entry)
-            entry.update(object=object_val, confidence=confidence, source=source, source_refs=refs,
-                         updated_at=datetime.datetime.now(datetime.timezone.utc).isoformat())
+            entry.update(
+                object=object_val,
+                confidence=confidence,
+                source=source,
+                source_refs=refs,
+                updated_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            )
             _write_entries(self.facts_file, facts)
         self._pg_remember_fact(entry, allow_overwrite=allow_overwrite)
         return entry
@@ -308,7 +356,7 @@ class LongTermMemoryStore:
         limit: int,
         min_confidence: float,
         half_life_days: float,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """按相关度、置信度与时效召回租户事实。"""
         pg_entries = self._pg_recall_facts()
         entries = pg_entries if pg_entries is not None else _read_entries(self.facts_file)

@@ -1,7 +1,9 @@
 """领域核心主体实体定义（零外部框架依赖）。"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass
+
 from .roles import is_system_admin
 
 
@@ -72,7 +74,11 @@ class Principal:
             2 if m["role"] == "leader" else 1
             for m in self.memberships
             if self.overlaps(m["node_id"], node)
-            and not (m["role"] == "employee" and self.nodes.get(m["node_id"], {}).get("kind") == "company" and node != m["node_id"])
+            and not (
+                m["role"] == "employee"
+                and self.nodes.get(m["node_id"], {}).get("kind") == "company"
+                and node != m["node_id"]
+            )
         ]
         return max(levels, default=0)
 
@@ -87,21 +93,24 @@ class Principal:
             labels.append("组长")
         elif self.memberships or not is_system_admin(self.role_level):
             labels.append("员工")
-        return dict(
-            id=self.id,
-            username=self.username,
-            display_name=self.display_name,
-            role_level=self.role_level,
-            is_boss=self.boss,
-            is_leader=self.leader,
-            roles=labels,
-            must_change=self.must_change,
-            version=self.version,
-            memberships=[dict(**m, name=self.nodes.get(m["node_id"], {}).get("name", "")) for m in self.memberships],
-            capabilities=dict(
-                system=is_system_admin(self.role_level) or self.boss,
-                write=is_system_admin(self.role_level) or self.leader or self.boss,
-                review=self.superuser or self.leader,
-                permissions=is_system_admin(self.role_level) or self.leader or self.boss,
-            ),
-        )
+        return {
+            "id": self.id,
+            "username": self.username,
+            "display_name": self.display_name,
+            "role_level": self.role_level,
+            "is_boss": self.boss,
+            "is_leader": self.leader,
+            "roles": labels,
+            "must_change": self.must_change,
+            "version": self.version,
+            "memberships": [
+                dict(**m, name=self.nodes.get(m["node_id"], {}).get("name", ""))
+                for m in self.memberships
+            ],
+            "capabilities": {
+                "system": is_system_admin(self.role_level) or self.boss,
+                "write": is_system_admin(self.role_level) or self.leader or self.boss,
+                "review": self.superuser or self.leader,
+                "permissions": is_system_admin(self.role_level) or self.leader or self.boss,
+            },
+        }

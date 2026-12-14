@@ -1,4 +1,5 @@
 """Lead Board 子智能体线程生命周期：守护线程、取消与有界关闭。"""
+
 from __future__ import annotations
 
 import threading
@@ -77,8 +78,11 @@ def _team_threads() -> list[threading.Thread]:
     Returns:
         存活线程列表。
     """
-    return [thread for thread in threading.enumerate()
-            if thread.name.startswith(THREAD_PREFIX) and thread.is_alive()]
+    return [
+        thread
+        for thread in threading.enumerate()
+        if thread.name.startswith(THREAD_PREFIX) and thread.is_alive()
+    ]
 
 
 def _wait_gone(timeout: float = 3.0) -> None:
@@ -174,7 +178,9 @@ def test_close_is_bounded_and_warns_about_unfinished_subagents(monkeypatch):
 
     monkeypatch.setattr(lead_board, "_run_subagent", stub)
     events: list[str] = []
-    board = _board(hooks=RuntimeHooks(emit_fn=lambda stage, progress: events.append(stage)), join_seconds=0.05)
+    board = _board(
+        hooks=RuntimeHooks(emit_fn=lambda stage, progress: events.append(stage)), join_seconds=0.05
+    )
     try:
         board.dispatch([_task("slow")])
         assert entered.wait(3)

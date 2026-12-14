@@ -6,10 +6,10 @@ from unittest.mock import MagicMock, patch
 
 from research_support import scripted, tool_call
 
-from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.agent.protocol import WorkspaceMode
-from taozhi.infrastructure.tools.search_web import search_web
+from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.research.graph import execute_autonomous_agents
+from taozhi.infrastructure.tools.search_web import search_web
 
 
 def test_subagent_workspace_isolation(tmp_path):
@@ -69,9 +69,7 @@ def test_full_multi_agent_research_flow(research_llm):
     仅放行全网 MCP 工具并裁掉越权货源子任务，最终收敛生成研报。
     """
     mock_llm = MagicMock()
-    mock_llm.chat.return_value = (
-        "# 磁吸支架手机壳电商市场调研报告\n\n## 1. 市场概览\n全网需求旺盛。\n\n## 2. 选品建议\n紧扣核心卖点。"
-    )
+    mock_llm.chat.return_value = "# 磁吸支架手机壳电商市场调研报告\n\n## 1. 市场概览\n全网需求旺盛。\n\n## 2. 选品建议\n紧扣核心卖点。"
     scripted(
         mock_llm,
         lead=[
@@ -79,16 +77,21 @@ def test_full_multi_agent_research_flow(research_llm):
                 "spawn_subagent",
                 reason="检索全网磁吸手机壳主流款式与用户评价",
                 outline=["市场概览", "竞品痛点", "选品建议"],
-                subtasks=[{
-                    "role": "research.market_intelligence",
-                    "goal": "采集磁吸手机壳全网口碑与价位",
-                    "suggested_tools": ["search_web", "search_1688"],
-                    "seed_queries": ["磁吸手机壳"],
-                    "channel_hint": "web",
-                }],
+                subtasks=[
+                    {
+                        "role": "research.market_intelligence",
+                        "goal": "采集磁吸手机壳全网口碑与价位",
+                        "suggested_tools": ["search_web", "search_1688"],
+                        "seed_queries": ["磁吸手机壳"],
+                        "channel_hint": "web",
+                    }
+                ],
             ),
-            tool_call("finalize_report", reason="已获得充分全网实证",
-                      outline=["市场概览", "竞品痛点", "选品建议"]),
+            tool_call(
+                "finalize_report",
+                reason="已获得充分全网实证",
+                outline=["市场概览", "竞品痛点", "选品建议"],
+            ),
         ],
         subagent=[
             tool_call("search_web", query="磁吸手机壳"),

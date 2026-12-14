@@ -1,14 +1,14 @@
 """协调员直接工具节点：执行一次轻量核验，证据回写黑板后回到协调员。"""
+
 from __future__ import annotations
 
 import time
-from typing import Any, Dict, List
-
-from taozhi.domain import telemetry
+from typing import Any
 
 from taozhi.application.agent.harness import ToolExecution, ToolLedger
-from taozhi.domain.interfaces.mcp import get_mcp_client
+from taozhi.domain import telemetry
 from taozhi.domain.errors import Denied
+from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.research import (
     SOURCING_TOOLS,
     AgentRunState,
@@ -19,13 +19,14 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
 )
 from taozhi.domain.tool_result import ToolOutcome
+
 from .evidence import build_evidence, build_transition, publish_board
 from .hooks import emit_progress, get_hooks, is_cancelled
-from .task_board import current_task_board
 from .schemas import AutonomousAgentState
+from .task_board import current_task_board
 
 
-def _tool_spec(adapter: Any, tool_name: str) -> Dict[str, Any]:
+def _tool_spec(adapter: Any, tool_name: str) -> dict[str, Any]:
     """按工具名查询已注册 MCP 工具的 Schema 定义。"""
     list_fn = getattr(adapter, "list_tool_specs", None)
     if list_fn is None:
@@ -36,7 +37,7 @@ def _tool_spec(adapter: Any, tool_name: str) -> Dict[str, Any]:
     return {}
 
 
-def _arguments(state: AutonomousAgentState, spec: Dict[str, Any]) -> Dict[str, Any]:
+def _arguments(state: AutonomousAgentState, spec: dict[str, Any]) -> dict[str, Any]:
     """优先采用结构化 tool_args，否则按目标工具 Schema 映射单参并校验必填项。"""
     explicit = state.get("tool_args")
     if isinstance(explicit, dict) and explicit:
@@ -65,19 +66,23 @@ def _arguments(state: AutonomousAgentState, spec: Dict[str, Any]) -> Dict[str, A
     return {"query": query_or_url} if query_or_url else {}
 
 
-def _record_failure(ledger: ToolLedger, tool_name: str, arguments: Dict[str, Any], message: str) -> None:
+def _record_failure(
+    ledger: ToolLedger, tool_name: str, arguments: dict[str, Any], message: str
+) -> None:
     """把一次未派发的失败登记为工具账本记录与缺口。"""
-    ledger.record(ToolExecution(
-        name=tool_name or "unknown",
-        parameters=arguments,
-        status="error",
-        summary=message,
-        dispatched=False,
-    ))
+    ledger.record(
+        ToolExecution(
+            name=tool_name or "unknown",
+            parameters=arguments,
+            status="error",
+            summary=message,
+            dispatched=False,
+        )
+    )
     ledger.note_gap(message)
 
 
-def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
+def coordinator_tool_node(state: AutonomousAgentState) -> dict[str, Any]:
     """执行协调员的一次轻量工具调用，并写入证据与审计。"""
     hooks = get_hooks(state.get("hook_run_id", ""))
     query = str(state.get("user_query") or state.get("keyword") or "")
@@ -99,7 +104,11 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         board.create_adhoc(
             task_key=task_key,
             role="research.orchestrator",
-            brief={"goal": f"协调员轻量核验：{tool_name}", "channel_hint": "web", "output_format": "evidence"},
+            brief={
+                "goal": f"协调员轻量核验：{tool_name}",
+                "channel_hint": "web",
+                "output_format": "evidence",
+            },
             owner_agent="research.orchestrator",
         )
     adapter = get_mcp_client()
@@ -120,15 +129,24 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             else:
                 required = ["query"]
         missing = [
-            key for key in required
-            if key not in arguments or arguments[key] is None or (isinstance(arguments[key], str) and not arguments[key].strip())
+            key
+            for key in required
+            if key not in arguments
+            or arguments[key] is None
+            or (isinstance(arguments[key], str) and not arguments[key].strip())
         ]
         if missing:
-            raise Denied(f"协调员工具缺少必填参数：{', '.join(missing)}", "INVALID_TOOL_ARGUMENTS", 400)
+            raise Denied(
+                f"协调员工具缺少必填参数：{', '.join(missing)}", "INVALID_TOOL_ARGUMENTS", 400
+            )
         emit_progress(hooks, f"[tool_execution_start] [调研协调员] 直接调用工具 {tool_name}")
         total_timeout = float(state.get("timeout_seconds") or 450.0)
         started_at = float(state.get("started_at") or 0.0)
-        rem_budget = max(1.0, total_timeout - max(0.0, time.time() - started_at)) if started_at > 0 else max(1.0, total_timeout)
+        rem_budget = (
+            max(1.0, total_timeout - max(0.0, time.time() - started_at))
+            if started_at > 0
+            else max(1.0, total_timeout)
+        )
         outcome = adapter.call_tool(
             tool_name,
             arguments,
@@ -142,7 +160,9 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         )
         execution = ledger.record_outcome(outcome, arguments, summary=summary)
         if outcome.status in ("error", "timeout", "cancelled"):
-            ledger.note_gap(f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}")
+            ledger.note_gap(
+                f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}"
+            )
         elif outcome.status == "empty":
             ledger.note_gap(f"{tool_name}: 未返回匹配结果。")
         emit_progress(
@@ -155,7 +175,12 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             "permission.denied" if exc.status == 403 else "tool.error", "failed", exc
         )
     except Exception as exc:
-        _record_failure(ledger, tool_name, arguments, f"{tool_name or '协调工具'} 调用失败：{type(exc).__name__}")
+        _record_failure(
+            ledger,
+            tool_name,
+            arguments,
+            f"{tool_name or '协调工具'} 调用失败：{type(exc).__name__}",
+        )
         telemetry.record_diagnostic("tool.error", "failed", exc)
 
     elapsed = round(time.perf_counter() - started, 2)
@@ -164,8 +189,8 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
         if tool_name == "get_current_time"
         else ("sourcing" if tool_name in SOURCING_TOOLS else "web")
     )
-    platform_items: Dict[str, List[Dict[str, Any]]] = {}
-    time_references: List[str] = []
+    platform_items: dict[str, list[dict[str, Any]]] = {}
+    time_references: list[str] = []
     status = "error"
     if outcome is not None:
         status = outcome.status
@@ -174,7 +199,9 @@ def coordinator_tool_node(state: AutonomousAgentState) -> Dict[str, Any]:
             if reading:
                 time_references.append(f"{reading} ({outcome.items[0].get('timezone', '')})")
         elif outcome.items:
-            platform_items = {channel: [item for item in outcome.items if isinstance(item, dict)][:10]}
+            platform_items = {
+                channel: [item for item in outcome.items if isinstance(item, dict)][:10]
+            }
 
     evidence = build_evidence(
         evidence_id=f"coord_{state.get('job_id') or 'task'}_{current_calls + 1}",

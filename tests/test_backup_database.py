@@ -1,4 +1,5 @@
 """以本地临时附件及模拟 libpq 客户端验证备份命令，不连接或恢复实际数据库。"""
+
 import io
 import json
 import tarfile
@@ -8,7 +9,6 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
-
 from scripts import backup_database as backup
 
 
@@ -32,6 +32,7 @@ def test_snapshot_dump_and_signatures_share_one_transaction(monkeypatch, tmp_pat
 
     monkeypatch.setattr(backup, "_run_client", client)
     expected = {'"public"."task_events"': "hash", '"public"."task_spans"': "span-hash"}
+
     def checksum(source):
         """伪造校验和查询函数，断言复用同一连接并返回期望摘要。
 
@@ -41,10 +42,15 @@ def test_snapshot_dump_and_signatures_share_one_transaction(monkeypatch, tmp_pat
         assert source is conn
         order.append("signatures")
         return expected
+
     monkeypatch.setattr(backup, "signatures", checksum)
     assert backup._dump_snapshot(conn, tmp_path / "backup.dump") == expected
     assert order == ["dump", "signatures"]
-    assert conn.execute.call_args_list[0].args[0].startswith("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    assert (
+        conn.execute.call_args_list[0]
+        .args[0]
+        .startswith("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+    )
     conn.transaction.return_value.__enter__.assert_called_once()
     conn.transaction.return_value.__exit__.assert_called_once()
 
@@ -52,11 +58,20 @@ def test_snapshot_dump_and_signatures_share_one_transaction(monkeypatch, tmp_pat
 def test_client_conninfo_keeps_sensitive_settings_out_of_argv(monkeypatch):
     """连接参数支持环境凭据、证书和服务选项，私密设置只在受限临时文件中短暂存在。"""
     monkeypatch.setenv("PGPASSWORD", "environment-value")
-    info = SimpleNamespace(dbname="isolated database", user="backup_user", password="",
-                           get_parameters=lambda: {"service": "source", "host": "/tmp/socket",
-                                                   "sslmode": "verify-full", "sslpassword": "test-phrase"})
+    info = SimpleNamespace(
+        dbname="isolated database",
+        user="backup_user",
+        password="",
+        get_parameters=lambda: {
+            "service": "source",
+            "host": "/tmp/socket",
+            "sslmode": "verify-full",
+            "sslpassword": "test-phrase",
+        },
+    )
     connection = SimpleNamespace(info=info)
     seen = []
+
     def client(argv, *, env, check):
         """伪造子进程执行入口，校验命令行与隔离环境变量不含明文口令。
 
@@ -74,6 +89,7 @@ def test_client_conninfo_keeps_sensitive_settings_out_of_argv(monkeypatch):
         assert profile.stat().st_mode & 0o777 == 0o600
         assert "sslpassword=test-phrase" in profile.read_text()
         seen.append(profile)
+
     monkeypatch.setattr(backup.shutil, "which", lambda name: name)
     monkeypatch.setattr(backup.subprocess, "run", client)
     backup._run_client("pg_restore", connection, "--exit-on-error", "test.dump")
@@ -90,9 +106,15 @@ def test_attachments_verify_checksums_and_reject_unsafe_members(tmp_path):
     archive = tmp_path / "private-files.tar.gz"
     backup._archive_files(private, archive)
     expected = {'"public"."task_spans"': "fake-signature"}
-    (tmp_path / "manifest.json").write_text(json.dumps({
-        "database_sha256": backup._digest(dump), "attachment_sha256": backup._digest(archive), "tables": expected,
-    }))
+    (tmp_path / "manifest.json").write_text(
+        json.dumps(
+            {
+                "database_sha256": backup._digest(dump),
+                "attachment_sha256": backup._digest(archive),
+                "tables": expected,
+            }
+        )
+    )
     assert backup._verify_artifacts(dump, archive) == expected
     restored = tmp_path / "restored"
     assert backup._restore_files(archive, restored) == 1
@@ -121,6 +143,7 @@ def test_restore_checks_snapshot_and_drops_only_its_isolated_database(monkeypatc
     restored.transaction.return_value = nullcontext()
     handles = iter((source, admin, restored))
     connections = []
+
     def connect(string, *, autocommit):
         """伪造数据库连接入口，记录解析后的连接参数并断言自动提交。
 
@@ -129,9 +152,11 @@ def test_restore_checks_snapshot_and_drops_only_its_isolated_database(monkeypatc
             autocommit: 是否自动提交事务。
         """
         from psycopg.conninfo import conninfo_to_dict
+
         assert autocommit
         connections.append(conninfo_to_dict(string))
         return nullcontext(next(handles))
+
     monkeypatch.setattr(backup.psycopg, "connect", connect)
     monkeypatch.setattr(backup, "_create_backup", lambda cfg, conn: tmp_path / "test.dump")
     monkeypatch.setattr(backup, "_verify_artifacts", lambda *args: {"events": "at_backup"})
@@ -141,7 +166,9 @@ def test_restore_checks_snapshot_and_drops_only_its_isolated_database(monkeypatc
     with pytest.raises(RuntimeError, match="签名不一致"):
         backup.verify_restore()
     check.assert_called_once_with(restored)
-    assert connections[0]["dbname"] == "business database" and connections[1]["dbname"] == "postgres"
+    assert (
+        connections[0]["dbname"] == "business database" and connections[1]["dbname"] == "postgres"
+    )
     target = connections[2]["dbname"]
     assert target.startswith("ecom_restore_") and connections[2]["sslmode"] == "require"
     assert all(info["host"] == "/example/socket" for info in connections)
@@ -153,12 +180,18 @@ def test_signatures_include_discovered_trace_tables_and_unambiguous_row_boundari
     conn = MagicMock()
     conn.connection = None
     conn.execute.return_value.fetchall.return_value = [
-        ("public", "task_events"), ("public", "task_spans"), ("agent", "new_table")
+        ("public", "task_events"),
+        ("public", "task_spans"),
+        ("agent", "new_table"),
     ]
     cursor = conn.cursor.return_value.__enter__.return_value
     cursor.__iter__.side_effect = lambda: iter([("ab",), ("c",)])
     expected = backup.signatures(conn)
-    assert set(expected) == {'"public"."task_events"', '"public"."task_spans"', '"agent"."new_table"'}
+    assert set(expected) == {
+        '"public"."task_events"',
+        '"public"."task_spans"',
+        '"agent"."new_table"',
+    }
     cursor.__iter__.side_effect = lambda: iter([("a",), ("bc",)])
     assert backup.signatures(conn) != expected
     assert all("ORDER BY" in call.args[0].as_string() for call in cursor.execute.call_args_list)

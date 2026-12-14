@@ -1,4 +1,5 @@
 """经营合成数据仓储：批量清空与写入渠道、商品、SKU、订单、售后与库存。"""
+
 from __future__ import annotations
 
 from datetime import datetime
@@ -19,14 +20,16 @@ def load_seed_context() -> dict | None:
             return None
         tenant_id = tenant["id"]
         owner_ids = [
-            row["id"] for row in fetch_all(
+            row["id"]
+            for row in fetch_all(
                 conn,
                 "SELECT id FROM users WHERE tenant_id=%s AND username IN ('leader','staff')",
                 (tenant_id,),
             )
         ]
         node_ids = [
-            row["id"] for row in fetch_all(
+            row["id"]
+            for row in fetch_all(
                 conn,
                 "SELECT id FROM org_nodes WHERE tenant_id=%s AND name IN ('店铺运营组','售前客服组')",
                 (tenant_id,),
@@ -46,7 +49,7 @@ def _executemany(conn: Any, statement: str, rows: list, batch: int = 500) -> Non
     """
     with conn.cursor() as cursor:
         for start in range(0, len(rows), batch):
-            cursor.executemany(statement, rows[start:start + batch])
+            cursor.executemany(statement, rows[start : start + batch])
 
 
 def replace_business_data(
@@ -85,25 +88,43 @@ def replace_business_data(
             "DELETE FROM channels WHERE tenant_id=%s",
         ):
             conn.execute(statement, (tenant_id,))
-        _executemany(conn, "INSERT INTO channels(id,tenant_id,code,name) VALUES(%s,%s,%s,%s)", channels)
+        _executemany(
+            conn, "INSERT INTO channels(id,tenant_id,code,name) VALUES(%s,%s,%s,%s)", channels
+        )
         for spu_id, spu_code, spu_name, category, cost, list_price in products:
             conn.execute(
                 """INSERT INTO products(id,tenant_id,spu_code,name,category,cost_minor,list_price_minor)
                 VALUES(%s,%s,%s,%s,%s,%s,%s)""",
                 (spu_id, tenant_id, spu_code, spu_name, category, cost, list_price),
             )
-        _executemany(conn, "INSERT INTO skus(id,tenant_id,spu_id,sku_code,spec,price_minor,cost_minor) "
-                            "VALUES(%s,%s,%s,%s,%s,%s,%s)", skus)
-        _executemany(conn, """INSERT INTO orders(id,tenant_id,order_no,channel_id,sku_id,qty,amount_minor,
+        _executemany(
+            conn,
+            "INSERT INTO skus(id,tenant_id,spu_id,sku_code,spec,price_minor,cost_minor) "
+            "VALUES(%s,%s,%s,%s,%s,%s,%s)",
+            skus,
+        )
+        _executemany(
+            conn,
+            """INSERT INTO orders(id,tenant_id,order_no,channel_id,sku_id,qty,amount_minor,
               cost_minor,status,node_id,owner_id,created_at,paid_at)
-              VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""", orders)
-        _executemany(conn, """INSERT INTO after_sales(id,tenant_id,order_id,type,reason,amount_minor,
-              status,created_at,resolved_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""", after_sales)
-        _executemany(conn, "INSERT INTO stock(tenant_id,sku_id,warehouse,qty,safety_qty) "
-                            "VALUES(%s,%s,%s,%s,%s)", stock)
+              VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            orders,
+        )
+        _executemany(
+            conn,
+            """INSERT INTO after_sales(id,tenant_id,order_id,type,reason,amount_minor,
+              status,created_at,resolved_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+            after_sales,
+        )
+        _executemany(
+            conn,
+            "INSERT INTO stock(tenant_id,sku_id,warehouse,qty,safety_qty) VALUES(%s,%s,%s,%s,%s)",
+            stock,
+        )
         conn.execute("ANALYZE orders, after_sales, stock")
         gmv = sum(
-            row["amount_minor"] for row in conn.execute(
+            row["amount_minor"]
+            for row in conn.execute(
                 "SELECT amount_minor FROM orders WHERE tenant_id=%s AND status<>'cancelled'",
                 (tenant_id,),
             ).fetchall()

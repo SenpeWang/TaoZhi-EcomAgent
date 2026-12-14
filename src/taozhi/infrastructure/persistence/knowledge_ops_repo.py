@@ -1,4 +1,5 @@
 """企业知识问答反馈（knowledge_feedback）与知识缺口处理态（knowledge_gap_resolutions）仓储。"""
+
 from __future__ import annotations
 
 import secrets
@@ -45,7 +46,9 @@ def upsert_feedback(
     return _present_feedback_row(row)
 
 
-def get_feedback_map(conn: Any, tenant_id: str, user_id: str, job_ids: list[str]) -> dict[str, dict[str, Any]]:
+def get_feedback_map(
+    conn: Any, tenant_id: str, user_id: str, job_ids: list[str]
+) -> dict[str, dict[str, Any]]:
     """批量查询当前用户对一批问答任务的反馈状态。"""
     if not job_ids:
         return {}

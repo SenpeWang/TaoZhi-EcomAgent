@@ -1,4 +1,5 @@
 """企业知识库问答入口编排服务：安全拦截、语义缓存权限隔离判定与 RAG 执行。"""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone

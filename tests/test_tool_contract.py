@@ -1,4 +1,5 @@
 """MCP 工具描述、参数 schema 与实现签名的一致性契约。"""
+
 from __future__ import annotations
 
 import inspect
@@ -20,6 +21,9 @@ from taozhi.application.research.schemas import (
 from taozhi.application.research.subagents import _SubagentReAct
 from taozhi.domain.research import classify_research_scope
 from taozhi.domain.tool_result import ToolOutcome
+from taozhi.infrastructure.mcp.adapter import McpClientAdapter
+from taozhi.infrastructure.mcp.protocol import McpToolDefinition
+from taozhi.infrastructure.mcp.server import EcommerceMcpServer
 from taozhi.infrastructure.tools import (
     amazon_listing,
     business_tools,
@@ -35,10 +39,6 @@ from taozhi.infrastructure.tools import (
     web_scraper,
     workspace_artifact,
 )
-from taozhi.infrastructure.mcp.adapter import McpClientAdapter
-from taozhi.infrastructure.mcp.protocol import McpToolDefinition
-from taozhi.infrastructure.mcp.server import EcommerceMcpServer
-
 
 TOOL_FUNCTIONS = {
     "search_amazon": search_amazon.search_amazon,
@@ -62,17 +62,62 @@ TOOL_FUNCTIONS = {
 }
 
 DESCRIPTION_KEYWORDS = {
-    "search_web": ("MCP", "Bing", "DuckDuckGo", "空列表", "title", "url", "snippet", "source", "exa-mcp"),
+    "search_web": (
+        "MCP",
+        "Bing",
+        "DuckDuckGo",
+        "空列表",
+        "title",
+        "url",
+        "snippet",
+        "source",
+        "exa-mcp",
+    ),
     "search_1688": (
-        "1688", "网关", "空列表", "采集器", "title", "url", "price_text", "moq", "shop", "sales",
-        "CNY", "1688-gateway", "1688-local",
+        "1688",
+        "网关",
+        "空列表",
+        "采集器",
+        "title",
+        "url",
+        "price_text",
+        "moq",
+        "shop",
+        "sales",
+        "CNY",
+        "1688-gateway",
+        "1688-local",
     ),
     "search_amazon": (
-        "Amazon", "ASIN", "DuckDuckGo", "Bing", "空列表", "price_text", "price_value",
-        "rating_value", "price_source", "amazon-gateway",
+        "Amazon",
+        "ASIN",
+        "DuckDuckGo",
+        "Bing",
+        "空列表",
+        "price_text",
+        "price_value",
+        "rating_value",
+        "price_source",
+        "amazon-gateway",
     ),
-    "fetch_web_page": ("公网", "正文", "2 MiB", "代理", "回退", "truncated", "status_code", "error_code"),
-    "search_documents": ("当前企业文档库", "只读", "不访问外部网络", "doc_id", "snippet", "local-document"),
+    "fetch_web_page": (
+        "公网",
+        "正文",
+        "2 MiB",
+        "代理",
+        "回退",
+        "truncated",
+        "status_code",
+        "error_code",
+    ),
+    "search_documents": (
+        "当前企业文档库",
+        "只读",
+        "不访问外部网络",
+        "doc_id",
+        "snippet",
+        "local-document",
+    ),
     "get_current_time": ("IANA", "时区", "current_time", "timezone"),
 }
 
@@ -116,7 +161,10 @@ def test_schema_parameters_and_defaults_match_function_signature():
         for property_name, specification in properties.items():
             if "default" not in specification:
                 continue
-            assert signature.parameters[property_name].default == specification["default"], (name, property_name)
+            assert signature.parameters[property_name].default == specification["default"], (
+                name,
+                property_name,
+            )
 
 
 def test_blank_required_strings_are_rejected():
@@ -142,8 +190,12 @@ def test_numeric_parameters_reject_out_of_range_values():
         {"query": "case", "timeout": 121},
     ):
         assert server.call_tool("search_web", arguments).isError
-    assert server.call_tool("fetch_web_page", {"url": "https://example.com", "max_chars": 100}).isError
-    assert server.call_tool("fetch_web_page", {"url": "https://example.com", "max_chars": 30000}).isError
+    assert server.call_tool(
+        "fetch_web_page", {"url": "https://example.com", "max_chars": 100}
+    ).isError
+    assert server.call_tool(
+        "fetch_web_page", {"url": "https://example.com", "max_chars": 30000}
+    ).isError
 
 
 def test_adapter_and_server_apply_schema_defaults_before_handler():
@@ -171,7 +223,9 @@ def test_adapter_and_server_apply_schema_defaults_before_handler():
         "required": ["query"],
         "additionalProperties": False,
     }
-    server.register_tool(McpToolDefinition(name="capture_tool", description="测试工具", inputSchema=schema), handler)
+    server.register_tool(
+        McpToolDefinition(name="capture_tool", description="测试工具", inputSchema=schema), handler
+    )
 
     server.call_tool("capture_tool", {"query": "x"})
     assert captured == {"query": "x", "limit": 10, "timeout": 12.0}
@@ -231,7 +285,16 @@ def test_output_schema_matches_real_normalized_fields(monkeypatch):
         source="amazon-ddg",
     )
     sourcing_items = search_1688._normalize_items(
-        {"items": [{"title": "源头厂", "url": "detail.1688.com/offer/1.html", "price": "18.5", "moq": 2}]},
+        {
+            "items": [
+                {
+                    "title": "源头厂",
+                    "url": "detail.1688.com/offer/1.html",
+                    "price": "18.5",
+                    "moq": 2,
+                }
+            ]
+        },
         5,
         source="1688-gateway",
     )
@@ -288,7 +351,9 @@ def test_lead_team_tools_have_closed_documented_schemas():
     assert "subtasks" in _ACTION_TOOLS["team_task_create"][1].model_json_schema()["required"]
     assert "tool_name" in _ACTION_TOOLS["call_tool"][1].model_json_schema()["required"]
     assert "message" in _ACTION_TOOLS["send_subagent_message"][1].model_json_schema()["required"]
-    step_def = _ACTION_TOOLS["team_task_create"][1].model_json_schema()["$defs"]["LeadTaskStepSchema"]
+    step_def = _ACTION_TOOLS["team_task_create"][1].model_json_schema()["$defs"][
+        "LeadTaskStepSchema"
+    ]
     assert step_def["properties"]["id"]["minimum"] == 1
 
 
@@ -425,16 +490,18 @@ def test_coordinator_tool_maps_search_1688_to_keyword_and_sourcing_channel(monke
             )
 
     monkeypatch.setattr(coordinator_tool, "get_mcp_client", lambda: _FakeAdapter())
-    delta = coordinator_tool.coordinator_tool_node({
-        "job_id": "job_1688",
-        "user_query": "查保温杯 1688 出厂价",
-        "keyword": "保温杯",
-        "tool_name": "search_1688",
-        "query_or_url": "不锈钢保温杯",
-        "coordinator_tool_calls": 0,
-        "steering_inbox": [],
-        "hook_run_id": "",
-    })
+    delta = coordinator_tool.coordinator_tool_node(
+        {
+            "job_id": "job_1688",
+            "user_query": "查保温杯 1688 出厂价",
+            "keyword": "保温杯",
+            "tool_name": "search_1688",
+            "query_or_url": "不锈钢保温杯",
+            "coordinator_tool_calls": 0,
+            "steering_inbox": [],
+            "hook_run_id": "",
+        }
+    )
     assert captured == {"tool_name": "search_1688", "arguments": {"keyword": "不锈钢保温杯"}}
     evidence = delta["evidence_pool"][0]
     assert evidence["channel"] == "sourcing"

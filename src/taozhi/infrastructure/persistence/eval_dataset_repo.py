@@ -1,8 +1,9 @@
 """评测数据集、规范化用例与不可变内容快照 SQL 仓储。"""
+
 from __future__ import annotations
 
-from hashlib import sha256
 import json
+from hashlib import sha256
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -27,7 +28,9 @@ _DATASET_COLUMNS = (
 
 def _case_sha256(case: Any) -> str:
     """对用例定义求规范化 SHA256 摘要。"""
-    raw = json.dumps(case, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+    raw = json.dumps(
+        case, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False
+    ).encode("utf-8")
     return sha256(raw).hexdigest()
 
 
@@ -52,9 +55,16 @@ def _extract_case_metadata(case: dict, suite: str) -> dict:
     }
 
 
-def datasets(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str | None = None,
-             version: str | None = None, source_corpus_sha256: str | None = None,
-             include_archived: bool = False) -> list[dict]:
+def datasets(
+    conn: Any,
+    tenant_id: str,
+    owner_id: str | None,
+    *,
+    eval_kind: str | None = None,
+    version: str | None = None,
+    source_corpus_sha256: str | None = None,
+    include_archived: bool = False,
+) -> list[dict]:
     """按数据集版本汇总批次数量、最近批次与通过率，供评测中心目录展示。"""
     join_filter = "r.tenant_id=%s AND r.dataset_id=d.dataset_id"
     params: list[Any] = [tenant_id]
@@ -72,7 +82,9 @@ def datasets(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str 
         filters.append("d.source_corpus_sha256=%s")
         params.append(source_corpus_sha256)
     where = "WHERE " + " AND ".join(filters)
-    return fetch_all(conn, f"""
+    return fetch_all(
+        conn,
+        f"""
         SELECT {_DATASET_COLUMNS}, {_DATASET_AGG}
         FROM eval_datasets d
         LEFT JOIN eval_runs r ON {join_filter}
@@ -80,7 +92,9 @@ def datasets(conn: Any, tenant_id: str, owner_id: str | None, *, eval_kind: str 
         GROUP BY d.dataset_id, d.name, d.eval_kind, d.version, d.description, d.source, d.suite,
                  d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata
         ORDER BY (d.status = 'archived'), max(r.created_at) DESC NULLS LAST, d.version DESC, d.dataset_id
-    """, tuple(params))
+    """,
+        tuple(params),
+    )
 
 
 def dataset_detail(conn: Any, tenant_id: str, owner_id: str | None, dataset_id: str) -> dict | None:
@@ -91,20 +105,25 @@ def dataset_detail(conn: Any, tenant_id: str, owner_id: str | None, dataset_id: 
         join_filter += " AND r.owner_id=%s"
         params.append(owner_id)
     params.append(dataset_id)
-    return fetch_one(conn, f"""
+    return fetch_one(
+        conn,
+        f"""
         SELECT {_DATASET_COLUMNS}, {_DATASET_AGG}
         FROM eval_datasets d
         LEFT JOIN eval_runs r ON {join_filter}
         WHERE d.dataset_id=%s
         GROUP BY d.dataset_id, d.name, d.eval_kind, d.version, d.description, d.source, d.suite,
                  d.status, d.source_corpus_sha256, d.content_sha256, d.case_count, d.metadata
-    """, tuple(params))
+    """,
+        tuple(params),
+    )
 
 
 def dataset_row(conn: Any, dataset_id: str) -> dict | None:
     """按主键读取数据集版本登记行（跨租户资产，用于入库与触发校验）。"""
-    return fetch_one(conn, f"SELECT {_DATASET_COLUMNS} FROM eval_datasets d WHERE d.dataset_id=%s",
-                     (dataset_id,))
+    return fetch_one(
+        conn, f"SELECT {_DATASET_COLUMNS} FROM eval_datasets d WHERE d.dataset_id=%s", (dataset_id,)
+    )
 
 
 def dataset_row_lock(conn: Any, dataset_id: str) -> None:
@@ -129,26 +148,30 @@ def dataset_cases(conn: Any, dataset_id: str, *, suite: str | None = None) -> li
 
 def replace_dataset_cases(conn: Any, dataset_id: str, suite: str, cases: list[dict]) -> int:
     """替换指定数据集与套件下的规范化用例明细行。"""
-    conn.execute("DELETE FROM eval_dataset_cases WHERE dataset_id=%s AND suite=%s", (dataset_id, suite))
+    conn.execute(
+        "DELETE FROM eval_dataset_cases WHERE dataset_id=%s AND suite=%s", (dataset_id, suite)
+    )
     if not cases:
         return 0
     rows = []
     for ordinal, case in enumerate(cases):
         meta = _extract_case_metadata(case, suite)
-        rows.append((
-            dataset_id,
-            suite,
-            meta["case_id"],
-            meta["canonical_case_id"],
-            meta["case_sha256"],
-            ordinal,
-            meta["capability"],
-            meta["category"],
-            meta["qtype"],
-            meta["difficulty"],
-            meta["track"],
-            Jsonb(case),
-        ))
+        rows.append(
+            (
+                dataset_id,
+                suite,
+                meta["case_id"],
+                meta["canonical_case_id"],
+                meta["case_sha256"],
+                ordinal,
+                meta["capability"],
+                meta["category"],
+                meta["qtype"],
+                meta["difficulty"],
+                meta["track"],
+                Jsonb(case),
+            )
+        )
     with conn.cursor() as cursor:
         cursor.executemany(
             "INSERT INTO eval_dataset_cases"
@@ -169,7 +192,9 @@ def upsert_dataset(conn: Any, dataset: dict) -> dict:
     """幂等登记数据集版本；已有行只补齐缺失内容，不覆盖已登记描述与用例。"""
     status = dataset.get("status") or "frozen"
     suite = dataset.get("suite") or ""
-    row = fetch_one(conn, """
+    row = fetch_one(
+        conn,
+        """
         INSERT INTO eval_datasets(dataset_id, name, eval_kind, version, description, source, suite,
                                   status, source_corpus_sha256, content_sha256, case_count,
                                   metadata, schema_version)
@@ -183,18 +208,29 @@ def upsert_dataset(conn: Any, dataset: dict) -> dict:
             updated_at=now()
         RETURNING dataset_id, name, eval_kind, version, description, source, suite, status,
                   source_corpus_sha256, content_sha256, case_count, metadata
-    """, (
-        dataset["dataset_id"], dataset["name"], dataset["eval_kind"], dataset["version"],
-        dataset.get("description") or "", dataset.get("source") or "live", suite,
-        status, dataset.get("source_corpus_sha256") or "",
-        dataset.get("content_sha256") or "", int(dataset.get("case_count") or 0),
-        Jsonb(dataset.get("metadata") or {}),
-        int(dataset.get("schema_version") or 1),
-    ))
+    """,
+        (
+            dataset["dataset_id"],
+            dataset["name"],
+            dataset["eval_kind"],
+            dataset["version"],
+            dataset.get("description") or "",
+            dataset.get("source") or "live",
+            suite,
+            status,
+            dataset.get("source_corpus_sha256") or "",
+            dataset.get("content_sha256") or "",
+            int(dataset.get("case_count") or 0),
+            Jsonb(dataset.get("metadata") or {}),
+            int(dataset.get("schema_version") or 1),
+        ),
+    )
     cases_for_table = dataset.get("cases") or []
     if cases_for_table:
         existing_count = fetch_one(
-            conn, "SELECT count(*) AS n FROM eval_dataset_cases WHERE dataset_id=%s", (row["dataset_id"],)
+            conn,
+            "SELECT count(*) AS n FROM eval_dataset_cases WHERE dataset_id=%s",
+            (row["dataset_id"],),
         )["n"]
         if existing_count == 0:
             replace_dataset_cases(conn, row["dataset_id"], row["suite"], cases_for_table)
@@ -217,45 +253,72 @@ def update_dataset_status(conn: Any, dataset_id: str, status: str) -> None:
 
 def dataset_snapshot_row(conn: Any, tenant_id: str, snapshot_id: str) -> dict | None:
     """按主键读取租户内的数据集内容快照元信息。"""
-    return fetch_one(conn, f"SELECT {_SNAPSHOT_COLUMNS} FROM eval_dataset_snapshots "
-                           "WHERE tenant_id=%s AND snapshot_id=%s", (tenant_id, snapshot_id))
+    return fetch_one(
+        conn,
+        f"SELECT {_SNAPSHOT_COLUMNS} FROM eval_dataset_snapshots "
+        "WHERE tenant_id=%s AND snapshot_id=%s",
+        (tenant_id, snapshot_id),
+    )
 
 
-def dataset_snapshot_by_bundle(conn: Any, tenant_id: str, eval_kind: str, dataset_version: str,
-                               bundle_sha256: str) -> dict | None:
+def dataset_snapshot_by_bundle(
+    conn: Any, tenant_id: str, eval_kind: str, dataset_version: str, bundle_sha256: str
+) -> dict | None:
     """按内容摘要读取同一租户、类型与版本下已存在的快照，用于幂等复用。"""
-    return fetch_one(conn, f"SELECT {_SNAPSHOT_COLUMNS} FROM eval_dataset_snapshots "
-                           "WHERE tenant_id=%s AND eval_kind=%s AND dataset_version=%s "
-                           "AND bundle_sha256=%s",
-                     (tenant_id, eval_kind, dataset_version, bundle_sha256))
+    return fetch_one(
+        conn,
+        f"SELECT {_SNAPSHOT_COLUMNS} FROM eval_dataset_snapshots "
+        "WHERE tenant_id=%s AND eval_kind=%s AND dataset_version=%s "
+        "AND bundle_sha256=%s",
+        (tenant_id, eval_kind, dataset_version, bundle_sha256),
+    )
 
 
 def dataset_snapshot_cases(conn: Any, tenant_id: str, snapshot_id: str) -> list[dict]:
     """读取快照下的全部原始用例（按套件与序号排序）。"""
-    return fetch_all(conn, """
+    return fetch_all(
+        conn,
+        """
         SELECT c.suite, c.case_id, c.canonical_case_id, c.case_sha256, c.ordinal,
                c.capability, c.category, c.difficulty, c.track, c.case_payload
         FROM eval_dataset_snapshot_cases c
         JOIN eval_dataset_snapshots s ON s.snapshot_id=c.snapshot_id
         WHERE s.tenant_id=%s AND c.snapshot_id=%s
         ORDER BY c.suite, c.ordinal, c.case_id
-    """, (tenant_id, snapshot_id))
+    """,
+        (tenant_id, snapshot_id),
+    )
 
 
 def dataset_version_rows(conn: Any, eval_kind: str, dataset_version: str) -> list[dict]:
     """读取某评测类型与版本下全部已登记数据集套件行。"""
-    return fetch_all(conn, """
+    return fetch_all(
+        conn,
+        """
         SELECT dataset_id, suite, content_sha256, source_corpus_sha256, status,
                case_count, metadata
         FROM eval_datasets
         WHERE eval_kind=%s AND version=%s
         ORDER BY dataset_id
-    """, (eval_kind, dataset_version))
+    """,
+        (eval_kind, dataset_version),
+    )
 
 
-def insert_dataset_snapshot(conn: Any, *, snapshot_id: str, tenant_id: str, eval_kind: str,
-                            dataset_version: str, primary_dataset_id: str, bundle_sha256: str,
-                            case_count: int, files: dict, metadata: dict, actor_id: str) -> None:
+def insert_dataset_snapshot(
+    conn: Any,
+    *,
+    snapshot_id: str,
+    tenant_id: str,
+    eval_kind: str,
+    dataset_version: str,
+    primary_dataset_id: str,
+    bundle_sha256: str,
+    case_count: int,
+    files: dict,
+    metadata: dict,
+    actor_id: str,
+) -> None:
     """幂等写入数据集内容快照元信息（并发冲突时跳过）。"""
     conn.execute(
         "INSERT INTO eval_dataset_snapshots"
@@ -263,8 +326,18 @@ def insert_dataset_snapshot(conn: Any, *, snapshot_id: str, tenant_id: str, eval
         "case_count, files, metadata, created_by) "
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
         "ON CONFLICT (tenant_id, eval_kind, dataset_version, bundle_sha256) DO NOTHING",
-        (snapshot_id, tenant_id, eval_kind, dataset_version, primary_dataset_id, bundle_sha256,
-         case_count, Jsonb(files), Jsonb(metadata), actor_id),
+        (
+            snapshot_id,
+            tenant_id,
+            eval_kind,
+            dataset_version,
+            primary_dataset_id,
+            bundle_sha256,
+            case_count,
+            Jsonb(files),
+            Jsonb(metadata),
+            actor_id,
+        ),
     )
 
 
@@ -283,17 +356,20 @@ def insert_dataset_snapshot_cases(conn: Any, items: list[dict]) -> None:
             "(snapshot_id, suite, case_id, canonical_case_id, case_sha256, ordinal, "
             "capability, category, difficulty, track, case_payload) "
             "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
-            [(
-                item["snapshot_id"],
-                item["suite"],
-                item["case_id"],
-                item.get("canonical_case_id") or item["case_id"],
-                item["case_sha256"],
-                item["ordinal"],
-                item.get("capability") or "",
-                item.get("category") or "",
-                item.get("difficulty") or "",
-                item.get("track") or "",
-                Jsonb(item["case_payload"]),
-            ) for item in items],
+            [
+                (
+                    item["snapshot_id"],
+                    item["suite"],
+                    item["case_id"],
+                    item.get("canonical_case_id") or item["case_id"],
+                    item["case_sha256"],
+                    item["ordinal"],
+                    item.get("capability") or "",
+                    item.get("category") or "",
+                    item.get("difficulty") or "",
+                    item.get("track") or "",
+                    Jsonb(item["case_payload"]),
+                )
+                for item in items
+            ],
         )

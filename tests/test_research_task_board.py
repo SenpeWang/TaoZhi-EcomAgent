@@ -1,4 +1,5 @@
 """调研任务板服务契约：简报转换、CAS 调用与执行上下文。"""
+
 from __future__ import annotations
 
 from contextlib import nullcontext

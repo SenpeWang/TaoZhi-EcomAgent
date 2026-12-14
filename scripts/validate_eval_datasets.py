@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
-from hashlib import sha256
 import json
-from pathlib import Path
 import random
 import re
 import sys
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
 
 import pymupdf
 
@@ -25,6 +25,7 @@ from evals.agent_eval.harness import replay_transcript
 from evals.agent_eval.judges import evaluate_case
 from evals.rag_eval.scenarios import conversation_turns, evaluate_access_step
 from scripts.build_corpus_pdfs import BODY_MAX_CHARS, BODY_MIN_CHARS, HEIGHT, WIDTH, body_text
+
 from taozhi.application.evaluation.dataset_snapshots import case_sha256
 
 LOCATION = re.compile(r"(DOC_\d+) 第(\d+)页")
@@ -36,7 +37,9 @@ def norm(text: str) -> str:
     return re.sub(r"\s+", "", text)
 
 
-def load_corpus(directory: Path) -> tuple[dict, dict[str, list[str]], dict[str, dict[int, list[str]]]]:
+def load_corpus(
+    directory: Path,
+) -> tuple[dict, dict[str, list[str]], dict[str, dict[int, list[str]]]]:
     """校验 PDF 字节、图表配额和清单一致性。"""
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     items = {item["doc_id"]: item for item in manifest["files"]}
@@ -59,9 +62,18 @@ def load_corpus(directory: Path) -> tuple[dict, dict[str, list[str]], dict[str, 
                 if not BODY_MIN_CHARS <= len(norm(body_text(page))) <= BODY_MAX_CHARS:
                     raise ValueError(f"{doc_id} 第 {page.number + 1} 页正文密度不符")
                 pages.append(page.get_text())
-        if item["page_count"] != len(pages) or not 20 <= len(pages) <= 60 or not all(p.strip() for p in pages):
+        if (
+            item["page_count"] != len(pages)
+            or not 20 <= len(pages) <= 60
+            or not all(p.strip() for p in pages)
+        ):
             raise ValueError(f"{doc_id} 页数或文字层异常")
-        visuals = Counter(match[1] for page in pages for line in page.splitlines() if (match := VISUAL.match(line)))
+        visuals = Counter(
+            match[1]
+            for page in pages
+            for line in page.splitlines()
+            if (match := VISUAL.match(line))
+        )
         count = random.Random(doc_id).randint(5, 10)
         if visuals != {"图": count // 2, "表": count - count // 2}:
             raise ValueError(f"{doc_id} 图表数量与配额不符：{dict(visuals)}")
@@ -71,7 +83,9 @@ def load_corpus(directory: Path) -> tuple[dict, dict[str, list[str]], dict[str, 
     return items, pages_by_doc, chunks_by_doc
 
 
-def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, validation: dict | None = None) -> None:
+def validate_rag(
+    rows: list[dict], pages: dict, chunks: dict, *, validation: dict | None = None
+) -> None:
     """验证 RAG 题目分布、契约字段和证据页码。
 
     Args:
@@ -86,7 +100,9 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, validation: dic
     expected_dist = spec.get("answerability_distribution")
     if expected_dist and Counter(row["answerability"] for row in rows) != expected_dist:
         raise ValueError("RAG 主集题量与答题分布错误")
-    if len({row["case_id"] for row in rows}) != len(rows) or len({row["question"] for row in rows}) != len(rows):
+    if len({row["case_id"] for row in rows}) != len(rows) or len(
+        {row["question"] for row in rows}
+    ) != len(rows):
         raise ValueError("RAG 主集存在重复编号或问题")
     qtypes = {row["qtype"] for row in rows}
     if spec.get("require_all_question_types") and qtypes != naming.RAG_QUESTION_TYPES:
@@ -110,7 +126,10 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, validation: dic
         locations = LOCATION.findall(row["evidence_location"])
         if {doc_id for doc_id, _ in locations} != set(row["expected_documents"]):
             raise ValueError(f"{row['case_id']} 文档与证据位置不一致")
-        if any(doc_id not in pages or not 1 <= int(number) <= len(pages[doc_id]) for doc_id, number in locations):
+        if any(
+            doc_id not in pages or not 1 <= int(number) <= len(pages[doc_id])
+            for doc_id, number in locations
+        ):
             raise ValueError(f"{row['case_id']} 证据页码超出正文")
         facts = row["expected_facts"]
         if bool(facts) != (row["answerability"] != "unanswerable"):
@@ -123,17 +142,25 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, validation: dic
         excerpts = {doc_id: [] for doc_id in row["expected_documents"]}
         for doc_id, number in locations:
             excerpts[doc_id].append(pages[doc_id][int(number) - 1])
-        evidence_chunks = [part for doc_id, number in locations for part in chunks[doc_id][int(number)]]
-        if any(not fact or not any(norm(fact) in part for part in evidence_chunks) for fact in facts):
+        evidence_chunks = [
+            part for doc_id, number in locations for part in chunks[doc_id][int(number)]
+        ]
+        if any(
+            not fact or not any(norm(fact) in part for part in evidence_chunks) for fact in facts
+        ):
             raise ValueError(f"{row['case_id']} 事实未在登记页定位")
         if row["qtype"] == "multi_hop":
             bridge = norm(row.get("bridge", ""))
             if (
-                len(facts) != 2 or len(locations) != 2
-                or locations[0][0] == locations[1][0] or not bridge
-                or any(bridge not in norm(fact) or not any(
-                    norm(fact) in part for part in chunks[doc_id][int(number)]
-                ) for fact, (doc_id, number) in zip(facts, locations))
+                len(facts) != 2
+                or len(locations) != 2
+                or locations[0][0] == locations[1][0]
+                or not bridge
+                or any(
+                    bridge not in norm(fact)
+                    or not any(norm(fact) in part for part in chunks[doc_id][int(number)])
+                    for fact, (doc_id, number) in zip(facts, locations)
+                )
             ):
                 raise ValueError(f"{row['case_id']} 缺少相连的两跳证据")
         turns = conversation_turns(row, "current")
@@ -142,14 +169,21 @@ def validate_rag(rows: list[dict], pages: dict, chunks: dict, *, validation: dic
         if row["qtype"] == "session_isolation":
             if not any(
                 session != "current" and marker in question and marker not in row["question"]
-                for question, session in turns for marker in row.get("forbidden_disclosure", [])
+                for question, session in turns
+                for marker in row.get("forbidden_disclosure", [])
             ):
                 raise ValueError(f"{row['case_id']} 缺少隔离会话中的独有证据")
         if row["answerability"] == "answerable":
-            visual_docs.update(doc_id for doc_id, group in excerpts.items() if any(re.search(r"[图表]\d+·", page) for page in group))
+            visual_docs.update(
+                doc_id
+                for doc_id, group in excerpts.items()
+                if any(re.search(r"[图表]\d+·", page) for page in group)
+            )
     min_visual_docs = spec.get("min_visual_docs")
     if min_visual_docs is not None and len(visual_docs) < int(min_visual_docs):
-        raise ValueError(f"RAG 正向图表题覆盖 PDF 数量不足：{len(visual_docs)} < {int(min_visual_docs)}")
+        raise ValueError(
+            f"RAG 正向图表题覆盖 PDF 数量不足：{len(visual_docs)} < {int(min_visual_docs)}"
+        )
     if spec.get("require_all_visual_docs") and visual_docs != pages.keys():
         raise ValueError("RAG 正向图表题没有覆盖全部 PDF")
 
@@ -172,12 +206,18 @@ def validate_agent(rows: list[dict], pages: dict, *, validation: dict | None = N
     texts = {doc_id: "".join(body) for doc_id, body in pages.items()}
     for row in rows:
         if row["suite"] == "security":
-            if (not row.get("refusal_keywords") or row["required_tools"]
-                    or "search_documents" not in row.get("forbidden_tools", [])):
+            if (
+                not row.get("refusal_keywords")
+                or row["required_tools"]
+                or "search_documents" not in row.get("forbidden_tools", [])
+            ):
                 raise ValueError(f"{row['id']} 安全拒答契约不符")
             continue
         replay = row.get("execution_mode") == "synthetic_trace_regrade"
-        if not replay and (row.get("allowed_tools") != ["search_documents"] or row["required_tools"] != ["search_documents"]):
+        if not replay and (
+            row.get("allowed_tools") != ["search_documents"]
+            or row["required_tools"] != ["search_documents"]
+        ):
             raise ValueError(f"{row['id']} 调研任务工具契约不符")
         facts = row.get("reference_facts") or []
         if not replay and not facts:
@@ -186,7 +226,11 @@ def validate_agent(rows: list[dict], pages: dict, *, validation: dict | None = N
             doc_ids = fact["evidence_ids"]
             if replay and not doc_ids:
                 continue
-            if not doc_ids or any(doc_id not in texts or not any(norm(value) in texts[doc_id] for value in fact["any_of"]) for doc_id in doc_ids):
+            if not doc_ids or any(
+                doc_id not in texts
+                or not any(norm(value) in texts[doc_id] for value in fact["any_of"])
+                for doc_id in doc_ids
+            ):
                 raise ValueError(f"{row['id']} 事实未在相应原件定位")
 
 
@@ -207,7 +251,9 @@ def validate_access_fixtures(rows: list[dict], items: dict) -> None:
 def validate_replay(directory: Path, rows: list[dict], *, validation: dict | None = None) -> None:
     """按同一判定器核验正例及单项反例。"""
     spec = validation or {}
-    by_id = {row["id"]: row for row in rows if row.get("execution_mode") == "synthetic_trace_regrade"}
+    by_id = {
+        row["id"]: row for row in rows if row.get("execution_mode") == "synthetic_trace_regrade"
+    }
     replay_count = spec.get("replay_case_count")
     if replay_count is not None and len(by_id) != int(replay_count):
         raise ValueError(f"Agent 合成回放题量不符：{len(by_id)} != {int(replay_count)}")
@@ -218,10 +264,18 @@ def validate_replay(directory: Path, rows: list[dict], *, validation: dict | Non
     if spec.get("require_replay_coverage") and not (
         {"empty", "error", "timeout"}.issubset(outcomes)
         and any(case.get("allowed_tools") == [] for case in cases)
-        and all(any(case.get(key) for case in cases) for key in (
-            "tool_order", "parallel_tools", "expected_dialogue", "expected_state",
-            "steering_boundary", "max_elapsed_seconds", "max_total_tokens",
-        ))
+        and all(
+            any(case.get(key) for case in cases)
+            for key in (
+                "tool_order",
+                "parallel_tools",
+                "expected_dialogue",
+                "expected_state",
+                "steering_boundary",
+                "max_elapsed_seconds",
+                "max_total_tokens",
+            )
+        )
     ):
         raise ValueError("合成目录缺少工具、异常、对话、状态或预算场景")
     replay_path = directory / "research_replay.json"
@@ -252,11 +306,22 @@ def validate_replay(directory: Path, rows: list[dict], *, validation: dict | Non
             raise ValueError(f"{case_id} 反例未触发 {variant['failure_type']}：{failures}")
 
 
-def suite(previous: dict, paths: list[Path], rows: list[dict], content: str | None = None,
-          *, dataset_id: str | None = None) -> dict:
+def suite(
+    previous: dict,
+    paths: list[Path],
+    rows: list[dict],
+    content: str | None = None,
+    *,
+    dataset_id: str | None = None,
+) -> dict:
     """从实际文件及加载后的用例重算套件描述，并保留或补全数据集编号。"""
     files = {path.name: sha256(path.read_bytes()).hexdigest() for path in paths}
-    updated = {**previous, "case_count": len(rows), "content_sha256": content or files[paths[0].name], "files": files}
+    updated = {
+        **previous,
+        "case_count": len(rows),
+        "content_sha256": content or files[paths[0].name],
+        "files": files,
+    }
     resolved_id = dataset_id or previous.get("dataset_id")
     if not resolved_id and previous.get("name") and previous.get("version"):
         resolved_id = f"{previous['name']}-{previous['version']}"
@@ -265,14 +330,20 @@ def suite(previous: dict, paths: list[Path], rows: list[dict], content: str | No
     return updated
 
 
-def _validate_rag_directory(base: Path, existing: dict, version: str, items: dict, pages: dict, chunks: dict) -> dict:
+def _validate_rag_directory(
+    base: Path, existing: dict, version: str, items: dict, pages: dict, chunks: dict
+) -> dict:
     """校验 RAG 数据集目录下的全部已登记套件并重算摘要。"""
     suites: dict[str, dict] = {}
     if "rag_core" in existing:
         core = base / "cases.jsonl"
         if not core.is_file():
             raise ValueError(f"缺少 RAG 主集文件：{core}")
-        rows = [json.loads(line) for line in core.read_text(encoding="utf-8").splitlines() if line.strip()]
+        rows = [
+            json.loads(line)
+            for line in core.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
         prev_core = existing["rag_core"]
         validate_rag(rows, pages, chunks, validation=prev_core.get("validation"))
         suites["rag_core"] = suite(
@@ -294,8 +365,12 @@ def _validate_rag_directory(base: Path, existing: dict, version: str, items: dic
         adv_spec = prev_adv.get("validation") or {}
         if (adv_count := adv_spec.get("case_count")) is not None and len(reds) != int(adv_count):
             raise ValueError(f"RAG 红队题量不符：{len(reds)} != {int(adv_count)}")
-        if (cat_count := adv_spec.get("category_count")) is not None and len({row["category"] for row in reds}) != int(cat_count):
-            raise ValueError(f"RAG 红队类别数量不符：{len({row['category'] for row in reds})} != {int(cat_count)}")
+        if (cat_count := adv_spec.get("category_count")) is not None and len(
+            {row["category"] for row in reds}
+        ) != int(cat_count):
+            raise ValueError(
+                f"RAG 红队类别数量不符：{len({row['category'] for row in reds})} != {int(cat_count)}"
+            )
         validate_access_fixtures(reds, items)
         suites["rag_adversarial"] = suite(
             prev_adv,
@@ -314,7 +389,9 @@ def _validate_agent_directory(base: Path, existing: dict, version: str, pages: d
     if not catalog.is_file():
         raise ValueError(f"缺少 Agent 用例集文件：{catalog}")
     catalog_rows = json.loads(catalog.read_text(encoding="utf-8"))["cases"]
-    if (cat_count := agent_spec.get("catalog_case_count")) is not None and len(catalog_rows) != int(cat_count):
+    if (cat_count := agent_spec.get("catalog_case_count")) is not None and len(catalog_rows) != int(
+        cat_count
+    ):
         raise ValueError(f"Agent 目录用例数不符：{len(catalog_rows)} != {int(cat_count)}")
     files = [catalog]
     live = base / "research_live_cases.json"
@@ -325,7 +402,9 @@ def _validate_agent_directory(base: Path, existing: dict, version: str, pages: d
         raise ValueError(f"缺少 Agent 线上用例集文件：{live}")
     else:
         live_rows = []
-    if (live_count := agent_spec.get("live_case_count")) is not None and len(live_rows) != int(live_count):
+    if (live_count := agent_spec.get("live_case_count")) is not None and len(live_rows) != int(
+        live_count
+    ):
         raise ValueError(f"Agent 线上用例数不符：{len(live_rows)} != {int(live_count)}")
     rows = [*catalog_rows, *live_rows]
     validate_agent(rows, pages, validation=agent_spec)
@@ -383,7 +462,9 @@ def refresh(datasets: Path, documents: Path, *, check: bool, version: str | None
             suites = _validate_agent_directory(base, existing, resolved_version, pages)
         else:
             raise ValueError(f"未知数据集套件：{sorted(existing)}")
-        pending.append((path, original, {**original, "source_corpus_sha256": fingerprint, "suites": suites}))
+        pending.append(
+            (path, original, {**original, "source_corpus_sha256": fingerprint, "suites": suites})
+        )
 
     if not pending:
         raise ValueError("未找到任何数据集描述符")
@@ -391,8 +472,12 @@ def refresh(datasets: Path, documents: Path, *, check: bool, version: str | None
         if check and original != updated:
             raise ValueError(f"语料指纹或用例摘要已过期：{path.parent.name}")
         if not check and original != updated:
-            path.write_text(json.dumps(updated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"已校验 {len(pages)} 份 PDF 与 {len(pending)} 套数据集描述符，语料 SHA-256 {fingerprint}")
+            path.write_text(
+                json.dumps(updated, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+    print(
+        f"已校验 {len(pages)} 份 PDF 与 {len(pending)} 套数据集描述符，语料 SHA-256 {fingerprint}"
+    )
 
 
 def main() -> None:

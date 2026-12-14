@@ -1,4 +1,5 @@
 """提交安全边界测试：私有文件、暂存内容、历史提交与秘密不得漏过。"""
+
 import importlib.util
 import subprocess
 from pathlib import Path
@@ -12,14 +13,23 @@ guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 
 
-@pytest.mark.parametrize("path", [
-    ".env.production",
-    "web/node_modules/a.js", "web/dist/index.html", "database-secrets.json",
-    "plan.bak.20261007", "customer.docx",
-    "docs/private/RUNBOOK.md", "docs/private/nested/notes.md",
-    "data/runtime/secret.pem", "data/runtime/access.token",
-    "data/private/accessory_pdfs/manual.pdf", "data/private/accessory_pdfs/manifest.json",
-])
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".env.production",
+        "web/node_modules/a.js",
+        "web/dist/index.html",
+        "database-secrets.json",
+        "plan.bak.20261007",
+        "customer.docx",
+        "docs/private/RUNBOOK.md",
+        "docs/private/nested/notes.md",
+        "data/runtime/secret.pem",
+        "data/runtime/access.token",
+        "data/private/accessory_pdfs/manual.pdf",
+        "data/private/accessory_pdfs/manifest.json",
+    ],
+)
 def test_private_paths_are_blocked(path):
     """验证私有目录、构建产物、凭据与备份等路径被拦截。
 
@@ -62,6 +72,7 @@ def test_push_scans_deleted_secret_commit(monkeypatch, tmp_path):
         tmp_path: pytest 提供的临时目录路径夹具。
     """
     monkeypatch.setattr(guard, "ROOT", tmp_path)
+
     def run(*args):
         """在临时仓库中执行 Git 命令。
 
@@ -69,6 +80,7 @@ def test_push_scans_deleted_secret_commit(monkeypatch, tmp_path):
             args: 位置参数。
         """
         subprocess.run(["git", *args], cwd=tmp_path, check=True, capture_output=True)
+
     run("init", "-b", "main")
     run("config", "user.name", "Test")
     run("config", "user.email", "test@example.invalid")

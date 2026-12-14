@@ -1,4 +1,5 @@
 """研究链路测试替身：原生工具调用脚本与会话装配。"""
+
 from __future__ import annotations
 
 import threading
@@ -30,9 +31,7 @@ def answer(text: str) -> tuple[str, str]:
 def prompt_text(context: Any) -> str:
     """拼接本轮上下文的全部用户消息文本。"""
     return "\n".join(
-        str(message.content)
-        for message in context.messages
-        if isinstance(message, UserMessage)
+        str(message.content) for message in context.messages if isinstance(message, UserMessage)
     )
 
 
@@ -41,8 +40,7 @@ def _events(step: Any, call_id: str) -> tuple[StreamEvent, ...]:
     if step is None:
         return (StreamEvent(type="done"),)
     if step[0] == "text":
-        return (StreamEvent(type="text_delta", delta=step[1] or ""),
-                StreamEvent(type="done"))
+        return (StreamEvent(type="text_delta", delta=step[1] or ""), StreamEvent(type="done"))
     call = ToolCall(id=call_id, name=step[1], arguments=dict(step[2]))
     return (StreamEvent(type="tool_call", tool_call=call), StreamEvent(type="done"))
 
@@ -94,8 +92,11 @@ def scripted(
         if script is None:
             yield StreamEvent(type="done")
             return
-        step = script(context, index) if callable(script) else (
-            script[index] if index < len(script) else None)
+        step = (
+            script(context, index)
+            if callable(script)
+            else (script[index] if index < len(script) else None)
+        )
         yield from _events(step, call_id)
 
     mock_llm.stream.side_effect = stream

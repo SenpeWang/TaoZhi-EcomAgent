@@ -1,10 +1,12 @@
 """企业知识问答 RAG v4 工作流状态结构。"""
+
 from __future__ import annotations
 
 from typing import Any, TypedDict
 
 from taozhi.domain.knowledge_answer import AnswerBasis, PublicSource, VerificationIssue
 from taozhi.domain.rag_verification import RetrievalDecision
+
 from .phases import RagPhase
 
 

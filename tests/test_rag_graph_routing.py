@@ -1,4 +1,5 @@
 """按实际 LangGraph v4 节点验证知识问答的查询规划、补查、授权门禁、流式生成与防幻觉定稿。"""
+
 from contextlib import nullcontext
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -24,33 +25,33 @@ def _document(chunk_id="primary", *, allowed=True, score=0.1, rerank_score=None,
         rerank_score: 精排分数。
         quote: 文档正文片段。
     """
-    return dict(
-        kind="document",
-        document_id=chunk_id,
-        chunk_id=chunk_id,
-        version=1,
-        acl_version=1,
-        tenant_id="tenant",
-        title="规格表",
-        quote=quote,
-        level=1,
-        ai_allowed=allowed,
-        score=score,
-        rerank_score=rerank_score,
-        page=1,
-    )
+    return {
+        "kind": "document",
+        "document_id": chunk_id,
+        "chunk_id": chunk_id,
+        "version": 1,
+        "acl_version": 1,
+        "tenant_id": "tenant",
+        "title": "规格表",
+        "quote": quote,
+        "level": 1,
+        "ai_allowed": allowed,
+        "score": score,
+        "rerank_score": rerank_score,
+        "page": 1,
+    }
 
 
 @pytest.fixture
 def rag(monkeypatch):
     """运行真实 v4 编译图和检查点，仅替换数据库、检索及模型依赖。"""
-    job = dict(
-        id="job",
-        question="资料说明",
-        input_level=1,
-        payload={},
-        created_at=datetime.now(timezone.utc),
-    )
+    job = {
+        "id": "job",
+        "question": "资料说明",
+        "input_level": 1,
+        "payload": {},
+        "created_at": datetime.now(timezone.utc),
+    }
     principal = SimpleNamespace(id="owner", tenant_id="tenant", boss=False, superuser=False)
     for module in (planner, retrieval, generator, publication):
         monkeypatch.setattr(module, "validate_task_execution", lambda *_: (principal, job))
@@ -91,19 +92,25 @@ def rag(monkeypatch):
     for module in (planner, retrieval, generator, publication):
         monkeypatch.setattr(module, "get_rag_ports", lambda: ports)
         if hasattr(module, "taozhi_config"):
-            monkeypatch.setattr(module.taozhi_config, "get_settings", lambda: SimpleNamespace(
-                has_llm=False,
-                strong_model="",
-                context_evidence_budget_tokens=2500,
-                context_conversation_digest_tokens=600,
-                token_estimate_cjk_weight=1.0,
-                token_estimate_other_chars=3.5,
-            ))
+            monkeypatch.setattr(
+                module.taozhi_config,
+                "get_settings",
+                lambda: SimpleNamespace(
+                    has_llm=False,
+                    strong_model="",
+                    context_evidence_budget_tokens=2500,
+                    context_conversation_digest_tokens=600,
+                    token_estimate_cjk_weight=1.0,
+                    token_estimate_other_chars=3.5,
+                ),
+            )
     monkeypatch.setattr(retrieval, "build_hyde_vector", hyde)
     monkeypatch.setattr(
         retrieval,
         "get_conversation_memory",
-        lambda: SimpleNamespace(get_followup_context=lambda *_, **kw: ([], []), load_digest=lambda *_: {}),
+        lambda: SimpleNamespace(
+            get_followup_context=lambda *_, **kw: ([], []), load_digest=lambda *_: {}
+        ),
     )
     monkeypatch.setattr(retrieval, "extract_search_keyword", lambda query: query)
 
@@ -111,20 +118,39 @@ def rag(monkeypatch):
         """运行真实 RAG v4 编译图并收集状态更新。"""
         graph = workflow.build_rag_workflow(InMemorySaver())
         config = {"configurable": {"thread_id": "job:1"}}
-        updates = list(graph.stream({"job_id": "job", "run_version": 1}, config, stream_mode="updates"))
-        return {name: change for event in updates for name, change in event.items()}, graph.get_state(config).values
+        updates = list(
+            graph.stream({"job_id": "job", "run_version": 1}, config, stream_mode="updates")
+        )
+        return {
+            name: change for event in updates for name, change in event.items()
+        }, graph.get_state(config).values
 
     return SimpleNamespace(
-        job=job, search=search, search_multi=search_multi, hyde=hyde, model=model, config=cfg, data=data, run=run,
+        job=job,
+        search=search,
+        search_multi=search_multi,
+        hyde=hyde,
+        model=model,
+        config=cfg,
+        data=data,
+        run=run,
     )
 
 
 def test_sufficient_evidence_skips_retry_and_handles_missing_model(rag):
     """验证证据充分时跳过补查，并在模型未配置时如实标注缺失。"""
     updates, state = rag.run()
-    assert list(updates) == ["plan_query", "retrieve_evidence", "generate_answer", "verify_and_finalize"]
+    assert list(updates) == [
+        "plan_query",
+        "retrieve_evidence",
+        "generate_answer",
+        "verify_and_finalize",
+    ]
     assert [change["phase"] for change in updates.values()] == [
-        "query_planned", "evidence_ready", "answer_generated", "answer_finalized",
+        "query_planned",
+        "evidence_ready",
+        "answer_generated",
+        "answer_finalized",
     ]
     assert state["retrieval_search_count"] == 1
     assert state["retrieval_decision"] == "generate_answer" and not state["hard_block"]
@@ -132,15 +158,20 @@ def test_sufficient_evidence_skips_retry_and_handles_missing_model(rag):
     rag.hyde.assert_not_called()
 
 
-@pytest.mark.parametrize("question,allow,basis", [
-    ("什么是 USB PD？", True, "public_reference"),
-    ("什么是 USB PD？", False, "insufficient_evidence"),
-    ("什么是 USB PD，本店这款能保证快充吗？", True, "insufficient_evidence"),
-    ("帮我上网看看本店保修多久？", True, "insufficient_evidence"),
-])
+@pytest.mark.parametrize(
+    "question,allow,basis",
+    [
+        ("什么是 USB PD？", True, "public_reference"),
+        ("什么是 USB PD？", False, "insufficient_evidence"),
+        ("什么是 USB PD，本店这款能保证快充吗？", True, "insufficient_evidence"),
+        ("帮我上网看看本店保修多久？", True, "insufficient_evidence"),
+    ],
+)
 def test_empty_knowledge_base_keeps_public_definitions_separate(rag, question, allow, basis):
     """验证空知识库下公开定义与内部结论分离，硬阻断状态正确。"""
-    rag.job.update(question=question, payload={"allow_public_reference": allow, "require_review": True})
+    rag.job.update(
+        question=question, payload={"allow_public_reference": allow, "require_review": True}
+    )
     rag.search.return_value = []
     updates, state = rag.run()
     result = _build_question_result(state)
@@ -160,11 +191,16 @@ def test_manual_excerpt_retains_late_eligibility_conditions(rag):
     assert state["answer_basis"] == "source_excerpt" and text in state["answer"]
 
 
-@pytest.mark.parametrize("adaptive,score,rerank,reason", [
-    (True, 0.1, 0.2, "retry_low_confidence"),
-    (False, 0.01, 0.9, "retry_weak_evidence"),
-])
-def test_retry_merges_new_evidence_and_accounts_for_hyde_once(rag, monkeypatch, adaptive, score, rerank, reason):
+@pytest.mark.parametrize(
+    "adaptive,score,rerank,reason",
+    [
+        (True, 0.1, 0.2, "retry_low_confidence"),
+        (False, 0.01, 0.9, "retry_weak_evidence"),
+    ],
+)
+def test_retry_merges_new_evidence_and_accounts_for_hyde_once(
+    rag, monkeypatch, adaptive, score, rerank, reason
+):
     """验证低置信补查合并新证据，且 HyDE 只计一次用量。"""
     rag.config.adaptive_hyde = adaptive
     first = _document(score=score, rerank_score=rerank)
@@ -187,7 +223,10 @@ def test_retry_merges_new_evidence_and_accounts_for_hyde_once(rag, monkeypatch, 
     assert updates["retrieve_evidence"]["retrieval_retry_reason"] == reason
     assert state["retrieval_search_count"] == 2
     assert [change["phase"] for change in updates.values()] == [
-        "query_planned", "evidence_ready", "answer_generated", "answer_finalized",
+        "query_planned",
+        "evidence_ready",
+        "answer_generated",
+        "answer_finalized",
     ]
     assert [doc["chunk_id"] for doc in state["evidence"]] == ["primary", "supplement"]
     assert state["timing"]["embed_ms"] == 6 and state["timing"]["pg_ann_ms"] == 10
@@ -211,14 +250,19 @@ def test_missing_entity_triggers_targeted_crag_retry(rag):
     assert "MC-501" in rag.search.call_args_list[1].args[2]
 
 
-@pytest.mark.parametrize("has_evidence,allow_external,question,reason,hard,review", [
-    (False, True, "商品背板颜色是什么？", "no_authorized_evidence", True, False),
-    (False, False, "商品背板颜色是什么？", "no_authorized_evidence", True, False),
-    (True, False, "商品背板颜色是什么？", "external_processing_blocked", False, True),
-    (True, False, "本月毛利和结算账期怎么算？", "no_finance_evidence", True, False),
-    (True, True, "本月毛利和结算账期怎么算？", "no_finance_evidence", True, False),
-])
-def test_no_model_routes_keep_review_and_publish_contract(rag, has_evidence, allow_external, question, reason, hard, review):
+@pytest.mark.parametrize(
+    "has_evidence,allow_external,question,reason,hard,review",
+    [
+        (False, True, "商品背板颜色是什么？", "no_authorized_evidence", True, False),
+        (False, False, "商品背板颜色是什么？", "no_authorized_evidence", True, False),
+        (True, False, "商品背板颜色是什么？", "external_processing_blocked", False, True),
+        (True, False, "本月毛利和结算账期怎么算？", "no_finance_evidence", True, False),
+        (True, True, "本月毛利和结算账期怎么算？", "no_finance_evidence", True, False),
+    ],
+)
+def test_no_model_routes_keep_review_and_publish_contract(
+    rag, has_evidence, allow_external, question, reason, hard, review
+):
     """验证无模型或门禁拦截路由仍保持复核、硬阻断与财务依据契约。"""
     rag.job["question"] = question
     rag.job["payload"].update(allow_external=allow_external, require_review=True)
@@ -240,7 +284,10 @@ def test_no_model_routes_keep_review_and_publish_contract(rag, has_evidence, all
 @pytest.mark.parametrize("allow_external", [True, False])
 def test_model_free_graph_shows_only_applicable_manual_excerpts(rag, allow_external):
     """验证无模型图只展示适用的人工原文摘录并正确引用。"""
-    rag.job.update(question="MC-500 的切幅是多少？", payload={"allow_external": allow_external, "require_review": True})
+    rag.job.update(
+        question="MC-500 的切幅是多少？",
+        payload={"allow_external": allow_external, "require_review": True},
+    )
     rag.search.return_value = [
         _document("other-model", quote="MC-501 切幅为 220mm。"),
         _document("right-model", quote="MC-500 切幅为 120mm，仅适用于合成批次。"),
@@ -248,22 +295,39 @@ def test_model_free_graph_shows_only_applicable_manual_excerpts(rag, allow_exter
     updates, state = rag.run()
     result = _build_question_result(state)
     assert ("generate_answer" in updates) == allow_external
-    assert state["review"] and result["answer_basis"] == "source_excerpt" and not result["public_sources"]
+    assert (
+        state["review"]
+        and result["answer_basis"] == "source_excerpt"
+        and not result["public_sources"]
+    )
     assert result["model_calls"] == 0 and not result["cache_hit"]
     assert [citation["cited"] for citation in result["citations"]] == [False, True]
-    assert state["evidence"][1]["quote"] + " [2]" in result["answer"] and "220mm" not in result["answer"]
+    assert (
+        state["evidence"][1]["quote"] + " [2]" in result["answer"]
+        and "220mm" not in result["answer"]
+    )
 
 
 @pytest.mark.parametrize("allow_external,input_level", [(False, 1), (True, 3)])
-def test_followup_pins_previous_question_and_keeps_its_external_policy(rag, monkeypatch, allow_external, input_level):
+def test_followup_pins_previous_question_and_keeps_its_external_policy(
+    rag, monkeypatch, allow_external, input_level
+):
     """验证追问锁定上一问并沿用其外部处理策略。"""
     rag.job["question"] = "它的规格呢"
-    previous = dict(id="prior", question="合成内部提问", allow_external=allow_external, input_level=input_level)
+    previous = {
+        "id": "prior",
+        "question": "合成内部提问",
+        "allow_external": allow_external,
+        "input_level": input_level,
+    }
     references = Mock(return_value=previous)
     monkeypatch.setattr(rag.data, "conversation_question_reference", references)
     rag.search.return_value = []
     _, state = rag.run()
-    assert references.call_args_list[0].args[-1] is None and references.call_args_list[1].args[-1] == "prior"
+    assert (
+        references.call_args_list[0].args[-1] is None
+        and references.call_args_list[1].args[-1] == "prior"
+    )
     assert state["prior_question_id"] == "prior" and previous["question"] not in repr(state)
     assert previous["question"] in rag.search.call_args_list[0].args[2]
     rag.hyde.assert_not_called()
@@ -275,12 +339,17 @@ def test_retained_conversation_source_checks_external_permission(rag, monkeypatc
     monkeypatch.setattr(
         retrieval,
         "get_conversation_memory",
-        lambda: SimpleNamespace(get_followup_context=lambda *_, **kw: ([], [previous]), load_digest=lambda *_: {}),
+        lambda: SimpleNamespace(
+            get_followup_context=lambda *_, **kw: ([], [previous]), load_digest=lambda *_: {}
+        ),
     )
     check = Mock(return_value=False)
     monkeypatch.setattr(rag.data, "sources_valid", check)
     updates, state = rag.run()
-    assert state["retrieval_decision"] == "external_processing_blocked" and "generate_answer" not in updates
+    assert (
+        state["retrieval_decision"] == "external_processing_blocked"
+        and "generate_answer" not in updates
+    )
     assert previous in state["sources"] and check.call_args.args[2] == [previous]
     assert check.call_args.kwargs == {"external": True}
 
@@ -312,8 +381,17 @@ def test_postgres_previous_question_respects_owner_tenant_conversation_and_order
             )
         row = conversation_question_reference(conn, "t", "u", "c", before)
         assert row["id"] == "before" and row["allow_external"] is False
-        assert conversation_question_reference(conn, "t", "u", "c", before, "older")["id"] == "older"
-        for reference in ("later", "future", "wrong_tenant", "wrong_owner", "wrong_conversation", "unfinished"):
+        assert (
+            conversation_question_reference(conn, "t", "u", "c", before, "older")["id"] == "older"
+        )
+        for reference in (
+            "later",
+            "future",
+            "wrong_tenant",
+            "wrong_owner",
+            "wrong_conversation",
+            "unfinished",
+        ):
             assert conversation_question_reference(conn, "t", "u", "c", before, reference) is None
 
         current_principal = SimpleNamespace(id="u", tenant_id="t", boss=False, superuser=False)
@@ -324,5 +402,7 @@ def test_postgres_previous_question_respects_owner_tenant_conversation_and_order
             return {**_document(chunk_id), "id": chunk_id, "text": "合成资料", "node_id": "team"}
 
         monkeypatch.setattr(memory_service, "fetch_one", fetch_chunk)
-        recalled, _ = memory_service.get_followup_context(conn, current_principal, "它的规格呢", 2, "c", before=before)
+        recalled, _ = memory_service.get_followup_context(
+            conn, current_principal, "它的规格呢", 2, "c", before=before
+        )
         assert [doc["chunk_id"] for doc in recalled] == ["before"]

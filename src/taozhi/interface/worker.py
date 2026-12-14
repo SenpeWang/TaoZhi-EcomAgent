@@ -1,15 +1,13 @@
 """后台异步任务守护进程：队列认领、租约续期、优雅停机与任务分发执行。"""
+
 from __future__ import annotations
 
-from taozhi.interface.container import bootstrap_runtime
-
 import logging
-from pathlib import Path
 import secrets
 import signal
 import threading
 import time
-from contextlib import nullcontext
+from pathlib import Path
 
 from opentelemetry import context as otel_context
 
@@ -23,8 +21,13 @@ from taozhi.application.research.host import service as research_host_service
 from taozhi.application.services.ask_service import process_question_job
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.ports import get_bi_store, get_document_store, get_evaluation_store, get_research_store
-
+from taozhi.domain.interfaces.ports import (
+    get_bi_store,
+    get_document_store,
+    get_evaluation_store,
+    get_research_store,
+)
+from taozhi.interface.container import bootstrap_runtime
 
 bootstrap_runtime(worker=True)
 
@@ -75,11 +78,16 @@ def run_job(job: dict) -> None:
     done = threading.Event()
     runtime = get_worker_runtime()
     scope = runtime.job_trace(
-        job["tenant_id"], job["id"], job["run_version"], f"task.{job['kind']}",
+        job["tenant_id"],
+        job["id"],
+        job["run_version"],
+        f"task.{job['kind']}",
     )
     try:
         with scope:
-            thread = threading.Thread(target=renew_job_lease, args=(job, done, otel_context.get_current()), daemon=True)
+            thread = threading.Thread(
+                target=renew_job_lease, args=(job, done, otel_context.get_current()), daemon=True
+            )
             thread.start()
             try:
                 with use_guard_store(guard_store()):
@@ -97,7 +105,11 @@ def run_job(job: dict) -> None:
                 done.set()
                 thread.join(timeout=2)
     except Exception as exc:
-        message = exc.message if isinstance(exc, Denied) else f"任务处理失败（{type(exc).__name__}），请重试或联系管理员"
+        message = (
+            exc.message
+            if isinstance(exc, Denied)
+            else f"任务处理失败（{type(exc).__name__}），请重试或联系管理员"
+        )
         status = "cancelled" if job.get("cancel_requested") else "failed"
         runtime.fail_job(job, status, message)
         _LOG.error("任务执行失败（任务=%s，异常类型=%s）", job["id"], type(exc).__name__)
@@ -122,17 +134,23 @@ def _reconcile_es_outbox() -> None:
         for item in pending:
             try:
                 if item["op"] == "delete":
-                    doc_store.es_index.delete_chunks(item["document_id"], tenant_id=item["tenant_id"])
+                    doc_store.es_index.delete_chunks(
+                        item["document_id"], tenant_id=item["tenant_id"]
+                    )
                 else:
                     rows = doc_store.document_repo.list_version_chunks_for_index(
                         conn, item["document_id"], item["version"]
                     )
-                    doc_store.es_index.delete_chunks(item["document_id"], tenant_id=item["tenant_id"])
+                    doc_store.es_index.delete_chunks(
+                        item["document_id"], tenant_id=item["tenant_id"]
+                    )
                     if rows:
                         doc_store.es_index.index_chunks(rows)
                 doc_store.document_repo.mark_es_outbox_done(conn, item["id"])
             except Exception as exc:
-                doc_store.document_repo.mark_es_outbox_retry(conn, item["id"], f"{type(exc).__name__}: {exc}")
+                doc_store.document_repo.mark_es_outbox_retry(
+                    conn, item["id"], f"{type(exc).__name__}: {exc}"
+                )
 
 
 def sweep() -> None:
@@ -165,7 +183,9 @@ def main() -> None:
     cfg = load_config()
     bg_threads: list[threading.Thread] = []
     if cfg.kafka_enabled:
-        relay_t = threading.Thread(target=runtime.relay_loop, kwargs={"stop_event": STOP}, daemon=True)
+        relay_t = threading.Thread(
+            target=runtime.relay_loop, kwargs={"stop_event": STOP}, daemon=True
+        )
         consume_t = threading.Thread(
             target=runtime.consume_forever,
             args=(run_job, sweep),

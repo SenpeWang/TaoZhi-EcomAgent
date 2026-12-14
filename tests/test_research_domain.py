@@ -1,4 +1,5 @@
 """市场调研多智能体领域护栏、ToolOutcome、并行扇出与 ReAct 自纠错测试。"""
+
 from __future__ import annotations
 
 import threading
@@ -8,27 +9,26 @@ from datetime import datetime
 from unittest.mock import MagicMock, patch
 
 import pytest
+from research_support import prompt_text, scripted, tool_call
 
-from taozhi.infrastructure.tools.outcome import execute_tool_with_outcome
+from taozhi.application.research.graph import (
+    build_autonomous_agent_graph,
+    execute_autonomous_agents,
+)
+from taozhi.application.research.hooks import RuntimeHooks, collect_new_steering
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
-    ToolCaller,
     ResearchBudget,
     StopReason,
     SubagentTaskSpec,
+    ToolCaller,
     authorize_subagent_tasks,
     classify_research_scope,
     classify_steering_impact,
     enforce_tool_allowed,
     evaluate_hard_stop,
 )
-from research_support import prompt_text, scripted, tool_call
-
-from taozhi.application.research.hooks import RuntimeHooks, collect_new_steering
-from taozhi.application.research.graph import (
-    build_autonomous_agent_graph,
-    execute_autonomous_agents,
-)
+from taozhi.infrastructure.tools.outcome import execute_tool_with_outcome
 
 _LLM_DEFAULTS = {
     "base_url": "https://api.sensenova.cn/v1",
@@ -69,7 +69,9 @@ def test_agent_catalog_uses_canonical_business_names():
 
 def test_research_scope_and_task_tool_guard():
     """纯全网口碑调研封禁 1688/Amazon；且子智能体不得调用未被授权的工具。"""
-    scope_web_only = classify_research_scope("检索全网关于【骨传导运动耳机】的最新行业趋势与买家差评")
+    scope_web_only = classify_research_scope(
+        "检索全网关于【骨传导运动耳机】的最新行业趋势与买家差评"
+    )
     assert not scope_web_only.needs_sourcing
     assert "search_1688" in scope_web_only.forbidden_tools
     assert "search_amazon" in scope_web_only.forbidden_tools
@@ -90,12 +92,28 @@ def test_research_scope_and_task_tool_guard():
 def test_authorize_subagent_tasks_prunes_and_caps():
     """领域守卫必须裁掉越权任务与工具，并严格限制单轮并行数。"""
     scope_web_only = classify_research_scope("分析【智能保温杯】全网消费者痛点")
-    budget = ResearchBudget(max_turns=5, max_parallel_subagents=2, max_subagent_steps=3, timeout_seconds=180.0)
+    budget = ResearchBudget(
+        max_turns=5, max_parallel_subagents=2, max_subagent_steps=3, timeout_seconds=180.0
+    )
 
     proposed = [
-        SubagentTaskSpec("t1", "全网口碑员", "查口碑", ("search_web", "search_1688", "get_current_time"), ("智能保温杯",)),
-        SubagentTaskSpec("t2", "越权采购员", "查1688底价", ("search_1688", "search_amazon", "get_current_time"), ("智能保温杯",)),
-        SubagentTaskSpec("t3", "网页深抓员", "深抓评测", ("fetch_web_page",), ("https://example.com",)),
+        SubagentTaskSpec(
+            "t1",
+            "全网口碑员",
+            "查口碑",
+            ("search_web", "search_1688", "get_current_time"),
+            ("智能保温杯",),
+        ),
+        SubagentTaskSpec(
+            "t2",
+            "越权采购员",
+            "查1688底价",
+            ("search_1688", "search_amazon", "get_current_time"),
+            ("智能保温杯",),
+        ),
+        SubagentTaskSpec(
+            "t3", "网页深抓员", "深抓评测", ("fetch_web_page",), ("https://example.com",)
+        ),
         SubagentTaskSpec("t4", "超额任务", "超出并发上限", ("search_web",), ("保温杯",)),
     ]
 
@@ -110,33 +128,79 @@ def test_authorize_subagent_tasks_prunes_and_caps():
 
 def test_hard_stop_priorities():
     """校验硬停止优先级：CANCELLED > COMPLETED > TIMEOUT > MAX_TURNS > CONTINUE。"""
-    budget = ResearchBudget(max_turns=5, max_parallel_subagents=4, max_subagent_steps=3, timeout_seconds=120.0)
+    budget = ResearchBudget(
+        max_turns=5, max_parallel_subagents=4, max_subagent_steps=3, timeout_seconds=120.0
+    )
 
-    d_cancel = evaluate_hard_stop(turn=1, elapsed_seconds=1.0, cancelled=True, has_report=False, evidence_count=2, budget=budget)
+    d_cancel = evaluate_hard_stop(
+        turn=1,
+        elapsed_seconds=1.0,
+        cancelled=True,
+        has_report=False,
+        evidence_count=2,
+        budget=budget,
+    )
     assert d_cancel.should_stop and not d_cancel.force_synthesize
     assert d_cancel.stop_reason == StopReason.CANCELLED
 
-    d_done = evaluate_hard_stop(turn=2, elapsed_seconds=10.0, cancelled=False, has_report=True, evidence_count=2, budget=budget)
+    d_done = evaluate_hard_stop(
+        turn=2,
+        elapsed_seconds=10.0,
+        cancelled=False,
+        has_report=True,
+        evidence_count=2,
+        budget=budget,
+    )
     assert d_done.should_stop and d_done.stop_reason == StopReason.COMPLETED
 
-    d_timeout_salvage = evaluate_hard_stop(turn=2, elapsed_seconds=125.0, cancelled=False, has_report=False, evidence_count=2, budget=budget)
+    d_timeout_salvage = evaluate_hard_stop(
+        turn=2,
+        elapsed_seconds=125.0,
+        cancelled=False,
+        has_report=False,
+        evidence_count=2,
+        budget=budget,
+    )
     assert d_timeout_salvage.should_stop and d_timeout_salvage.force_synthesize
     assert d_timeout_salvage.stop_reason == StopReason.TIMEOUT
 
-    d_timeout_empty = evaluate_hard_stop(turn=2, elapsed_seconds=125.0, cancelled=False, has_report=False, evidence_count=0, budget=budget)
+    d_timeout_empty = evaluate_hard_stop(
+        turn=2,
+        elapsed_seconds=125.0,
+        cancelled=False,
+        has_report=False,
+        evidence_count=0,
+        budget=budget,
+    )
     assert d_timeout_empty.should_stop and not d_timeout_empty.force_synthesize
 
-    d_max_turns = evaluate_hard_stop(turn=6, elapsed_seconds=20.0, cancelled=False, has_report=False, evidence_count=1, budget=budget)
+    d_max_turns = evaluate_hard_stop(
+        turn=6,
+        elapsed_seconds=20.0,
+        cancelled=False,
+        has_report=False,
+        evidence_count=1,
+        budget=budget,
+    )
     assert d_max_turns.should_stop and d_max_turns.force_synthesize
     assert d_max_turns.stop_reason == StopReason.MAX_TURNS
 
-    d_cont = evaluate_hard_stop(turn=2, elapsed_seconds=20.0, cancelled=False, has_report=False, evidence_count=1, budget=budget)
+    d_cont = evaluate_hard_stop(
+        turn=2,
+        elapsed_seconds=20.0,
+        cancelled=False,
+        has_report=False,
+        evidence_count=1,
+        budget=budget,
+    )
     assert not d_cont.should_stop and d_cont.stop_reason == StopReason.CONTINUE
 
 
 def test_tool_outcome_distinguishes_empty_error_timeout_cancel():
     """工具结构化回执必须显式区分 empty / error / timeout / cancelled。"""
-    assert execute_tool_with_outcome("search_web", lambda query: [], {"query": "x"}).status == "empty"
+    assert (
+        execute_tool_with_outcome("search_web", lambda query: [], {"query": "x"}).status == "empty"
+    )
 
     def boom(**_):
         """模拟上游返回 502 的失败调用。
@@ -166,7 +230,9 @@ def test_tool_outcome_distinguishes_empty_error_timeout_cancel():
 
     ev = threading.Event()
     ev.set()
-    ca = execute_tool_with_outcome("search_web", lambda query: [{"title": "a"}], {"query": "x"}, cancel_event=ev)
+    ca = execute_tool_with_outcome(
+        "search_web", lambda query: [{"title": "a"}], {"query": "x"}, cancel_event=ev
+    )
     assert ca.status == "cancelled"
     assert ca.dispatched is False
     exhausted = execute_tool_with_outcome("search_web", boom, {}, remaining_seconds=0)
@@ -241,9 +307,7 @@ def test_parallel_orchestrator_and_react_query_refinement(research_llm):
         )
 
     mock_llm = MagicMock()
-    mock_llm.chat.return_value = (
-        "# 便携充气泵市场调研报告\n\n## 1. 市场需求与痛点\n散热噪音突出，零售 129 元；1688 出厂 38 元。"
-    )
+    mock_llm.chat.return_value = "# 便携充气泵市场调研报告\n\n## 1. 市场需求与痛点\n散热噪音突出，零售 129 元；1688 出厂 38 元。"
     scripted(
         mock_llm,
         lead=[
@@ -268,16 +332,23 @@ def test_parallel_orchestrator_and_react_query_refinement(research_llm):
                     },
                 ],
             ),
-            tool_call("finalize_report", reason="双路证据包均已齐备且数据有效，移交合成研报",
-                      outline=["市场需求与痛点", "供应链成本结构", "选品策略"]),
+            tool_call(
+                "finalize_report",
+                reason="双路证据包均已齐备且数据有效，移交合成研报",
+                outline=["市场需求与痛点", "供应链成本结构", "选品策略"],
+            ),
         ],
         subagent=subagent_script,
     )
 
     with research_llm(mock_llm):
-        with patch("taozhi.infrastructure.tools.search_web.search_web", side_effect=fake_search_web):
-            with patch("taozhi.infrastructure.tools.search_1688.search_1688",
-                       return_value=[{"title": "东莞充气泵源头厂", "price": 38}]):
+        with patch(
+            "taozhi.infrastructure.tools.search_web.search_web", side_effect=fake_search_web
+        ):
+            with patch(
+                "taozhi.infrastructure.tools.search_1688.search_1688",
+                return_value=[{"title": "东莞充气泵源头厂", "price": 38}],
+            ):
                 res = execute_autonomous_agents(
                     keyword="便携充气泵",
                     user_query="调研便携充气泵全网差评与1688出厂价",
@@ -294,7 +365,9 @@ def test_parallel_orchestrator_and_react_query_refinement(research_llm):
 
 
 @pytest.mark.parametrize("timezone,with_search", [("UTC", False), (None, True)])
-def test_clock_reading_reaches_report_without_creating_market_data(timezone, with_search, research_llm):
+def test_clock_reading_reaches_report_without_creating_market_data(
+    timezone, with_search, research_llm
+):
     """时间出现在工具轨迹与报告中，空的商品检索仍保留空结果。"""
     goal = "核对当前时间并检索商品" if with_search else "查询 UTC 当前时间"
     allowed_tools = ["get_current_time", "search_web"] if with_search else ["get_current_time"]
@@ -309,26 +382,36 @@ def test_clock_reading_reaches_report_without_creating_market_data(timezone, wit
     scripted(
         llm,
         lead=[
-            tool_call("spawn_subagent", reason=goal, subtasks=[{
-                "role": "research.generalist", "goal": goal, "suggested_tools": allowed_tools,
-            }]),
+            tool_call(
+                "spawn_subagent",
+                reason=goal,
+                subtasks=[
+                    {
+                        "role": "research.generalist",
+                        "goal": goal,
+                        "suggested_tools": allowed_tools,
+                    }
+                ],
+            ),
             tool_call("finalize_report", reason="回答用户"),
         ],
         subagent=subagent_script,
     )
-    with research_llm(llm), patch("taozhi.infrastructure.tools.search_web.search_web",
-                                  return_value=[]) as search:
+    with (
+        research_llm(llm),
+        patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[]) as search,
+    ):
         result = execute_autonomous_agents(keyword="耳机", user_query=goal)
 
-    evidence, = result["evidence_pool"]
-    reading, = evidence["time_references"]
+    (evidence,) = result["evidence_pool"]
+    (reading,) = evidence["time_references"]
     stamp, zone = reading.removesuffix(")").split(" (")
     assert datetime.fromisoformat(stamp).utcoffset() is not None
     assert zone == (timezone or "Asia/Shanghai")
     assert reading in llm.chat.call_args.args[0]
     assert reading in result["report"]
     assert evidence["platform_items"] == {}
-    worker, = [tr for tr in result["audit_trail"] if tr["role"] == "research.generalist"]
+    (worker,) = [tr for tr in result["audit_trail"] if tr["role"] == "research.generalist"]
     first = worker["tools"][0]
     assert first["tool_name"] == "get_current_time"
     assert first["dispatched"] and first["status"] == "ok" and first["result_summary"] == reading
@@ -350,12 +433,20 @@ def test_live_cancel_and_mid_flight_steering(research_llm):
     mock_llm_cancel.chat.return_value = ""
     scripted(
         mock_llm_cancel,
-        lead=[tool_call("spawn_subagent", reason="首轮调研", subtasks=[{
-            "role": "research.market_intelligence",
-            "goal": "查趋势",
-            "suggested_tools": ["search_web"],
-            "seed_queries": ["无线耳机"],
-        }])],
+        lead=[
+            tool_call(
+                "spawn_subagent",
+                reason="首轮调研",
+                subtasks=[
+                    {
+                        "role": "research.market_intelligence",
+                        "goal": "查趋势",
+                        "suggested_tools": ["search_web"],
+                        "seed_queries": ["无线耳机"],
+                    }
+                ],
+            )
+        ],
         subagent=[
             tool_call("search_web", query="无线耳机"),
             tool_call("submit_findings", findings_summary="全网销量高。"),
@@ -363,8 +454,10 @@ def test_live_cancel_and_mid_flight_steering(research_llm):
     )
     cancel_checks = iter([False, True])
     with research_llm(mock_llm_cancel):
-        with patch("taozhi.infrastructure.tools.search_web.search_web",
-                   return_value=[{"title": "耳机", "snippet": "热销"}]):
+        with patch(
+            "taozhi.infrastructure.tools.search_web.search_web",
+            return_value=[{"title": "耳机", "snippet": "热销"}],
+        ):
             res_cancel = execute_autonomous_agents(
                 keyword="无线耳机",
                 check_cancel_fn=lambda: next(cancel_checks, True),
@@ -389,20 +482,31 @@ def test_live_cancel_and_mid_flight_steering(research_llm):
         del index
         text = prompt_text(context)
         if "补充核查 1688" not in text:
-            return tool_call("spawn_subagent", reason="先查全网口碑", subtasks=[{
-                "role": "research.market_intelligence",
-                "goal": "查口碑",
-                "suggested_tools": ["search_web"],
-                "seed_queries": ["无线鼠标"],
-            }])
+            return tool_call(
+                "spawn_subagent",
+                reason="先查全网口碑",
+                subtasks=[
+                    {
+                        "role": "research.market_intelligence",
+                        "goal": "查口碑",
+                        "suggested_tools": ["search_web"],
+                        "seed_queries": ["无线鼠标"],
+                    }
+                ],
+            )
         if "1688 采购分析师" not in text:
-            return tool_call("spawn_subagent", reason="收到用户中途干预，增派1688采购专员核查出厂底价",
-                             subtasks=[{
-                                 "role": "research.sourcing",
-                                 "goal": "查1688底价",
-                                 "suggested_tools": ["search_1688"],
-                                 "seed_queries": ["无线鼠标"],
-                             }])
+            return tool_call(
+                "spawn_subagent",
+                reason="收到用户中途干预，增派1688采购专员核查出厂底价",
+                subtasks=[
+                    {
+                        "role": "research.sourcing",
+                        "goal": "查1688底价",
+                        "suggested_tools": ["search_1688"],
+                        "seed_queries": ["无线鼠标"],
+                    }
+                ],
+            )
         return tool_call("finalize_report", reason="证据与干预均已落地，合成研报")
 
     def subagent_script(context, index):
@@ -504,6 +608,7 @@ def test_expire_stale_reviews_cancels_expired_rows():
 def test_research_host_worker_reads_budgets_from_settings():
     """测试 Host Worker 从 get_settings() 读取 llm_timeout 与调研预算（等价覆盖已删除的旧执行入口）。"""
     from types import SimpleNamespace
+
     from taozhi.application.research.host import worker as host_worker
     from taozhi.domain.research_host import MissionPolicy
 
@@ -544,7 +649,10 @@ def test_research_host_worker_reads_budgets_from_settings():
 
     with (
         patch("taozhi.application.research.host.worker.get_settings", return_value=fake_settings),
-        patch("taozhi.application.research.host.worker.execute_autonomous_agents", side_effect=_fake_execute),
+        patch(
+            "taozhi.application.research.host.worker.execute_autonomous_agents",
+            side_effect=_fake_execute,
+        ),
         pytest.raises(RuntimeError),
     ):
         host_worker.run_worker_run(store, job, payload)
@@ -569,14 +677,22 @@ def test_checkpoint_cross_version_resume_hydrates_evidence(research_llm):
     scripted(
         mock_llm_v1,
         lead=[
-            tool_call("spawn_subagent", reason="首轮派遣全网研究专员", outline=["市场格局"], subtasks=[{
-                "role": "research.market_intelligence",
-                "goal": "检索消费者核心评价",
-                "suggested_tools": ["search_web"],
-                "seed_queries": ["无线充电器"],
-            }]),
-            tool_call("finalize_report", reason="证据充分，直接生成报告",
-                      outline=["市场格局", "竞品建议"]),
+            tool_call(
+                "spawn_subagent",
+                reason="首轮派遣全网研究专员",
+                outline=["市场格局"],
+                subtasks=[
+                    {
+                        "role": "research.market_intelligence",
+                        "goal": "检索消费者核心评价",
+                        "suggested_tools": ["search_web"],
+                        "seed_queries": ["无线充电器"],
+                    }
+                ],
+            ),
+            tool_call(
+                "finalize_report", reason="证据充分，直接生成报告", outline=["市场格局", "竞品建议"]
+            ),
         ],
         subagent=[
             tool_call("search_web", query="无线充电器"),
@@ -585,8 +701,10 @@ def test_checkpoint_cross_version_resume_hydrates_evidence(research_llm):
     )
 
     with research_llm(mock_llm_v1):
-        with patch("taozhi.infrastructure.tools.search_web.search_web",
-                   return_value=[{"title": "测评", "snippet": "散热好"}]):
+        with patch(
+            "taozhi.infrastructure.tools.search_web.search_web",
+            return_value=[{"title": "测评", "snippet": "散热好"}],
+        ):
             res_v1 = execute_autonomous_agents(
                 keyword="无线充电器",
                 job_id="job_ckpt_resume_1",
@@ -601,8 +719,13 @@ def test_checkpoint_cross_version_resume_hydrates_evidence(research_llm):
     mock_llm_v2.chat.return_value = "# V2 断点续跑报告\n已复用 V1 采集的磁吸快充实证。"
     scripted(
         mock_llm_v2,
-        lead=[tool_call("finalize_report", reason="从检查点继承既有证据，直接合成本轮终审研报",
-                        outline=["市场格局", "断点续跑汇总"])],
+        lead=[
+            tool_call(
+                "finalize_report",
+                reason="从检查点继承既有证据，直接合成本轮终审研报",
+                outline=["市场格局", "断点续跑汇总"],
+            )
+        ],
     )
 
     with research_llm(mock_llm_v2):
@@ -623,6 +746,7 @@ def test_checkpoint_cross_version_resume_hydrates_evidence(research_llm):
 def test_research_host_worker_emits_working_memory_event():
     """Host Worker 把 Lead 的工作记忆快照写入线程事件流。"""
     from types import SimpleNamespace
+
     from taozhi.application.research.host import worker as host_worker
     from taozhi.domain.research_host import MissionPolicy
 
@@ -660,18 +784,26 @@ def test_research_host_worker_emits_working_memory_event():
             kwargs: 关键字参数。
         """
         captured.update(kwargs)
-        kwargs["working_memory_fn"]({
-            "goal": "蓝牙耳机",
-            "steps": [{"id": 1, "title": "采集定价", "status": "in_progress", "notes": ""}],
-        })
+        kwargs["working_memory_fn"](
+            {
+                "goal": "蓝牙耳机",
+                "steps": [{"id": 1, "title": "采集定价", "status": "in_progress", "notes": ""}],
+            }
+        )
         raise RuntimeError("捕获回调后中止")
 
     with (
         patch("taozhi.application.research.host.worker.get_settings", return_value=fake_settings),
-        patch("taozhi.application.research.host.worker.execute_autonomous_agents", side_effect=_fake_execute),
+        patch(
+            "taozhi.application.research.host.worker.execute_autonomous_agents",
+            side_effect=_fake_execute,
+        ),
         pytest.raises(RuntimeError),
     ):
         host_worker.run_worker_run(store, job, payload)
-    events = [call.kwargs for call in store.research_host.append_event.call_args_list
-              if call.kwargs.get("event_type") == "working_memory"]
+    events = [
+        call.kwargs
+        for call in store.research_host.append_event.call_args_list
+        if call.kwargs.get("event_type") == "working_memory"
+    ]
     assert events and events[0]["payload"]["goal"] == "蓝牙耳机"

@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import os
+import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-import os
-import threading
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any
 
 _lock = threading.RLock()
-_counters: Dict[str, float] = {}
-_timers: Dict[str, List[float]] = {}
+_counters: dict[str, float] = {}
+_timers: dict[str, list[float]] = {}
 
 _PRICE_PER_1K = {"fast": 0.0004, "strong": 0.006, "vision": 0.003}
 
@@ -80,7 +81,7 @@ class UsageAccumulator:
         if is_retry:
             self.json_retries += 1
 
-    def to_dict(self) -> Dict[str, Any]:
+    def to_dict(self) -> dict[str, Any]:
         """导出可序列化的 Token 与重试统计字典。"""
         return {
             "prompt_tokens": int(self.prompt_tokens),
@@ -95,7 +96,7 @@ class UsageAccumulator:
         }
 
 
-_ACTIVE_USAGE: ContextVar[Optional[UsageAccumulator]] = ContextVar("taozhi_active_usage", default=None)
+_ACTIVE_USAGE: ContextVar[UsageAccumulator | None] = ContextVar("taozhi_active_usage", default=None)
 
 
 @contextmanager
@@ -109,7 +110,7 @@ def usage_scope() -> Iterator[UsageAccumulator]:
         _ACTIVE_USAGE.reset(tok)
 
 
-def get_active_usage() -> Optional[UsageAccumulator]:
+def get_active_usage() -> UsageAccumulator | None:
     """返回当前上下文激活的用量累计器（未挂载时为 None）。"""
     return _ACTIVE_USAGE.get()
 
@@ -177,7 +178,7 @@ def record_retrieval(count: int) -> None:
             _counters["rag.hits.total"] = _counters.get("rag.hits.total", 0) + 1
 
 
-def snapshot() -> Dict[str, float]:
+def snapshot() -> dict[str, float]:
     """按已结束的模型调用和实际完成的检索计算错误率与命中率。"""
     with _lock:
         out = dict(_counters)
@@ -189,7 +190,7 @@ def snapshot() -> Dict[str, float]:
     return out
 
 
-def token_usage() -> Dict[str, float]:
+def token_usage() -> dict[str, float]:
     """累计 token 用量与估算成本（美元），口径与 _PRICE_PER_1K 同源。
 
     评测与成本看板都必须读这里，禁止各自按自己的单价重算——
@@ -204,8 +205,12 @@ def token_usage() -> Dict[str, float]:
         prompt += p_tok
         comp += c_tok
         cost += estimate_cost_usd(tier, int(p_tok), int(c_tok))
-    return {"prompt_tokens": prompt, "completion_tokens": comp,
-            "total_tokens": prompt + comp, "cost_usd": cost}
+    return {
+        "prompt_tokens": prompt,
+        "completion_tokens": comp,
+        "total_tokens": prompt + comp,
+        "cost_usd": cost,
+    }
 
 
 def reset() -> None:

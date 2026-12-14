@@ -1,4 +1,5 @@
 """认证与会话持久化仓储：租户校验、登录限流计数、账号锁定与会话签发查询。"""
+
 from __future__ import annotations
 
 from datetime import datetime

@@ -1,4 +1,5 @@
 """AI 运行期接线、观测计数、配置透传与鉴权延迟加载单元测试。"""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -62,7 +63,10 @@ def test_ai_model_client_wires_on_attempt_on_reset_max_tokens_and_observability(
         hooks = RuntimeHooks()
         p_fail = _StubProvider(
             "bailian",
-            events=(StreamEvent(type="text_delta", delta="半截草稿"), StreamEvent(type="error", error="boom")),
+            events=(
+                StreamEvent(type="text_delta", delta="半截草稿"),
+                StreamEvent(type="error", error="boom"),
+            ),
         )
         fb = FallbackProvider(id="taozhi", model=_model(), entries=((p_fail, _model("bailian")),))
 
@@ -79,7 +83,9 @@ def test_ai_model_client_wires_on_attempt_on_reset_max_tokens_and_observability(
 
         resets = []
         deltas = []
-        client = AiModelClient(_Reg(), _model(), on_attempt=hooks.model_call_observer("research.synthesizer"))
+        client = AiModelClient(
+            _Reg(), _model(), on_attempt=hooks.model_call_observer("research.synthesizer")
+        )
         with observability.usage_scope() as usage:
             with pytest.raises(RuntimeError, match="boom"):
                 client.chat(
@@ -105,8 +111,12 @@ def test_failover_and_json_retry_counters_are_recorded() -> None:
     """通道回落和 JSON 重试必须准确累加到 UsageAccumulator 与全局指标。"""
     observability.reset()
     try:
-        overseas = _StubProvider("sensenova_overseas", message=AssistantMessage(content="should skip"))
-        primary = _StubProvider("bailian", message=AssistantMessage(stop_reason="error", error="down"))
+        overseas = _StubProvider(
+            "sensenova_overseas", message=AssistantMessage(content="should skip")
+        )
+        primary = _StubProvider(
+            "bailian", message=AssistantMessage(stop_reason="error", error="down")
+        )
         secondary = _StubProvider(
             "dots",
             message=AssistantMessage(
@@ -117,7 +127,11 @@ def test_failover_and_json_retry_counters_are_recorded() -> None:
         fb = FallbackProvider(
             id="taozhi",
             model=_model(),
-            entries=((overseas, _model("bailian")), (primary, _model("bailian")), (secondary, _model("dots"))),
+            entries=(
+                (overseas, _model("bailian")),
+                (primary, _model("bailian")),
+                (secondary, _model("dots")),
+            ),
         )
 
         class _Models:
@@ -134,7 +148,9 @@ def test_failover_and_json_retry_counters_are_recorded() -> None:
                 """首轮返回非法 JSON，次轮走回落返回合法 JSON。"""
                 self._calls += 1
                 if self._calls == 1:
-                    return AssistantMessage(content="not-json", usage=Usage(input_tokens=4, output_tokens=2))
+                    return AssistantMessage(
+                        content="not-json", usage=Usage(input_tokens=4, output_tokens=2)
+                    )
                 return fb.complete(model, context)
 
             def stream(self, model, context):
@@ -170,7 +186,9 @@ def test_agent_session_records_error_and_failover() -> None:
                 StreamEvent(type="done", usage=Usage(input_tokens=3, output_tokens=2)),
             ),
         )
-        fb = FallbackProvider(id="taozhi", model=_model(), entries=((first, _model("p1")), (second, _model("p2"))))
+        fb = FallbackProvider(
+            id="taozhi", model=_model(), entries=((first, _model("p1")), (second, _model("p2")))
+        )
         session = AiAgentModelSession(fb, _model(), tier="strong")
         with observability.usage_scope() as usage:
             events = list(session.stream(Context(system_prompt="sys")))
@@ -216,7 +234,9 @@ def test_catalog_wires_llm_timeout_and_openai_provider_forwards_max_tokens() -> 
             return iter([])
 
     p = OpenAICompatibleProvider(
-        ProviderConfig(id="fake", name="Fake", base_url="https://fake", api_key="k", models=(_model(),)),
+        ProviderConfig(
+            id="fake", name="Fake", base_url="https://fake", api_key="k", models=(_model(),)
+        ),
         client_factory=lambda: SimpleNamespace(chat=SimpleNamespace(completions=_Completions())),
     )
     list(p.stream(_model(), Context(system_prompt="sys", max_tokens=333)))

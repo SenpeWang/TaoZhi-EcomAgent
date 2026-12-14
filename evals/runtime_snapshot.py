@@ -4,14 +4,15 @@
 - 数据集版本从 `evals/datasets/<version>/dataset.json` 读取，内容 sha 以文件实际摘要校验；
 - 算法版本由 Git 提交、Prompt 源文件摘要、判定器摘要与模型标识共同决定。
 """
+
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DATASETS = ROOT / "evals" / "datasets"
@@ -116,8 +117,7 @@ def current_dataset_version(eval_kind: str = "rag") -> str:
     if not versions:
         raise RuntimeError(f"仓库内没有可用的 {eval_kind} 数据集版本描述符 dataset.json")
     expected = corpus_sha256()
-    matches = [v for v in versions
-               if load_descriptor(v).get("source_corpus_sha256") == expected]
+    matches = [v for v in versions if load_descriptor(v).get("source_corpus_sha256") == expected]
     if not matches:
         raise RuntimeError(
             f"没有与当前 PDF 清单匹配的 {eval_kind} 数据集；"
@@ -166,7 +166,11 @@ def read_jsonl(path: Path) -> list[dict]:
     Returns:
         解析后的字典列表。
     """
-    return [json.loads(line) for line in Path(path).read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [
+        json.loads(line)
+        for line in Path(path).read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
 
 
 def verify_corpus(version: str) -> None:
@@ -200,7 +204,9 @@ def verify_suite_files(version: str, suite: str) -> None:
         if actual != expected:
             mismatched.append(f"{relative} sha256 期望 {expected[:12]} 实际 {actual[:12]}")
     if mismatched:
-        raise RuntimeError(f"数据集 {suite}（{version}）内容与登记不一致，请升级版本号：" + "；".join(mismatched))
+        raise RuntimeError(
+            f"数据集 {suite}（{version}）内容与登记不一致，请升级版本号：" + "；".join(mismatched)
+        )
 
 
 def dataset_meta(suite: str, version: str | None = None) -> dict:
@@ -225,7 +231,9 @@ def dataset_meta(suite: str, version: str | None = None) -> dict:
 def git_sha() -> str:
     """读取当前 Git 提交；无 Git 或读取失败时回退到构建注入的 ECOM_GIT_SHA。"""
     try:
-        result = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
+        )
     except OSError:
         result = None
     if result is not None and result.returncode == 0 and result.stdout.strip():
@@ -245,7 +253,11 @@ def prompt_module_shas() -> dict[str, str]:
 
 def model_labels() -> dict[str, str]:
     """记录模型标识（不含任何密钥或地址中的凭据）。"""
-    return {key: value for key, value in ((key, os.environ.get(key, "")) for key in MODEL_ENV_KEYS) if value}
+    return {
+        key: value
+        for key, value in ((key, os.environ.get(key, "")) for key in MODEL_ENV_KEYS)
+        if value
+    }
 
 
 def llm_endpoints(settings: object) -> list[tuple[str, str, str, str]]:
@@ -263,31 +275,45 @@ def llm_endpoints(settings: object) -> list[tuple[str, str, str, str]]:
     endpoints: list[tuple[str, str, str, str]] = []
     for provider, model in fallback._entries:
         cfg = provider._config
-        endpoints.append((
-            str(provider.id),
-            str(model.base_url or cfg.base_url).strip().rstrip("/"),
-            str(cfg.api_key).strip(),
-            str(model.id).strip(),
-        ))
+        endpoints.append(
+            (
+                str(provider.id),
+                str(model.base_url or cfg.base_url).strip().rstrip("/"),
+                str(cfg.api_key).strip(),
+                str(model.id).strip(),
+            )
+        )
     return endpoints
 
 
 def prompt_catalog_versions() -> dict[str, dict[str, str]]:
     """返回运行期与评测期 Prompt 目录的版本与摘要。"""
     from evals.prompts import EVAL_PROMPT_VERSION, EVAL_PROMPTS
+
+    from taozhi.application.orchestration.prompts import (
+        ORCHESTRATION_PROMPT_VERSION,
+        ORCHESTRATION_PROMPTS,
+    )
     from taozhi.application.rag.prompts import RAG_PROMPT_VERSION, RAG_PROMPTS
     from taozhi.application.research.prompts import RESEARCH_PROMPT_VERSION, RESEARCH_PROMPTS
-    from taozhi.application.orchestration.prompts import ORCHESTRATION_PROMPT_VERSION, ORCHESTRATION_PROMPTS
 
     return {
-        "research": {"version": RESEARCH_PROMPT_VERSION, "checksum": RESEARCH_PROMPTS.catalog_checksum()},
+        "research": {
+            "version": RESEARCH_PROMPT_VERSION,
+            "checksum": RESEARCH_PROMPTS.catalog_checksum(),
+        },
         "rag": {"version": RAG_PROMPT_VERSION, "checksum": RAG_PROMPTS.catalog_checksum()},
-        "orchestration": {"version": ORCHESTRATION_PROMPT_VERSION, "checksum": ORCHESTRATION_PROMPTS.catalog_checksum()},
+        "orchestration": {
+            "version": ORCHESTRATION_PROMPT_VERSION,
+            "checksum": ORCHESTRATION_PROMPTS.catalog_checksum(),
+        },
         "eval": {"version": EVAL_PROMPT_VERSION, "checksum": EVAL_PROMPTS.catalog_checksum()},
     }
 
 
-def algorithm_snapshot(*, judges_sha: str | None = None, model_config_sha: str | None = None) -> dict:
+def algorithm_snapshot(
+    *, judges_sha: str | None = None, model_config_sha: str | None = None
+) -> dict:
     """组装算法版本快照：代码、模型、Prompt 与判定器摘要。"""
     return {
         "git_sha": git_sha(),
@@ -304,8 +330,13 @@ def write_progress(path: str | Path | None, *, stage: str, progress: int, detail
     if not path:
         return
     try:
-        line = json.dumps({"stage": stage, "progress": max(0, min(100, int(progress))), "detail": detail},
-                          ensure_ascii=False) + "\n"
+        line = (
+            json.dumps(
+                {"stage": stage, "progress": max(0, min(100, int(progress))), "detail": detail},
+                ensure_ascii=False,
+            )
+            + "\n"
+        )
         with Path(path).open("a", encoding="utf-8") as handle:
             handle.write(line)
             handle.flush()

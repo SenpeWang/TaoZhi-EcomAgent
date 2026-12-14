@@ -1,9 +1,10 @@
 """Agent turn 循环的唯一实现：事件、原生工具派发与终止语义。"""
+
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
-import json
 
 from taozhi.domain.ai.types import (
     AssistantMessage,
@@ -128,7 +129,11 @@ class Agent:
                 content = self.on_unknown_tool(call)
             except Exception as exc:
                 return tool_error_result(call, exc), f"{type(exc).__name__}: {exc}", False
-            return ToolResultMessage(call.id, call.name, str(content), is_error=True), f"unknown tool: {call.name}", False
+            return (
+                ToolResultMessage(call.id, call.name, str(content), is_error=True),
+                f"unknown tool: {call.name}",
+                False,
+            )
         try:
             value = tool.execute(call.arguments)
             return (
@@ -144,7 +149,9 @@ class Agent:
         """构造用于死循环检测的归一化工具调用指纹。"""
         return f"{call.name}:{json.dumps(dict(call.arguments or {}), sort_keys=True, ensure_ascii=False, default=lambda o: o.model_dump() if hasattr(o, 'model_dump') else str(o))}"
 
-    def _run_parallel_batch(self, calls: tuple[ToolCall, ...]) -> list[tuple[ToolCall, ToolResultMessage, str | None, bool]]:
+    def _run_parallel_batch(
+        self, calls: tuple[ToolCall, ...]
+    ) -> list[tuple[ToolCall, ToolResultMessage, str | None, bool]]:
         """对同轮纯只读非终止工具调用并发执行，并严格按原请求顺序返回结果。"""
         with ThreadPoolExecutor(max_workers=min(8, len(calls))) as pool:
             futures = [pool.submit(copy_context().run, self._execute_tool, call) for call in calls]
@@ -205,7 +212,9 @@ class Agent:
                         break
             for call, result, error, is_terminal in batch:
                 self.messages.append(result)
-                self._emit(AgentEvent("tool_execution_end", tool_call=call, result=result, error=error))
+                self._emit(
+                    AgentEvent("tool_execution_end", tool_call=call, result=result, error=error)
+                )
                 terminal = terminal or is_terminal
                 consecutive_errors = consecutive_errors + 1 if result.is_error else 0
                 if not is_terminal:
@@ -220,7 +229,9 @@ class Agent:
                     loop_detected = True
             if warn_repeat and not loop_detected and not terminal:
                 self.messages.append(
-                    UserMessage(content="[系统纠偏] 检测到连续重复相同的工具调用，请更换查询词/参数或基于现有证据总结交卷。")
+                    UserMessage(
+                        content="[系统纠偏] 检测到连续重复相同的工具调用，请更换查询词/参数或基于现有证据总结交卷。"
+                    )
                 )
             self._emit(AgentEvent("turn_end", message=assistant))
             if terminal:

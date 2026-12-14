@@ -1,4 +1,5 @@
 """Worker Run 执行：消费收件箱、调用现有 research graph、写交付/检查/验收/账本。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +8,6 @@ from typing import Any
 from taozhi.application.research.graph import execute_autonomous_agents
 from taozhi.application.research.task_board import TaskBoard, use_task_board
 from taozhi.config import get_settings
-from taozhi.domain.tool_context import use_tool_principal
 from taozhi.domain.research_host import (
     AcceptanceOutcome,
     DeliveryStatus,
@@ -16,6 +16,7 @@ from taozhi.domain.research_host import (
     RunPhase,
     delivery_revision,
 )
+from taozhi.domain.tool_context import use_tool_principal
 
 from .checks import run_independent_acceptance, run_self_checks
 
@@ -23,7 +24,9 @@ from .checks import run_independent_acceptance, run_self_checks
 def _claim_steering(store: Any, thread_id: str, run_id: str, limit: int = 20) -> list[str]:
     """原子认领线程待消费消息并返回其正文，供模型上下文注入。"""
     with store.connection() as conn:
-        rows = store.research_host.claim_inbox(conn, thread_id=thread_id, run_id=run_id, limit=limit)
+        rows = store.research_host.claim_inbox(
+            conn, thread_id=thread_id, run_id=run_id, limit=limit
+        )
         messages = []
         for row in rows:
             message = store.research_host.get_message(conn, row["message_id"])
@@ -32,12 +35,19 @@ def _claim_steering(store: Any, thread_id: str, run_id: str, limit: int = 20) ->
         return messages
 
 
-def _emit(store: Any, *, tenant_id: str, thread_id: str, run_id: str,
-          event_type: str, payload: dict) -> None:
+def _emit(
+    store: Any, *, tenant_id: str, thread_id: str, run_id: str, event_type: str, payload: dict
+) -> None:
     """把一条 Research 事件写入线程事件流。"""
     with store.connection() as conn:
-        store.research_host.append_event(conn, tenant_id=tenant_id, thread_id=thread_id,
-                                         run_id=run_id, event_type=event_type, payload=payload)
+        store.research_host.append_event(
+            conn,
+            tenant_id=tenant_id,
+            thread_id=thread_id,
+            run_id=run_id,
+            event_type=event_type,
+            payload=payload,
+        )
 
 
 def _record_ledger(store: Any, mission_id: str, run_id: str, result: dict) -> list[dict]:
@@ -58,7 +68,8 @@ def _record_ledger(store: Any, mission_id: str, run_id: str, result: dict) -> li
                     run_id=run_id,
                     tool_name=str(tool.get("name") or ""),
                     request_sha256=hashlib.sha256(
-                        str(tool.get("parameters") or {}).encode("utf-8")).hexdigest(),
+                        str(tool.get("parameters") or {}).encode("utf-8")
+                    ).hexdigest(),
                     arguments=tool.get("parameters") or {},
                     outcome=str(tool.get("status") or ""),
                     data_count=tool.get("data_count") or 0,
@@ -82,8 +93,15 @@ def _record_ledger(store: Any, mission_id: str, run_id: str, result: dict) -> li
     return evidence_rows
 
 
-def _finish_mission(store: Any, mission: dict, *, delivery_id: str, run_id: str,
-                    thread_id: str, policy: MissionPolicy) -> bool:
+def _finish_mission(
+    store: Any,
+    mission: dict,
+    *,
+    delivery_id: str,
+    run_id: str,
+    thread_id: str,
+    policy: MissionPolicy,
+) -> bool:
     """按交付/检查/验收条件判定并落 Mission completed；返回是否完成。"""
     with store.connection() as conn:
         checks = store.research_host.list_checks(conn, mission["id"], run_id=run_id)
@@ -92,37 +110,56 @@ def _finish_mission(store: Any, mission: dict, *, delivery_id: str, run_id: str,
         from taozhi.domain.research_host import Check, CheckOutcome, Delivery
 
         check_objects = [
-            Check(id=row["id"], mission_id=row["mission_id"], run_id=row["run_id"] or "",
-                  check_type=row["check_type"], outcome=CheckOutcome(row["outcome"]),
-                  subject=row["subject"] or "", coverage=row["coverage"] or {},
-                  evidence=tuple(row["evidence"] or []))
+            Check(
+                id=row["id"],
+                mission_id=row["mission_id"],
+                run_id=row["run_id"] or "",
+                check_type=row["check_type"],
+                outcome=CheckOutcome(row["outcome"]),
+                subject=row["subject"] or "",
+                coverage=row["coverage"] or {},
+                evidence=tuple(row["evidence"] or []),
+            )
             for row in checks
         ]
         delivery_obj = Delivery(
-            id=delivery["id"], mission_id=delivery["mission_id"], run_id=delivery["run_id"],
-            revision=delivery["revision"], status=DeliveryStatus(delivery["status"]),
-            summary=delivery["summary"], report_text=delivery["report_text"],
+            id=delivery["id"],
+            mission_id=delivery["mission_id"],
+            run_id=delivery["run_id"],
+            revision=delivery["revision"],
+            status=DeliveryStatus(delivery["status"]),
+            summary=delivery["summary"],
+            report_text=delivery["report_text"],
             self_check=tuple(delivery["self_check"] or []),
-            question_id=delivery["question_id"])
+            question_id=delivery["question_id"],
+        )
         from taozhi.domain.research_host import Acceptance, mission_delivered
 
         acceptance_obj = None
         if acceptance is not None:
             acceptance_obj = Acceptance(
-                id=acceptance["id"], mission_id=acceptance["mission_id"],
+                id=acceptance["id"],
+                mission_id=acceptance["mission_id"],
                 delivery_id=acceptance["delivery_id"],
                 delivery_revision=acceptance["delivery_revision"],
                 outcome=AcceptanceOutcome(acceptance["outcome"]),
                 checks=tuple(acceptance["checks"] or []),
-                evidence=tuple(acceptance["evidence"] or []))
-        if mission_delivered(policy=policy, delivery=delivery_obj, checks=check_objects,
-                             acceptance=acceptance_obj):
-            store.research_host.update_mission(conn, mission["id"], status=MissionStatus.COMPLETED.value)
+                evidence=tuple(acceptance["evidence"] or []),
+            )
+        if mission_delivered(
+            policy=policy, delivery=delivery_obj, checks=check_objects, acceptance=acceptance_obj
+        ):
+            store.research_host.update_mission(
+                conn, mission["id"], status=MissionStatus.COMPLETED.value
+            )
             store.research_host.append_event(
-                conn, tenant_id=mission["tenant_id"], thread_id=thread_id,
-                run_id=delivery["run_id"], event_type="mission_state",
-                payload={"mission_id": mission["id"],
-                         "status": MissionStatus.COMPLETED.value})
+                conn,
+                tenant_id=mission["tenant_id"],
+                thread_id=thread_id,
+                run_id=delivery["run_id"],
+                event_type="mission_state",
+                payload={"mission_id": mission["id"], "status": MissionStatus.COMPLETED.value},
+            )
             return True
     return False
 
@@ -141,7 +178,8 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         if run is None or (run["phase"] not in ("queued", "submitted") and not can_redeliver):
             try:
                 store.job_repo.mark_job_failed_or_cancelled(
-                    conn, job, "failed", "调研 Run 已结束或不可执行，拒绝重复执行")
+                    conn, job, "failed", "调研 Run 已结束或不可执行，拒绝重复执行"
+                )
             except Exception:
                 pass
             return
@@ -149,25 +187,36 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
             reclaim_fn = getattr(store.research_host, "reclaim_stale_inbox", None)
             if callable(reclaim_fn):
                 reclaim_fn(conn, run_id=run_id)
-            recovery_snapshot = run.get("recovery") if isinstance(run.get("recovery"), dict) else None
-        mission = (store.research_host.get_mission(conn, mission_id, for_update=True)
-                   if mission_id else None)
+            recovery_snapshot = (
+                run.get("recovery") if isinstance(run.get("recovery"), dict) else None
+            )
+        mission = (
+            store.research_host.get_mission(conn, mission_id, for_update=True)
+            if mission_id
+            else None
+        )
         if mission is None:
-            store.research_host.transition_run(conn, run_id, phase=RunPhase.ERROR.value,
-                                               error="Mission 不存在", job_id=job["id"])
+            store.research_host.transition_run(
+                conn, run_id, phase=RunPhase.ERROR.value, error="Mission 不存在", job_id=job["id"]
+            )
             return
         if mission["status"] == MissionStatus.STOPPED.value:
-            store.research_host.transition_run(conn, run_id, phase=RunPhase.CANCELLED.value,
-                                               job_id=job["id"])
+            store.research_host.transition_run(
+                conn, run_id, phase=RunPhase.CANCELLED.value, job_id=job["id"]
+            )
             return
-        store.research_host.transition_run(conn, run_id, phase=RunPhase.RUNNING.value,
-                                           job_id=job["id"], attempt=attempt)
+        store.research_host.transition_run(
+            conn, run_id, phase=RunPhase.RUNNING.value, job_id=job["id"], attempt=attempt
+        )
         policy = MissionPolicy.from_dict(mission["policy"])
         authorization = dict(mission["authorization_refs"] or {})
         confirmed = bool(authorization.get("confirmed"))
         confirmed_changed = False
         previous_delivery = store.research_host.latest_delivery(conn, mission_id)
-        if previous_delivery is not None and previous_delivery["status"] == DeliveryStatus.BLOCKED.value:
+        if (
+            previous_delivery is not None
+            and previous_delivery["status"] == DeliveryStatus.BLOCKED.value
+        ):
             if not confirmed:
                 confirmed_changed = True
             authorization = {**authorization, "confirmed": True}
@@ -196,29 +245,53 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         """把 Worker 阶段事件写入线程事件流并更新 Job 阶段。"""
         with store.connection() as conn:
             store.research_host.append_event(
-                conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
-                event_type="stage", payload={"stage": stage, "progress": int(progress)})
+                conn,
+                tenant_id=mission["tenant_id"],
+                thread_id=thread_id,
+                run_id=run_id,
+                event_type="stage",
+                payload={"stage": stage, "progress": int(progress)},
+            )
             try:
-                store.job_repo.update_job_stage(conn, job["tenant_id"], job["id"],
-                                                job["run_version"], stage, int(progress))
+                store.job_repo.update_job_stage(
+                    conn, job["tenant_id"], job["id"], job["run_version"], stage, int(progress)
+                )
             except Exception:
                 pass
 
     def delta(text: str | None) -> None:
         """把报告正文增量写入事件流。"""
         if text:
-            _emit(store, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
-                  event_type="result_delta", payload={"text": text})
+            _emit(
+                store,
+                tenant_id=mission["tenant_id"],
+                thread_id=thread_id,
+                run_id=run_id,
+                event_type="result_delta",
+                payload={"text": text},
+            )
 
     def reset_output() -> None:
         """模型回退撤回上一份草稿时发送显式 result_reset 事件。"""
-        _emit(store, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
-              event_type="result_reset", payload={"run_id": run_id})
+        _emit(
+            store,
+            tenant_id=mission["tenant_id"],
+            thread_id=thread_id,
+            run_id=run_id,
+            event_type="result_reset",
+            payload={"run_id": run_id},
+        )
 
     def working_memory(payload: dict) -> None:
         """把工作记忆快照写入线程事件流，供前端渲染任务步骤树。"""
-        _emit(store, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
-              event_type="working_memory", payload=payload)
+        _emit(
+            store,
+            tenant_id=mission["tenant_id"],
+            thread_id=thread_id,
+            run_id=run_id,
+            event_type="working_memory",
+            payload=payload,
+        )
 
     def save_recovery(snapshot: dict) -> None:
         """每轮结束后异步/轻量化保存增量恢复快照至 research_runs.recovery。"""
@@ -241,15 +314,23 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         with store.connection() as conn:
             current = store.research_host.get_run(conn, run_id)
             row = store.research_host.get_mission(conn, mission_id)
-            return (current is None or current["phase"] == RunPhase.CANCELLED.value
-                    or row is None or row["status"] == MissionStatus.STOPPED.value)
+            return (
+                current is None
+                or current["phase"] == RunPhase.CANCELLED.value
+                or row is None
+                or row["status"] == MissionStatus.STOPPED.value
+            )
 
     def fetch_steering() -> list[str]:
         """在运行中继续认领新到消息，作为动态干预返回。"""
         return _claim_steering(store, thread_id, run_id)
 
-    board = TaskBoard(store=store, tenant_id=mission["tenant_id"], job_id=job["id"],
-                      run_version=int(job["run_version"]))
+    board = TaskBoard(
+        store=store,
+        tenant_id=mission["tenant_id"],
+        job_id=job["id"],
+        run_version=int(job["run_version"]),
+    )
     try:
         with use_task_board(board), use_tool_principal(principal), store.checkpointer() as saver:
             result = execute_autonomous_agents(
@@ -280,16 +361,24 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
             )
     except Exception as exc:
         with store.connection() as conn:
-            store.research_host.transition_run(conn, run_id, phase=RunPhase.ERROR.value,
-                                               error=str(exc)[:500])
+            store.research_host.transition_run(
+                conn, run_id, phase=RunPhase.ERROR.value, error=str(exc)[:500]
+            )
             store.research_host.append_event(
-                conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
+                conn,
+                tenant_id=mission["tenant_id"],
+                thread_id=thread_id,
+                run_id=run_id,
                 event_type="run_state",
-                payload={"run_id": run_id, "phase": RunPhase.ERROR.value})
+                payload={"run_id": run_id, "phase": RunPhase.ERROR.value},
+            )
             try:
                 store.job_repo.mark_job_failed_or_cancelled(
-                    conn, job, "cancelled" if check_cancel() else "failed",
-                    "调研执行失败，请重试或联系管理员")
+                    conn,
+                    job,
+                    "cancelled" if check_cancel() else "failed",
+                    "调研执行失败，请重试或联系管理员",
+                )
             except Exception:
                 pass
         raise
@@ -305,7 +394,8 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
 
     failed_check_reasons = [
         f"自检未通过({c.check_type}): {c.coverage}"
-        for c in checks if c.outcome == CheckOutcome.FAIL
+        for c in checks
+        if c.outcome == CheckOutcome.FAIL
     ]
     acceptance_failed = (
         acceptance_result is not None and acceptance_result[0] == AcceptanceOutcome.FAIL
@@ -318,7 +408,11 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         emit_event("自检与验收发现缺口，正在执行定向修订复核", 88)
         reset_output()
         try:
-            with use_task_board(board), use_tool_principal(principal), store.checkpointer() as saver:
+            with (
+                use_task_board(board),
+                use_tool_principal(principal),
+                store.checkpointer() as saver,
+            ):
                 revised = execute_autonomous_agents(
                     keyword=mission["title"] or mission["original_request"],
                     user_query=mission["original_request"],
@@ -387,47 +481,88 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
         )
         for check in checks:
             store.research_host.insert_check(
-                conn, id=store.research_host.new_id("check"), mission_id=mission_id, run_id=run_id,
-                check_type=check.check_type, subject=check.subject,
-                outcome=check.outcome.value, coverage=check.coverage,
-                evidence=list(check.evidence), measurement_version="")
+                conn,
+                id=store.research_host.new_id("check"),
+                mission_id=mission_id,
+                run_id=run_id,
+                check_type=check.check_type,
+                subject=check.subject,
+                outcome=check.outcome.value,
+                coverage=check.coverage,
+                evidence=list(check.evidence),
+                measurement_version="",
+            )
         if question_id:
             store.research_host.append_event(
-                conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
+                conn,
+                tenant_id=mission["tenant_id"],
+                thread_id=thread_id,
+                run_id=run_id,
                 event_type="delivery",
-                payload={"mission_id": mission_id, "delivery_id": delivery_id,
-                         "status": status, "question_id": question_id,
-                         "question": "报告已生成，请确认是否交付。"})
+                payload={
+                    "mission_id": mission_id,
+                    "delivery_id": delivery_id,
+                    "status": status,
+                    "question_id": question_id,
+                    "question": "报告已生成，请确认是否交付。",
+                },
+            )
         elif status == DeliveryStatus.READY.value:
             store.research_host.append_event(
-                conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
+                conn,
+                tenant_id=mission["tenant_id"],
+                thread_id=thread_id,
+                run_id=run_id,
                 event_type="delivery",
-                payload={"mission_id": mission_id, "delivery_id": delivery_id,
-                         "status": status})
+                payload={"mission_id": mission_id, "delivery_id": delivery_id, "status": status},
+            )
 
     if status == DeliveryStatus.READY.value:
         if acceptance_result is not None:
             outcome, reason, findings = acceptance_result
             with store.connection() as conn:
                 store.research_host.insert_acceptance(
-                    conn, id=store.research_host.new_id("accept"), mission_id=mission_id,
-                    delivery_id=delivery_id, delivery_revision=revision,
+                    conn,
+                    id=store.research_host.new_id("accept"),
+                    mission_id=mission_id,
+                    delivery_id=delivery_id,
+                    delivery_revision=revision,
                     outcome=outcome.value,
-                    checks=[{"reason": reason, "findings": findings}], evidence=[])
+                    checks=[{"reason": reason, "findings": findings}],
+                    evidence=[],
+                )
                 store.research_host.append_event(
-                    conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
+                    conn,
+                    tenant_id=mission["tenant_id"],
+                    thread_id=thread_id,
+                    run_id=run_id,
                     event_type="acceptance",
-                    payload={"mission_id": mission_id, "delivery_id": delivery_id,
-                             "outcome": outcome.value})
-        _finish_mission(store, mission, delivery_id=delivery_id, run_id=run_id,
-                        thread_id=thread_id, policy=policy)
+                    payload={
+                        "mission_id": mission_id,
+                        "delivery_id": delivery_id,
+                        "outcome": outcome.value,
+                    },
+                )
+        _finish_mission(
+            store,
+            mission,
+            delivery_id=delivery_id,
+            run_id=run_id,
+            thread_id=thread_id,
+            policy=policy,
+        )
 
-    phase = (RunPhase.INTERRUPTED.value if question_id else RunPhase.SUCCEEDED.value)
+    phase = RunPhase.INTERRUPTED.value if question_id else RunPhase.SUCCEEDED.value
     with store.connection() as conn:
         store.research_host.transition_run(conn, run_id, phase=phase)
         store.research_host.append_event(
-            conn, tenant_id=mission["tenant_id"], thread_id=thread_id, run_id=run_id,
-            event_type="run_state", payload={"run_id": run_id, "phase": phase})
+            conn,
+            tenant_id=mission["tenant_id"],
+            thread_id=thread_id,
+            run_id=run_id,
+            event_type="run_state",
+            payload={"run_id": run_id, "phase": phase},
+        )
         has_pending_fn = getattr(store.research_host, "has_pending_inbox", None)
         latest_mission = store.research_host.get_mission(conn, mission_id)
         if (
@@ -449,8 +584,13 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
             )
         try:
             store.job_repo.complete_job(
-                conn, tenant_id=job["tenant_id"], job_id=job["id"], run_version=job["run_version"],
-                state="completed", stage="调研报告已生成" if ready else "调研未产出报告",
-                result={"report": report, "mission_id": mission_id, "delivery_id": delivery_id})
+                conn,
+                tenant_id=job["tenant_id"],
+                job_id=job["id"],
+                run_version=job["run_version"],
+                state="completed",
+                stage="调研报告已生成" if ready else "调研未产出报告",
+                result={"report": report, "mission_id": mission_id, "delivery_id": delivery_id},
+            )
         except Exception:
             pass

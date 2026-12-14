@@ -1,15 +1,16 @@
 """智能调研无假文案与自治多智能体真实可审计事件流验收测试。"""
+
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+from research_support import scripted, tool_call
 
 from taozhi.application.research.graph import execute_autonomous_agents
-from research_support import scripted, tool_call
-from taozhi.infrastructure.observability.tracing import job_trace
 from taozhi.domain.ai.types import Model, StreamEvent, Usage
+from taozhi.infrastructure.observability.tracing import job_trace
 
 
 def test_zero_fake_copy_in_research_workflow():
@@ -44,11 +45,17 @@ def test_zero_fake_copy_in_research_workflow():
                     continue
                 if isinstance(stage_node, ast.Constant) and isinstance(stage_node.value, str):
                     text = stage_node.value
-                elif isinstance(stage_node, ast.JoinedStr) and stage_node.values and isinstance(stage_node.values[0], ast.Constant):
+                elif (
+                    isinstance(stage_node, ast.JoinedStr)
+                    and stage_node.values
+                    and isinstance(stage_node.values[0], ast.Constant)
+                ):
                     text = str(stage_node.values[0].value)
                 else:
                     continue
-                assert any(text.startswith(prefix) for prefix in allowed_prefixes), f"发现未规范的事件输出: {text}"
+                assert any(text.startswith(prefix) for prefix in allowed_prefixes), (
+                    f"发现未规范的事件输出: {text}"
+                )
 
 
 def test_pipeline_a_events_emitted_during_research(research_llm):
@@ -73,26 +80,41 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
                 "spawn_subagent",
                 reason="派发全网舆情子智能体收集测评",
                 outline=["市场概况", "消费者痛点", "选品建议"],
-                subtasks=[{
-                    "role": "research.market_intelligence",
-                    "goal": "采集测试保温杯全网评价",
-                    "suggested_tools": ["search_web"],
-                    "seed_queries": ["测试保温杯"],
-                    "channel_hint": "web",
-                }],
+                subtasks=[
+                    {
+                        "role": "research.market_intelligence",
+                        "goal": "采集测试保温杯全网评价",
+                        "suggested_tools": ["search_web"],
+                        "seed_queries": ["测试保温杯"],
+                        "channel_hint": "web",
+                    }
+                ],
             ),
-            tool_call("finalize_report", reason="证据足够生成研报",
-                      outline=["市场概况", "消费者痛点", "选品建议"]),
+            tool_call(
+                "finalize_report",
+                reason="证据足够生成研报",
+                outline=["市场概况", "消费者痛点", "选品建议"],
+            ),
         ],
         subagent=[
             tool_call("search_web", query="测试保温杯"),
-            tool_call("submit_findings", findings_summary="全网主流保温杯定价 69-129 元。",
-                      key_metrics=["69-129元"]),
+            tool_call(
+                "submit_findings",
+                findings_summary="全网主流保温杯定价 69-129 元。",
+                key_metrics=["69-129元"],
+            ),
         ],
     )
     deltas = []
-    model_obj = Model(id="report-test", name="report-test", provider="taozhi",
-                      api="openai-completions", base_url="", context_window=8192, max_tokens=1024)
+    model_obj = Model(
+        id="report-test",
+        name="report-test",
+        provider="taozhi",
+        api="openai-completions",
+        base_url="",
+        context_window=8192,
+        max_tokens=1024,
+    )
 
     class FakeModels:
         """报告合成阶段的模型流替身。"""
@@ -106,7 +128,9 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
             assert model == model_obj
             yield StreamEvent(type="text_delta", delta="# 测试保温杯市场调研报告")
             yield StreamEvent(type="text_delta", delta="\n\n## 1. 市场概览\n需求旺盛。")
-            yield StreamEvent(type="done", usage=Usage(input_tokens=15, output_tokens=4, total_tokens=19))
+            yield StreamEvent(
+                type="done", usage=Usage(input_tokens=15, output_tokens=4, total_tokens=19)
+            )
 
     spans = []
 
@@ -116,7 +140,10 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
         research_llm(mock_llm, reporter=False),
         patch("taozhi.infrastructure.ai.runtime.build_default_models", return_value=FakeModels()),
     ):
-        with patch("taozhi.infrastructure.tools.search_web.search_web", return_value=[{"title": "保温杯测评", "snippet": "主流69元" + "x" * 2000}]):
+        with patch(
+            "taozhi.infrastructure.tools.search_web.search_web",
+            return_value=[{"title": "保温杯测评", "snippet": "主流69元" + "x" * 2000}],
+        ):
             result = execute_autonomous_agents(
                 keyword="测试保温杯",
                 job_id="research_1",
@@ -131,7 +158,10 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
         (s for s in completed.values() if s["name"] == "research.orchestrator"),
         key=lambda s: s["started_at"],
     )
-    assert [s["attributes"]["research.next_action"] for s in coordinators] == ["dispatch_subagents", "synthesizer"]
+    assert [s["attributes"]["research.next_action"] for s in coordinators] == [
+        "dispatch_subagents",
+        "synthesizer",
+    ]
     assert coordinators[0]["attributes"]["research.dispatched_count"] == 1
     assert "research.dispatched_count" not in coordinators[1]["attributes"]
     tool = next(s for s in completed.values() if s["name"] == "mcp.call_tool")
@@ -145,7 +175,7 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
     assert tool["attributes"]["tool.dispatched"] is True
     assert result_agents["research.market_intelligence"]["tools"][0]["dispatched"] is True
     assert not result_agents["research.synthesizer"]["tools"]
-    model, = [s for s in completed.values() if s["kind"] == "LLM"]
+    (model,) = [s for s in completed.values() if s["kind"] == "LLM"]
     report_agent = completed[model["parent_span_id"]]
     assert model["attributes"]["llm.token_count.total"] == 19
     assert report_agent["attributes"]["agent.name"] == "research.synthesizer"
@@ -155,23 +185,41 @@ def test_pipeline_a_events_emitted_during_research(research_llm):
         by_name.setdefault(recorded["name"], []).append(recorded)
     assert "context.prepare_subagent" not in by_name
     coordinator_contexts = sorted(
-        by_name["context.prepare_coordinator"], key=lambda s: s["started_at"])
+        by_name["context.prepare_coordinator"], key=lambda s: s["started_at"]
+    )
     assert {s["attributes"]["context.evidence_count"] for s in coordinator_contexts} == {0, 1}
-    trim, = by_name["context.trim_observation"]
+    (trim,) = by_name["context.trim_observation"]
     assert trim["parent_span_id"] == branch["span_id"]
-    assert trim["attributes"]["context.input_chars"] > trim["attributes"]["context.output_chars"] == 1500
-    permission, = by_name["research.authorize_tool"]
-    assert permission["parent_span_id"] == branch["span_id"] and permission["ended_at"] <= tool["started_at"]
-    report_context, = by_name["context.prepare_report"]
-    assert report_context["parent_span_id"] == report_agent["span_id"] and report_context["ended_at"] <= model["started_at"]
+    assert (
+        trim["attributes"]["context.input_chars"]
+        > trim["attributes"]["context.output_chars"]
+        == 1500
+    )
+    (permission,) = by_name["research.authorize_tool"]
+    assert (
+        permission["parent_span_id"] == branch["span_id"]
+        and permission["ended_at"] <= tool["started_at"]
+    )
+    (report_context,) = by_name["context.prepare_report"]
+    assert (
+        report_context["parent_span_id"] == report_agent["span_id"]
+        and report_context["ended_at"] <= model["started_at"]
+    )
     assert report_context["attributes"]["context.evidence_count"] == 1
     assert "需求旺盛" not in str(spans) and "主流69元" not in str(spans)
-    assert completed[branch["parent_span_id"]]["name"] in ("worker.research", "research.orchestrator")
+    assert completed[branch["parent_span_id"]]["name"] in (
+        "worker.research",
+        "research.orchestrator",
+    )
     root = next(s for s in completed.values() if s["parent_span_id"] is None)
     assert root["name"] == "task.research"
     assert {s["trace_id"] for s in spans} == {result["trace_id"]}
     assert len(captured_stages) >= 4
-    assert "".join(deltas) == result["report"] == "# 测试保温杯市场调研报告\n\n## 1. 市场概览\n需求旺盛。"
+    assert (
+        "".join(deltas)
+        == result["report"]
+        == "# 测试保温杯市场调研报告\n\n## 1. 市场概览\n需求旺盛。"
+    )
     agent_starts = [s for s in captured_stages if s.startswith("[agent_start]")]
     assert len(agent_starts) >= 1
     assert "调研协调员" in agent_starts[0]
@@ -194,6 +242,8 @@ def test_zero_fake_thinking_in_frontend():
         )
     }
 
-    assert all("thinkingLogs" not in text and "thinking_logs" not in text for text in contents.values())
+    assert all(
+        "thinkingLogs" not in text and "thinking_logs" not in text for text in contents.values()
+    )
     assert "events: []" in contents["researchChatHelpers.ts"]
     assert "turns.value = res.turns" in contents["useResearchChat.ts"]

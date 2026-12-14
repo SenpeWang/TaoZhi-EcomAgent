@@ -1,4 +1,5 @@
 """企业知识缺口汇总、处理流转与回归评测草案接口。"""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Query

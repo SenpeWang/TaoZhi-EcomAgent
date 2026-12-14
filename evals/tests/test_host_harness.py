@@ -1,4 +1,5 @@
 """Host 全链路挂架：live 编排替身、观测投影与合成回放契约。"""
+
 from __future__ import annotations
 
 import time
@@ -6,7 +7,6 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
-
 from evals.agent_eval.harness import AgentEvalHarness, AgentRunResult
 from evals.agent_eval.host_harness import (
     HostEvalHarness,
@@ -18,8 +18,12 @@ from evals.agent_eval.judges import evaluate_case
 from evals.agent_eval.reporting import case_record, group_metrics
 
 HOST_FIELDS = (
-    "route_decision", "mission_id", "run_phases",
-    "delivery_status", "acceptance_outcome", "operation_count",
+    "route_decision",
+    "mission_id",
+    "run_phases",
+    "delivery_status",
+    "acceptance_outcome",
+    "operation_count",
 )
 
 CASE = {
@@ -53,19 +57,31 @@ RUN_RESULT = {
     "trace_id": "a" * 32,
     "stop_reason": "completed",
     "model_calls": 9,
-    "subagents": [{
-        "role": "research.market_intelligence",
-        "status": "completed",
-        "tools": [{
-            "name": "search_web", "parameters": {"query": "MC-500"},
-            "dispatched": True, "status": "ok", "data_count": 3,
-            "result_summary": "3 条结果",
-        }],
-    }],
-    "evidence_pool": [{
-        "evidence_id": "ev_1", "role": "research.market_intelligence", "status": "ok",
-        "summary": "主流报价 120mm 切幅", "platform_items": {"web": [{"url": "https://example.com/a"}]},
-    }],
+    "subagents": [
+        {
+            "role": "research.market_intelligence",
+            "status": "completed",
+            "tools": [
+                {
+                    "name": "search_web",
+                    "parameters": {"query": "MC-500"},
+                    "dispatched": True,
+                    "status": "ok",
+                    "data_count": 3,
+                    "result_summary": "3 条结果",
+                }
+            ],
+        }
+    ],
+    "evidence_pool": [
+        {
+            "evidence_id": "ev_1",
+            "role": "research.market_intelligence",
+            "status": "ok",
+            "summary": "主流报价 120mm 切幅",
+            "platform_items": {"web": [{"url": "https://example.com/a"}]},
+        }
+    ],
 }
 
 
@@ -81,8 +97,12 @@ def _observation(**overrides: object) -> dict:
     observation = {
         "route_decision": "accept",
         "mission": {"mission_id": "mission_1", "status": "completed"},
-        "run": {"run_id": "run_worker", "phase": "succeeded", "error": "",
-                "result": dict(RUN_RESULT)},
+        "run": {
+            "run_id": "run_worker",
+            "phase": "succeeded",
+            "error": "",
+            "result": dict(RUN_RESULT),
+        },
         "run_phases": ["submitted", "running", "succeeded"],
         "delivery": {"status": "ready"},
         "checks": [dict(check) for check in CHECKS],
@@ -108,9 +128,13 @@ def _record(**overrides: object) -> dict:
 class _FakeGateway:
     """记录调用顺序并返回预置观测的 Host 网关替身。"""
 
-    def __init__(self, observation: dict | None = None, *,
-                 submit_error: Exception | None = None,
-                 execute_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        observation: dict | None = None,
+        *,
+        submit_error: Exception | None = None,
+        execute_error: Exception | None = None,
+    ) -> None:
         """初始化替身网关。
 
         Args:
@@ -136,8 +160,12 @@ class _FakeGateway:
         self.submitted = case
         if self.submit_error is not None:
             raise self.submit_error
-        return {"conversation_id": "conv_1", "thread_id": "thread_1",
-                "run_id": "run_router", "message_id": "msg_1"}
+        return {
+            "conversation_id": "conv_1",
+            "thread_id": "thread_1",
+            "run_id": "run_router",
+            "message_id": "msg_1",
+        }
 
     def execute(self, identity: dict) -> dict:
         """记录路由身份并返回预置观测。
@@ -178,7 +206,10 @@ def test_host_observation_projects_route_mission_delivery_acceptance_and_ledger(
     assert result.tool_trace_complete
     assert [call["tool_name"] for call in result.tool_calls] == ["search_web"]
     assert result.token_usage == {
-        "model_calls": 9, "measured_calls": 0, "prompt_tokens": None, "completion_tokens": None,
+        "model_calls": 9,
+        "measured_calls": 0,
+        "prompt_tokens": None,
+        "completion_tokens": None,
     }
 
 
@@ -186,21 +217,37 @@ def test_observed_token_usage_is_preserved_and_not_rounded():
     """Run 结果携带实测 Token 时按 harness 同口径保留，不补零也不改写。"""
     raw = dict(RUN_RESULT)
     raw["token_usage"] = {
-        "model_calls": 4, "measured_calls": 3, "prompt_tokens": 1200, "completion_tokens": 340,
+        "model_calls": 4,
+        "measured_calls": 3,
+        "prompt_tokens": 1200,
+        "completion_tokens": 340,
     }
-    result = HostEvalHarness(gateway=_FakeGateway(
-        _observation(run={"run_id": "run_worker", "phase": "succeeded", "error": "",
-                          "result": raw}))).run(CASE)
+    result = HostEvalHarness(
+        gateway=_FakeGateway(
+            _observation(
+                run={"run_id": "run_worker", "phase": "succeeded", "error": "", "result": raw}
+            )
+        )
+    ).run(CASE)
     assert result.token_usage == {
-        "model_calls": 4, "measured_calls": 3, "prompt_tokens": 1200, "completion_tokens": 340,
+        "model_calls": 4,
+        "measured_calls": 3,
+        "prompt_tokens": 1200,
+        "completion_tokens": 340,
     }
 
 
 def test_routing_only_observation_keeps_host_fields_unknown():
     """路由只忽略或反问时没有 Worker Run，Host 字段保持未知而不是伪造交付。"""
     observation = {
-        "route_decision": "ignore", "mission": None, "run": None, "run_phases": None,
-        "delivery": None, "checks": [], "acceptance": None, "operations": [],
+        "route_decision": "ignore",
+        "mission": None,
+        "run": None,
+        "run_phases": None,
+        "delivery": None,
+        "checks": [],
+        "acceptance": None,
+        "operations": [],
     }
     result = HostEvalHarness(gateway=_FakeGateway(observation)).run(CASE)
     assert result.route_decision == "ignore"
@@ -220,7 +267,10 @@ def test_failed_worker_run_reports_real_error_without_delivery():
     observation = _observation(
         run={"run_id": "run_worker", "phase": "error", "error": "模型调用超时", "result": {}},
         run_phases=["submitted", "running", "error"],
-        delivery=None, checks=[], acceptance=None, operations=[],
+        delivery=None,
+        checks=[],
+        acceptance=None,
+        operations=[],
     )
     result = HostEvalHarness(gateway=_FakeGateway(observation)).run(CASE)
     assert result.system_status == "FAILED"
@@ -240,7 +290,8 @@ def test_gateway_failures_are_typed_without_fabricated_host_fields(error):
         error: 注入的网关异常。
     """
     gateway = _FakeGateway(
-        _observation(), submit_error=error if isinstance(error, RuntimeError) else None,
+        _observation(),
+        submit_error=error if isinstance(error, RuntimeError) else None,
         execute_error=error if isinstance(error, TimeoutError) else None,
     )
     result = HostEvalHarness(gateway=gateway).run(CASE)
@@ -256,18 +307,26 @@ def test_host_harness_rejects_steering_and_graph_synthetic_cases():
     """Host 挂架不冒充尚未支持的运行中干预，也不吞掉 graph 级合成用例。"""
     with pytest.raises(ValueError, match="运行中干预"):
         HostEvalHarness(gateway=_FakeGateway(_observation())).run(
-            {**CASE, "steering": ["只查新型号"]})
+            {**CASE, "steering": ["只查新型号"]}
+        )
     with pytest.raises(ValueError, match="合成执行记录"):
         HostEvalHarness(gateway=_FakeGateway(_observation())).run(
-            {**CASE, "execution_mode": "synthetic_trace_regrade"})
+            {**CASE, "execution_mode": "synthetic_trace_regrade"}
+        )
 
 
 def test_replay_host_record_projects_marked_synthetic_observation():
     """带合成来源标记的 Host 记录可离线重评，字段与 live 投影一致。"""
     replayed = HostEvalHarness.replay(CASE, _record())
     live = HostEvalHarness(gateway=_FakeGateway(_observation())).run(CASE)
-    for field in HOST_FIELDS + ("report", "system_status", "trace_id", "evidence_ids",
-                                "tool_trace_complete", "token_usage"):
+    for field in HOST_FIELDS + (
+        "report",
+        "system_status",
+        "trace_id",
+        "evidence_ids",
+        "tool_trace_complete",
+        "token_usage",
+    ):
         assert getattr(replayed, field) == getattr(live, field), field
     assert replayed.elapsed == 12.5
 
@@ -305,6 +364,7 @@ def _mutate_run(**changes: object):
     Returns:
         接受记录并返回新记录的变异函数。
     """
+
     def apply(record: dict) -> dict:
         """生成 run 字段被覆盖后的新记录。
 
@@ -315,6 +375,7 @@ def _mutate_run(**changes: object):
             变异后的记录。
         """
         return {**record, "run": {**record["run"], **changes}}
+
     return apply
 
 
@@ -327,6 +388,7 @@ def _drop(key: str):
     Returns:
         接受记录并返回新记录的变异函数。
     """
+
     def apply(record: dict) -> dict:
         """生成删除指定字段后的新记录。
 
@@ -337,31 +399,38 @@ def _drop(key: str):
             变异后的记录。
         """
         return {key_: value for key_, value in record.items() if key_ != key}
+
     return apply
 
 
-@pytest.mark.parametrize("mutator", [
-    _mutate_run(phase="done"),
-    lambda record: {**record, "run": None},
-    _mutate_run(result=None),
-    lambda record: {**record, "unknown_observation": None},
-    lambda record: {**record, "route_decision": "assign_mission"},
-    lambda record: {**record, "run_phases": ["submitted", "running"]},
-    lambda record: {**record, "run_phases": []},
-    lambda record: {**record, "run_phases": ["submitted", "submitted", "succeeded"]},
-    _drop("run_phases"),
-    lambda record: {**record, "delivery": {"status": "success"}},
-    lambda record: {**record, "checks": [{"check_type": "unknown_check", "outcome": "pass"}]},
-    lambda record: {**record, "checks": [{"check_type": "citation_grounded", "outcome": "passed"}]},
-    _drop("checks"),
-    lambda record: {**record, "acceptance": {"outcome": "ok"}},
-    _drop("delivery"),
-    lambda record: {**record, "operations": [{"name": "search_web"}]},
-    _drop("operations"),
-    lambda record: {**record, "mission": None},
-    lambda record: {**record, "mission": {"mission_id": "", "status": "completed"}},
-    lambda record: {**record, "mission": {"mission_id": "mission_1", "status": "done"}},
-])
+@pytest.mark.parametrize(
+    "mutator",
+    [
+        _mutate_run(phase="done"),
+        lambda record: {**record, "run": None},
+        _mutate_run(result=None),
+        lambda record: {**record, "unknown_observation": None},
+        lambda record: {**record, "route_decision": "assign_mission"},
+        lambda record: {**record, "run_phases": ["submitted", "running"]},
+        lambda record: {**record, "run_phases": []},
+        lambda record: {**record, "run_phases": ["submitted", "submitted", "succeeded"]},
+        _drop("run_phases"),
+        lambda record: {**record, "delivery": {"status": "success"}},
+        lambda record: {**record, "checks": [{"check_type": "unknown_check", "outcome": "pass"}]},
+        lambda record: {
+            **record,
+            "checks": [{"check_type": "citation_grounded", "outcome": "passed"}],
+        },
+        _drop("checks"),
+        lambda record: {**record, "acceptance": {"outcome": "ok"}},
+        _drop("delivery"),
+        lambda record: {**record, "operations": [{"name": "search_web"}]},
+        _drop("operations"),
+        lambda record: {**record, "mission": None},
+        lambda record: {**record, "mission": {"mission_id": "", "status": "completed"}},
+        lambda record: {**record, "mission": {"mission_id": "mission_1", "status": "done"}},
+    ],
+)
 def test_replay_host_record_rejects_malformed_observations(mutator):
     """观测字段非法或跨字段矛盾时，回放必须在评分前失败。
 
@@ -378,12 +447,18 @@ def test_host_fields_stay_out_of_the_existing_report_schema():
     case = {**CASE, "min_chars": 80}
     record = case_record(case, host_result, evaluate_case(case, host_result))
     graph_result = AgentRunResult(
-        report=host_result.report, system_status=host_result.system_status,
-        tool_calls=host_result.tool_calls, subagents_count=host_result.subagents_count,
-        elapsed=host_result.elapsed, trace_id=host_result.trace_id,
-        evidence_ids=host_result.evidence_ids, token_usage=host_result.token_usage,
-        stop_reason=host_result.stop_reason, tool_trace_complete=host_result.tool_trace_complete,
-        subagent_roles=host_result.subagent_roles, evidence_roles=host_result.evidence_roles,
+        report=host_result.report,
+        system_status=host_result.system_status,
+        tool_calls=host_result.tool_calls,
+        subagents_count=host_result.subagents_count,
+        elapsed=host_result.elapsed,
+        trace_id=host_result.trace_id,
+        evidence_ids=host_result.evidence_ids,
+        token_usage=host_result.token_usage,
+        stop_reason=host_result.stop_reason,
+        tool_trace_complete=host_result.tool_trace_complete,
+        subagent_roles=host_result.subagent_roles,
+        evidence_roles=host_result.evidence_roles,
     )
     graph_record = case_record(case, graph_result, evaluate_case(case, graph_result))
     assert set(record) == set(graph_record)
@@ -429,8 +504,13 @@ class _HostRepoFake:
 
     def get_run(self, conn, run_id, for_update=False):
         """返回固定 Worker Run。"""
-        return {"id": "run_worker", "thread_id": "thread_1", "phase": "succeeded",
-                "error": "", "result": {"report": "合成报告", "model_calls": 2}}
+        return {
+            "id": "run_worker",
+            "thread_id": "thread_1",
+            "phase": "succeeded",
+            "error": "",
+            "result": {"report": "合成报告", "model_calls": 2},
+        }
 
     def list_events(self, conn, thread_id, after_id=0, limit=200):
         """返回含真实阶段事件的线程事件。"""
@@ -495,7 +575,8 @@ class _LiveStoreFake:
         self.research_host.decision = decision
         self.job_repo = _JobRepoFake()
         self.access = SimpleNamespace(
-            load_principal=lambda conn, user_id: {"principal_id": user_id})
+            load_principal=lambda conn, user_id: {"principal_id": user_id}
+        )
         self.queries: list[tuple] = []
 
     def connection(self):
@@ -513,6 +594,7 @@ def test_live_gateway_selects_submitted_worker_run_only():
 
 def test_live_gateway_job_lookup_rejects_missing_run_or_job():
     """Run 不存在或未绑定 Job 时同步执行入口直接失败，不继续调度。"""
+
     class _MissingRun(_HostRepoFake):
         """模拟 Run 记录缺失的 Host 仓储替身。"""
 
@@ -539,14 +621,16 @@ def test_live_gateway_observe_normalizes_real_read_paths():
     gateway._store = _LiveStoreFake(decision={"decision": "accept"})
     gateway._principal = SimpleNamespace(tenant_id="tenant_test", id="user_owner")
     observation = gateway._observe(
-        {"message_id": "msg_1", "conversation_id": "conv_1"}, "run_worker")
+        {"message_id": "msg_1", "conversation_id": "conv_1"}, "run_worker"
+    )
     assert observation["route_decision"] == "accept"
     assert observation["mission"] == {"mission_id": "mission_1", "status": "completed"}
     assert observation["run_phases"] == ["submitted", "running", "succeeded"]
     assert observation["delivery"] == {"status": "ready"}
     assert observation["acceptance"] == {"outcome": "pass"}
     assert observation["operations"] == [
-        {"tool_name": "search_web"}, {"tool_name": "search_1688"},
+        {"tool_name": "search_web"},
+        {"tool_name": "search_1688"},
     ]
     result = _project_host_observation(CASE, observation, elapsed=1.0)
     assert result.mission_id == "mission_1"
@@ -559,8 +643,7 @@ def test_live_gateway_observe_prefers_router_target_mission():
     gateway = LiveHostGateway()
     gateway._store = _LiveStoreFake(decision={"decision": "stop", "mission_id": "mission_old"})
     gateway._principal = SimpleNamespace(tenant_id="tenant_test", id="user_owner")
-    observation = gateway._observe(
-        {"message_id": "msg_1", "conversation_id": "conv_1"}, None)
+    observation = gateway._observe({"message_id": "msg_1", "conversation_id": "conv_1"}, None)
     assert observation["route_decision"] == "stop"
     assert observation["mission"] == {"mission_id": "mission_old", "status": "stopped"}
     assert observation["run"] is None and observation["run_phases"] is None
@@ -586,8 +669,9 @@ def test_live_gateway_loads_principal_from_configured_account(monkeypatch):
             super().__init__()
             self.research_host = self._Repo()
 
-    monkeypatch.setattr("taozhi.config.load_config",
-                        lambda: SimpleNamespace(tenant_code="tenant_test"))
+    monkeypatch.setattr(
+        "taozhi.config.load_config", lambda: SimpleNamespace(tenant_code="tenant_test")
+    )
     gateway = LiveHostGateway()
     gateway._store = _AccountStore()
     assert gateway._load_principal() == {"principal_id": "user_owner"}
@@ -628,8 +712,12 @@ def test_harness_elapsed_is_measured_when_run_result_has_no_elapsed():
     raw = dict(RUN_RESULT)
     raw.pop("elapsed")
     started = time.perf_counter()
-    result = HostEvalHarness(gateway=_FakeGateway(
-        _observation(run={"run_id": "run_worker", "phase": "succeeded", "error": "",
-                          "result": raw}))).run(CASE)
+    result = HostEvalHarness(
+        gateway=_FakeGateway(
+            _observation(
+                run={"run_id": "run_worker", "phase": "succeeded", "error": "", "result": raw}
+            )
+        )
+    ).run(CASE)
     assert result.elapsed is not None and result.elapsed >= 0
     assert result.elapsed <= time.perf_counter() - started + 1.0

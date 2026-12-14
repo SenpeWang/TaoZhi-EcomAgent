@@ -1,9 +1,10 @@
 """DOCX 原件转 HTML 片段：保留标题层级、段落、列表与表格，文本全部转义。"""
+
 from __future__ import annotations
 
 import html
 import io
-from typing import Iterator
+from collections.abc import Iterator
 
 from docx import Document
 from docx.document import Document as DocumentType

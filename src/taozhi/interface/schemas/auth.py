@@ -1,4 +1,5 @@
 """认证与口令修改请求模型。"""
+
 from __future__ import annotations
 
 from pydantic import Field

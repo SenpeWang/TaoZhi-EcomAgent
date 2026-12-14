@@ -1,9 +1,11 @@
 """OpenAI-compatible Provider：把 OpenAI Chat Completions 归一为 StreamEvent。"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
-from typing import Any, Callable, Iterator
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from typing import Any
 
 from taozhi.domain.ai.types import (
     AssistantMessage,
@@ -35,7 +37,9 @@ class ProviderConfig:
 class OpenAICompatibleProvider:
     """一个 Provider 对应一个 OpenAI-compatible 端点。"""
 
-    def __init__(self, config: ProviderConfig, *, client_factory: Callable[[], Any] | None = None) -> None:
+    def __init__(
+        self, config: ProviderConfig, *, client_factory: Callable[[], Any] | None = None
+    ) -> None:
         """保存配置；client_factory 便于测试与组合根注入。"""
         self.id = config.id
         self.name = config.name
@@ -140,7 +144,9 @@ class OpenAICompatibleProvider:
                 arguments = self._parse_tool_arguments(buffer["arguments"])
                 yield StreamEvent(
                     type="tool_call",
-                    tool_call=ToolCall(id=buffer["id"] or f"call_{index}", name=buffer["name"], arguments=arguments),
+                    tool_call=ToolCall(
+                        id=buffer["id"] or f"call_{index}", name=buffer["name"], arguments=arguments
+                    ),
                 )
             yield StreamEvent(type="done", usage=usage)
         except Exception as exc:
@@ -164,18 +170,20 @@ class OpenAICompatibleProvider:
             calls = []
             for index, call in enumerate(getattr(message, "tool_calls", None) or []):
                 function = getattr(call, "function", None)
-                calls.append(ToolCall(
-                    id=str(getattr(call, "id", None) or f"call_{index}"),
-                    name=str(getattr(function, "name", None) or ""),
-                    arguments=self._parse_tool_arguments(str(getattr(function, "arguments", None) or "{}")),
-                ))
+                calls.append(
+                    ToolCall(
+                        id=str(getattr(call, "id", None) or f"call_{index}"),
+                        name=str(getattr(function, "name", None) or ""),
+                        arguments=self._parse_tool_arguments(
+                            str(getattr(function, "arguments", None) or "{}")
+                        ),
+                    )
+                )
             finish = str(getattr(choice, "finish_reason", None) or "")
             return AssistantMessage(
                 content=str(getattr(message, "content", None) or ""),
                 tool_calls=tuple(calls),
-                stop_reason=(
-                    "tool_calls" if calls else "length" if finish == "length" else "stop"
-                ),
+                stop_reason=("tool_calls" if calls else "length" if finish == "length" else "stop"),
                 usage=self._usage(payload),
             )
         except Exception as exc:
@@ -213,17 +221,25 @@ class OpenAICompatibleProvider:
                 payload: dict[str, Any] = {"role": "assistant", "content": message.content or None}
                 if message.tool_calls:
                     payload["tool_calls"] = [
-                        {"id": call.id, "type": "function",
-                         "function": {"name": call.name, "arguments": json.dumps(dict(call.arguments), ensure_ascii=False)}}
+                        {
+                            "id": call.id,
+                            "type": "function",
+                            "function": {
+                                "name": call.name,
+                                "arguments": json.dumps(dict(call.arguments), ensure_ascii=False),
+                            },
+                        }
                         for call in message.tool_calls
                     ]
                 messages.append(payload)
             elif isinstance(message, ToolResultMessage):
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": message.tool_call_id,
-                    "content": message.content,
-                })
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": message.tool_call_id,
+                        "content": message.content,
+                    }
+                )
         return messages
 
     @staticmethod

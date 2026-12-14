@@ -1,4 +1,5 @@
 """数据库维护与播种仓储：建库/隔离恢复、备份快照、测试夹具与业务合成数据的 SQL 适配。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -108,7 +109,7 @@ def insert_document(
             body,
             hashlib.sha256(body.encode()).hexdigest(),
             creator,
-            as_jsonb(dict(node_id=node, scope=scope, level=level)),
+            as_jsonb({"node_id": node, "scope": scope, "level": level}),
         ),
     )
     chunks = split([(0, body)], did, version)
@@ -172,24 +173,64 @@ def seed_test_database(corpus: dict[str, list[dict]]) -> None:
                 nodes["公司"],
             )
         samples = [
-            ("company", "企业数据安全与文档密级分级规范",
-             "全员遵守企业信息安全准则。员工依岗位授权读取已获准商品资料；组长负责本部门业务审核与文档初审；"
-             "老板审批跨部门及三级机密授权；管理员负责系统底层与账号运维。", "公司", "company", 1),
-            ("team", "店铺运营组日常业务作业指导书",
-             "店铺运营组负责电商各渠道商品详情维护、上架参数核验与客户售前咨询支持。"
-             "日常作业必须严格引用官方核准规格，杜绝臆测适配型号或夸大售后承诺。", "店铺运营组", "org", 1),
-            ("leader", "电商运营组工作职责与内容发布审核规范",
-             "运营组长全面负责本组日常运营内容与上架文档的二级合规复核。"
-             "遇跨部门供应链或涉保修例外事项，应发起跨部门协同审批。", "店铺运营组", "org", 2),
-            ("procurement", "供应链采购协同与供应商日常管理指引",
-             "采购组负责品牌官方配件及核心耗材供应商对接、准入资质审核与出厂批次抽检。"
-             "非本组经办人员查阅进货明细及供应商底价需单独授权。", "采购组", "org", 2),
-            ("boss", "企业经营战略与核心商业秘密保护规定",
-             "公司核心经营指标、战略采购底价协议及关键供应商股权合作事宜归属三级核心商业秘密，"
-             "由企业法定代表人统一管理，严格禁止向未经审核的第三方外部模型出境传输。", "公司", "company", 3),
+            (
+                "company",
+                "企业数据安全与文档密级分级规范",
+                "全员遵守企业信息安全准则。员工依岗位授权读取已获准商品资料；组长负责本部门业务审核与文档初审；"
+                "老板审批跨部门及三级机密授权；管理员负责系统底层与账号运维。",
+                "公司",
+                "company",
+                1,
+            ),
+            (
+                "team",
+                "店铺运营组日常业务作业指导书",
+                "店铺运营组负责电商各渠道商品详情维护、上架参数核验与客户售前咨询支持。"
+                "日常作业必须严格引用官方核准规格，杜绝臆测适配型号或夸大售后承诺。",
+                "店铺运营组",
+                "org",
+                1,
+            ),
+            (
+                "leader",
+                "电商运营组工作职责与内容发布审核规范",
+                "运营组长全面负责本组日常运营内容与上架文档的二级合规复核。"
+                "遇跨部门供应链或涉保修例外事项，应发起跨部门协同审批。",
+                "店铺运营组",
+                "org",
+                2,
+            ),
+            (
+                "procurement",
+                "供应链采购协同与供应商日常管理指引",
+                "采购组负责品牌官方配件及核心耗材供应商对接、准入资质审核与出厂批次抽检。"
+                "非本组经办人员查阅进货明细及供应商底价需单独授权。",
+                "采购组",
+                "org",
+                2,
+            ),
+            (
+                "boss",
+                "企业经营战略与核心商业秘密保护规定",
+                "公司核心经营指标、战略采购底价协议及关键供应商股权合作事宜归属三级核心商业秘密，"
+                "由企业法定代表人统一管理，严格禁止向未经审核的第三方外部模型出境传输。",
+                "公司",
+                "company",
+                3,
+            ),
         ]
         for tag, title, body, node, scope, level in samples:
-            insert_document(conn, tenant, users["boss"], "test_doc_" + tag, title, body, nodes[node], scope, level)
+            insert_document(
+                conn,
+                tenant,
+                users["boss"],
+                "test_doc_" + tag,
+                title,
+                body,
+                nodes[node],
+                scope,
+                level,
+            )
 
 
 def provision_database(dsn: str, admin_dsn: str | None = None) -> None:
@@ -220,7 +261,9 @@ def database_exists(conn: Any, name: str) -> bool:
 
 def create_database(conn: Any, name: str, owner: str) -> None:
     """创建数据库并指定所有者。"""
-    conn.execute(sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(name), sql.Identifier(owner)))
+    conn.execute(
+        sql.SQL("CREATE DATABASE {} OWNER {}").format(sql.Identifier(name), sql.Identifier(owner))
+    )
 
 
 def revoke_public_connect(conn: Any, name: str) -> None:
@@ -248,7 +291,7 @@ def export_snapshot(conn: Any) -> str:
         快照标识字符串。
     """
     conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-    snapshot, = conn.execute("SELECT pg_export_snapshot()").fetchone()
+    (snapshot,) = conn.execute("SELECT pg_export_snapshot()").fetchone()
     return snapshot
 
 

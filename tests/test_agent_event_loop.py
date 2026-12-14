@@ -1,4 +1,5 @@
 """Pi 风格 Agent 事件循环契约测试（原生工具调用）。"""
+
 from __future__ import annotations
 
 from taozhi.application.agent.contracts import AgentStop, AgentTool
@@ -9,13 +10,22 @@ from taozhi.domain.ai.types import Model, StreamEvent, Tool, ToolCall
 
 def _model() -> Model:
     """构造测试模型。"""
-    return Model(id="m", name="m", provider="fake", api="fake",
-                 base_url="", context_window=8192, max_tokens=1024)
+    return Model(
+        id="m",
+        name="m",
+        provider="fake",
+        api="fake",
+        base_url="",
+        context_window=8192,
+        max_tokens=1024,
+    )
 
 
 def _tool_event(name: str, arguments: dict, call_id: str) -> StreamEvent:
     """构造一个原生工具调用事件。"""
-    return StreamEvent(type="tool_call", tool_call=ToolCall(id=call_id, name=name, arguments=arguments))
+    return StreamEvent(
+        type="tool_call", tool_call=ToolCall(id=call_id, name=name, arguments=arguments)
+    )
 
 
 def _text(text: str) -> StreamEvent:
@@ -50,7 +60,12 @@ def test_agent_emits_pi_like_lifecycle_events() -> None:
     agent = Agent(model=_model(), stream_fn=_scripted([[_text("完成")]]), system_prompt="system")
     result = agent.prompt("hello")
     assert [event.type for event in result.events] == [
-        "agent_start", "turn_start", "message_start", "message_end", "turn_end", "agent_end",
+        "agent_start",
+        "turn_start",
+        "message_start",
+        "message_end",
+        "turn_end",
+        "agent_end",
     ]
     assert result.content == "完成"
     assert result.stop is AgentStop.STOP
@@ -72,8 +87,9 @@ def test_agent_executes_tool_and_continues_loop() -> None:
         assert any(getattr(message, "tool_call_id", "") == "c1" for message in context.messages)
         yield _text("工具完成")
 
-    agent = Agent(model=_model(), stream_fn=stream, system_prompt="system",
-                  tools=(_search_tool(calls),))
+    agent = Agent(
+        model=_model(), stream_fn=stream, system_prompt="system", tools=(_search_tool(calls),)
+    )
     result = agent.prompt("hello")
     assert calls == [{"q": "x"}]
     assert result.content == "工具完成"
@@ -104,10 +120,12 @@ def test_multi_tool_calls_in_one_turn_are_executed_in_order() -> None:
     )
     agent = Agent(
         model=_model(),
-        stream_fn=_scripted([
-            [_tool_event("a", {"n": 1}, "c1"), _tool_event("b", {"n": 2}, "c2")],
-            [_text("完成")],
-        ]),
+        stream_fn=_scripted(
+            [
+                [_tool_event("a", {"n": 1}, "c1"), _tool_event("b", {"n": 2}, "c2")],
+                [_text("完成")],
+            ]
+        ),
         tools=tools,
     )
     result = agent.prompt("任务")
@@ -171,8 +189,13 @@ def test_before_turn_hook_can_stop_with_reason() -> None:
         del agent
         return AgentStop.HALTED if turn == 2 else None
 
-    agent = Agent(model=_model(), stream_fn=stream, tools=(_search_tool([]),),
-                  before_turn=before_turn, max_turns=5)
+    agent = Agent(
+        model=_model(),
+        stream_fn=stream,
+        tools=(_search_tool([]),),
+        before_turn=before_turn,
+        max_turns=5,
+    )
     result = agent.prompt("任务")
     assert result.stop is AgentStop.HALTED
     assert calls["n"] == 1
@@ -224,18 +247,29 @@ def test_inject_appends_user_message_for_next_turn() -> None:
             agent.inject("[Lead 指令] 补充核查 1688 出厂价")
         return None
 
-    agent = Agent(model=_model(), stream_fn=stream, tools=(_search_tool([]),),
-                  before_turn=before_turn, max_turns=3)
+    agent = Agent(
+        model=_model(),
+        stream_fn=stream,
+        tools=(_search_tool([]),),
+        before_turn=before_turn,
+        max_turns=3,
+    )
     agent.prompt("任务")
-    assert any("补充核查 1688 出厂价" in str(message.content) for message in seen_contexts[1].messages)
+    assert any(
+        "补充核查 1688 出厂价" in str(message.content) for message in seen_contexts[1].messages
+    )
 
 
 def test_tool_ledger_records_executions_and_gaps() -> None:
     """Harness 工具账本按统一口径统计工具调用与缺口。"""
     ledger = AgentHarness().ledger
-    ledger.record(ToolExecution(name="search_web", parameters={"query": "x"}, status="ok", data_count=2))
+    ledger.record(
+        ToolExecution(name="search_web", parameters={"query": "x"}, status="ok", data_count=2)
+    )
     ledger.record(ToolExecution(name="get_current_time", parameters={}, status="ok"))
-    ledger.record(ToolExecution(name="search_1688", parameters={}, status="error", dispatched=False))
+    ledger.record(
+        ToolExecution(name="search_1688", parameters={}, status="error", dispatched=False)
+    )
     ledger.note_gap("search_1688(error): 边界外工具")
     assert ledger.counts() == {"search_web": 1, "get_current_time": 1, "search_1688": 1}
     assert ledger.executions[2].failed

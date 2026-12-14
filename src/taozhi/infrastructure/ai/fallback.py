@@ -1,8 +1,9 @@
 """Provider 通道回落：首选通道首事件失败时切换到下一通道。"""
+
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
-from typing import Iterator
 
 from taozhi.domain.ai.types import AssistantMessage, Context, Model, StreamEvent, ToolCall, Usage
 
@@ -38,8 +39,14 @@ def _close_stream(events: Iterator[StreamEvent]) -> None:
 class FallbackProvider:
     """按顺序尝试多个 Provider，直到某通道产出非 error 首事件。"""
 
-    def __init__(self, *, id: str, model: Model, entries: tuple[tuple[object, Model], ...],
-                 budget_seconds: float = 180.0) -> None:
+    def __init__(
+        self,
+        *,
+        id: str,
+        model: Model,
+        entries: tuple[tuple[object, Model], ...],
+        budget_seconds: float = 180.0,
+    ) -> None:
         """保存对外模型、(provider, 实际模型) 通道列表与单次调用墙钟预算。"""
         self.id = id
         self._model = model
@@ -74,7 +81,10 @@ class FallbackProvider:
         deadline = self._deadline()
         attempt_idx = 0
         for provider, actual_model in self._entries:
-            if context.allow_overseas is False and getattr(provider, "id", "") == "sensenova_overseas":
+            if (
+                context.allow_overseas is False
+                and getattr(provider, "id", "") == "sensenova_overseas"
+            ):
                 continue
             if _expired(deadline):
                 last_error = self._budget_error()
@@ -98,7 +108,9 @@ class FallbackProvider:
         return AssistantMessage(stop_reason="error", error=last_error)
 
     @staticmethod
-    def _aggregate(events: Iterator[StreamEvent], deadline: float | None = None) -> AssistantMessage:
+    def _aggregate(
+        events: Iterator[StreamEvent], deadline: float | None = None
+    ) -> AssistantMessage:
         """把事件流聚合为 AssistantMessage，超预算时以 error 收尾。
 
         Args:
@@ -142,7 +154,10 @@ class FallbackProvider:
         deadline = self._deadline()
         attempt_idx = 0
         for provider, actual_model in self._entries:
-            if context.allow_overseas is False and getattr(provider, "id", "") == "sensenova_overseas":
+            if (
+                context.allow_overseas is False
+                and getattr(provider, "id", "") == "sensenova_overseas"
+            ):
                 continue
             if _expired(deadline):
                 last_error = self._budget_error()
@@ -166,14 +181,20 @@ class FallbackProvider:
                 last_error = "模型返回空正文"
                 _close_stream(iterator)
                 continue
-            yield replace(first, failover=True) if (failed_before and first.type == "done") else first
+            yield (
+                replace(first, failover=True) if (failed_before and first.type == "done") else first
+            )
             try:
                 for event in iterator:
                     if _expired(deadline):
                         yield StreamEvent(type="error", error=self._budget_error())
                         yield StreamEvent(type="done", error=self._budget_error())
                         return
-                    yield replace(event, failover=True) if (failed_before and event.type == "done") else event
+                    yield (
+                        replace(event, failover=True)
+                        if (failed_before and event.type == "done")
+                        else event
+                    )
             finally:
                 _close_stream(iterator)
             return

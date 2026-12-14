@@ -1,14 +1,18 @@
 """ChatBI 受控问数 LangGraph 工作流组装。"""
+
 from __future__ import annotations
-
-from taozhi.domain import telemetry
-
 
 from functools import partial
 from typing import Any
 
-from taozhi.application.common.task_guard import empty_token_usage, traced_node, validate_task_execution
+from taozhi.application.common.task_guard import (
+    empty_token_usage,
+    traced_node,
+    validate_task_execution,
+)
+from taozhi.domain import telemetry
 from taozhi.domain.errors import Denied
+
 from .intent import detect_data_intent
 from .state import BiState
 
@@ -44,7 +48,9 @@ def data_query_node(store: Any, state: BiState) -> dict:
             else:
                 try:
                     with telemetry.node_span("bi.query_metric", "RETRIEVER") as span:
-                        cols, rows, meta = store.metric_execution.execute_metric(p, m, di.get("intent") or {})
+                        cols, rows, meta = store.metric_execution.execute_metric(
+                            p, m, di.get("intent") or {}
+                        )
                         if span is not None:
                             span.set_attribute("retrieval.result_count", len(rows))
                     result = {
@@ -58,7 +64,9 @@ def data_query_node(store: Any, state: BiState) -> dict:
                         "description": m["description"],
                     }
                     level = m["level"]
-                    sources.append({"kind": "metric", "metric_id": m["id"], "tenant_id": p.tenant_id})
+                    sources.append(
+                        {"kind": "metric", "metric_id": m["id"], "tenant_id": p.tenant_id}
+                    )
                 except Denied as e:
                     result = {"denied": True, "message": f"指标执行被安全策略拒绝：{e}"}
                 except Exception:
@@ -76,12 +84,15 @@ def bi_publish_node(state: BiState) -> dict:
     _, job = validate_task_execution(state, "发布前校验指标权限", 95)
     dr = state.get("data_result") or {}
     if dr.get("denied", True):
-        answer = dr.get("message", "该问题暂无法通过指标数据回答。") + "\n\n您也可以换个问法，或改从知识库资料中查找。"
+        answer = (
+            dr.get("message", "该问题暂无法通过指标数据回答。")
+            + "\n\n您也可以换个问法，或改从知识库资料中查找。"
+        )
     else:
         cols, rows, meta = dr["columns"], dr["rows"], dr["meta"]
         head = "、".join(str(x) for x in cols)
         lines = [
-            f"「{dr['metric_name']}」查询结果（{meta.get('unit','')}，共 {len(rows)} 行，耗时 {meta.get('elapsed_ms','?')}ms）：",
+            f"「{dr['metric_name']}」查询结果（{meta.get('unit', '')}，共 {len(rows)} 行，耗时 {meta.get('elapsed_ms', '?')}ms）：",
             "",
             head,
             "─" * min(60, max(24, len(head) * 2)),
@@ -93,7 +104,7 @@ def bi_publish_node(state: BiState) -> dict:
             [
                 "",
                 f"口径说明：{dr['description']}",
-                f"数据来源：企业指标语义层（{dr['metric_key']}），受控只读查询，密级 L{meta.get('level',1)}。",
+                f"数据来源：企业指标语义层（{dr['metric_key']}），受控只读查询，密级 L{meta.get('level', 1)}。",
             ]
         )
         answer = "\n".join(lines)
@@ -125,19 +136,21 @@ def build_bi_workflow(checkpointer, store: Any):
 def build_bi_result(state: dict[str, Any]) -> dict[str, Any]:
     """将 ChatBI 问数工作流终态组装为前端可消费的结果负载。"""
     dr = state.get("data_result") or {}
-    result: dict[str, Any] = dict(
-        answer=state["answer"],
-        citations=[],
-        specialists=[{"name": "指标语义层（受控 SQL）", "count": 1}] if (dr and not dr.get("denied")) else [],
-        missing=[],
-        hard_block=bool(state.get("hard_block")),
-        external_blocked=False,
-        model_calls=0,
-        usage=[],
-        cache_hit=False,
-        token_usage=state.get("token_usage") or empty_token_usage(),
-        degraded={},
-    )
+    result: dict[str, Any] = {
+        "answer": state["answer"],
+        "citations": [],
+        "specialists": [{"name": "指标语义层（受控 SQL）", "count": 1}]
+        if (dr and not dr.get("denied"))
+        else [],
+        "missing": [],
+        "hard_block": bool(state.get("hard_block")),
+        "external_blocked": False,
+        "model_calls": 0,
+        "usage": [],
+        "cache_hit": False,
+        "token_usage": state.get("token_usage") or empty_token_usage(),
+        "degraded": {},
+    }
     if dr and not dr.get("denied"):
         result["data"] = dr
     return result

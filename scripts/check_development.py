@@ -1,4 +1,5 @@
 """开发门禁：暂存快照、前端风格、提交消息及推送范围；只检查，不修改待提交内容。"""
+
 from __future__ import annotations
 
 import argparse
@@ -22,7 +23,9 @@ class ToolCheckFailed(RuntimeError):
 def _node_major(executable: str) -> int:
     """返回可执行文件的 Node 主版本号；不可执行时返回 0。"""
     try:
-        version = subprocess.run([executable, "--version"], capture_output=True, text=True, check=True)
+        version = subprocess.run(
+            [executable, "--version"], capture_output=True, text=True, check=True
+        )
         return int(version.stdout.lstrip("v").split(".")[0])
     except (OSError, subprocess.SubprocessError, ValueError):
         return 0
@@ -57,7 +60,9 @@ def run_tool(tool: str, args: list[str], workspace: Path, quiet: bool = False) -
         raise RuntimeError(f"缺少 {tool} 依赖，请先在 web/ 执行 npm ci；钩子不会自动安装")
     result = subprocess.run(
         [node_executable(), str(binary), *args],
-        cwd=workspace, capture_output=quiet, text=True,
+        cwd=workspace,
+        capture_output=quiet,
+        text=True,
     )
     if result.returncode:
         raise ToolCheckFailed(f"{tool} 检查失败，请按开发规范修复后重新提交")
@@ -79,10 +84,16 @@ def frontend(workspace: Path, format_only: bool = False, write: bool = False) ->
     if not format_only:
         check_components(workspace)
         run_tool("eslint", [".", "--max-warnings", "0"], workspace)
-    run_tool("prettier", [
-        "--write" if write else "--check",
-        "src/**/*.{ts,vue,css}", "*.{js,cjs,mjs,json,html}", ".prettierrc.json",
-    ], workspace)
+    run_tool(
+        "prettier",
+        [
+            "--write" if write else "--check",
+            "src/**/*.{ts,vue,css}",
+            "*.{js,cjs,mjs,json,html}",
+            ".prettierrc.json",
+        ],
+        workspace,
+    )
 
 
 def check_snapshot(revision: str | None) -> None:
@@ -99,7 +110,9 @@ def check_snapshot(revision: str | None) -> None:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(repository.git("cat-file", "blob", sha))
             path.chmod(int(mode[-3:], 8))
-        (snapshot / "web/node_modules").symlink_to(ROOT / "web/node_modules", target_is_directory=True)
+        (snapshot / "web/node_modules").symlink_to(
+            ROOT / "web/node_modules", target_is_directory=True
+        )
         frontend(snapshot / "web")
     print("暂存/提交快照检查通过，临时目录已清理")
 
@@ -116,10 +129,17 @@ def check_message(message: str, label: str = "提交信息") -> None:
         message_file = Path(folder) / "message.txt"
         message_file.write_text(message, encoding="utf-8")
         try:
-            run_tool("commitlint", [
-                "--config", str(ROOT / "web/commitlint.config.cjs"),
-                "--edit", str(message_file),
-            ], ROOT / "web", quiet=True)
+            run_tool(
+                "commitlint",
+                [
+                    "--config",
+                    str(ROOT / "web/commitlint.config.cjs"),
+                    "--edit",
+                    str(message_file),
+                ],
+                ROOT / "web",
+                quiet=True,
+            )
         except ToolCheckFailed as error:
             raise RuntimeError(
                 f"{label}：须为 类型(可选模块): 中文说明，标题最多 100 字符；"
@@ -154,9 +174,18 @@ def check_commits(revisions: list[str], include_frontend: bool = False) -> None:
 def main() -> int:
     """执行明确检查模式，所有失败返回非零；钩子不格式化、不暂存、不安装。"""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=[
-        "lint", "format", "format-check", "staged", "message", "commits", "push",
-    ])
+    parser.add_argument(
+        "command",
+        choices=[
+            "lint",
+            "format",
+            "format-check",
+            "staged",
+            "message",
+            "commits",
+            "push",
+        ],
+    )
     parser.add_argument("--file", type=Path)
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--head", default="HEAD")
@@ -170,8 +199,19 @@ def main() -> int:
         elif args.command == "staged":
             check_snapshot(None)
             whitespace = subprocess.run(
-                ["git", "diff", "--cached", "--check", "--", ".", ":(exclude)data/", ":(exclude)*.md"],
-                cwd=ROOT, capture_output=True, text=True,
+                [
+                    "git",
+                    "diff",
+                    "--cached",
+                    "--check",
+                    "--",
+                    ".",
+                    ":(exclude)data/",
+                    ":(exclude)*.md",
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
             )
             if whitespace.returncode:
                 raise RuntimeError("暂存代码存在空白字符问题：" + whitespace.stdout.strip()[:400])

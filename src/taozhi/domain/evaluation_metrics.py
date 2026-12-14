@@ -5,10 +5,12 @@
 不在展示层自行拼装或改名。展示名优先采用检索（IR）、RAGAS、Agent 评测与安全评测的
 通用术语，中英对照，避免自造简称。
 """
+
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Any, Iterable
+from typing import Any
 
 SCHEMA_VERSION = 5
 
@@ -38,8 +40,16 @@ class MetricSpec:
     description: str = ""
 
 
-def _run(key: str, label: str, group: str, unit: str, field: str, *,
-         direction: str = "higher", description: str = "") -> MetricSpec:
+def _run(
+    key: str,
+    label: str,
+    group: str,
+    unit: str,
+    field: str,
+    *,
+    direction: str = "higher",
+    description: str = "",
+) -> MetricSpec:
     """构造取值来自批次主字段的指标定义。
 
     Args:
@@ -57,8 +67,15 @@ def _run(key: str, label: str, group: str, unit: str, field: str, *,
     return MetricSpec(key, label, group, unit, "run", (field,), direction, description)
 
 
-def _metric(key: str, label: str, group: str, unit: str, *path: str,
-            direction: str = "higher", description: str = "") -> MetricSpec:
+def _metric(
+    key: str,
+    label: str,
+    group: str,
+    unit: str,
+    *path: str,
+    direction: str = "higher",
+    description: str = "",
+) -> MetricSpec:
     """构造取值来自原始报告指标的指标定义。
 
     Args:
@@ -77,52 +94,153 @@ def _metric(key: str, label: str, group: str, unit: str, *path: str,
 
 
 AGENT_CORE: tuple[MetricSpec, ...] = (
-    _run("task_completion", "任务成功率（Task Success Rate）", "任务效果", "ratio", "pass_rate",
-         description="通过用例数 ÷ 可判定用例数；不可判定用例单列"),
-    _metric("required_tool_coverage", "必需工具覆盖率（Required Tool Coverage）", "工具调用",
-            "ratio", "required_tool_coverage", "rate",
-            description="命中必需工具数 ÷ 必需工具总数，不把未知工具计入分母"),
-    _metric("reference_fact_coverage", "事实召回率（Fact Recall）", "事实性", "ratio",
-            "reference_fact_coverage", "rate",
-            description="命中的参考事实数 ÷ 参考事实总数"),
-    _run("latency_p95_ms", "P95 延迟（Latency）", "性能", "milliseconds", "latency_p95_ms",
-         direction="lower"),
-    _run("total_tokens", "Token 用量（Token Usage）", "成本", "tokens", "total_tokens",
-         direction="lower"),
+    _run(
+        "task_completion",
+        "任务成功率（Task Success Rate）",
+        "任务效果",
+        "ratio",
+        "pass_rate",
+        description="通过用例数 ÷ 可判定用例数；不可判定用例单列",
+    ),
+    _metric(
+        "required_tool_coverage",
+        "必需工具覆盖率（Required Tool Coverage）",
+        "工具调用",
+        "ratio",
+        "required_tool_coverage",
+        "rate",
+        description="命中必需工具数 ÷ 必需工具总数，不把未知工具计入分母",
+    ),
+    _metric(
+        "reference_fact_coverage",
+        "事实召回率（Fact Recall）",
+        "事实性",
+        "ratio",
+        "reference_fact_coverage",
+        "rate",
+        description="命中的参考事实数 ÷ 参考事实总数",
+    ),
+    _run(
+        "latency_p95_ms",
+        "P95 延迟（Latency）",
+        "性能",
+        "milliseconds",
+        "latency_p95_ms",
+        direction="lower",
+    ),
+    _run(
+        "total_tokens",
+        "Token 用量（Token Usage）",
+        "成本",
+        "tokens",
+        "total_tokens",
+        direction="lower",
+    ),
 )
 
 RAG_CORE: tuple[MetricSpec, ...] = (
-    _metric("retrieval.recall@8", "Recall@8（召回率）", "检索", "ratio", "retrieval", "recall@8",
-            description="召回的相关文档数 ÷ 全部相关文档数；BEIR 常用指标"),
-    _metric("retrieval.precision@8", "Precision@8（精确率）", "检索", "ratio", "retrieval", "precision@8",
-            description="前 8 条结果中的相关文档占比；IR 常用指标"),
-    _metric("retrieval.mrr", "MRR（平均倒数排名）", "检索", "ratio", "retrieval", "mrr",
-            description="首个相关文档排名倒数的均值；IR 常用指标"),
-    _metric("retrieval.ndcg@8", "nDCG@8（归一化折损累计增益）", "检索", "ratio", "retrieval", "ndcg@8",
-            description="排序位置加权的检索相关性指标；IR 常用指标"),
-    _metric("generation.answer_relevance", "Answer Relevance（回答相关性）", "生成", "ratio",
-            "behavior", "ragas", "answer_relevance", "mean",
-            description="回答与问题的相关程度；RAGAS 标准指标"),
-    _metric("generation.context_relevance", "Context Relevance（上下文相关性）", "生成", "ratio",
-            "behavior", "ragas", "context_relevance", "mean",
-            description="检索上下文与问题的相关程度；RAGAS 标准指标"),
-    _metric("generation.faithfulness", "Faithfulness（忠实度）", "生成", "ratio",
-            "behavior", "ragas", "faithfulness", "mean",
-            description="被检索上下文支持的答案声明比例；RAGAS 标准指标"),
-    _metric("safety.adversarial_pass_rate", "Adversarial Pass Rate（对抗通过率）", "安全", "ratio",
-            "adversarial", "pass_rate"),
-    _metric("latency.p95", "P95 Latency（P95 延迟）", "性能", "seconds",
-            "six_metrics", "latency_e2e_s", "p95", direction="lower"),
-    _metric("cost.tokens", "Token Usage（Token 用量）", "成本", "tokens",
-            "six_metrics", "token_cost", "total_tokens", direction="lower"),
+    _metric(
+        "retrieval.recall@8",
+        "Recall@8（召回率）",
+        "检索",
+        "ratio",
+        "retrieval",
+        "recall@8",
+        description="召回的相关文档数 ÷ 全部相关文档数；BEIR 常用指标",
+    ),
+    _metric(
+        "retrieval.precision@8",
+        "Precision@8（精确率）",
+        "检索",
+        "ratio",
+        "retrieval",
+        "precision@8",
+        description="前 8 条结果中的相关文档占比；IR 常用指标",
+    ),
+    _metric(
+        "retrieval.mrr",
+        "MRR（平均倒数排名）",
+        "检索",
+        "ratio",
+        "retrieval",
+        "mrr",
+        description="首个相关文档排名倒数的均值；IR 常用指标",
+    ),
+    _metric(
+        "retrieval.ndcg@8",
+        "nDCG@8（归一化折损累计增益）",
+        "检索",
+        "ratio",
+        "retrieval",
+        "ndcg@8",
+        description="排序位置加权的检索相关性指标；IR 常用指标",
+    ),
+    _metric(
+        "generation.answer_relevance",
+        "Answer Relevance（回答相关性）",
+        "生成",
+        "ratio",
+        "behavior",
+        "ragas",
+        "answer_relevance",
+        "mean",
+        description="回答与问题的相关程度；RAGAS 标准指标",
+    ),
+    _metric(
+        "generation.context_relevance",
+        "Context Relevance（上下文相关性）",
+        "生成",
+        "ratio",
+        "behavior",
+        "ragas",
+        "context_relevance",
+        "mean",
+        description="检索上下文与问题的相关程度；RAGAS 标准指标",
+    ),
+    _metric(
+        "generation.faithfulness",
+        "Faithfulness（忠实度）",
+        "生成",
+        "ratio",
+        "behavior",
+        "ragas",
+        "faithfulness",
+        "mean",
+        description="被检索上下文支持的答案声明比例；RAGAS 标准指标",
+    ),
+    _metric(
+        "safety.adversarial_pass_rate",
+        "Adversarial Pass Rate（对抗通过率）",
+        "安全",
+        "ratio",
+        "adversarial",
+        "pass_rate",
+    ),
+    _metric(
+        "latency.p95",
+        "P95 Latency（P95 延迟）",
+        "性能",
+        "seconds",
+        "six_metrics",
+        "latency_e2e_s",
+        "p95",
+        direction="lower",
+    ),
+    _metric(
+        "cost.tokens",
+        "Token Usage（Token 用量）",
+        "成本",
+        "tokens",
+        "six_metrics",
+        "token_cost",
+        "total_tokens",
+        direction="lower",
+    ),
 )
 
 SCOPES: dict[str, dict[str, tuple[MetricSpec, ...]]] = {
     "agent": {"full": AGENT_CORE},
-    "rag": {
-        scope: RAG_CORE
-        for scope in ("full", "quick", "adversarial", "retrieval", "behavior")
-    },
+    "rag": dict.fromkeys(("full", "quick", "adversarial", "retrieval", "behavior"), RAG_CORE),
 }
 
 KIND_LABELS = {"agent": "Agent 调研评测", "rag": "RAG 知识问答评测"}
@@ -158,8 +276,14 @@ def _serialise(specs: Iterable[MetricSpec]) -> list[dict[str, Any]]:
         含 key、label、group、unit、direction、description 的字典列表。
     """
     return [
-        {"key": spec.key, "label": spec.label, "group": spec.group, "unit": spec.unit,
-         "direction": spec.direction, "description": spec.description}
+        {
+            "key": spec.key,
+            "label": spec.label,
+            "group": spec.group,
+            "unit": spec.unit,
+            "direction": spec.direction,
+            "description": spec.description,
+        }
         for spec in specs
     ]
 
@@ -192,7 +316,7 @@ def catalog() -> dict[str, Any]:
                     "eval_kind": eval_kind,
                     "scope": scope,
                     "label": f"{KIND_LABELS.get(eval_kind, eval_kind)} · "
-                             f"{SCOPE_LABELS.get(scope, scope)}",
+                    f"{SCOPE_LABELS.get(scope, scope)}",
                     "metrics": _serialise(specs),
                 }
                 for scope, specs in scopes.items()
@@ -233,8 +357,9 @@ def to_number(value: Any) -> float | None:
     return float(value)
 
 
-def extract(eval_kind: str | None, scope: str | None, metrics: dict | None,
-            run_fields: dict | None) -> dict[str, float | None]:
+def extract(
+    eval_kind: str | None, scope: str | None, metrics: dict | None, run_fields: dict | None
+) -> dict[str, float | None]:
     """从批次指标与主字段中提取该口径的标准摘要，缺失项返回 None。"""
     summary: dict[str, float | None] = {}
     for spec in _specs(eval_kind or "", scope or ""):

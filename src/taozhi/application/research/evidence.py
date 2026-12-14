@@ -1,7 +1,9 @@
 """调研证据、审计跃迁与 Team 任务板结果的统一构建。"""
+
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from taozhi.application.agent.harness import ToolExecution, ToolLedger
 from taozhi.domain.research import AgentTransition, EvidenceRecord, ToolAuditRecord
@@ -187,4 +189,10 @@ def publish_board(
     return result
 
 
-__all__ = ["active_evidence", "build_evidence", "build_transition", "publish_board", "tool_audit_record"]
+__all__ = [
+    "active_evidence",
+    "build_evidence",
+    "build_transition",
+    "publish_board",
+    "tool_audit_record",
+]

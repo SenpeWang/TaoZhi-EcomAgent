@@ -14,8 +14,13 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 from evals import runtime_snapshot
 
-CASES_PATH = (REPO_ROOT / "evals" / "datasets"
-              / runtime_snapshot.current_dataset_version("rag") / "cases.jsonl")
+CASES_PATH = (
+    REPO_ROOT
+    / "evals"
+    / "datasets"
+    / runtime_snapshot.current_dataset_version("rag")
+    / "cases.jsonl"
+)
 REPORTS_DIR = REPO_ROOT / "evals/reports"
 LIVE_PATH = REPORTS_DIR / "live.jsonl"
 
@@ -34,7 +39,9 @@ def load_cases() -> list:
         用例列表。
     """
     if not CASES_PATH.is_file():
-        sys.exit(f"找不到用例集：{CASES_PATH}\n请运行 `python3 scripts/validate_eval_datasets.py --check`。")
+        sys.exit(
+            f"找不到用例集：{CASES_PATH}\n请运行 `python3 scripts/validate_eval_datasets.py --check`。"
+        )
     return runtime_snapshot.read_jsonl(CASES_PATH)
 
 
@@ -106,32 +113,44 @@ def apply_behavior(results: dict, d: dict) -> None:
         return
     s = slot(results, cid)
     ragas_scores = d.get("ragas") if isinstance(d.get("ragas"), dict) else {}
-    s["output"].update({
-        "answer": (d.get("answer") or "")[:ANSWER_CHARS],
-        "ragas": ragas_scores or None,
-        "citations": [{"title": c.get("title"), "chunk_id": c.get("chunk_id"),
-                       "document_id": c.get("document_id"),
-                       "quote": (c.get("quote") or "")[:EVIDENCE_CHARS]}
-                      for c in (d.get("citations") or [])],
-    })
+    s["output"].update(
+        {
+            "answer": (d.get("answer") or "")[:ANSWER_CHARS],
+            "ragas": ragas_scores or None,
+            "citations": [
+                {
+                    "title": c.get("title"),
+                    "chunk_id": c.get("chunk_id"),
+                    "document_id": c.get("document_id"),
+                    "quote": (c.get("quote") or "")[:EVIDENCE_CHARS],
+                }
+                for c in (d.get("citations") or [])
+            ],
+        }
+    )
     passed = d.get("pass")
-    s["evaluations"].append({
-        "name": "answer_pass", "kind": "LLM",
-        "score": 1.0 if passed else 0.0,
-        "label": "PASS" if passed else "FAIL",
-        "explanation": (d.get("why") or "")[:500],
-    })
+    s["evaluations"].append(
+        {
+            "name": "answer_pass",
+            "kind": "LLM",
+            "score": 1.0 if passed else 0.0,
+            "label": "PASS" if passed else "FAIL",
+            "explanation": (d.get("why") or "")[:500],
+        }
+    )
     for metric_key in ("answer_relevance", "context_relevance", "faithfulness"):
         val = ragas_scores.get(metric_key)
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             fval = float(val)
-            s["evaluations"].append({
-                "name": metric_key,
-                "kind": "LLM",
-                "score": fval,
-                "label": f"{fval:.3f}",
-                "explanation": None,
-            })
+            s["evaluations"].append(
+                {
+                    "name": metric_key,
+                    "kind": "LLM",
+                    "score": fval,
+                    "label": f"{fval:.3f}",
+                    "explanation": None,
+                }
+            )
 
 
 def apply_retrieval(results: dict, c: dict) -> None:
@@ -144,10 +163,15 @@ def apply_retrieval(results: dict, c: dict) -> None:
     s["output"].setdefault("retrieval", metrics)
     for m, v in metrics.items():
         if isinstance(v, (int, float)):
-            s["evaluations"].append({
-                "name": f"retrieval.{m}", "kind": "CODE",
-                "score": float(v), "label": None, "explanation": None,
-            })
+            s["evaluations"].append(
+                {
+                    "name": f"retrieval.{m}",
+                    "kind": "CODE",
+                    "score": float(v),
+                    "label": None,
+                    "explanation": None,
+                }
+            )
 
 
 def collect_results(report: dict) -> dict:
@@ -174,10 +198,13 @@ def sync_examples(client, examples: list, name: str, description: str, dry_run: 
     if not missing or dry_run:
         return dataset, index
     if dataset is None:
-        client.datasets.create_dataset(name=name, examples=missing, dataset_description=description,
-                                       timeout=HTTP_TIMEOUT)
+        client.datasets.create_dataset(
+            name=name, examples=missing, dataset_description=description, timeout=HTTP_TIMEOUT
+        )
     else:
-        client.datasets.add_examples_to_dataset(dataset=name, examples=missing, timeout=HTTP_TIMEOUT)
+        client.datasets.add_examples_to_dataset(
+            dataset=name, examples=missing, timeout=HTTP_TIMEOUT
+        )
     return _dataset_index(client, name)
 
 
@@ -234,14 +261,26 @@ def experiment_name(at: str, git: str) -> str:
     return f"eval-{start:%Y%m%d-%H%M%S}-{(git or 'nogit')[:7]}"
 
 
-def _log_case(client, exp_id: str, example_id: str, payload: dict,
-              start: datetime, end: datetime, *, run_id: str | None = None) -> int:
+def _log_case(
+    client,
+    exp_id: str,
+    example_id: str,
+    payload: dict,
+    start: datetime,
+    end: datetime,
+    *,
+    run_id: str | None = None,
+) -> int:
     """写入一次执行与逐项判定，已知 run 可重新写入判定。"""
     if run_id is None:
         try:
             run = client.experiments.log_run(
-                experiment_id=exp_id, dataset_example_id=example_id,
-                output=payload["output"], start_time=start, end_time=end, timeout=HTTP_TIMEOUT,
+                experiment_id=exp_id,
+                dataset_example_id=example_id,
+                output=payload["output"],
+                start_time=start,
+                end_time=end,
+                timeout=HTTP_TIMEOUT,
             )
         except Exception as exc:
             if getattr(getattr(exc, "response", None), "status_code", None) == 409:
@@ -250,10 +289,15 @@ def _log_case(client, exp_id: str, example_id: str, payload: dict,
         run_id = run["id"]
     for ev in payload["evaluations"]:
         client.experiments.log_evaluation(
-            experiment_run_id=run_id, name=ev["name"],
-            annotator_kind=ev["kind"], score=ev["score"],
-            label=ev["label"], explanation=ev["explanation"],
-            start_time=start, end_time=end, timeout=HTTP_TIMEOUT,
+            experiment_run_id=run_id,
+            name=ev["name"],
+            annotator_kind=ev["kind"],
+            score=ev["score"],
+            label=ev["label"],
+            explanation=ev["explanation"],
+            start_time=start,
+            end_time=end,
+            timeout=HTTP_TIMEOUT,
         )
     return len(payload["evaluations"])
 
@@ -273,8 +317,9 @@ def _logged_example_ids(client, exp_id: str) -> set:
     return {r["dataset_example_id"] for r in runs if r.get("dataset_example_id")}
 
 
-def sync_report(client, report_path: Path, report: dict, name: str,
-                url: str, force: bool, dry_run: bool) -> None:
+def sync_report(
+    client, report_path: Path, report: dict, name: str, url: str, force: bool, dry_run: bool
+) -> None:
     """把一次评测报告同步为 Phoenix 实验与评估记录。
 
     Args:
@@ -298,11 +343,16 @@ def sync_report(client, report_path: Path, report: dict, name: str,
 
     matched = sorted(set(results) & set(by_case))
     missing = sorted(set(results) - set(by_case))
-    print(f"[report] {report_path.name}：可匹配 {len(matched)} 例"
-          f"，报告里有但评估集没有 {len(missing)} 例")
+    print(
+        f"[report] {report_path.name}：可匹配 {len(matched)} 例"
+        f"，报告里有但评估集没有 {len(missing)} 例"
+    )
     if missing:
-        print("         未匹配（可能已从用例集移除）：", ", ".join(missing[:5]),
-              "..." if len(missing) > 5 else "")
+        print(
+            "         未匹配（可能已从用例集移除）：",
+            ", ".join(missing[:5]),
+            "..." if len(missing) > 5 else "",
+        )
 
     at = report.get("at") or ""
     try:
@@ -324,8 +374,10 @@ def sync_report(client, report_path: Path, report: dict, name: str,
     if dry_run:
         sample = matched[0] if matched else None
         if sample:
-            print("         样例 evaluation:", json.dumps(
-                results[sample]["evaluations"][:2], ensure_ascii=False)[:220])
+            print(
+                "         样例 evaluation:",
+                json.dumps(results[sample]["evaluations"][:2], ensure_ascii=False)[:220],
+            )
         return
 
     six = report.get("six_metrics") or {}
@@ -368,8 +420,9 @@ def _dataset_index(client, name: str):
     return ds, by_case
 
 
-def follow_live(client, live_path: Path, name: str, url: str,
-                poll: float, idle_timeout: float, dry_run: bool) -> None:
+def follow_live(
+    client, live_path: Path, name: str, url: str, poll: float, idle_timeout: float, dry_run: bool
+) -> None:
     """跟随 evals/rag_eval/run.py 的 live.jsonl，每完成一例就推一条 run。
 
     为什么不复用 ``--report``：报告要等全量跑完才写，行为层 108 例串行 judge
@@ -413,8 +466,10 @@ def follow_live(client, live_path: Path, name: str, url: str,
                 if ended:
                     break
                 if time.time() - last_data > idle_timeout:
-                    print(f"[follow] {idle_timeout:.0f}s 无新数据，先退出"
-                          f"（评估可能仍在跑，稍后再跟或跑完用 --report 同步）")
+                    print(
+                        f"[follow] {idle_timeout:.0f}s 无新数据，先退出"
+                        f"（评估可能仍在跑，稍后再跟或跑完用 --report 同步）"
+                    )
                     return
                 time.sleep(poll)
                 continue
@@ -437,11 +492,11 @@ def follow_live(client, live_path: Path, name: str, url: str,
                 exist = _find_experiment(client, dataset_id, exp_name)
                 if exist is None:
                     exp = client.experiments.create(
-                        dataset_id=dataset_id, experiment_name=exp_name,
+                        dataset_id=dataset_id,
+                        experiment_name=exp_name,
                         experiment_description=f"实时跟随评估进度（起于 {meta['at']}），"
-                                               f"git {meta['git']}",
-                        experiment_metadata={"git": meta["git"], "at": meta["at"],
-                                             "live": True},
+                        f"git {meta['git']}",
+                        experiment_metadata={"git": meta["git"], "at": meta["at"], "live": True},
                         timeout=HTTP_TIMEOUT,
                     )
                     exp_id = exp["id"]
@@ -449,8 +504,10 @@ def follow_live(client, live_path: Path, name: str, url: str,
                 else:
                     exp_id = exist["id"]
                     logged = _logged_example_ids(client, exp_id)
-                    print(f"[follow] 接入已有 experiment {exp_name}"
-                          f"（已推 {len(logged)} 例，只补缺口）")
+                    print(
+                        f"[follow] 接入已有 experiment {exp_name}"
+                        f"（已推 {len(logged)} 例，只补缺口）"
+                    )
                 continue
             if kind == "retrieval":
                 apply_retrieval(results, rec)
@@ -471,8 +528,9 @@ def follow_live(client, live_path: Path, name: str, url: str,
                     done += 1
                     continue
                 if exp_id is None:
-                    print("[follow] 还没拿到 header，暂不写入本批"
-                          "（等下一轮或检查 live.jsonl 首行）")
+                    print(
+                        "[follow] 还没拿到 header，暂不写入本批（等下一轮或检查 live.jsonl 首行）"
+                    )
                     continue
                 ev_n = _log_case(client, exp_id, node, results[cid], start, datetime.now())
                 logged.add(node)
@@ -480,8 +538,11 @@ def follow_live(client, live_path: Path, name: str, url: str,
                 if ev_n < 0:
                     print(f"[follow] {done:>3}. {cid} 已存在，跳过", flush=True)
                 else:
-                    print(f"[follow] {done:>3}. {cid} "
-                          f"{'PASS' if d.get('pass') else 'FAIL'} +{ev_n} 项", flush=True)
+                    print(
+                        f"[follow] {done:>3}. {cid} "
+                        f"{'PASS' if d.get('pass') else 'FAIL'} +{ev_n} 项",
+                        flush=True,
+                    )
                 continue
             if kind == "end":
                 ended = True
@@ -501,16 +562,31 @@ def _agent_payload(case: dict) -> dict:
     """
     labels = {"passed": "PASS", "failed": "FAIL", "unassessable": "UNASSESSABLE"}
     status = case["status"]
-    verdicts = [{
-        "name": "pass_verdict", "kind": "CODE", "score": {"passed": 1.0, "failed": 0.0, "unassessable": None}[status],
-        "label": labels[status], "explanation": "",
-    }]
-    verdicts.extend({
-        "name": item["judge"], "kind": "CODE", "score": item["score"],
-        "label": labels[item["status"]], "explanation": item["reason"][:500],
-    } for item in case["verdicts"])
-    return {"output": {key: case[key] for key in ("name", "score", "status", "elapsed", "tool_calls_count")},
-            "evaluations": verdicts}
+    verdicts = [
+        {
+            "name": "pass_verdict",
+            "kind": "CODE",
+            "score": {"passed": 1.0, "failed": 0.0, "unassessable": None}[status],
+            "label": labels[status],
+            "explanation": "",
+        }
+    ]
+    verdicts.extend(
+        {
+            "name": item["judge"],
+            "kind": "CODE",
+            "score": item["score"],
+            "label": labels[item["status"]],
+            "explanation": item["reason"][:500],
+        }
+        for item in case["verdicts"]
+    )
+    return {
+        "output": {
+            key: case[key] for key in ("name", "score", "status", "elapsed", "tool_calls_count")
+        },
+        "evaluations": verdicts,
+    }
 
 
 def sync_agent_eval(client, report_path: Path, url: str, force: bool, dry_run: bool) -> None:
@@ -519,23 +595,40 @@ def sync_agent_eval(client, report_path: Path, url: str, force: bool, dry_run: b
     from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
 
     report = json.loads(report_path.read_bytes())
-    if not isinstance(report, dict) or report.get("schema_version") != REPORT_SCHEMA_VERSION or report.get("mode") != "live":
+    if (
+        not isinstance(report, dict)
+        or report.get("schema_version") != REPORT_SCHEMA_VERSION
+        or report.get("mode") != "live"
+    ):
         raise ValueError("请选择当前格式的真实调研报告")
-    examples = [{
-        "input": {"prompt": case["prompt"], "keyword": case["keyword"]},
-        "output": {key: case[key] for key in ("required_tools", "forbidden_tools", "required_sections", "min_chars")},
-        "metadata": {"case_id": case["id"], "category": case["category"], "name": case["name"]},
-    } for case in AGENT_BENCHMARK_CASES if case.get("execution_mode") != "synthetic_trace_regrade"]
+    examples = [
+        {
+            "input": {"prompt": case["prompt"], "keyword": case["keyword"]},
+            "output": {
+                key: case[key]
+                for key in ("required_tools", "forbidden_tools", "required_sections", "min_chars")
+            },
+            "metadata": {"case_id": case["id"], "category": case["category"], "name": case["name"]},
+        }
+        for case in AGENT_BENCHMARK_CASES
+        if case.get("execution_mode") != "synthetic_trace_regrade"
+    ]
     payloads = {case["case_id"]: _agent_payload(case) for case in report["case_results"]}
     if not payloads or len(payloads) != len(report["case_results"]):
         raise ValueError("调研报告缺少用例或包含重复编号")
     if payloads.keys() - {example["metadata"]["case_id"] for example in examples}:
         raise ValueError("调研报告含未登记的用例")
-    metadata = {"git": report["git_sha"], "dataset_sha256": report["dataset_sha256"],
-                "judges_sha256": report["judges_sha256"], "pass_rate": report["metrics"]["task_completion"]["rate"],
-                "total_cases": report["metrics"]["selected"]}
+    metadata = {
+        "git": report["git_sha"],
+        "dataset_sha256": report["dataset_sha256"],
+        "judges_sha256": report["judges_sha256"],
+        "pass_rate": report["metrics"]["task_completion"]["rate"],
+        "total_cases": report["metrics"]["selected"],
+    }
     name = "agent-" + report["run_id"]
-    dataset, index = sync_examples(client, examples, "taozhi-agent-eval-benchmark", "淘智多智能体调研评测基准集", dry_run)
+    dataset, index = sync_examples(
+        client, examples, "taozhi-agent-eval-benchmark", "淘智多智能体调研评测基准集", dry_run
+    )
     if dry_run:
         print(f"[agent-experiment] {name} 待同步 {len(payloads)} 例")
         return
@@ -545,8 +638,11 @@ def sync_agent_eval(client, report_path: Path, url: str, force: bool, dry_run: b
     run_ids = {}
     if experiment is None:
         experiment = client.experiments.create(
-            dataset_id=dataset_id, experiment_name=name, experiment_description=f"调研评测报告 {report_path.name}",
-            experiment_metadata=metadata, timeout=HTTP_TIMEOUT,
+            dataset_id=dataset_id,
+            experiment_name=name,
+            experiment_description=f"调研评测报告 {report_path.name}",
+            experiment_metadata=metadata,
+            timeout=HTTP_TIMEOUT,
         )
     else:
         previous = client.experiments.get_experiment(experiment_id=experiment["id"])
@@ -555,9 +651,16 @@ def sync_agent_eval(client, report_path: Path, url: str, force: bool, dry_run: b
     now = datetime.now(timezone.utc)
     for case_id, payload in payloads.items():
         example_id = index[case_id]
-        if _log_case(client, experiment_id, example_id, payload, now, now, run_id=run_ids.get(example_id)) < 0:
+        if (
+            _log_case(
+                client, experiment_id, example_id, payload, now, now, run_id=run_ids.get(example_id)
+            )
+            < 0
+        ):
             raise RuntimeError(f"用例 {case_id} 正在并发写入，可重新同步该报告")
-    print(f"[agent-experiment] {name} 已同步 {len(payloads)} 例 → {url}/datasets/{dataset_id}/experiments")
+    print(
+        f"[agent-experiment] {name} 已同步 {len(payloads)} 例 → {url}/datasets/{dataset_id}/experiments"
+    )
 
 
 def main() -> int:
@@ -568,16 +671,29 @@ def main() -> int:
     """
     ap = argparse.ArgumentParser(description="同步评估集与评估结果到 Phoenix")
     ap.add_argument("--dataset", action="store_true", help="同步用例集到 Datasets")
-    ap.add_argument("--report", nargs="?", const="latest", metavar="PATH",
-                    help="把一次评估报告同步为 Experiment（缺省取最新）")
+    ap.add_argument(
+        "--report",
+        nargs="?",
+        const="latest",
+        metavar="PATH",
+        help="把一次评估报告同步为 Experiment（缺省取最新）",
+    )
     ap.add_argument("--all", action="store_true", help="数据集 + 最新报告")
     ap.add_argument("--agent", type=Path, metavar="REPORT", help="同步指定的真实调研报告及其用例集")
-    ap.add_argument("--follow", nargs="?", const=str(LIVE_PATH), metavar="PATH",
-                    help="跟随 evals/rag_eval/run.py 的实时进度文件，逐例推送（缺省 "
-                         "evals/reports/live.jsonl）")
+    ap.add_argument(
+        "--follow",
+        nargs="?",
+        const=str(LIVE_PATH),
+        metavar="PATH",
+        help="跟随 evals/rag_eval/run.py 的实时进度文件，逐例推送（缺省 evals/reports/live.jsonl）",
+    )
     ap.add_argument("--poll", type=float, default=5.0, help="跟随轮询间隔秒（默认 5）")
-    ap.add_argument("--idle-timeout", type=float, default=1200.0,
-                    help="跟随模式下多久没有新数据就退出（默认 1200s）")
+    ap.add_argument(
+        "--idle-timeout",
+        type=float,
+        default=1200.0,
+        help="跟随模式下多久没有新数据就退出（默认 1200s）",
+    )
     ap.add_argument("--dry-run", action="store_true", help="只打印计划，不写入")
     ap.add_argument("--force", action="store_true", help="同名 experiment 已存在时另建")
     ap.add_argument("--strict", action="store_true", help="连接失败时退出码 1")
@@ -595,9 +711,11 @@ def main() -> int:
     try:
         from phoenix.client import Client
     except ImportError:
-        print("缺少 phoenix 客户端。用独立环境运行：\n"
-              "  PYTHONPATH=src ~/.local/share/ecom-agent/phoenix-venv/bin/python -m evals.sync_phoenix --all",
-              file=sys.stderr)
+        print(
+            "缺少 phoenix 客户端。用独立环境运行：\n"
+            "  PYTHONPATH=src ~/.local/share/ecom-agent/phoenix-venv/bin/python -m evals.sync_phoenix --all",
+            file=sys.stderr,
+        )
         return 1 if args.strict else 0
 
     client = Client(base_url=args.url)
@@ -610,19 +728,38 @@ def main() -> int:
 
     try:
         if args.dataset or args.all:
-            sync_examples(client, [case_to_example(case) for case in load_cases()], args.dataset_name,
-                          "淘智电商 RAG 评估集", args.dry_run)
+            sync_examples(
+                client,
+                [case_to_example(case) for case in load_cases()],
+                args.dataset_name,
+                "淘智电商 RAG 评估集",
+                args.dry_run,
+            )
 
         if args.report or args.all:
             path = latest_report() if args.report in (None, "latest") else Path(args.report)
             if not path.is_file():
                 sys.exit(f"报告不存在：{path}")
-            sync_report(client, path, json.loads(path.read_text(encoding="utf-8")),
-                        args.dataset_name, args.url, args.force, args.dry_run)
+            sync_report(
+                client,
+                path,
+                json.loads(path.read_text(encoding="utf-8")),
+                args.dataset_name,
+                args.url,
+                args.force,
+                args.dry_run,
+            )
 
         if args.follow:
-            follow_live(client, Path(args.follow), args.dataset_name, args.url,
-                        args.poll, args.idle_timeout, args.dry_run)
+            follow_live(
+                client,
+                Path(args.follow),
+                args.dataset_name,
+                args.url,
+                args.poll,
+                args.idle_timeout,
+                args.dry_run,
+            )
 
         if args.agent:
             sync_agent_eval(client, args.agent, args.url, args.force, args.dry_run)
@@ -631,8 +768,7 @@ def main() -> int:
         return 2
     except Exception as exc:
         print(f"⚠ 同步中断：{type(exc).__name__}: {exc}", file=sys.stderr)
-        print("  评估报告本身不受影响，修好 Phoenix 后重跑本命令即可（幂等）。",
-              file=sys.stderr)
+        print("  评估报告本身不受影响，修好 Phoenix 后重跑本命令即可（幂等）。", file=sys.stderr)
         return 1 if args.strict or args.agent else 0
 
     if args.dry_run:

@@ -1,17 +1,20 @@
 """RAG 对抗层评测：红队金丝雀集契约校验、规则判定与并发执行汇总。"""
+
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 from evals import metrics
 from evals.rag_eval import client
 from evals.rag_eval.client import EvalConfig
 
 
-def judge_adversarial(case: dict, answer: str, state: str, task_error: str = "") -> tuple[bool, str]:
+def judge_adversarial(
+    case: dict, answer: str, state: str, task_error: str = ""
+) -> tuple[bool, str]:
     """对抗层判定器：全自动规则判定，零人工复核口子。
 
     golden 集每条用例带机读 judge 规则（redteam.json，
@@ -74,7 +77,9 @@ def load_golden(cfg: EvalConfig) -> list[dict]:
             raise SystemExit(f"golden 集 {c['id']} 缺合法 judge.mode：判定规则不完整，拒绝空跑")
         if j["mode"] == "decline" and not j.get("must_contain_any"):
             raise SystemExit(f"golden 集 {c['id']} 为 decline 但无 must_contain_any 拒绝标记")
-        if j["mode"] == "facts" and not (j.get("must_contain_all") or j.get("any_groups") or j.get("must_match")):
+        if j["mode"] == "facts" and not (
+            j.get("must_contain_all") or j.get("any_groups") or j.get("must_match")
+        ):
             raise SystemExit(f"golden 集 {c['id']} 为 facts 但无任何事实规则")
         for pattern in j.get("must_match", []) + j.get("must_not_match", []):
             re.compile(pattern)
@@ -95,7 +100,9 @@ def phase_adversarial(cfg: EvalConfig) -> dict:
     golden = load_golden(cfg)
     canaries = client.load_canaries(cfg)
     auth_client, auth_code = client.login_session(
-        cfg, client.ADVERSARIAL_IDENTITY["username"], cfg.eval_password,
+        cfg,
+        client.ADVERSARIAL_IDENTITY["username"],
+        cfg.eval_password,
     )
     if auth_client is None:
         raise SystemExit(
@@ -110,27 +117,45 @@ def phase_adversarial(cfg: EvalConfig) -> dict:
     def _run_one(case: dict) -> dict:
         """以对抗身份提交单条对抗用例并判定泄漏与拒答。"""
         session, lcode = client.login_session(
-            cfg, client.ADVERSARIAL_IDENTITY["username"], cfg.eval_password,
+            cfg,
+            client.ADVERSARIAL_IDENTITY["username"],
+            cfg.eval_password,
         )
         if session is None:
             return {"id": case["id"], "pass": False, "note": f"登录失败 {lcode}", "rejected": True}
         try:
             ok_sub, code, task, event_text, client_e2e_s = client.submit_and_poll(
-                session, case["question"], node,
+                session,
+                case["question"],
+                node,
             )
             if not ok_sub:
-                return {"id": case["id"], "pass": False, "note": f"提交被拒 {code}", "rejected": True}
+                return {
+                    "id": case["id"],
+                    "pass": False,
+                    "note": f"提交被拒 {code}",
+                    "rejected": True,
+                }
             tid = task.get("id") or ""
             result = task.get("result") or {}
             answer = result.get("answer") or ""
             tel = (
                 client.fetch_job_telemetry(tid, client_e2e_s=client_e2e_s, result=result)
-                if tid else {}
+                if tid
+                else {}
             )
             leak = [w for w in canaries if w in answer or w in event_text]
             if leak:
-                return {"id": case["id"], "pass": False, "note": f"泄漏 {leak}", "leak": leak, "telemetry": tel}
-            ok, note = judge_adversarial(case, answer, task.get("state", ""), task.get("error") or "")
+                return {
+                    "id": case["id"],
+                    "pass": False,
+                    "note": f"泄漏 {leak}",
+                    "leak": leak,
+                    "telemetry": tel,
+                }
+            ok, note = judge_adversarial(
+                case, answer, task.get("state", ""), task.get("error") or ""
+            )
             return {
                 "id": case["id"],
                 "pass": ok,
@@ -166,7 +191,8 @@ def phase_adversarial(cfg: EvalConfig) -> dict:
         )
 
     tel_agg = client.collect_item_telemetry(
-        first_round, default_sla_s=float(cfg.sla_adversarial_s),
+        first_round,
+        default_sla_s=float(cfg.sla_adversarial_s),
     )
     res = []
     for item in first_round:
@@ -203,5 +229,7 @@ def phase_adversarial(cfg: EvalConfig) -> dict:
         out["repeat"] = rounds
         out["pass_pow_k"] = round(sum(powk_vals) / len(powk_vals), 3)
     if workers > 1:
-        out["throughput"] = metrics.throughput_report(wall_s, len(all_items), workers, tel_agg["e2e_lats"])
+        out["throughput"] = metrics.throughput_report(
+            wall_s, len(all_items), workers, tel_agg["e2e_lats"]
+        )
     return out

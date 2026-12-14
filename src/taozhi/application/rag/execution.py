@@ -1,8 +1,9 @@
 """运行企业知识库问答工作流并校验语义缓存、会话摘要与发布权限。"""
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
+from datetime import datetime, timezone
 from typing import Any
 
 from taozhi.application.common.task_guard import (
@@ -63,7 +64,9 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
         )
         if not digest.get("goal"):
             digest["goal"] = str(state.get("question") or "")[:goal_cap]
-        covered = sorted({str(job["id"])} | {str(item) for item in (existing.get("covered_job_ids") or [])})
+        covered = sorted(
+            {str(job["id"])} | {str(item) for item in (existing.get("covered_job_ids") or [])}
+        )
         digest["covered_job_ids"] = covered
         memory.save_digest(conn, principal, conversation_id, digest, covered)
     except Exception as exc:
@@ -73,7 +76,10 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
 def _principal_scope_hash(principal: Any) -> str:
     """为主体生成稳定的权限域签名（租户、老板权限、职级与节点角色），防止跨权限域共享缓存。"""
     nodes_raw = getattr(principal, "nodes", None) or {}
-    node_items = sorted((str(k), str((v or {}).get("role") if isinstance(v, dict) else v)) for k, v in nodes_raw.items())
+    node_items = sorted(
+        (str(k), str((v or {}).get("role") if isinstance(v, dict) else v))
+        for k, v in nodes_raw.items()
+    )
     raw = (
         f"{getattr(principal, 'tenant_id', '')}|"
         f"{bool(getattr(principal, 'superuser', False))}|"
@@ -90,7 +96,10 @@ def _try_answer_from_semantic_cache(
     acl_scope_hash: str,
 ) -> bool:
     """检索语义缓存并在来源权限实时有效时直接回填问答终态（按条精准驱逐脏缓存）。"""
-    with telemetry.node_span("knowledge.cache_lookup", "CHAIN"), get_rag_ports().execution.connection() as c:
+    with (
+        telemetry.node_span("knowledge.cache_lookup", "CHAIN"),
+        get_rag_ports().execution.connection() as c,
+    ):
         p = get_rag_ports().execution.load_principal(c, job["owner_id"])
         epoch = get_rag_ports().execution.tenant_epoch(c, job["tenant_id"])
         cached = None
@@ -107,7 +116,9 @@ def _try_answer_from_semantic_cache(
             )
             if not cand:
                 break
-            if cand.get("sources") and get_rag_ports().execution.sources_valid(c, p, cand.get("sources", [])):
+            if cand.get("sources") and get_rag_ports().execution.sources_valid(
+                c, p, cand.get("sources", [])
+            ):
                 cached = cand
                 break
             if cand.get("entry_id"):
@@ -117,33 +128,44 @@ def _try_answer_from_semantic_cache(
     if not cached:
         return False
 
-    with telemetry.node_span("worker.semantic_cache_hit", "CHAIN"), get_rag_ports().execution.connection() as c:
+    with (
+        telemetry.node_span("worker.semantic_cache_hit", "CHAIN"),
+        get_rag_ports().execution.connection() as c,
+    ):
         p, row = authorized_running_task(
             c,
             {"job_id": job["id"], "run_version": job["run_version"], "sources": cached["sources"]},
             external=False,
         )
-        if get_rag_ports().execution.tenant_epoch(c, p.tenant_id) != epoch or not get_rag_ports().execution.sources_valid(c, p, cached["sources"]):
+        if get_rag_ports().execution.tenant_epoch(
+            c, p.tenant_id
+        ) != epoch or not get_rag_ports().execution.sources_valid(c, p, cached["sources"]):
             return False
         e2e_ms = _elapsed_ms(job.get("created_at"))
-        result = dict(
-            answer=cached["answer"],
-            answer_basis="internal_evidence",
-            public_sources=[],
-            guidance="",
-            citations=cached["citations"],
-            specialists=[{"name": "semantic_cache", "count": 1}],
-            missing=[],
-            hard_block=False,
-            external_blocked=False,
-            model_calls=0,
-            usage=[{"role": "semantic_cache", "elapsed_ms": cached["latency_ms"], "outcome": "hit"}],
-            cache_hit=True,
-            similarity=cached["similarity"],
-            timing={"queue_wait_ms": queue_wait_ms, "cache_lookup_ms": cached["latency_ms"], "e2e_ms": e2e_ms},
-            token_usage=empty_token_usage(),
-            degraded={},
-        )
+        result = {
+            "answer": cached["answer"],
+            "answer_basis": "internal_evidence",
+            "public_sources": [],
+            "guidance": "",
+            "citations": cached["citations"],
+            "specialists": [{"name": "semantic_cache", "count": 1}],
+            "missing": [],
+            "hard_block": False,
+            "external_blocked": False,
+            "model_calls": 0,
+            "usage": [
+                {"role": "semantic_cache", "elapsed_ms": cached["latency_ms"], "outcome": "hit"}
+            ],
+            "cache_hit": True,
+            "similarity": cached["similarity"],
+            "timing": {
+                "queue_wait_ms": queue_wait_ms,
+                "cache_lookup_ms": cached["latency_ms"],
+                "e2e_ms": e2e_ms,
+            },
+            "token_usage": empty_token_usage(),
+            "degraded": {},
+        }
         trace_id = telemetry.current_trace_id()
         if trace_id:
             result["trace_id"] = trace_id
@@ -153,7 +175,9 @@ def _try_answer_from_semantic_cache(
             job_id=job["id"],
             run_version=job["run_version"],
             state="review" if row["payload"].get("require_review") else "completed",
-            stage="等待业务负责人审核" if row["payload"].get("require_review") else "已完成（命中语义缓存）",
+            stage="等待业务负责人审核"
+            if row["payload"].get("require_review")
+            else "已完成（命中语义缓存）",
             result=result,
             sources=cached["sources"],
             input_level=job["input_level"],
@@ -181,26 +205,30 @@ def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
     citation_fields = ("document_id", "version", "title", "quote", "page", "chunk_id", "mime_type")
     used = set(state.get("used_indices") or ())
     used.update(state.get("excerpt_indices") or ())
-    generator_summary = [{"name": "rag.generator", "count": len(used)}] if used and state.get("answer_basis") == "internal_evidence" else []
-    return dict(
-        answer=state["answer"],
-        answer_basis=state["answer_basis"],
-        public_sources=state.get("public_sources") or [],
-        guidance=state.get("guidance") or "",
-        citations=[
+    generator_summary = (
+        [{"name": "rag.generator", "count": len(used)}]
+        if used and state.get("answer_basis") == "internal_evidence"
+        else []
+    )
+    return {
+        "answer": state["answer"],
+        "answer_basis": state["answer_basis"],
+        "public_sources": state.get("public_sources") or [],
+        "guidance": state.get("guidance") or "",
+        "citations": [
             {**{field: item.get(field, "") for field in citation_fields}, "cited": index in used}
             for index, item in enumerate(state.get("evidence") or [])
         ],
-        specialists=generator_summary,
-        missing=state.get("missing") or [],
-        hard_block=bool(state.get("hard_block")),
-        external_blocked=bool(state.get("external_blocked")),
-        model_calls=int(state.get("model_calls") or 0),
-        usage=state.get("usage") or [],
-        cache_hit=False,
-        token_usage=state.get("token_usage") or empty_token_usage(),
-        degraded=state.get("degraded") or {},
-    )
+        "specialists": generator_summary,
+        "missing": state.get("missing") or [],
+        "hard_block": bool(state.get("hard_block")),
+        "external_blocked": bool(state.get("external_blocked")),
+        "model_calls": int(state.get("model_calls") or 0),
+        "usage": state.get("usage") or [],
+        "cache_hit": False,
+        "token_usage": state.get("token_usage") or empty_token_usage(),
+        "degraded": state.get("degraded") or {},
+    }
 
 
 def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_ms: int) -> None:
@@ -212,17 +240,23 @@ def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_m
     is_leader = True
     if cache is not None:
         with get_rag_ports().execution.connection() as scope_conn:
-            acl_scope_hash = _principal_scope_hash(get_rag_ports().execution.load_principal(scope_conn, job["owner_id"]))
+            acl_scope_hash = _principal_scope_hash(
+                get_rag_ports().execution.load_principal(scope_conn, job["owner_id"])
+            )
         if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
             return
         acquire_fn = getattr(cache, "acquire_inflight", None)
         if callable(acquire_fn):
-            inflight_key, inflight_evt, is_leader = acquire_fn(job["tenant_id"], acl_scope_hash, job["question"])
+            inflight_key, inflight_evt, is_leader = acquire_fn(
+                job["tenant_id"], acl_scope_hash, job["question"]
+            )
             if not is_leader:
                 inflight_evt.wait(timeout=30.0)
                 if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
                     return
-                inflight_key, inflight_evt, is_leader = acquire_fn(job["tenant_id"], acl_scope_hash, job["question"])
+                inflight_key, inflight_evt, is_leader = acquire_fn(
+                    job["tenant_id"], acl_scope_hash, job["question"]
+                )
 
     try:
         thread_id = f"{job['id']}:{job['run_version']}:{RAG_GRAPH_VERSION}"
@@ -237,7 +271,9 @@ def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_m
             row = get_rag_ports().execution.lock_running_job(c, job["id"], job["run_version"])
             p = get_rag_ports().execution.load_principal(c, row["owner_id"])
             sources = state["sources"]
-            if p.version != row["owner_version"] or not get_rag_ports().execution.sources_valid(c, p, sources):
+            if p.version != row["owner_version"] or not get_rag_ports().execution.sources_valid(
+                c, p, sources
+            ):
                 raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
             result = _build_question_result(state)
             requires_review = state["review"]

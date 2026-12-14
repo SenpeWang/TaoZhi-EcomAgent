@@ -6,6 +6,7 @@
 - 检索时把授权文档清单编译进 ES 过滤条件，未授权切片不进入召回面；
 - ES 不可达时检索侧自动回落本地五信号链路，不阻断问答。
 """
+
 from __future__ import annotations
 
 import logging
@@ -45,15 +46,17 @@ def index_mapping(es=None) -> dict:
     analyzer, search_analyzer = _analyzers(es)
     return {
         "settings": {"number_of_shards": 1, "number_of_replicas": 0},
-        "mappings": {"properties": {
-            "tenant_id": {"type": "keyword"},
-            "document_id": {"type": "keyword"},
-            "version": {"type": "integer"},
-            "ordinal": {"type": "integer"},
-            "page": {"type": "integer"},
-            "title": {"type": "text", "analyzer": analyzer, "search_analyzer": search_analyzer},
-            "text": {"type": "text", "analyzer": analyzer, "search_analyzer": search_analyzer},
-        }},
+        "mappings": {
+            "properties": {
+                "tenant_id": {"type": "keyword"},
+                "document_id": {"type": "keyword"},
+                "version": {"type": "integer"},
+                "ordinal": {"type": "integer"},
+                "page": {"type": "integer"},
+                "title": {"type": "text", "analyzer": analyzer, "search_analyzer": search_analyzer},
+                "text": {"type": "text", "analyzer": analyzer, "search_analyzer": search_analyzer},
+            }
+        },
     }
 
 
@@ -169,12 +172,20 @@ def search_bm25(
 ) -> dict:
     """返回 {chunk_id: rank}（BM25 命中，rank 从 1 起）；权限过滤前置，支持指定标题加权。"""
     es, index = _client()
-    acl = {"bool": {"filter": [
-        {"term": {"tenant_id": tenant_id}},
-        {"terms": {"document_id": list(allowed_doc_ids)}},
-    ]}}
+    acl = {
+        "bool": {
+            "filter": [
+                {"term": {"tenant_id": tenant_id}},
+                {"terms": {"document_id": list(allowed_doc_ids)}},
+            ]
+        }
+    }
     if query:
-        should = [{"match_phrase": {"title": {"query": title, "boost": 3.0}}} for title in (preferred_titles or ()) if title]
+        should = [
+            {"match_phrase": {"title": {"query": title, "boost": 3.0}}}
+            for title in (preferred_titles or ())
+            if title
+        ]
         bool_query: dict = {
             "must": [{"multi_match": {"query": query, "fields": ["text", "title^1.5"]}}],
             "filter": acl["bool"]["filter"],

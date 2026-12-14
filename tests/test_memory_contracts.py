@@ -1,9 +1,8 @@
 """记忆契约守卫（SDD）：单一名称、无兼容分支、无旧入口回流。"""
+
 from __future__ import annotations
 
 import inspect
-
-import pytest
 
 from taozhi.application.research.orchestration import build_lead_prompt
 from taozhi.application.research.prompts import RESEARCH_PROMPTS
@@ -20,13 +19,17 @@ def test_removed_memory_methods_do_not_come_back():
 
 def test_memory_ports_expose_exactly_one_name_per_concept():
     """端口只保留唯一名称，禁止同义方法并存。"""
+
     def public(cls):
         """返回类自身声明的公开方法名。"""
         return {name for name in vars(cls) if not name.startswith("_")}
 
     assert public(MemoryStore) == {"remember_fact", "recall_facts", "remember_rule", "recall_rules"}
     assert public(ConversationMemory) == {
-        "get_followup_context", "store", "load_digest", "save_digest",
+        "get_followup_context",
+        "store",
+        "load_digest",
+        "save_digest",
     }
 
 
@@ -110,16 +113,27 @@ def test_recall_long_term_degrades_when_store_raises(monkeypatch):
     monkeypatch.setattr(graph, "get_conversation_memory", lambda: _Broken())
     assert graph._recall_long_term(tenant_id="t", keyword="保温杯", memory_recall=True) == []
 
+
 def test_compaction_result_keeps_explicit_ids_per_layer():
     """压缩结果按层显式记录保留编号，禁止用字段名猜测类型。"""
     from taozhi.application.memory.compression import compact_evidence
     from taozhi.domain.context_budget import TokenProfile
 
     profile = TokenProfile(cjk_weight=1.0, other_chars_per_token=4.0)
-    evidence = [{"evidence_id": f"e{index}", "role": "市场情报", "channel": "web",
-                 "status": "ok", "summary": "摘要", "key_metrics": []} for index in (1, 2, 3)]
-    result = compact_evidence(evidence, budget_tokens=2000, keep_recent=1,
-                              excerpt_chars=20, profile=profile)
+    evidence = [
+        {
+            "evidence_id": f"e{index}",
+            "role": "市场情报",
+            "channel": "web",
+            "status": "ok",
+            "summary": "摘要",
+            "key_metrics": [],
+        }
+        for index in (1, 2, 3)
+    ]
+    result = compact_evidence(
+        evidence, budget_tokens=2000, keep_recent=1, excerpt_chars=20, profile=profile
+    )
     assert result.to_dict()["kept_ids"] == ["e3"]
 
 

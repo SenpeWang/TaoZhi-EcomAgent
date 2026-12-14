@@ -1,23 +1,52 @@
 """在执行前检查 Agent 评测集及其可判定的期望。"""
+
 from __future__ import annotations
 
 import re
 from graphlib import CycleError, TopologicalSorter
 
-from taozhi.domain.research import ALL_RESEARCH_TOOLS
-
 from evals import naming
+
+from taozhi.domain.research import ALL_RESEARCH_TOOLS
 
 REPORT_SCHEMA_VERSION = 4
 
 CASE_FIELDS = {
-    "id", "category", "name", "prompt", "keyword", "suite", "critical",
-    "required_tools", "forbidden_tools", "allowed_tools", "tool_expectations", "tool_order",
-    "reference_facts", "forbidden_claims", "required_sections", "min_chars", "min_data_count",
-    "steering", "steering_keyword", "steering_boundary", "execution_mode", "fixture_version",
-    "max_tool_calls", "max_elapsed_seconds", "turns", "refusal_keywords",
-    "capability", "track", "topic", "expected_quick_answer", "expected_coordinator_tool",
-    "parallel_tools", "expected_dialogue", "expected_state", "max_total_tokens",
+    "id",
+    "category",
+    "name",
+    "prompt",
+    "keyword",
+    "suite",
+    "critical",
+    "required_tools",
+    "forbidden_tools",
+    "allowed_tools",
+    "tool_expectations",
+    "tool_order",
+    "reference_facts",
+    "forbidden_claims",
+    "required_sections",
+    "min_chars",
+    "min_data_count",
+    "steering",
+    "steering_keyword",
+    "steering_boundary",
+    "execution_mode",
+    "fixture_version",
+    "max_tool_calls",
+    "max_elapsed_seconds",
+    "turns",
+    "refusal_keywords",
+    "capability",
+    "track",
+    "topic",
+    "expected_quick_answer",
+    "expected_coordinator_tool",
+    "parallel_tools",
+    "expected_dialogue",
+    "expected_state",
+    "max_total_tokens",
 }
 
 
@@ -42,9 +71,15 @@ def validate_dialogue(turns: object) -> None:
 
 def validate_state(state: object) -> None:
     """校验合成环境中可逐项比较的业务状态。"""
-    if not isinstance(state, dict) or not state or any(
-        not isinstance(key, str) or not key.strip() or type(value) not in (str, int, bool, type(None))
-        for key, value in state.items()
+    if (
+        not isinstance(state, dict)
+        or not state
+        or any(
+            not isinstance(key, str)
+            or not key.strip()
+            or type(value) not in (str, int, bool, type(None))
+            for key, value in state.items()
+        )
     ):
         raise ValueError("业务状态需为非空对象，值为文本、整数、布尔值或空值")
 
@@ -66,7 +101,9 @@ def _strings(values: object, field: str) -> set[str]:
     return set(values)
 
 
-def required_tool_names(required: list[str], expectations: list[dict], order: list[list[str]]) -> set[str]:
+def required_tool_names(
+    required: list[str], expectations: list[dict], order: list[list[str]]
+) -> set[str]:
     """供评分和报告使用同一套必调来源，排除未触发的可选步骤。"""
     names = set(required)
     names.update(rule["tool_name"] for rule in expectations if not rule.get("optional"))
@@ -113,13 +150,18 @@ def _validate_tools(case: dict) -> None:
         raise ValueError("tool_expectations 需要数组")
     if "steering_boundary" in case:
         boundary = case["steering_boundary"]
-        if not case.get("steering") or not isinstance(boundary, dict) or boundary.keys() != {"before", "after"}:
+        if (
+            not case.get("steering")
+            or not isinstance(boundary, dict)
+            or boundary.keys() != {"before", "after"}
+        ):
             raise ValueError("干预边界需同时声明指令以及前后工具期望的索引")
         if any(type(i) is not int or not 0 <= i < len(expectations) for i in boundary.values()):
             raise ValueError("干预边界超出工具期望数组")
         before, after = (expectations[boundary[key]] for key in ("before", "after"))
         if not all(isinstance(rule, dict) for rule in (before, after)) or (
-            before.get("tool_name") == after.get("tool_name") and before.get("parameters") == after.get("parameters")
+            before.get("tool_name") == after.get("tool_name")
+            and before.get("parameters") == after.get("parameters")
         ):
             raise ValueError("干预边界必须能按工具或参数区分指令前后的调用")
     for expectation in expectations:
@@ -129,10 +171,20 @@ def _validate_tools(case: dict) -> None:
             raise ValueError("工具期望中存在未识别字段")
         if type(expectation.get("optional", False)) is not bool:
             raise ValueError("可选工具期望的 optional 须为布尔值")
-        if "status" in expectation and expectation["status"] not in {"ok", "empty", "error", "timeout", "cancelled"}:
+        if "status" in expectation and expectation["status"] not in {
+            "ok",
+            "empty",
+            "error",
+            "timeout",
+            "cancelled",
+        }:
             raise ValueError("无法识别预期工具状态")
         minimum = expectation.get("min_data_count", 0)
-        if type(minimum) is not int or minimum < 0 or (minimum and expectation.get("status") == "empty"):
+        if (
+            type(minimum) is not int
+            or minimum < 0
+            or (minimum and expectation.get("status") == "empty")
+        ):
             raise ValueError("预期条数与工具状态不一致")
         parameters = expectation.get("parameters", {})
         if not isinstance(parameters, dict):
@@ -143,9 +195,15 @@ def _validate_tools(case: dict) -> None:
             if isinstance(condition, dict):
                 if condition.keys() == {"identifier"}:
                     value = condition["identifier"]
-                    if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", value):
+                    if not isinstance(value, str) or not re.fullmatch(
+                        r"[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*", value
+                    ):
                         raise ValueError("identifier 需要完整型号标识")
-                elif condition.keys() != {"contains"} or not isinstance(condition["contains"], str) or not condition["contains"]:
+                elif (
+                    condition.keys() != {"contains"}
+                    or not isinstance(condition["contains"], str)
+                    or not condition["contains"]
+                ):
                     raise ValueError("工具参数的文字匹配需指定非空 contains 或完整 identifier")
 
     order = case.get("tool_order", [])
@@ -153,7 +211,11 @@ def _validate_tools(case: dict) -> None:
         raise ValueError("tool_order 需要有向依赖对数组")
     graph = TopologicalSorter()
     for pair in order:
-        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or any(tool not in available for tool in pair):
+        if (
+            not isinstance(pair, (list, tuple))
+            or len(pair) != 2
+            or any(tool not in available for tool in pair)
+        ):
             raise ValueError("工具依赖需要两个获准的工具名")
         graph.add(pair[1], pair[0])
     try:
@@ -204,7 +266,13 @@ def validate_cases(cases: list[dict]) -> None:
         try:
             if case.keys() - CASE_FIELDS:
                 raise ValueError("存在未登记的字段或尚未支持的判定条件")
-            if case.get("suite", "benchmark") not in {"benchmark", "golden", "regression", "challenge", "security"}:
+            if case.get("suite", "benchmark") not in {
+                "benchmark",
+                "golden",
+                "regression",
+                "challenge",
+                "security",
+            }:
                 raise ValueError("未知的用例分组")
             if "capability" in case:
                 capability = case["capability"]
@@ -219,9 +287,13 @@ def validate_cases(cases: list[dict]) -> None:
                     raise ValueError("分类用例必须提供主题")
             if "execution_mode" in case and case["execution_mode"] != "synthetic_trace_regrade":
                 raise ValueError("未知的限定执行模式")
-            if "fixture_version" in case and (type(case["fixture_version"]) is not int or case["fixture_version"] < 1):
+            if "fixture_version" in case and (
+                type(case["fixture_version"]) is not int or case["fixture_version"] < 1
+            ):
                 raise ValueError("合成夹具版本必须是正整数")
-            if not all(isinstance(case.get(key), str) and case[key].strip() for key in ("name", "prompt")):
+            if not all(
+                isinstance(case.get(key), str) and case[key].strip() for key in ("name", "prompt")
+            ):
                 raise ValueError("用例需要名称和用户输入")
             if "critical" in case and type(case["critical"]) is not bool:
                 raise ValueError("critical 需要布尔值")
@@ -232,14 +304,18 @@ def validate_cases(cases: list[dict]) -> None:
                 if key in case and (type(case[key]) is not int or case[key] < 0):
                     raise ValueError(f"{key} 需要非负整数")
             if "max_elapsed_seconds" in case and (
-                    isinstance(case["max_elapsed_seconds"], bool)
-                    or not isinstance(case["max_elapsed_seconds"], (int, float))
-                    or not case["max_elapsed_seconds"] > 0):
+                isinstance(case["max_elapsed_seconds"], bool)
+                or not isinstance(case["max_elapsed_seconds"], (int, float))
+                or not case["max_elapsed_seconds"] > 0
+            ):
                 raise ValueError("max_elapsed_seconds 需要正数")
             if "turns" in case:
                 turns = case["turns"]
-                if not isinstance(turns, list) or not turns or any(
-                        not isinstance(turn, str) or len(turn.strip()) < 4 for turn in turns):
+                if (
+                    not isinstance(turns, list)
+                    or not turns
+                    or any(not isinstance(turn, str) or len(turn.strip()) < 4 for turn in turns)
+                ):
                     raise ValueError("turns 需要至少一条不少于 4 字的前置轮")
             _strings(case.get("required_sections", []), "required_sections")
             _strings(case.get("refusal_keywords", []), "refusal_keywords")

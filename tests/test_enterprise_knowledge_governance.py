@@ -1,4 +1,5 @@
 """企业级 PDF 版面表格解析、上下文切片、时效前置过滤与反馈/缺口闭环回归测试。"""
+
 from __future__ import annotations
 
 from contextlib import nullcontext
@@ -14,10 +15,15 @@ from taozhi.domain.errors import Denied
 from taozhi.domain.question_context import extract_metadata_filters
 from taozhi.domain.ranking import split_document_chunks
 from taozhi.infrastructure.knowledge.ingest import extract_pdf_pages_bytes
-from taozhi.infrastructure.knowledge.retriever import _filter_documents_by_metadata, _split_section_prefix
+from taozhi.infrastructure.knowledge.retriever import (
+    _filter_documents_by_metadata,
+    _split_section_prefix,
+)
 
 
-def _principal(*, user_id: str = "u_staff", leader: bool = False, superuser: bool = False) -> Principal:
+def _principal(
+    *, user_id: str = "u_staff", leader: bool = False, superuser: bool = False
+) -> Principal:
     """构造测试主体，显式声明是否负责人或老板权限。"""
     return Principal(
         id=user_id,
@@ -27,7 +33,12 @@ def _principal(*, user_id: str = "u_staff", leader: bool = False, superuser: boo
         role_level=3 if superuser else (2 if leader else 1),
         version=1,
         must_change=False,
-        memberships=[{"node_id": "org_root", "role": "boss" if superuser else ("leader" if leader else "employee")}],
+        memberships=[
+            {
+                "node_id": "org_root",
+                "role": "boss" if superuser else ("leader" if leader else "employee"),
+            }
+        ],
         nodes={"org_root": {"id": "org_root", "name": "公司", "kind": "company"}},
     )
 
@@ -55,7 +66,9 @@ def _draw_table(
     for r_idx, row in enumerate(rows):
         x_cursor = x_start
         for c_idx, cell in enumerate(row):
-            page.insert_text((x_cursor + 6.0, top_y + r_idx * row_height + 18.0), cell, fontname=fontname)
+            page.insert_text(
+                (x_cursor + 6.0, top_y + r_idx * row_height + 18.0), cell, fontname=fontname
+            )
             x_cursor += col_widths[c_idx]
 
 
@@ -64,10 +77,14 @@ def test_pdf_layout_table_extraction_and_cross_page_continuation():
     doc = fitz.open()
     p1 = doc.new_page()
     p1.insert_text((72, 60), "Specification Section One")
-    _draw_table(p1, 90.0, [["Model", "Width", "LeadTime"], ["MC-500", "500mm", "3d"]], [110.0, 110.0, 110.0])
+    _draw_table(
+        p1, 90.0, [["Model", "Width", "LeadTime"], ["MC-500", "500mm", "3d"]], [110.0, 110.0, 110.0]
+    )
 
     p2 = doc.new_page()
-    _draw_table(p2, 60.0, [["MC-600", "600mm", "5d"], ["MC-700", "700mm", "7d"]], [110.0, 110.0, 110.0])
+    _draw_table(
+        p2, 60.0, [["MC-600", "600mm", "5d"], ["MC-700", "700mm", "7d"]], [110.0, 110.0, 110.0]
+    )
     p2.insert_text((72, 180), "Summary Page Two")
 
     pages = extract_pdf_pages_bytes(doc.tobytes(), enforce_limits=False)
@@ -102,20 +119,43 @@ def test_contextual_chunking_injects_metadata_and_keeps_section_prefix():
     assert section == "《售后政策》 渠道:线上直营 | 退货时效"
     assert "七天无理由退货" in body
 
-    plain = split_document_chunks([(1, "纯正文段落测试。")], "doc_plain", 1, max_tokens=200, overlap_tokens=32)
+    plain = split_document_chunks(
+        [(1, "纯正文段落测试。")], "doc_plain", 1, max_tokens=200, overlap_tokens=32
+    )
     assert plain[0]["text"] == "纯正文段落测试。"
 
 
 def test_metadata_prefilter_blocks_expired_and_relaxes_channel_safely():
     """默认阻断已废止或过期文档；渠道无精准命中时安全放宽渠道但仍不放行过期文档。"""
-    assert extract_metadata_filters("线上直营渠道退货谁出运费？") == {"include_expired": False, "channel": "线上直营"}
-    assert extract_metadata_filters("以前旧版政策规定几天退货？") == {"include_expired": True, "channel": ""}
+    assert extract_metadata_filters("线上直营渠道退货谁出运费？") == {
+        "include_expired": False,
+        "channel": "线上直营",
+    }
+    assert extract_metadata_filters("以前旧版政策规定几天退货？") == {
+        "include_expired": True,
+        "channel": "",
+    }
 
     allowed = {
-        "doc_active_online": {"id": "doc_active_online", "lifecycle_status": "active", "channel": "线上直营", "effective_from": date(2026, 1, 1), "expires_at": date(2026, 12, 31)},
+        "doc_active_online": {
+            "id": "doc_active_online",
+            "lifecycle_status": "active",
+            "channel": "线上直营",
+            "effective_from": date(2026, 1, 1),
+            "expires_at": date(2026, 12, 31),
+        },
         "doc_active_all": {"id": "doc_active_all", "lifecycle_status": "active", "channel": ""},
-        "doc_superseded": {"id": "doc_superseded", "lifecycle_status": "superseded", "channel": "线上直营"},
-        "doc_expired_date": {"id": "doc_expired_date", "lifecycle_status": "active", "channel": "", "expires_at": date(2025, 12, 31)},
+        "doc_superseded": {
+            "id": "doc_superseded",
+            "lifecycle_status": "superseded",
+            "channel": "线上直营",
+        },
+        "doc_expired_date": {
+            "id": "doc_expired_date",
+            "lifecycle_status": "active",
+            "channel": "",
+            "expires_at": date(2025, 12, 31),
+        },
     }
 
     filtered, relaxed = _filter_documents_by_metadata(
@@ -128,7 +168,11 @@ def test_metadata_prefilter_blocks_expired_and_relaxes_channel_safely():
 
     channel_only_docs = {
         "doc_dist": {"id": "doc_dist", "lifecycle_status": "active", "channel": "经销分销"},
-        "doc_superseded": {"id": "doc_superseded", "lifecycle_status": "superseded", "channel": "拼多多"},
+        "doc_superseded": {
+            "id": "doc_superseded",
+            "lifecycle_status": "superseded",
+            "channel": "拼多多",
+        },
     }
     relaxed_docs, was_relaxed = _filter_documents_by_metadata(
         channel_only_docs,
@@ -155,18 +199,54 @@ def test_task_thread_feedback_and_gap_ops_flow():
 
     jobs = {
         "t1": {
-            "id": "t1", "tenant_id": "tenant_test", "owner_id": "u_staff", "node_id": "org_root",
-            "kind": "ask", "question": "MC-500 切幅是多少？", "input_level": 1, "conversation_id": "",
-            "state": "completed", "stage": "已完成", "progress": 100, "created_at": now, "finished_at": now,
-            "error": "", "sources": [], "result": {"answer_basis": "insufficient_evidence", "answer": "缺少依据", "guidance": "请补充规格书"},
-            "unhelpful_count": 1, "helpful_count": 0, "reasons": ["缺少资料"],
+            "id": "t1",
+            "tenant_id": "tenant_test",
+            "owner_id": "u_staff",
+            "node_id": "org_root",
+            "kind": "ask",
+            "question": "MC-500 切幅是多少？",
+            "input_level": 1,
+            "conversation_id": "",
+            "state": "completed",
+            "stage": "已完成",
+            "progress": 100,
+            "created_at": now,
+            "finished_at": now,
+            "error": "",
+            "sources": [],
+            "result": {
+                "answer_basis": "insufficient_evidence",
+                "answer": "缺少依据",
+                "guidance": "请补充规格书",
+            },
+            "unhelpful_count": 1,
+            "helpful_count": 0,
+            "reasons": ["缺少资料"],
         },
         "t2": {
-            "id": "t2", "tenant_id": "tenant_test", "owner_id": "u_staff", "node_id": "org_root",
-            "kind": "ask", "question": "mc-500 切幅是多少", "input_level": 1, "conversation_id": "t1",
-            "state": "completed", "stage": "已完成", "progress": 100, "created_at": now, "finished_at": now,
-            "error": "", "sources": [], "result": {"answer_basis": "insufficient_evidence", "answer": "仍缺少依据", "guidance": "联系技术部"},
-            "unhelpful_count": 0, "helpful_count": 0, "reasons": [],
+            "id": "t2",
+            "tenant_id": "tenant_test",
+            "owner_id": "u_staff",
+            "node_id": "org_root",
+            "kind": "ask",
+            "question": "mc-500 切幅是多少",
+            "input_level": 1,
+            "conversation_id": "t1",
+            "state": "completed",
+            "stage": "已完成",
+            "progress": 100,
+            "created_at": now,
+            "finished_at": now,
+            "error": "",
+            "sources": [],
+            "result": {
+                "answer_basis": "insufficient_evidence",
+                "answer": "仍缺少依据",
+                "guidance": "联系技术部",
+            },
+            "unhelpful_count": 0,
+            "helpful_count": 0,
+            "reasons": [],
         },
     }
     feedback_rows: dict[tuple[str, str], dict] = {}
@@ -175,7 +255,15 @@ def test_task_thread_feedback_and_gap_ops_flow():
 
     def upsert_fb(_conn, *, tenant_id, job_id, user_id, rating, reason="", comment=""):
         """内存替身：记录或更新问答满意度反馈。"""
-        row = {"id": "fb_1", "job_id": job_id, "user_id": user_id, "rating": rating, "reason": reason, "comment": comment, "updated_at": now.isoformat()}
+        row = {
+            "id": "fb_1",
+            "job_id": job_id,
+            "user_id": user_id,
+            "rating": rating,
+            "reason": reason,
+            "comment": comment,
+            "updated_at": now.isoformat(),
+        }
         feedback_rows[(job_id, user_id)] = row
         return row
 
@@ -183,21 +271,42 @@ def test_task_thread_feedback_and_gap_ops_flow():
         connection=nullcontext,
         job_repo=SimpleNamespace(
             get_job=lambda _c, _tid, jid: jobs.get(jid),
-            list_conversation_ask_jobs=lambda _c, _tid, _owner, root: [jobs["t1"], jobs["t2"]] if root == "t1" else [],
-            present_job=lambda _c, _p, row: {**row, "restricted": False, "can_review": False, "can_cancel": True, "events": []},
+            list_conversation_ask_jobs=lambda _c, _tid, _owner, root: (
+                [jobs["t1"], jobs["t2"]] if root == "t1" else []
+            ),
+            present_job=lambda _c, _p, row: {
+                **row,
+                "restricted": False,
+                "can_review": False,
+                "can_cancel": True,
+                "events": [],
+            },
         ),
         knowledge_ops_repo=SimpleNamespace(
             upsert_feedback=upsert_fb,
-            get_feedback_map=lambda _c, _tid, uid, jids: {jid: feedback_rows[(jid, uid)] for jid in jids if (jid, uid) in feedback_rows},
+            get_feedback_map=lambda _c, _tid, uid, jids: {
+                jid: feedback_rows[(jid, uid)] for jid in jids if (jid, uid) in feedback_rows
+            },
             list_gap_source_jobs=lambda _c, _tid: [jobs["t1"], jobs["t2"]],
             list_gap_resolutions=lambda _c, _tid: resolutions,
-            upsert_gap_resolution=lambda _c, *, tenant_id, fingerprint, status, linked_document_id, note, updated_by: resolutions.setdefault(
-                fingerprint,
-                {"question_fingerprint": fingerprint, "status": status, "linked_document_id": linked_document_id, "note": note, "updated_by": updated_by, "updated_at": now},
+            upsert_gap_resolution=lambda _c, *, tenant_id, fingerprint, status, linked_document_id, note, updated_by: (
+                resolutions.setdefault(
+                    fingerprint,
+                    {
+                        "question_fingerprint": fingerprint,
+                        "status": status,
+                        "linked_document_id": linked_document_id,
+                        "note": note,
+                        "updated_by": updated_by,
+                        "updated_at": now,
+                    },
+                )
             ),
         ),
         document_repo=SimpleNamespace(
-            find_document_any=lambda _c, _tid, did: {"id": did, "state": "published"} if did == "doc_mc500" else None,
+            find_document_any=lambda _c, _tid, did: (
+                {"id": did, "state": "published"} if did == "doc_mc500" else None
+            ),
         ),
         access=SimpleNamespace(
             sources_valid=lambda *_args, **_kwargs: True,
@@ -207,10 +316,14 @@ def test_task_thread_feedback_and_gap_ops_flow():
     )
 
     with pytest.raises(Denied) as exc_non_owner:
-        task_service.submit_task_feedback(store, leader, "t1", rating="unhelpful", reason="缺少资料")
+        task_service.submit_task_feedback(
+            store, leader, "t1", rating="unhelpful", reason="缺少资料"
+        )
     assert exc_non_owner.value.status == 403
 
-    fb = task_service.submit_task_feedback(store, staff, "t1", rating="unhelpful", reason="缺少资料", comment="缺规格参数")
+    fb = task_service.submit_task_feedback(
+        store, staff, "t1", rating="unhelpful", reason="缺少资料", comment="缺规格参数"
+    )
     assert fb["rating"] == "unhelpful" and fb["reason"] == "缺少资料"
 
     thread = task_service.get_task_thread(store, staff, "t2")
@@ -228,11 +341,18 @@ def test_task_thread_feedback_and_gap_ops_flow():
 
     fp = gaps[0]["fingerprint"]
     with pytest.raises(Denied) as exc_missing_doc:
-        knowledge_ops_service.update_knowledge_gap(store, leader, fp, status="resolved", linked_document_id="missing_doc")
+        knowledge_ops_service.update_knowledge_gap(
+            store, leader, fp, status="resolved", linked_document_id="missing_doc"
+        )
     assert exc_missing_doc.value.status == 404
 
     updated = knowledge_ops_service.update_knowledge_gap(
-        store, leader, fp, status="resolved", linked_document_id="doc_mc500", note="已补录 MC-500 规格书",
+        store,
+        leader,
+        fp,
+        status="resolved",
+        linked_document_id="doc_mc500",
+        note="已补录 MC-500 规格书",
     )
     assert updated["status"] == "resolved" and updated["linked_document_id"] == "doc_mc500"
 
@@ -249,7 +369,9 @@ def test_pdf_purification_strips_nested_fake_tables_margins_and_cjk_wraps():
     for page_no in range(1, 5):
         page = doc.new_page(width=595, height=842)
         page.insert_text((46, 35), f"PRD-999 · 第{page_no}章 · 规范", fontname="china-s")
-        page.insert_text((46, 120), "本示例展示同一段正文在版面末尾位置发生强制折断的结", fontname="china-s")
+        page.insert_text(
+            (46, 120), "本示例展示同一段正文在版面末尾位置发生强制折断的结", fontname="china-s"
+        )
         page.insert_text((46, 134), "果，应当被自动无缝拼合。", fontname="china-s")
         if page_no == 1:
             _draw_table(

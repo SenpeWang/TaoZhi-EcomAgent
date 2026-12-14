@@ -1,12 +1,15 @@
 """受控企业知识库检索、目录浏览与章节深读工具（RBAC 权限前置过滤与脱敏）。"""
+
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any
 
 from taozhi.domain.errors import Denied
-from taozhi.domain.tool_context import current_tool_principal
 from taozhi.domain.privacy import redact
-from taozhi.infrastructure.knowledge.retriever import search_documents as retrieve_authorized_documents
+from taozhi.domain.tool_context import current_tool_principal
+from taozhi.infrastructure.knowledge.retriever import (
+    search_documents as retrieve_authorized_documents,
+)
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 from taozhi.infrastructure.persistence.document_repo import readable_published_documents
 
@@ -42,7 +45,7 @@ def search_documents(query: str, limit: int = 5, timeout: float = 10.0) -> list[
     ]
 
 
-def list_documents(query: str = "", level: int = 0, limit: int = 20) -> List[Dict[str, Any]]:
+def list_documents(query: str = "", level: int = 0, limit: int = 20) -> list[dict[str, Any]]:
     """按主体 RBAC 权限浏览已发布企业文档目录，可按标题关键词或密级过滤。"""
     principal = _require_principal()
     safe_limit = max(1, min(int(limit), 50))
@@ -50,7 +53,7 @@ def list_documents(query: str = "", level: int = 0, limit: int = 20) -> List[Dic
     filter_level = int(level or 0)
     with database_connection() as conn:
         allowed = readable_published_documents(conn, principal)
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for doc_id, doc in allowed.items():
         title = str(doc.get("title") or "")
         doc_level = int(doc.get("level") or 1)
@@ -79,7 +82,7 @@ def read_document_section(
     ordinal_start: int = 0,
     ordinal_end: int = 5,
     max_chars: int = 4000,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """在权限验证后连续深读指定企业文档的页面区间或切片区间，保留完整表格与条款上下文。"""
     principal = _require_principal()
     clean_id = str(doc_id or "").strip()

@@ -1,4 +1,5 @@
 """安全防护、零造假、连接复用、优雅停机与会话级联删除回归测试。"""
+
 from __future__ import annotations
 
 import importlib
@@ -15,8 +16,8 @@ from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.roles import derive_role_level
 from taozhi.domain.url_guard import resolve_public_http_target, validate_public_http_url
-from taozhi.infrastructure.persistence import job_repo
 from taozhi.infrastructure import task_queue
+from taozhi.infrastructure.persistence import job_repo
 from taozhi.infrastructure.persistence.database import database_connection
 from taozhi.interface.schemas.task import Tool
 
@@ -115,7 +116,10 @@ def test_url_guard_and_web_scraper_block_ssrf_and_internal_redirects():
             return _FakeStream()
 
     with (
-        patch("taozhi.domain.url_guard.socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]),
+        patch(
+            "taozhi.domain.url_guard.socket.getaddrinfo",
+            return_value=[(2, 1, 6, "", ("93.184.216.34", 443))],
+        ),
         patch("taozhi.infrastructure.tools.web_scraper.httpx.Client", return_value=_FakeClient()),
     ):
         out = web_scraper.fetch_web_page("https://example.com/article")
@@ -132,14 +136,22 @@ def test_search_amazon_returns_empty_without_fabrication_when_blocked():
         patch.object(search_amazon.httpx, "Client") as mock_amz_client,
         patch.object(search_amazon, "search_duckduckgo_html", return_value=[]),
     ):
-        mock_amz_client.return_value.__enter__.return_value.get.side_effect = RuntimeError("network blocked")
+        mock_amz_client.return_value.__enter__.return_value.get.side_effect = RuntimeError(
+            "network blocked"
+        )
         items = search_amazon.search_amazon("iphone 16 case", limit=5)
     assert items == []
 
     with patch.object(
         search_amazon,
         "search_duckduckgo_html",
-        return_value=[{"title": "Case - Amazon.com", "snippet": "Protective cover", "url": "https://www.amazon.com/dp/B0REAL1234"}],
+        return_value=[
+            {
+                "title": "Case - Amazon.com",
+                "snippet": "Protective cover",
+                "url": "https://www.amazon.com/dp/B0REAL1234",
+            }
+        ],
     ):
         ddg_items = search_amazon._fallback_search_amazon(
             "case",
@@ -197,8 +209,17 @@ def test_draft_writer_can_read_but_cannot_download_and_explicit_deny_overrides_b
     from taozhi.domain.entities import Principal
     from taozhi.infrastructure.persistence.access_repo import can_download, can_read
 
-    principal = Principal("boss", "t", "boss", "老板", 3, 1, False,
-                          [{"node_id": "n", "role": "boss"}], {"n": {"kind": "company"}})
+    principal = Principal(
+        "boss",
+        "t",
+        "boss",
+        "老板",
+        3,
+        1,
+        False,
+        [{"node_id": "n", "role": "boss"}],
+        {"n": {"kind": "company"}},
+    )
     conn = MagicMock()
     conn.execute.return_value.fetchone.return_value = None
     draft = {"id": "d", "tenant_id": "t", "scope": "org", "node_id": "n", "state": "draft"}
@@ -227,16 +248,54 @@ def test_batch_sources_validity_matches_single_checks():
         version=1,
         must_change=False,
         memberships=[{"node_id": "n1", "role": "employee"}],
-        nodes={"n1": {"id": "n1", "kind": "team", "parent_id": "root"}, "root": {"id": "root", "kind": "company", "parent_id": None}},
+        nodes={
+            "n1": {"id": "n1", "kind": "team", "parent_id": "root"},
+            "root": {"id": "root", "kind": "company", "parent_id": None},
+        },
     )
     docs = [
-        {"id": "d_ok", "tenant_id": "t1", "node_id": "n1", "scope": "org", "level": 1, "state": "published", "current_version": 2, "acl_version": 3, "ai_allowed": True},
-        {"id": "d_l3", "tenant_id": "t1", "node_id": "root", "scope": "company", "level": 3, "state": "published", "current_version": 1, "acl_version": 1, "ai_allowed": True},
+        {
+            "id": "d_ok",
+            "tenant_id": "t1",
+            "node_id": "n1",
+            "scope": "org",
+            "level": 1,
+            "state": "published",
+            "current_version": 2,
+            "acl_version": 3,
+            "ai_allowed": True,
+        },
+        {
+            "id": "d_l3",
+            "tenant_id": "t1",
+            "node_id": "root",
+            "scope": "company",
+            "level": 3,
+            "state": "published",
+            "current_version": 1,
+            "acl_version": 1,
+            "ai_allowed": True,
+        },
     ]
     jobs = [
-        {"id": "j_ok", "sources": [{"kind": "document", "document_id": "d_ok", "version": 2, "acl_version": 3}]},
-        {"id": "j_stale", "sources": [{"kind": "document", "document_id": "d_ok", "version": 1, "acl_version": 3}]},
-        {"id": "j_denied", "sources": [{"kind": "document", "document_id": "d_l3", "version": 1, "acl_version": 1}]},
+        {
+            "id": "j_ok",
+            "sources": [
+                {"kind": "document", "document_id": "d_ok", "version": 2, "acl_version": 3}
+            ],
+        },
+        {
+            "id": "j_stale",
+            "sources": [
+                {"kind": "document", "document_id": "d_ok", "version": 1, "acl_version": 3}
+            ],
+        },
+        {
+            "id": "j_denied",
+            "sources": [
+                {"kind": "document", "document_id": "d_l3", "version": 1, "acl_version": 1}
+            ],
+        },
         {"id": "j_empty", "sources": []},
     ]
     with patch(
@@ -252,16 +311,27 @@ def test_batch_sources_validity_matches_single_checks():
 def test_semantic_cache_invalidates_across_processes_on_epoch_bump():
     """跨进程 tenants.epoch 递增时，Worker 内存 SemanticCache 必须自动驱逐旧纪元缓存。"""
     import numpy as np
+
     from taozhi.infrastructure.knowledge.semantic_cache import SemanticCache
 
     vec = np.ones((1, 512), dtype="float32")
     vec /= np.linalg.norm(vec)
     sc = SemanticCache(similarity_threshold=0.90, ttl_seconds=600)
     with (
-        patch("taozhi.infrastructure.knowledge.semantic_cache.embedding_available", return_value=True),
+        patch(
+            "taozhi.infrastructure.knowledge.semantic_cache.embedding_available", return_value=True
+        ),
         patch("taozhi.infrastructure.knowledge.semantic_cache.encode_query", return_value=vec),
     ):
-        assert sc.put("t1", "钢化膜厚度是多少", "0.33mm", [], [{"kind": "document", "document_id": "d1"}], input_level=1, epoch=10)
+        assert sc.put(
+            "t1",
+            "钢化膜厚度是多少",
+            "0.33mm",
+            [],
+            [{"kind": "document", "document_id": "d1"}],
+            input_level=1,
+            epoch=10,
+        )
         assert sc.get("t1", "钢化膜厚度是多少", input_level=1, epoch=10) is not None
         assert sc.get("t1", "钢化膜厚度是多少", input_level=1, epoch=11) is None
 
@@ -271,7 +341,9 @@ def test_prune_expired_runtime_records_cleans_dead_rows():
     executed: list[str] = []
     fake_conn = MagicMock()
     fake_conn.execute.side_effect = lambda sql, params=None: executed.append(sql) or MagicMock()
-    with patch("taozhi.infrastructure.persistence.job_repo.fetch_one", return_value={"tbl": "checkpoints"}):
+    with patch(
+        "taozhi.infrastructure.persistence.job_repo.fetch_one", return_value={"tbl": "checkpoints"}
+    ):
         job_repo.prune_expired_runtime_records(fake_conn)
 
     joined = "\n".join(executed)
@@ -283,11 +355,16 @@ def test_prune_expired_runtime_records_cleans_dead_rows():
 
 def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     """子智能体执行过程中发生异常时，finally 仍应清理临时 scratch 与 workspace。"""
-    from taozhi.application.research import subagents
-    from taozhi.application.agent.workspace import AgentWorkspace
     from taozhi.application.agent.protocol import WorkspaceMode
+    from taozhi.application.agent.workspace import AgentWorkspace
+    from taozhi.application.research import subagents
 
-    sandbox = AgentWorkspace(conversation_id="sub_err_gc", role="专员", workspace_mode=WorkspaceMode.BRANCH, root_dir=tmp_path)
+    sandbox = AgentWorkspace(
+        conversation_id="sub_err_gc",
+        role="专员",
+        workspace_mode=WorkspaceMode.BRANCH,
+        root_dir=tmp_path,
+    )
     sandbox.write_scratch("tmp.json", "{}")
     assert sandbox.scratch_dir.exists()
 
@@ -296,13 +373,23 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     )
     factory = SimpleNamespace(create=lambda **_: session)
     with (
-        patch("taozhi.application.research.subagents.get_agent_session_factory", return_value=factory),
-        patch("taozhi.application.research.subagents._SubagentReAct.tools", side_effect=RuntimeError("boom")),
+        patch(
+            "taozhi.application.research.subagents.get_agent_session_factory", return_value=factory
+        ),
+        patch(
+            "taozhi.application.research.subagents._SubagentReAct.tools",
+            side_effect=RuntimeError("boom"),
+        ),
         pytest.raises(RuntimeError, match="boom"),
     ):
         subagents.subagent_worker_node(
             {
-                "current_task": {"task_id": "t_err", "role": "专员", "goal": "测试", "suggested_tools": ["search_web"]},
+                "current_task": {
+                    "task_id": "t_err",
+                    "role": "专员",
+                    "goal": "测试",
+                    "suggested_tools": ["search_web"],
+                },
                 "user_query": "test",
                 "keyword": "test",
                 "long_term_memory": [],
@@ -314,6 +401,7 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
 def test_concurrent_memory_updates_preserve_facts_and_stable_ids(tmp_path):
     """不同调研执行同时归档时保留所有事实，更新仍指向初次写入的编号。"""
     from concurrent.futures import ThreadPoolExecutor
+
     from taozhi.infrastructure.memory.store import LongTermMemoryStore
 
     def store_fact(index):
@@ -338,6 +426,7 @@ def test_concurrent_memory_updates_preserve_facts_and_stable_ids(tmp_path):
         memory.remember_fact("商品1", "价格", 100)
     assert memory.facts_file.read_text(encoding="utf-8") == "{"
 
+
 def test_system_admin_has_boss_level_permissions():
     """系统管理员与老板同权：可读任意密级文档并管理全部组织节点。"""
     from taozhi.domain.access import evaluate_read_permission
@@ -346,8 +435,17 @@ def test_system_admin_has_boss_level_permissions():
         "root": {"id": "root", "kind": "company", "parent_id": None},
         "team": {"id": "team", "kind": "team", "parent_id": "root"},
     }
-    admin = Principal("admin", "t", "admin", "管理员", 4, 1, False,
-                      [{"node_id": "team", "role": "employee"}], nodes)
+    admin = Principal(
+        "admin",
+        "t",
+        "admin",
+        "管理员",
+        4,
+        1,
+        False,
+        [{"node_id": "team", "role": "employee"}],
+        nodes,
+    )
     assert admin.superuser
     assert admin.manages("root")
     assert admin.grade("root") == 3

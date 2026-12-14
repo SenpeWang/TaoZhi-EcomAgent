@@ -1,13 +1,14 @@
 """调研多智能体并发协作总线：线程安全共享黑板、点对点/广播邮箱、共享工作区与联动取消信号。"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from pathlib import Path
 import shutil
 import threading
 import time
-from typing import Any, Callable, Dict, List
 import uuid
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from taozhi.application.agent.protocol import WorkspaceMode
 from taozhi.application.agent.workspace import AgentWorkspace
@@ -88,10 +89,12 @@ class MissionBus:
     def __init__(self, *, mission_id: str, root_dir: Path | None = None) -> None:
         self.mission_id = str(mission_id or f"mission_{uuid.uuid4().hex[:8]}")
         self._lock = threading.RLock()
-        self._messages: List[AgentMessage] = []
-        self._artifacts: Dict[str, Path] = {}
+        self._messages: list[AgentMessage] = []
+        self._artifacts: dict[str, Path] = {}
         self.tool_cache = MissionToolCache()
-        base_root = root_dir if root_dir is not None else (resolve_runtime_dir() / "research_workspaces")
+        base_root = (
+            root_dir if root_dir is not None else (resolve_runtime_dir() / "research_workspaces")
+        )
         self.workspace = AgentWorkspace(
             conversation_id=f"bus_{self.mission_id}",
             role="mission_shared",
@@ -128,14 +131,15 @@ class MissionBus:
             self._messages.append(msg)
         return msg
 
-    def read_inbox(self, recipient: str, *, role: str = "") -> List[AgentMessage]:
+    def read_inbox(self, recipient: str, *, role: str = "") -> list[AgentMessage]:
         """读取发往指定任务编号、角色或全局广播的协作消息。"""
         targets = {"*", str(recipient)}
         if role:
             targets.add(str(role))
         with self._lock:
             return [
-                msg for msg in self._messages
+                msg
+                for msg in self._messages
                 if msg.recipient in targets and msg.sender != recipient
             ]
 
@@ -149,7 +153,7 @@ class MissionBus:
             self._artifacts[clean_name] = written
             return written
 
-    def list_artifacts(self) -> List[str]:
+    def list_artifacts(self) -> list[str]:
         """列出当前 Mission 共享工作区内的所有工件相对路径。"""
         with self._lock:
             return sorted(self._artifacts)
@@ -164,10 +168,11 @@ class MissionBus:
         """生成同级子智能体协同发现紧凑摘要，供后续/并发智能体避免重复采集并交叉对照。"""
         with self._lock:
             relevant = [
-                msg for msg in reversed(self._messages)
+                msg
+                for msg in reversed(self._messages)
                 if not exclude_sender or msg.sender != exclude_sender
             ][:max_items]
-            lines: List[str] = []
+            lines: list[str] = []
             used = 0
             for msg in reversed(relevant):
                 artifact_note = f" (工件: {msg.artifact_path})" if msg.artifact_path else ""

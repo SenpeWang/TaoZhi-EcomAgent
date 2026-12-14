@@ -1,4 +1,5 @@
 """ChatBI 维度与语义层指标数据库仓储。"""
+
 from __future__ import annotations
 
 import threading
@@ -24,7 +25,9 @@ def load_bi_dimensions(conn: Any, tenant_id: str) -> tuple[dict[str, str], list[
     channels: dict[str, str] = {}
     categories: list[str] = []
     try:
-        ch_rows = fetch_all(conn, "SELECT DISTINCT name FROM channels WHERE tenant_id=%s", (tenant_id,))
+        ch_rows = fetch_all(
+            conn, "SELECT DISTINCT name FROM channels WHERE tenant_id=%s", (tenant_id,)
+        )
         for r in ch_rows:
             name = str(r.get("name") or "").strip()
             if name:
@@ -32,9 +35,15 @@ def load_bi_dimensions(conn: Any, tenant_id: str) -> tuple[dict[str, str], list[
         for alias, target in _CHANNEL_ALIASES.items():
             if target in channels and alias not in channels:
                 channels[alias] = target
-        cat_rows = fetch_all(conn, "SELECT DISTINCT category FROM products WHERE tenant_id=%s", (tenant_id,))
+        cat_rows = fetch_all(
+            conn, "SELECT DISTINCT category FROM products WHERE tenant_id=%s", (tenant_id,)
+        )
         categories = sorted(
-            {str(r.get("category") or "").strip() for r in cat_rows if str(r.get("category") or "").strip()},
+            {
+                str(r.get("category") or "").strip()
+                for r in cat_rows
+                if str(r.get("category") or "").strip()
+            },
             key=len,
             reverse=True,
         )
@@ -49,7 +58,9 @@ def load_bi_dimensions(conn: Any, tenant_id: str) -> tuple[dict[str, str], list[
 
 def list_published_metrics(conn: Any, tenant_id: str) -> list[dict]:
     """读取租户下所有已发布语义指标。"""
-    return fetch_all(conn, "SELECT * FROM metrics WHERE tenant_id=%s AND state='published'", (tenant_id,))
+    return fetch_all(
+        conn, "SELECT * FROM metrics WHERE tenant_id=%s AND state='published'", (tenant_id,)
+    )
 
 
 def get_published_metric_by_id(conn: Any, tenant_id: str, metric_id: str) -> dict | None:
@@ -72,5 +83,7 @@ def get_published_metric_by_key(conn: Any, tenant_id: str, metric_key: str) -> d
 
 def get_latest_order_at(conn: Any, tenant_id: str) -> str | None:
     """获取最近一笔订单创建时间 ISO 字符串。"""
-    row = fetch_one(conn, "SELECT max(created_at) AS latest_at FROM orders WHERE tenant_id=%s", (tenant_id,))
+    row = fetch_one(
+        conn, "SELECT max(created_at) AS latest_at FROM orders WHERE tenant_id=%s", (tenant_id,)
+    )
     return row["latest_at"].isoformat() if row and row["latest_at"] else None

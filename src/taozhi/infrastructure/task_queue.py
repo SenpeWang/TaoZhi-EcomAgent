@@ -5,6 +5,7 @@
 - 消息体仅携带 job_id，认领复用持久化仓储中的状态机抢占方法，重复投递天然幂等；
 - 停机信号由 Worker 进程显式注入，统一实现优雅退出。
 """
+
 from __future__ import annotations
 
 import json
@@ -12,7 +13,8 @@ import logging
 import secrets
 import threading
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from taozhi.config import load_config
 from taozhi.infrastructure.persistence import job_repo
@@ -26,17 +28,33 @@ def ensure_topic() -> None:
     """确保任务主题存在且分区数满足当前部署配置。"""
     cfg = load_config()
     from kafka.admin import KafkaAdminClient, NewPartitions, NewTopic
-    from kafka.errors import InvalidPartitionsError, TopicAlreadyExistsError, UnknownTopicOrPartitionError
+    from kafka.errors import (
+        InvalidPartitionsError,
+        TopicAlreadyExistsError,
+        UnknownTopicOrPartitionError,
+    )
 
-    admin = KafkaAdminClient(bootstrap_servers=cfg.kafka_brokers.split(","), request_timeout_ms=8000)
+    admin = KafkaAdminClient(
+        bootstrap_servers=cfg.kafka_brokers.split(","), request_timeout_ms=8000
+    )
     try:
         try:
-            admin.create_topics([NewTopic(name=cfg.kafka_topic, num_partitions=cfg.kafka_partitions, replication_factor=1)])
+            admin.create_topics(
+                [
+                    NewTopic(
+                        name=cfg.kafka_topic,
+                        num_partitions=cfg.kafka_partitions,
+                        replication_factor=1,
+                    )
+                ]
+            )
             return
         except TopicAlreadyExistsError:
             pass
         try:
-            admin.create_partitions({cfg.kafka_topic: NewPartitions(total_count=cfg.kafka_partitions)})
+            admin.create_partitions(
+                {cfg.kafka_topic: NewPartitions(total_count=cfg.kafka_partitions)}
+            )
         except (InvalidPartitionsError, UnknownTopicOrPartitionError):
             pass
     finally:
@@ -57,7 +75,9 @@ def publish_pending(producer: Any = None) -> int:
     """
     cfg = load_config()
     with database_connection() as c:
-        rows = fetch_all(c, "SELECT id,job_id FROM task_outbox ORDER BY id LIMIT 200 FOR UPDATE SKIP LOCKED")
+        rows = fetch_all(
+            c, "SELECT id,job_id FROM task_outbox ORDER BY id LIMIT 200 FOR UPDATE SKIP LOCKED"
+        )
         if not rows:
             return 0
         owns_producer = producer is None
@@ -65,7 +85,9 @@ def publish_pending(producer: Any = None) -> int:
         if client is None:
             from kafka import KafkaProducer
 
-            client = KafkaProducer(bootstrap_servers=cfg.kafka_brokers.split(","), acks="all", retries=5)
+            client = KafkaProducer(
+                bootstrap_servers=cfg.kafka_brokers.split(","), acks="all", retries=5
+            )
         try:
             deliveries = [
                 client.send(
@@ -111,7 +133,9 @@ def relay_loop(stop_event: threading.Event | None = None) -> None:
                 from kafka import KafkaProducer
 
                 cfg = load_config()
-                producer = KafkaProducer(bootstrap_servers=cfg.kafka_brokers.split(","), acks="all", retries=5)
+                producer = KafkaProducer(
+                    bootstrap_servers=cfg.kafka_brokers.split(","), acks="all", retries=5
+                )
             publish_pending(producer=producer)
         except Exception as exc:
             _LOG.warning("Kafka 投递重试 (%s): %s", type(exc).__name__, exc)

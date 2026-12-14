@@ -3,6 +3,7 @@
 历史迁移已压平为单一基线，建表语句固化在同目录的 `sql/001_baseline.sql`，
 与生产库 `pg_dump --schema-only` 的输出保持一致；后续结构变更一律在此基线上追加迁移。
 """
+
 from __future__ import annotations
 
 from pathlib import Path

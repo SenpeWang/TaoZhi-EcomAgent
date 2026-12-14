@@ -10,30 +10,57 @@
   INI 系列同时拒绝整行 ``;``；SQL 拒绝整行 ``--``。
 - Markdown、JSON、CSV、SVG 等资料文件不做注释检查。
 """
+
 from __future__ import annotations
 
 import io
 import re
 import subprocess
 import tokenize
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
 
 ROOT = Path(__file__).resolve().parents[1]
 
 SKIP_SUFFIXES = {
-    ".md", ".json", ".jsonl", ".csv", ".svg", ".pdf", ".docx", ".png", ".jpg",
-    ".jpeg", ".webp", ".gif", ".ico", ".woff", ".woff2", ".ttf", ".eot", ".lock",
-    ".pyc", ".map", ".txt", ".xlsx", ".xls", ".zip", ".gz",
+    ".md",
+    ".json",
+    ".jsonl",
+    ".csv",
+    ".svg",
+    ".pdf",
+    ".docx",
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".webp",
+    ".gif",
+    ".ico",
+    ".woff",
+    ".woff2",
+    ".ttf",
+    ".eot",
+    ".lock",
+    ".pyc",
+    ".map",
+    ".txt",
+    ".xlsx",
+    ".xls",
+    ".zip",
+    ".gz",
 }
 JS_SUFFIXES = {".ts", ".tsx", ".js", ".cjs", ".mjs"}
 HTML_SUFFIXES = {".html", ".vue"}
 CSS_SUFFIXES = {".css", ".scss"}
 HASH_SUFFIXES = {".yml", ".yaml", ".toml", ".ini", ".cfg", ".conf"}
 HASH_NAMES = {
-    ".gitignore", ".dockerignore", ".gitattributes", ".editorconfig",
-    "Dockerfile", "Makefile",
+    ".gitignore",
+    ".dockerignore",
+    ".gitattributes",
+    ".editorconfig",
+    "Dockerfile",
+    "Makefile",
 }
 SHELL_SUFFIXES = {".sh", ".bash"}
 SQL_SUFFIXES = {".sql"}
@@ -161,7 +188,9 @@ def _check_css(name: str, text: str) -> Iterator[Violation]:
             yield Violation(name, line_no, f"SCSS 注释 {line.strip()[:80]}")
 
 
-def _check_hash_lines(name: str, text: str, *, executable: bool, semicolon: bool = False) -> Iterator[Violation]:
+def _check_hash_lines(
+    name: str, text: str, *, executable: bool, semicolon: bool = False
+) -> Iterator[Violation]:
     """检查 ``#``/``;`` 整行注释；可执行脚本首行 shebang 例外。"""
     for line_no, line in enumerate(text.splitlines(), start=1):
         stripped = line.lstrip()
@@ -237,8 +266,7 @@ def violations(root: Path = ROOT) -> list[Violation]:
         elif kind == "shell":
             found.extend(_check_hash_lines(name, text, executable=executable))
         elif kind == "hash":
-            found.extend(_check_hash_lines(
-                name, text, executable=executable, semicolon=True))
+            found.extend(_check_hash_lines(name, text, executable=executable, semicolon=True))
     return sorted(found, key=lambda item: (item.file, item.line))
 
 

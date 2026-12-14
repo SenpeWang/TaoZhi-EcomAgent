@@ -1,4 +1,5 @@
 """清理历史归档运行态残留：删除 legacy_archive 表并收紧任务状态与评测模式约束。"""
+
 from __future__ import annotations
 
 from alembic import op

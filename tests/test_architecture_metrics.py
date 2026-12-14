@@ -1,4 +1,5 @@
 """架构 ratchet：分层债务只允许下降，禁止回退。"""
+
 from __future__ import annotations
 
 import subprocess
@@ -21,7 +22,9 @@ LIMITS = {
 def _metrics() -> dict[str, int]:
     """运行架构度量脚本并返回指标。"""
     output = subprocess.check_output(
-        [sys.executable, "scripts/architecture_metrics.py"], cwd=ROOT, text=True,
+        [sys.executable, "scripts/architecture_metrics.py"],
+        cwd=ROOT,
+        text=True,
         env={**__import__("os").environ, "PYTHONPATH": "."},
     )
     values = {}
@@ -35,6 +38,7 @@ def _metrics() -> dict[str, int]:
 def test_architecture_debt_does_not_increase() -> None:
     """分层债务指标不得超过基线；后续工作包只允许下降。"""
     actual = _metrics()
-    violations = {name: actual.get(name) for name, limit in LIMITS.items()
-                  if actual.get(name, 10**9) > limit}
+    violations = {
+        name: actual.get(name) for name, limit in LIMITS.items() if actual.get(name, 10**9) > limit
+    }
     assert not violations, violations

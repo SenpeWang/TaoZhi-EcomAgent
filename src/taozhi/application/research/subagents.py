@@ -1,24 +1,25 @@
 """专职子智能体 ReAct 节点：原生工具调用 + Agent Harness 账本。"""
+
 from __future__ import annotations
 
 import json
 import time
+from collections.abc import Mapping
 from contextlib import ExitStack
-from typing import Any, Dict, List, Mapping
-
-from taozhi.domain import telemetry
+from typing import Any
 
 from taozhi.application.agent.contracts import AgentStop, AgentTool
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.application.agent.interfaces import get_agent_session_factory
 from taozhi.application.memory.context import token_profile
+from taozhi.application.memory.recall import render_long_term
+from taozhi.config import get_settings
+from taozhi.domain import telemetry
+from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool, ToolCall
+from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
-from taozhi.domain.text_guard import sanitize_tool_preview
-from taozhi.domain.tool_result import ToolOutcome
-from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
     CLOCK_TOOL,
     SOURCING_TOOLS,
@@ -30,16 +31,17 @@ from taozhi.domain.research import (
     enforce_tool_allowed,
     tools_for_caller,
 )
+from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_context import use_mission_tool_cache, use_workspace_root
+from taozhi.domain.tool_result import ToolOutcome
+
 from .evidence import build_evidence, build_transition, publish_board
 from .hooks import RuntimeHooks, get_hooks, is_cancelled
 from .orchestration import deserialize_task
 from .progress import agent_finished, agent_started, tool_finished, tool_started
 from .prompts import RESEARCH_PROMPTS
-from taozhi.config import get_settings
-from taozhi.application.memory.recall import render_long_term
-from .task_board import current_task_board
 from .schemas import SubagentFindingsSchema
+from .task_board import current_task_board
 
 _FINDINGS_TOOL = "submit_findings"
 _FINDINGS_DESCRIPTION = (
@@ -53,7 +55,10 @@ _PEER_NOTE_SCHEMA = {
         "topic": {"type": "string", "description": "协同主题，如 price_band / supplier / risk"},
         "summary": {"type": "string", "description": "已核实关键结论摘要（供同组避免重复采集）"},
         "artifact_name": {"type": "string", "description": "可选，将明细同步写入共享工作区文件名"},
-        "artifact_content": {"type": "string", "description": "可选，写入共享工作区的文本/JSON 正文"},
+        "artifact_content": {
+            "type": "string",
+            "description": "可选，写入共享工作区的文本/JSON 正文",
+        },
     },
     "required": ["topic", "summary"],
 }
@@ -64,26 +69,28 @@ _READ_ARTIFACT_SCHEMA = {
     },
     "required": ["filename"],
 }
-_READ_ONLY_TOOLS = frozenset({
-    "search_web",
-    "search_documents",
-    "list_documents",
-    "read_document_section",
-    "query_business_metrics",
-    "list_business_metrics",
-    "query_internal_inventory",
-    "search_1688",
-    "fetch_1688_offer_detail",
-    "search_amazon",
-    "fetch_amazon_listing",
-    "fetch_web_page",
-    "get_exchange_rate",
-    "get_current_time",
-    "calculate_unit_economics",
-    "calculate_fba_landed_cost",
-    "analyze_dataset",
-    "read_workspace_artifact",
-})
+_READ_ONLY_TOOLS = frozenset(
+    {
+        "search_web",
+        "search_documents",
+        "list_documents",
+        "read_document_section",
+        "query_business_metrics",
+        "list_business_metrics",
+        "query_internal_inventory",
+        "search_1688",
+        "fetch_1688_offer_detail",
+        "search_amazon",
+        "fetch_amazon_listing",
+        "fetch_web_page",
+        "get_exchange_rate",
+        "get_current_time",
+        "calculate_unit_economics",
+        "calculate_fba_landed_cost",
+        "analyze_dataset",
+        "read_workspace_artifact",
+    }
+)
 
 
 class _SubagentReAct:
@@ -97,7 +104,7 @@ class _SubagentReAct:
         hooks: RuntimeHooks,
         workspace: Any,
         mcp_client: MCPClient,
-        mcp_specs: List[Dict[str, Any]],
+        mcp_specs: list[dict[str, Any]],
         keyword: str,
         query: str,
         settings: Any,
@@ -126,8 +133,8 @@ class _SubagentReAct:
         self._seen_inbox_ids: set[str] = set()
         self.harness = AgentHarness()
         self.findings: SubagentFindingsSchema | None = None
-        self.scratch_files: List[str] = []
-        self.platform_buckets: Dict[str, List[Dict[str, Any]]] = {"web": [], "sourcing": []}
+        self.scratch_files: list[str] = []
+        self.platform_buckets: dict[str, list[dict[str, Any]]] = {"web": [], "sourcing": []}
         self.current_turn = 0
 
     @property
@@ -157,7 +164,9 @@ class _SubagentReAct:
             summary=summary,
             artifact_path=artifact_path,
         )
-        return f"已发送协作者笔记（{msg.message_id}）" + (f"，并共享工件 {artifact_path}" if artifact_path else "")
+        return f"已发送协作者笔记（{msg.message_id}）" + (
+            f"，并共享工件 {artifact_path}" if artifact_path else ""
+        )
 
     def _read_workspace_artifact(self, arguments: Mapping[str, Any]) -> str:
         """从共享工作区读取兄弟智能体发布的工件内容。"""
@@ -190,7 +199,9 @@ class _SubagentReAct:
         )
         extra_tools: tuple[AgentTool, ...] = ()
         if self.mission_bus is not None:
-            has_read_art = any(spec.get("name") == "read_workspace_artifact" for spec in self.mcp_specs)
+            has_read_art = any(
+                spec.get("name") == "read_workspace_artifact" for spec in self.mcp_specs
+            )
             collab = [
                 AgentTool(
                     spec=Tool(
@@ -214,16 +225,20 @@ class _SubagentReAct:
                     )
                 )
             extra_tools = tuple(collab)
-        return mcp_tools + extra_tools + (
-            AgentTool(
-                spec=Tool(
-                    name=_FINDINGS_TOOL,
-                    description=_FINDINGS_DESCRIPTION,
-                    parameters=SubagentFindingsSchema.model_json_schema(),
+        return (
+            mcp_tools
+            + extra_tools
+            + (
+                AgentTool(
+                    spec=Tool(
+                        name=_FINDINGS_TOOL,
+                        description=_FINDINGS_DESCRIPTION,
+                        parameters=SubagentFindingsSchema.model_json_schema(),
+                    ),
+                    execute=self._submit_findings,
+                    terminal=True,
                 ),
-                execute=self._submit_findings,
-                terminal=True,
-            ),
+            )
         )
 
     def _executor(self, tool_name: str):
@@ -279,17 +294,18 @@ class _SubagentReAct:
             Denied(f"工具 {call.name} 未注册，已被拒绝执行", "UNKNOWN_TOOL", 403),
         )
 
-    def _record_denied(self, tool_name: str, arguments: Dict[str, Any], exc: Denied) -> str:
+    def _record_denied(self, tool_name: str, arguments: dict[str, Any], exc: Denied) -> str:
         """登记一次未派发的拒绝记录。"""
         self.ledger.record_outcome(
-            ToolOutcome(tool_name=tool_name, status="error", dispatched=False,
-                        error_reason=exc.message),
+            ToolOutcome(
+                tool_name=tool_name, status="error", dispatched=False, error_reason=exc.message
+            ),
             arguments,
         )
         self.ledger.note_gap(f"{tool_name}(error): {exc.message}")
         return exc.message
 
-    def run_tool(self, tool_name: str, arguments: Dict[str, Any]) -> str:
+    def run_tool(self, tool_name: str, arguments: dict[str, Any]) -> str:
         """在领域白名单与超时保护下调用 MCP 工具、落盘 Scratch 并回填观测。"""
         try:
             with telemetry.node_span("research.authorize_tool", "CHAIN"):
@@ -305,7 +321,9 @@ class _SubagentReAct:
         )
         self._store_scratch(tool_name, outcome)
         execution = self.ledger.record_outcome(
-            outcome, arguments, summary=self._summarize_outcome(tool_name, outcome),
+            outcome,
+            arguments,
+            summary=self._summarize_outcome(tool_name, outcome),
         )
         observation = self._observation(tool_name, outcome)
         tool_finished(self.hooks, self.role, tool_name, execution.summary)
@@ -357,12 +375,15 @@ class _SubagentReAct:
             )
         if outcome.status in ("error", "timeout", "cancelled") and outcome.error_reason:
             self.ledger.note_gap(f"{tool_name}({outcome.status}): {outcome.error_reason}")
-        return json.dumps({
-            "tool": tool_name,
-            "status": outcome.status,
-            "data_count": outcome.data_count,
-            "preview": cleaned_preview,
-        }, ensure_ascii=False)
+        return json.dumps(
+            {
+                "tool": tool_name,
+                "status": outcome.status,
+                "data_count": outcome.data_count,
+                "preview": cleaned_preview,
+            },
+            ensure_ascii=False,
+        )
 
     def synthesize(self) -> tuple[str, list[str]]:
         """未交卷时按真实工具账本与采集条目聚合带出处的确定性摘要与指标。"""
@@ -375,18 +396,24 @@ class _SubagentReAct:
             for item in self.platform_buckets.get(bucket_name) or []:
                 if not isinstance(item, dict) or len(highlights) >= 5:
                     continue
-                title = str(item.get("title") or item.get("name") or item.get("sku_id") or "").strip()
-                url = str(item.get("url") or item.get("offer_url") or item.get("source_url") or "").strip()
+                title = str(
+                    item.get("title") or item.get("name") or item.get("sku_id") or ""
+                ).strip()
+                url = str(
+                    item.get("url") or item.get("offer_url") or item.get("source_url") or ""
+                ).strip()
                 price = item.get("price") or item.get("min_price") or item.get("price_minor")
                 snippet = str(item.get("snippet") or item.get("summary") or "").strip()[:140]
-                label = " / ".join(p for p in (title, f"价格={price}" if price is not None else "", url, snippet) if p)
+                label = " / ".join(
+                    p
+                    for p in (title, f"价格={price}" if price is not None else "", url, snippet)
+                    if p
+                )
                 if label:
                     highlights.append(label)
                 if price is not None and title and len(fallback_metrics) < 6:
                     fallback_metrics.append(f"{title}: {price}")
-        base = (
-            f"[{self.role}] 完成 {len(self.ledger.executions)} 次工具调用，累计获取 {total_items} 条原始数据。"
-        )
+        base = f"[{self.role}] 完成 {len(self.ledger.executions)} 次工具调用，累计获取 {total_items} 条原始数据。"
         if highlights:
             base += "\n实测采集要点：\n" + "\n".join(f"- {h}" for h in highlights)
         if self.ledger.gaps:
@@ -413,7 +440,7 @@ def _channel(task: SubagentTaskSpec, executions: list) -> str:
     return "web"
 
 
-def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
+def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
     """受控 ReAct 子智能体节点：原生工具调用，业务只提供任务简报与证据账本。"""
     task = deserialize_task(state["current_task"])
     hooks = get_hooks(state.get("hook_run_id", ""))
@@ -490,7 +517,9 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
                 "seed_queries": list(task.seed_queries),
             },
         )
-        peer_digest = mission_bus.peer_digest(exclude_sender=task.task_id) if mission_bus is not None else ""
+        peer_digest = (
+            mission_bus.peer_digest(exclude_sender=task.task_id) if mission_bus is not None else ""
+        )
         rendered_prompt = prompt or ""
         if peer_digest:
             rendered_prompt += "\n\n【同伴已发现情报与共享工件（禁止重复采集）】\n" + peer_digest
@@ -506,16 +535,16 @@ def subagent_worker_node(state: Dict[str, Any]) -> Dict[str, Any]:
 
         executions = react.ledger.executions
         time_references = [
-            record.summary for record in executions
+            record.summary
+            for record in executions
             if record.name == CLOCK_TOOL and record.succeeded
         ]
         source_records = [record for record in executions if record.name != CLOCK_TOOL]
         clock_only = bool(executions) and not source_records
         findings = react.findings
-        final_summary = (
-            (findings.findings_summary if findings is not None else "")
-            or (result.content or "").strip()
-        )
+        final_summary = (findings.findings_summary if findings is not None else "") or (
+            result.content or ""
+        ).strip()
         key_metrics = list(findings.key_metrics) if findings is not None else []
         if clock_only:
             final_summary = "、".join(time_references) or "未读取到当前时间。"

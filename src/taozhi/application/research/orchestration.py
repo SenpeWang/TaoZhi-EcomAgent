@@ -1,18 +1,22 @@
 """调研 Lead 编排辅助：任务规约、提示渲染与结构化决策。"""
+
 from __future__ import annotations
 
 import json
 import uuid
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
-from taozhi.domain.question_context import extract_search_keyword
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.question_context import extract_search_keyword
 from taozhi.domain.research import WEB_TOOLS, ResearchScope, SubagentTaskSpec
 from taozhi.domain.text_guard import sanitize
+
 from .prompts import RESEARCH_PROMPTS
 
 
-def default_fallback_tasks(keyword: str, scope: ResearchScope, steering: List[str]) -> List[SubagentTaskSpec]:
+def default_fallback_tasks(
+    keyword: str, scope: ResearchScope, steering: list[str]
+) -> list[SubagentTaskSpec]:
     """当调研协调员结构化决策解析失败且黑板尚无证据时的安全起步任务生成。"""
     steer_suffix = f" {' '.join(steering[-2:])}".strip() if steering else ""
     base_query = f"{keyword} {steer_suffix}".strip()
@@ -52,7 +56,7 @@ def default_fallback_tasks(keyword: str, scope: ResearchScope, steering: List[st
     return tasks
 
 
-def serialize_task(spec: SubagentTaskSpec) -> Dict[str, Any]:
+def serialize_task(spec: SubagentTaskSpec) -> dict[str, Any]:
     """将领域子任务规约序列化为 LangGraph 可持久化字典。"""
     return {
         "task_id": spec.task_id,
@@ -69,7 +73,7 @@ def serialize_task(spec: SubagentTaskSpec) -> Dict[str, Any]:
     }
 
 
-def deserialize_task(raw: Dict[str, Any]) -> SubagentTaskSpec:
+def deserialize_task(raw: dict[str, Any]) -> SubagentTaskSpec:
     """将检查点中的任务字典反序列化为领域子任务规约。"""
     return SubagentTaskSpec(
         task_id=str(raw.get("task_id") or f"sub_{uuid.uuid4().hex[:6]}"),
@@ -78,8 +82,12 @@ def deserialize_task(raw: Dict[str, Any]) -> SubagentTaskSpec:
         suggested_tools=tuple(str(x) for x in (raw.get("suggested_tools") or [])),
         seed_queries=tuple(str(x) for x in (raw.get("seed_queries") or [])),
         channel_hint=str(raw.get("channel_hint") or "auto"),
-        output_format=str(raw.get("output_format") or "findings_summary + key_metrics + gaps_or_errors 三段式结论"),
-        source_guidance=str(raw.get("source_guidance") or "优先官方/规格/平台原始页面，保留 URL 与数据时间"),
+        output_format=str(
+            raw.get("output_format") or "findings_summary + key_metrics + gaps_or_errors 三段式结论"
+        ),
+        source_guidance=str(
+            raw.get("source_guidance") or "优先官方/规格/平台原始页面，保留 URL 与数据时间"
+        ),
         boundaries=str(raw.get("boundaries") or "只覆盖本目标，不重复其他子任务，不补充未授权渠道"),
         expected_evidence=str(raw.get("expected_evidence") or "可核对的来源、关键数字与缺口"),
         model_tier=str(raw.get("model_tier") or "fast"),
@@ -90,20 +98,20 @@ def build_lead_prompt(
     *,
     keyword: str,
     query: str,
-    newly_arrived: List[str],
-    all_inbox: List[str],
-    notices: List[str],
-    mcp_specs: List[Dict[str, Any]],
+    newly_arrived: list[str],
+    all_inbox: list[str],
+    notices: list[str],
+    mcp_specs: list[dict[str, Any]],
     remaining_turns: int,
     remaining_sec: float,
     max_parallel_subagents: int,
     remaining_coordinator_calls: int,
-    active_ev: List[Dict[str, Any]],
+    active_ev: list[dict[str, Any]],
     memory_block: str,
     working_block: str,
     context_note: str,
     evidence_total: int,
-) -> Tuple[str, str]:
+) -> tuple[str, str]:
     """渲染主协调代理本轮调度决策提示词，清洗外部摘要防止间接提示注入。"""
     ev_digest = [
         {

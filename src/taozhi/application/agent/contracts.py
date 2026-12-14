@@ -1,9 +1,11 @@
 """Agent 公共契约：工具、事件、结果与终止原因。"""
+
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Literal, Mapping
+from typing import TYPE_CHECKING, Any, Literal
 
 from taozhi.domain.ai.types import (
     Context,

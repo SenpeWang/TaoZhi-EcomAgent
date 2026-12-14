@@ -7,6 +7,7 @@
 - 维度列必须在指标 dimensions 白名单内；主表必须在 ALLOWED_METRIC_TABLES 内；
 - 独立只读事务 + statement_timeout + 行数上限；字面量 % 必须写成 %%。
 """
+
 from __future__ import annotations
 
 import hashlib
@@ -14,9 +15,9 @@ import re
 import time
 
 from taozhi.config import load_config
-from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence.access_repo import can_read_metric
+from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
 
 BUILTIN_BUSINESS_METRICS: tuple[tuple, ...] = (
     (
@@ -221,13 +222,37 @@ BUILTIN_BUSINESS_METRICS: tuple[tuple, ...] = (
     ),
 )
 
-ALLOWED_METRIC_TABLES = frozenset({
-    "tenants", "users", "memberships", "org_nodes", "sessions", "login_attempts",
-    "documents", "document_versions", "chunks", "knowledge_mentions", "document_grants",
-    "jobs", "task_events", "task_reviews", "task_outbox", "approvals",
-    "model_calls", "audit_events", "worker_heartbeats", "metrics", "metric_grants",
-    "products", "skus", "channels", "orders", "after_sales", "stock",
-})
+ALLOWED_METRIC_TABLES = frozenset(
+    {
+        "tenants",
+        "users",
+        "memberships",
+        "org_nodes",
+        "sessions",
+        "login_attempts",
+        "documents",
+        "document_versions",
+        "chunks",
+        "knowledge_mentions",
+        "document_grants",
+        "jobs",
+        "task_events",
+        "task_reviews",
+        "task_outbox",
+        "approvals",
+        "model_calls",
+        "audit_events",
+        "worker_heartbeats",
+        "metrics",
+        "metric_grants",
+        "products",
+        "skus",
+        "channels",
+        "orders",
+        "after_sales",
+        "stock",
+    }
+)
 MAX_ROWS = 200
 STATEMENT_TIMEOUT_MS = 5000
 _IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -262,9 +287,13 @@ def load_seed_context(conn) -> dict:
             WHERE u.tenant_id=%s AND m.role='boss' AND m.active AND u.active ORDER BY u.created_at LIMIT 1""",
         (tenant_id,),
     )
-    root = fetch_one(conn, "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind='company'", (tenant_id,))
-    nodes = {r["name"]: r["id"] for r in fetch_all(
-        conn, "SELECT name, id FROM org_nodes WHERE tenant_id=%s", (tenant_id,))}
+    root = fetch_one(
+        conn, "SELECT id FROM org_nodes WHERE tenant_id=%s AND kind='company'", (tenant_id,)
+    )
+    nodes = {
+        r["name"]: r["id"]
+        for r in fetch_all(conn, "SELECT name, id FROM org_nodes WHERE tenant_id=%s", (tenant_id,))
+    }
     return {"tenant": tenant, "boss": boss, "root": root, "nodes": nodes}
 
 
@@ -316,7 +345,11 @@ def upsert_published_metric(
 
 def list_metrics(conn, p):
     """列出当前主体有权查询的发布态指标。"""
-    rows = fetch_all(conn, "SELECT * FROM metrics WHERE tenant_id=%s AND state='published' ORDER BY metric_key", (p.tenant_id,))
+    rows = fetch_all(
+        conn,
+        "SELECT * FROM metrics WHERE tenant_id=%s AND state='published' ORDER BY metric_key",
+        (p.tenant_id,),
+    )
     return [m for m in rows if can_read_metric(conn, p, m)]
 
 
@@ -375,6 +408,7 @@ def execute_metric(p, m, intent, max_rows: int = MAX_ROWS):
     sql = f"SELECT * FROM ({sql}) metric_result LIMIT {min(int(max_rows), MAX_ROWS)}"
     started = time.monotonic()
     import psycopg
+
     with psycopg.connect(load_config().dsn, connect_timeout=8) as ro:
         with ro.transaction():
             ro.execute("SET TRANSACTION READ ONLY")
@@ -382,15 +416,24 @@ def execute_metric(p, m, intent, max_rows: int = MAX_ROWS):
             cur = ro.execute(sql, params)
             cols = [d.name for d in cur.description] if cur.description else []
             rows = cur.fetchall()
-    meta = dict(metric_key=m["metric_key"], name=m["name"], unit=m["unit"], format=m["format"],
-                dimensions=m["dimensions"], base_table=m["base_table"], level=m["level"],
-                elapsed_ms=int((time.monotonic() - started) * 1000), row_count=len(rows))
+    meta = {
+        "metric_key": m["metric_key"],
+        "name": m["name"],
+        "unit": m["unit"],
+        "format": m["format"],
+        "dimensions": m["dimensions"],
+        "base_table": m["base_table"],
+        "level": m["level"],
+        "elapsed_ms": int((time.monotonic() - started) * 1000),
+        "row_count": len(rows),
+    }
     return cols, rows, meta
 
 
 def jsonable_rows(rows):
     """指标行 JSON 化（Decimal→float、date/datetime→isoformat），供 API/前端图表消费。"""
     from decimal import Decimal
+
     def _one(v):
         """把单个指标值归一为可 JSON 序列化的形式。
 
@@ -409,6 +452,7 @@ def jsonable_rows(rows):
         if hasattr(v, "isoformat"):
             return v.isoformat()
         return str(v)
+
     return [[_one(v) for v in r] for r in rows]
 
 
@@ -426,6 +470,7 @@ def _iso(value, default_days):
         Denied: 时间格式非法时抛出。
     """
     from datetime import datetime, timedelta, timezone
+
     if value:
         try:
             return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
@@ -443,4 +488,5 @@ def _now_iso():
         当前 UTC 时间。
     """
     from datetime import datetime, timezone
+
     return datetime.now(timezone.utc)

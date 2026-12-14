@@ -1,4 +1,5 @@
 """在内部依据不足时，为通用术语提供有出处的释义，为业务问题指出所需凭据。"""
+
 from __future__ import annotations
 
 import re
@@ -16,8 +17,9 @@ AnswerBasis = Literal[
     "general_knowledge",
     "insufficient_evidence",
 ]
-VerificationIssue = Literal["model_unconfigured", "budget_exhausted", "model_unavailable",
-                            "model_empty_output"]
+VerificationIssue = Literal[
+    "model_unconfigured", "budget_exhausted", "model_unavailable", "model_empty_output"
+]
 
 
 class PublicSource(TypedDict):
@@ -39,6 +41,7 @@ class EvidenceGapAnswer(TypedDict):
 @dataclass(frozen=True)
 class _Definition:
     """内置通用术语释义：触发词、释义文本与公开出处。"""
+
     terms: tuple[str, ...]
     explanation: str
     source_title: str
@@ -86,20 +89,34 @@ _DEFINITION_QUESTION = re.compile(
 )
 
 _EVIDENCE_GUIDANCE = (
-    (r"保修|售后|退[换货款]|换新|维修|运费|赔付|保价",
-     "请提供购买渠道、购买日期和适用商品，请售后政策负责人补充该渠道当期生效的条款，再核实受理条件。"),
-    (r"成本|毛利|利润|营收|销售额|结算|对账|佣金",
-     "请明确统计期间和核算对象，请财务负责人提供已确认的报表、计算口径或结算规则，再核对金额。"),
-    (r"报价|售价|价格|现价|多少钱|单价|折扣|优惠|采购价",
-     "请提供商品编号、销售渠道和询价日期，请价格负责人确认有效价目表或正式报价，再核实金额。"),
-    (r"订单|物流|到货|签收",
-     "请在有访问权限的订单系统中按订单编号核对记录。涉及物流进度时，请订单负责人提供带更新时间的状态。"),
-    (r"库存|交期|发货|供货|起订|采购|供应商",
-     "请提供商品编号、仓库或供应商，请供应链负责人核对带时间的库存记录、供货协议或交期确认单。"),
-    (r"兼容|适配|机型|能用|适用|支持|规格|尺寸|参数|功率|sku|货号|gtin|型号",
-     "请补充商品编号和完整型号，请商品负责人提供对应版本的规格书、商品主数据或适配测试记录，再核实具体商品。"),
-    (r"制度|流程|审批|报销|负责|归属|部门|组织|员工|休假|考勤|年假",
-     "请说明适用部门和时间，请制度负责人提供现行制度、组织职责表或已批准的流程文件，再核对适用条款。"),
+    (
+        r"保修|售后|退[换货款]|换新|维修|运费|赔付|保价",
+        "请提供购买渠道、购买日期和适用商品，请售后政策负责人补充该渠道当期生效的条款，再核实受理条件。",
+    ),
+    (
+        r"成本|毛利|利润|营收|销售额|结算|对账|佣金",
+        "请明确统计期间和核算对象，请财务负责人提供已确认的报表、计算口径或结算规则，再核对金额。",
+    ),
+    (
+        r"报价|售价|价格|现价|多少钱|单价|折扣|优惠|采购价",
+        "请提供商品编号、销售渠道和询价日期，请价格负责人确认有效价目表或正式报价，再核实金额。",
+    ),
+    (
+        r"订单|物流|到货|签收",
+        "请在有访问权限的订单系统中按订单编号核对记录。涉及物流进度时，请订单负责人提供带更新时间的状态。",
+    ),
+    (
+        r"库存|交期|发货|供货|起订|采购|供应商",
+        "请提供商品编号、仓库或供应商，请供应链负责人核对带时间的库存记录、供货协议或交期确认单。",
+    ),
+    (
+        r"兼容|适配|机型|能用|适用|支持|规格|尺寸|参数|功率|sku|货号|gtin|型号",
+        "请补充商品编号和完整型号，请商品负责人提供对应版本的规格书、商品主数据或适配测试记录，再核实具体商品。",
+    ),
+    (
+        r"制度|流程|审批|报销|负责|归属|部门|组织|员工|休假|考勤|年假",
+        "请说明适用部门和时间，请制度负责人提供现行制度、组织职责表或已批准的流程文件，再核对适用条款。",
+    ),
 )
 
 
@@ -130,10 +147,16 @@ def resolve_evidence_gap(question: str, *, allow_public_reference: bool) -> Evid
                     "answer": definition.explanation,
                     "answer_basis": "public_reference",
                     "guidance": "这段释义整理自下列官方资料。可打开原文核对，本次未实时联网。",
-                    "public_sources": [{"title": definition.source_title, "url": definition.source_url}],
+                    "public_sources": [
+                        {"title": definition.source_title, "url": definition.source_url}
+                    ],
                 }
     guidance = next(
-        (instruction for pattern, instruction in _EVIDENCE_GUIDANCE if re.search(pattern, normalized)),
+        (
+            instruction
+            for pattern, instruction in _EVIDENCE_GUIDANCE
+            if re.search(pattern, normalized)
+        ),
         "请说明要核实的事项和适用范围，并请资料负责人提供已发布且您有权查看的文件，补齐依据后再提问。",
     )
     return {

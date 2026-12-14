@@ -1,8 +1,11 @@
 """MCP 智能体客户端适配器：结构化错误映射、Mission 单飞去重缓存与注入防护。"""
+
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional, Sequence
+import threading
+from collections.abc import Sequence
+from typing import Any
 
 from openinference.semconv.trace import SpanAttributes
 from opentelemetry.trace import StatusCode
@@ -16,6 +19,7 @@ from taozhi.infrastructure.tools.outcome import (
     clamp_timeout_args,
     execute_tool_with_outcome,
 )
+
 from .registry import get_registered_tool
 from .schema import apply_defaults
 from .server import EcommerceMcpServer, default_mcp_server
@@ -24,17 +28,24 @@ from .server import EcommerceMcpServer, default_mcp_server
 class _McpToolCallError(RuntimeError):
     """MCP 服务端返回 isError=True 时的结构化异常传递载体。"""
 
-    def __init__(self, message: str, *, code: str = "tool.error", category: str = "upstream", retryable: bool = False) -> None:
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "tool.error",
+        category: str = "upstream",
+        retryable: bool = False,
+    ) -> None:
         self.code = code
         self.category = category
         self.retryable = retryable
         super().__init__(message)
 
 
-def _sanitize_items(items: List[Dict[str, Any]]) -> tuple[List[Dict[str, Any]], bool]:
+def _sanitize_items(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], bool]:
     """在适配器边界对外部条目常见文本字段执行注入净化。"""
     hit = False
-    cleaned: List[Dict[str, Any]] = []
+    cleaned: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -72,13 +83,13 @@ def _parse_error_envelope(raw_text: str) -> tuple[str, str, str, bool]:
 class McpClientAdapter:
     """面向多智能体系统的标准 MCP 协议工具客户端。"""
 
-    def __init__(self, server: Optional[EcommerceMcpServer] = None) -> None:
+    def __init__(self, server: EcommerceMcpServer | None = None) -> None:
         self.server = server or default_mcp_server
 
-    def list_tool_specs(self, allowed_tools: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
+    def list_tool_specs(self, allowed_tools: Sequence[str] | None = None) -> list[dict[str, Any]]:
         """通过 MCP tools/list 获取受允许工具的元数据与 Schema。"""
         allow_set = set(allowed_tools) if allowed_tools is not None else None
-        specs: List[Dict[str, Any]] = []
+        specs: list[dict[str, Any]] = []
         for tool_def in self.server.list_tools():
             if allow_set is not None and tool_def.name not in allow_set:
                 continue
@@ -95,10 +106,10 @@ class McpClientAdapter:
     def call_tool(
         self,
         tool_name: str,
-        arguments: Dict[str, Any],
+        arguments: dict[str, Any],
         *,
-        remaining_seconds: Optional[float] = None,
-        cancel_event: Optional[threading.Event] = None,
+        remaining_seconds: float | None = None,
+        cancel_event: threading.Event | None = None,
         preview_chars: int = 3200,
     ) -> ToolOutcome:
         """通过 MCP tools/call 执行工具并返回归一化、净化及可缓存的 ToolOutcome。"""
@@ -128,7 +139,13 @@ class McpClientAdapter:
         cache = current_mission_tool_cache()
         cache_key = ""
         owns_inflight = False
-        if cache is not None and reg is not None and reg.read_only and reg.idempotent and reg.cache_ttl_seconds > 0:
+        if (
+            cache is not None
+            and reg is not None
+            and reg.read_only
+            and reg.idempotent
+            and reg.cache_ttl_seconds > 0
+        ):
             principal = current_tool_principal()
             tenant_id = getattr(principal, "tenant_id", "") if principal is not None else ""
             user_id = getattr(principal, "id", "") if principal is not None else ""
@@ -163,7 +180,9 @@ class McpClientAdapter:
                 msg, err_code, err_cat, retryable = _parse_error_envelope(raw_text)
                 if err_cat == "timeout":
                     raise TimeoutError(msg or "MCP timeout")
-                raise _McpToolCallError(msg or "Unknown MCP error", code=err_code, category=err_cat, retryable=retryable)
+                raise _McpToolCallError(
+                    msg or "Unknown MCP error", code=err_code, category=err_cat, retryable=retryable
+                )
             try:
                 return json.loads(raw_text) if raw_text else []
             except Exception:
@@ -180,7 +199,11 @@ class McpClientAdapter:
                     preview_chars=preview_chars,
                 )
                 injection_detected = False
-                if outcome.items and reg is not None and tool_name not in ("search_documents", "read_document_section"):
+                if (
+                    outcome.items
+                    and reg is not None
+                    and tool_name not in ("search_documents", "read_document_section")
+                ):
                     sanitized_items, injection_detected = _sanitize_items(outcome.items)
                     if injection_detected:
                         outcome = ToolOutcome(
@@ -214,7 +237,10 @@ class McpClientAdapter:
                         span.set_attribute("tool.error_category", outcome.error_category)
                     span.set_attribute("tool.retryable", outcome.retryable)
                     if outcome.status in ("error", "timeout", "cancelled"):
-                        if not any(e.name == EVENT_NAME and e.attributes.get("outcome") == "failed" for e in span.events):
+                        if not any(
+                            e.name == EVENT_NAME and e.attributes.get("outcome") == "failed"
+                            for e in span.events
+                        ):
                             record_diagnostic(f"tool.{outcome.status}", "failed", publish_now=False)
                         span.set_attribute("error.type", outcome.error_code or outcome.status)
                         span.set_status(StatusCode.ERROR)

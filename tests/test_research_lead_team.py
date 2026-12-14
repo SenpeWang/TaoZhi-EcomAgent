@@ -1,17 +1,22 @@
 """Lead 原生 Team 工具调用循环契约测试（假模型/假 Team 任务板）。"""
+
 from __future__ import annotations
 
 import threading
 import time
 from unittest.mock import MagicMock
 
-from research_support import answer, scripted, tool_call
+from research_support import scripted, tool_call
 
 from taozhi.application.research import lead_agent, lead_board
 from taozhi.application.research.hooks import RuntimeHooks, register_hooks, unregister_hooks
 from taozhi.application.research.lead_actions import TeamActions
 from taozhi.application.research.lead_board import LeadBoard, RunningSubagent
-from taozhi.application.research.schemas import InterruptAgentArguments, LeadSubtaskSchema, LeadTaskStepSchema
+from taozhi.application.research.schemas import (
+    InterruptAgentArguments,
+    LeadSubtaskSchema,
+    LeadTaskStepSchema,
+)
 from taozhi.application.research.task_board import use_task_board
 from taozhi.domain.research import ResearchBudget, SubagentTaskSpec
 
@@ -55,8 +60,12 @@ class _Board:
 
 def _subtask(goal: str = "采集保温杯评价") -> LeadSubtaskSchema:
     """构造一个 Team 子任务提案。"""
-    return LeadSubtaskSchema(role="research.market_intelligence", goal=goal,
-                             suggested_tools=["search_web"], seed_queries=["保温杯"])
+    return LeadSubtaskSchema(
+        role="research.market_intelligence",
+        goal=goal,
+        suggested_tools=["search_web"],
+        seed_queries=["保温杯"],
+    )
 
 
 def _child_script():
@@ -70,17 +79,36 @@ def _child_script():
 def _state() -> dict:
     """构造 Lead 节点状态。"""
     return {
-        "job_id": "job_team", "tenant_id": "tenant_test", "run_version": 1,
-        "conversation_id": "conv_team", "hook_run_id": "", "keyword": "保温杯",
-        "user_query": "调研保温杯", "steering_inbox": [], "steering_event_ids": [],
-        "turn_count": 0, "max_turns": 6,
-        "max_parallel_subagents": 2, "max_subagent_steps": 2,
-        "max_coordinator_tool_calls": 0, "coordinator_tool_calls": 0,
-        "started_at": 0.0, "timeout_seconds": 60.0, "cancelled": False,
-        "stop_reason": "continue", "outline": [],
-        "evidence_pool": [], "invalidated_evidence_ids": [],
-        "audit_trail": [], "artifacts": [], "report": "", "system_status": "RUNNING",
-        "long_term_memory": [], "working_memory": {}, "compactions": [], "context_stats": {},
+        "job_id": "job_team",
+        "tenant_id": "tenant_test",
+        "run_version": 1,
+        "conversation_id": "conv_team",
+        "hook_run_id": "",
+        "keyword": "保温杯",
+        "user_query": "调研保温杯",
+        "steering_inbox": [],
+        "steering_event_ids": [],
+        "turn_count": 0,
+        "max_turns": 6,
+        "max_parallel_subagents": 2,
+        "max_subagent_steps": 2,
+        "max_coordinator_tool_calls": 0,
+        "coordinator_tool_calls": 0,
+        "started_at": 0.0,
+        "timeout_seconds": 60.0,
+        "cancelled": False,
+        "stop_reason": "continue",
+        "outline": [],
+        "evidence_pool": [],
+        "invalidated_evidence_ids": [],
+        "audit_trail": [],
+        "artifacts": [],
+        "report": "",
+        "system_status": "RUNNING",
+        "long_term_memory": [],
+        "working_memory": {},
+        "compactions": [],
+        "context_stats": {},
     }
 
 
@@ -92,11 +120,16 @@ def test_lead_team_tool_loop(research_llm):
     scripted(
         mock_llm,
         lead=[
-            tool_call("team_task_create", reason="拆解任务", outline=["市场概览"],
-                      subtasks=[_subtask()]),
+            tool_call(
+                "team_task_create", reason="拆解任务", outline=["市场概览"], subtasks=[_subtask()]
+            ),
             tool_call("spawn_subagent", reason="派发子智能体", subtasks=[_subtask("采集价格")]),
-            tool_call("send_subagent_message", reason="补充要求",
-                      subagent_name="research.market_intelligence", message="补充竞品价格"),
+            tool_call(
+                "send_subagent_message",
+                reason="补充要求",
+                subagent_name="research.market_intelligence",
+                message="补充竞品价格",
+            ),
             tool_call("wait_subagents", reason="等待完成", timeout_ms=100),
             tool_call("finalize_report", reason="收敛交付", outline=["市场概览", "价格带"]),
         ],
@@ -107,8 +140,7 @@ def test_lead_team_tool_loop(research_llm):
     assert result["report"] == "# 保温杯市场调研报告"
     assert len(board.created) == 2
     assert board.started and board.completed
-    assert any(item["role"] == "research.market_intelligence"
-               for item in result["audit_trail"])
+    assert any(item["role"] == "research.market_intelligence" for item in result["audit_trail"])
     assert result["evidence_pool"][0]["summary"] == "主流价格 69 元"
     assert result["evidence_pool"][0]["key_metrics"] == ["69元"]
 
@@ -125,12 +157,22 @@ def test_lead_updates_working_memory_steps_and_emits_once(research_llm):
     scripted(
         mock_llm,
         lead=[
-            tool_call("team_task_create", reason="拆解任务", outline=["市场概览"],
-                      subtasks=[_subtask()], working_steps=steps),
-            tool_call("spawn_subagent", reason="派发子智能体", subtasks=[_subtask("采集价格")],
-                      working_steps=steps),
-            tool_call("finalize_report", reason="收敛交付", outline=["市场概览"],
-                      working_steps=steps),
+            tool_call(
+                "team_task_create",
+                reason="拆解任务",
+                outline=["市场概览"],
+                subtasks=[_subtask()],
+                working_steps=steps,
+            ),
+            tool_call(
+                "spawn_subagent",
+                reason="派发子智能体",
+                subtasks=[_subtask("采集价格")],
+                working_steps=steps,
+            ),
+            tool_call(
+                "finalize_report", reason="收敛交付", outline=["市场概览"], working_steps=steps
+            ),
         ],
         subagent=_child_script(),
     )
@@ -168,8 +210,7 @@ def test_lead_call_tool_budget_rejects_and_keeps_loop_alive(research_llm):
     with research_llm(mock_llm), use_task_board(board):
         result = lead_agent.lead_agent_node(_state())
     call_tool_errors = [
-        message for message in result["audit_trail"]
-        if message["agent_type"] == "subagent"
+        message for message in result["audit_trail"] if message["agent_type"] == "subagent"
     ]
     assert call_tool_errors
     assert result["report"] == "# 保温杯市场调研报告"
@@ -181,8 +222,11 @@ def _alive_team_threads() -> list[threading.Thread]:
     Returns:
         存活线程列表。
     """
-    return [thread for thread in threading.enumerate()
-            if thread.name.startswith("research-team") and thread.is_alive()]
+    return [
+        thread
+        for thread in threading.enumerate()
+        if thread.name.startswith("research-team") and thread.is_alive()
+    ]
 
 
 def _join_team_threads(timeout: float = 3.0) -> None:

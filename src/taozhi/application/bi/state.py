@@ -1,4 +1,5 @@
 """ChatBI 受控问数工作流状态契约。"""
+
 from __future__ import annotations
 
 from typing import TypedDict

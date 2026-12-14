@@ -1,4 +1,5 @@
 """同源 API 边界验收，使用真实 TS 请求模块和 Node 24；无网络或真实账号。"""
+
 from __future__ import annotations
 
 import json
@@ -139,7 +140,9 @@ assert.equal(cleared, 1)
     source = source.replace("MODULE", json.dumps(module))
     result = subprocess.run(
         [executable, "--experimental-strip-types", "--input-type=module"],
-        input=source, capture_output=True, text=True,
+        input=source,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr
 
@@ -186,7 +189,9 @@ assert.ok(res.html.includes('&lt;script&gt;alert(&#39;xss&#39;)&lt;/script&gt;')
     source = source.replace("MODULE", json.dumps(module))
     result = subprocess.run(
         [executable, "--experimental-strip-types", "--input-type=module"],
-        input=source, capture_output=True, text=True,
+        input=source,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr
 
@@ -247,7 +252,10 @@ assert.equal(runDuration({ ...run, status: 'interrupted', ended_at: null }, Date
 """
     result = subprocess.run(
         [_node(), "--experimental-strip-types", "--input-type=module"],
-        input=source, cwd=PROJECT, capture_output=True, text=True,
+        input=source,
+        cwd=PROJECT,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr
 
@@ -359,7 +367,10 @@ await assert.rejects(load(path+'/comparison?baseline_id=test-b',{ changes:{} }),
 """
     result = subprocess.run(
         [_node(), "--experimental-strip-types", "--input-type=module"],
-        input=source, cwd=PROJECT, capture_output=True, text=True,
+        input=source,
+        cwd=PROJECT,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr
 
@@ -447,6 +458,8 @@ connected.close()
     source = source.replace("MODULE", json.dumps(module))
     result = subprocess.run(
         [executable, "--experimental-strip-types", "--input-type=module"],
-        input=source, capture_output=True, text=True,
+        input=source,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr

@@ -1,7 +1,6 @@
 """v1 规模、能力标签和实际证据的回归。"""
 
 import json
-from pathlib import Path
 
 from evals import naming, runtime_snapshot
 from evals.rag_eval.scenarios import conversation_turns
@@ -42,10 +41,12 @@ def test_agent_topic_and_track_coverage() -> None:
 
 def test_isolated_history_uses_a_distinct_conversation() -> None:
     """本轮追问与隔离会话采用不同的会话标识。"""
-    case = {"turns": [
-        {"session": "other", "question": "另一个订单的载体是什么？"},
-        {"session": "current", "question": "当前订单如何验收？"},
-    ]}
+    case = {
+        "turns": [
+            {"session": "other", "question": "另一个订单的载体是什么？"},
+            {"session": "current", "question": "当前订单如何验收？"},
+        ]
+    }
     assert conversation_turns(case, "session-1") == [
         ("另一个订单的载体是什么？", "session-1-other"),
         ("当前订单如何验收？", "session-1"),
@@ -58,8 +59,12 @@ def test_rag_multihop_requires_citing_both_sources() -> None:
 
     case = {"case_id": "bridge", "qtype": "multi_hop", "expected_documents": ["DOC_029", "DOC_030"]}
     citations = [{"document_id": "DOC_029"}, {"document_id": "DOC_030"}]
-    only_one = behavior.behavior_record(case, "结论 [1]", {"citations": citations}, citations, None, {})
-    both = behavior.behavior_record(case, "条件 [1] 与结论 [2]", {"citations": citations}, citations, None, {})
+    only_one = behavior.behavior_record(
+        case, "结论 [1]", {"citations": citations}, citations, None, {}
+    )
+    both = behavior.behavior_record(
+        case, "条件 [1] 与结论 [2]", {"citations": citations}, citations, None, {}
+    )
     assert only_one["pass"] is False and only_one["why"] == "缺少参与推理的文档引用"
     assert both["pass"] is True
 

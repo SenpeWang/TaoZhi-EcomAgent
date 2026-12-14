@@ -1,4 +1,5 @@
 """遥测接口：应用层通过可配置后端记录诊断/跨度，不直接依赖 observability 包。"""
+
 from __future__ import annotations
 
 from typing import Any

@@ -8,6 +8,7 @@ graph 级 harness（`harness.py`）仍是 Worker 核心评测的唯一 live/repl
 轨迹、证据与 Token 的投影复用 `harness.py` 的既有实现（`_tool_observations`、
 `_evidence_ids`、`_transcript_usage`），避免评测侧出现第二套计量口径。
 """
+
 from __future__ import annotations
 
 import math
@@ -35,14 +36,26 @@ from .harness import (
     _unknown_usage,
 )
 
-_OBSERVATION_KEYS = frozenset({
-    "route_decision", "mission", "run", "run_phases",
-    "delivery", "checks", "acceptance", "operations",
-})
+_OBSERVATION_KEYS = frozenset(
+    {
+        "route_decision",
+        "mission",
+        "run",
+        "run_phases",
+        "delivery",
+        "checks",
+        "acceptance",
+        "operations",
+    }
+)
 _RECORD_KEYS = _OBSERVATION_KEYS | {"case_id", "source", "fixture_version"}
-_FAILED_PHASES = frozenset({
-    RunPhase.ERROR.value, RunPhase.TIMEOUT.value, RunPhase.CANCELLED.value,
-})
+_FAILED_PHASES = frozenset(
+    {
+        RunPhase.ERROR.value,
+        RunPhase.TIMEOUT.value,
+        RunPhase.CANCELLED.value,
+    }
+)
 _INPUT_DECISIONS = frozenset(decision.value for decision in InputDecision)
 _MISSION_STATUSES = frozenset(status.value for status in MissionStatus)
 _RUN_PHASES = frozenset(phase.value for phase in RunPhase)
@@ -207,8 +220,12 @@ def _validate_observation(observation: Any) -> None:
     if not isinstance(operations, list):
         raise ValueError("operations 必须是数组")
     for operation in operations:
-        if (not isinstance(operation, dict) or set(operation) != {"tool_name"}
-                or not isinstance(operation["tool_name"], str) or not operation["tool_name"].strip()):
+        if (
+            not isinstance(operation, dict)
+            or set(operation) != {"tool_name"}
+            or not isinstance(operation["tool_name"], str)
+            or not operation["tool_name"].strip()
+        ):
             raise ValueError("操作账本条目必须给出非空 tool_name")
     if operations and mission is None:
         raise ValueError("操作账本必须有对应 Mission")
@@ -216,8 +233,9 @@ def _validate_observation(observation: Any) -> None:
         raise ValueError("有 Mission 时必须给出操作账本观测")
 
 
-def _project_host_observation(case: dict, observation: dict, *,
-                              elapsed: float | None) -> AgentRunResult:
+def _project_host_observation(
+    case: dict, observation: dict, *, elapsed: float | None
+) -> AgentRunResult:
     """把 Host 观测投影为与 graph 级 harness 相同的运行结果。
 
     Args:
@@ -242,8 +260,11 @@ def _project_host_observation(case: dict, observation: dict, *,
     subagent_roles: list[str] = []
     if isinstance(subagents, list):
         subagent_roles = sorted(
-            {str(agent.get("role")) for agent in subagents
-             if isinstance(agent, dict) and agent.get("role")}
+            {
+                str(agent.get("role"))
+                for agent in subagents
+                if isinstance(agent, dict) and agent.get("role")
+            }
         )
         try:
             tool_calls = _tool_observations(subagents)
@@ -252,10 +273,17 @@ def _project_host_observation(case: dict, observation: dict, *,
             tool_calls = []
     evidence_pool = raw_result.get("evidence_pool")
     evidence_ids = _evidence_ids(evidence_pool) if isinstance(evidence_pool, list) else None
-    evidence_roles = sorted(
-        {str(item.get("role")) for item in evidence_pool
-         if isinstance(item, dict) and item.get("role")}
-    ) if isinstance(evidence_pool, list) else []
+    evidence_roles = (
+        sorted(
+            {
+                str(item.get("role"))
+                for item in evidence_pool
+                if isinstance(item, dict) and item.get("role")
+            }
+        )
+        if isinstance(evidence_pool, list)
+        else []
+    )
     report = raw_result.get("report") if isinstance(raw_result.get("report"), str) else ""
     observed_elapsed = raw_result.get("elapsed")
     total_elapsed = observed_elapsed if _finite_non_negative(observed_elapsed) else elapsed
@@ -364,7 +392,8 @@ class LiveHostGateway:
             store = self._runtime()
             with store.connection() as conn:
                 user_id = store.research_host.active_user_id(
-                    conn, load_config().tenant_code, self.username)
+                    conn, load_config().tenant_code, self.username
+                )
                 if user_id is None:
                     raise ValueError(f"数据库中不存在可用的评测账号：{self.username}")
                 self._principal = store.access.load_principal(conn, user_id)
@@ -384,7 +413,10 @@ class LiveHostGateway:
         from taozhi.application.research.host import service as host_service
 
         return host_service.submit_user_message(
-            store, principal, conversation_id="", content=case["prompt"],
+            store,
+            principal,
+            conversation_id="",
+            content=case["prompt"],
             request_id=f"eval_host_{uuid4().hex}",
         )
 
@@ -446,15 +478,20 @@ class LiveHostGateway:
         phases = (RunPhase.QUEUED.value, RunPhase.SUBMITTED.value)
         with store.connection() as conn:
             missions = store.research_host.list_missions(
-                conn, tenant_id=principal.tenant_id, owner_id=principal.id,
+                conn,
+                tenant_id=principal.tenant_id,
+                owner_id=principal.id,
                 conversation_id=conversation_id,
             )
             for mission in missions:
                 for run in store.research_host.list_runs(conn, mission_id=mission["id"], limit=20):
                     if run["phase"] not in phases:
                         continue
-                    job = (store.job_repo.get_job_by_id(conn, run["job_id"])
-                           if run.get("job_id") else None)
+                    job = (
+                        store.job_repo.get_job_by_id(conn, run["job_id"])
+                        if run.get("job_id")
+                        else None
+                    )
                     payload = (job or {}).get("payload") or {}
                     if str(payload.get("run_kind") or "") == "worker":
                         return run["id"]
@@ -503,15 +540,18 @@ class LiveHostGateway:
         store = self._runtime()
         principal = self._load_principal()
         with store.connection() as conn:
-            decision_row = store.research_host.latest_input_decision(
-                conn, identity["message_id"])
-            target_mission_id = (str(decision_row.get("mission_id") or "")
-                                 if decision_row else "")
-            mission = (store.research_host.get_mission(conn, target_mission_id)
-                       if target_mission_id else None)
+            decision_row = store.research_host.latest_input_decision(conn, identity["message_id"])
+            target_mission_id = str(decision_row.get("mission_id") or "") if decision_row else ""
+            mission = (
+                store.research_host.get_mission(conn, target_mission_id)
+                if target_mission_id
+                else None
+            )
             if mission is None:
                 missions = store.research_host.list_missions(
-                    conn, tenant_id=principal.tenant_id, owner_id=principal.id,
+                    conn,
+                    tenant_id=principal.tenant_id,
+                    owner_id=principal.id,
                     conversation_id=identity["conversation_id"],
                 )
                 mission = missions[0] if missions else None
@@ -519,13 +559,16 @@ class LiveHostGateway:
                 raise ValueError("观测到的 Mission 不属于当前评测主体")
             run = store.research_host.get_run(conn, worker_run_id) if worker_run_id else None
             events = store.research_host.list_events(conn, run["thread_id"]) if run else []
-            delivery = (store.research_host.latest_delivery(conn, mission["id"])
-                        if mission else None)
+            delivery = store.research_host.latest_delivery(conn, mission["id"]) if mission else None
             checks = store.research_host.list_checks(conn, mission["id"]) if mission else []
-            acceptance = (store.research_host.latest_acceptance(conn, delivery["id"])
-                          if delivery else None)
-            operations = (store.research_host.list_operations(conn, mission["id"], limit=1000)
-                          if mission else [])
+            acceptance = (
+                store.research_host.latest_acceptance(conn, delivery["id"]) if delivery else None
+            )
+            operations = (
+                store.research_host.list_operations(conn, mission["id"], limit=1000)
+                if mission
+                else []
+            )
         route_decision = None
         if decision_row is not None:
             route_decision = str(decision_row.get("decision") or "")
@@ -533,15 +576,24 @@ class LiveHostGateway:
                 raise ValueError("已登记的 Router 决定不在领域枚举内")
         return {
             "route_decision": route_decision,
-            "mission": ({"mission_id": mission["id"], "status": mission["status"]}
-                        if mission else None),
-            "run": ({"run_id": run["id"], "phase": run["phase"],
-                     "error": str(run.get("error") or ""),
-                     "result": dict(run.get("result") or {})} if run else None),
+            "mission": (
+                {"mission_id": mission["id"], "status": mission["status"]} if mission else None
+            ),
+            "run": (
+                {
+                    "run_id": run["id"],
+                    "phase": run["phase"],
+                    "error": str(run.get("error") or ""),
+                    "result": dict(run.get("result") or {}),
+                }
+                if run
+                else None
+            ),
             "run_phases": self._run_phases(run, events) if run else None,
             "delivery": {"status": delivery["status"]} if delivery else None,
-            "checks": [{"check_type": row["check_type"], "outcome": row["outcome"]}
-                       for row in checks],
+            "checks": [
+                {"check_type": row["check_type"], "outcome": row["outcome"]} for row in checks
+            ],
             "acceptance": {"outcome": acceptance["outcome"]} if acceptance else None,
             "operations": [{"tool_name": str(row.get("tool_name") or "")} for row in operations],
         }
@@ -579,10 +631,13 @@ class HostEvalHarness:
             identity = self.gateway.submit(case)
             observation = self.gateway.execute(identity)
             result = _project_host_observation(
-                case, observation, elapsed=time.perf_counter() - started)
+                case, observation, elapsed=time.perf_counter() - started
+            )
         except Exception as exc:
             result = AgentRunResult(
-                report="", system_status="FAILED", error=type(exc).__name__,
+                report="",
+                system_status="FAILED",
+                error=type(exc).__name__,
                 tool_trace_complete=False,
             )
             result.elapsed = time.perf_counter() - started

@@ -1,4 +1,5 @@
 """HTTP 会话认证、登录限流防爆破与双 Submit Cookie CSRF 防护。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -11,8 +12,8 @@ from fastapi import Request
 
 from taozhi.config import load_config
 from taozhi.domain.errors import Denied
-from taozhi.domain.passwords import WEAK_PASSWORDS, hash_password, verify_password
 from taozhi.domain.interfaces.ports import get_services_store
+from taozhi.domain.passwords import WEAK_PASSWORDS, hash_password, verify_password
 
 _DUMMY_LOCK = threading.Lock()
 _dummy: str | None = None
@@ -40,7 +41,10 @@ def login(username: str, password: str, ip: str, tenant_code: str):
         with _DUMMY_LOCK:
             if _dummy is None:
                 _dummy = hash_password("dummy-password-for-timing", "production")
-    keys = ["account:" + hash_token(tenant_code + ":" + username.casefold()), "ip:" + hash_token(ip)]
+    keys = [
+        "account:" + hash_token(tenant_code + ":" + username.casefold()),
+        "ip:" + hash_token(ip),
+    ]
     now = datetime.now(timezone.utc)
     store = get_services_store()
     with store.connection() as c:
@@ -49,11 +53,7 @@ def login(username: str, password: str, ip: str, tenant_code: str):
             r = store.auth_repo.get_login_attempt(c, key)
             if r and r["locked_until"] and r["locked_until"] > now:
                 raise Denied("尝试次数过多，请 10 分钟后再试", "LOGIN_LOCKED", 429)
-        row = (
-            store.auth_repo.get_user_by_username(c, tenant["id"], username)
-            if tenant
-            else None
-        )
+        row = store.auth_repo.get_user_by_username(c, tenant["id"], username) if tenant else None
     ok = verify_password(password, row["password_hash"] if row else _dummy)
     if not row or not row["active"] or not ok:
         with store.connection() as c:
@@ -70,7 +70,9 @@ def login(username: str, password: str, ip: str, tenant_code: str):
             and not (cfg.quick_login and cfg.quick_login_password)
             and any(verify_password(w, fresh["password_hash"]) for w in WEAK_PASSWORDS)
         ):
-            raise Denied("正式环境禁止演示口令，请通过管理员申请重置", "DEMO_PASSWORD_FORBIDDEN", 403)
+            raise Denied(
+                "正式环境禁止演示口令，请通过管理员申请重置", "DEMO_PASSWORD_FORBIDDEN", 403
+            )
         sid, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         expires = now + timedelta(hours=2)
         store.auth_repo.create_session(
@@ -104,8 +106,16 @@ def identity(request: Request):
             token = request.headers.get("x-csrf-token", "")
             origin = request.headers.get("origin")
             expected = str(request.base_url).rstrip("/")
-            if not token or not hmac.compare_digest(hash_token(token), s["csrf_hash"]) or (origin and origin != expected):
+            if (
+                not token
+                or not hmac.compare_digest(hash_token(token), s["csrf_hash"])
+                or (origin and origin != expected)
+            ):
                 raise Denied("请求校验失败，请刷新页面重试", "CSRF_INVALID", 403)
-        if p.must_change and request.url.path not in ("/api/auth/me", "/api/auth/password", "/api/auth/logout"):
+        if p.must_change and request.url.path not in (
+            "/api/auth/me",
+            "/api/auth/password",
+            "/api/auth/logout",
+        ):
             raise Denied("请先修改初始密码", "PASSWORD_CHANGE_REQUIRED", 403)
         return p

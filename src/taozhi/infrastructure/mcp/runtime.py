@@ -1,4 +1,5 @@
 """MCP 客户端运行时配置：组合根构造并注入共享客户端。"""
+
 from __future__ import annotations
 
 from taozhi.domain.interfaces.mcp import configure_mcp_client

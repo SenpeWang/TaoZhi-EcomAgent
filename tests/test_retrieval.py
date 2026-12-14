@@ -1,12 +1,9 @@
 """检索层单元测试：证据融合、重试与检索适配。"""
 
-
-
 import numpy as np
 
-from taozhi.infrastructure.knowledge import embedding as ent_embedding
-from taozhi.infrastructure.knowledge import retriever as ent_retriever
 from taozhi.domain.ranking import fuse_evidence_rounds
+from taozhi.infrastructure.knowledge import embedding as ent_embedding, retriever as ent_retriever
 
 
 def test_retry_can_replace_weak_evidence_when_the_first_round_is_full():
@@ -24,9 +21,17 @@ def test_retry_can_replace_weak_evidence_when_the_first_round_is_full():
 class _Cfg:
     """检索配置桩，提供精排与召回相关字段。"""
 
-    def __init__(self, enabled=True, candidates=20, rerank_chars=1000,
-                 max_chunks_per_doc=3, rerank_min_score=0.05, rerank_relative=0.15,
-                 quote_max_chars=1200, ann_max_distance=0.45):
+    def __init__(
+        self,
+        enabled=True,
+        candidates=20,
+        rerank_chars=1000,
+        max_chunks_per_doc=3,
+        rerank_min_score=0.05,
+        rerank_relative=0.15,
+        quote_max_chars=1200,
+        ann_max_distance=0.45,
+    ):
         self.rerank_enabled = enabled
         self.es_enabled = True
         self.rerank_candidates = candidates
@@ -57,8 +62,9 @@ def test_enterprise_rerank_reorders_candidates(monkeypatch):
     """
     chunks, fused = _fused_chunks()
     monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg())
-    monkeypatch.setattr(ent_embedding, "rerank",
-                        lambda q, texts: [float(len(texts) - j) for j in range(len(texts))])
+    monkeypatch.setattr(
+        ent_embedding, "rerank", lambda q, texts: [float(len(texts) - j) for j in range(len(texts))]
+    )
     ranked = ent_retriever._rerank_order("膜切机", chunks, fused)
     order = [i for i, _ in ranked]
     scores = [s for _, s in ranked]
@@ -143,7 +149,6 @@ def test_enterprise_rerank_floor_and_candidates(monkeypatch):
     assert [i for i, _ in ranked] == [0, 1]
 
 
-
 class _P:
     """检索权限主体桩，提供租户与老板标志。"""
 
@@ -155,8 +160,10 @@ class _P:
 
 def _mk_chunks(specs):
     """specs: [(text, document_id)] → 与 _finalize 期望一致的切片字典。"""
-    return [{"id": f"k{i}", "text": t, "document_id": d, "version": 1, "page": 1}
-            for i, (t, d) in enumerate(specs)]
+    return [
+        {"id": f"k{i}", "text": t, "document_id": d, "version": 1, "page": 1}
+        for i, (t, d) in enumerate(specs)
+    ]
 
 
 def _mk_allowed(ids):
@@ -165,8 +172,17 @@ def _mk_allowed(ids):
     Args:
         ids: 标识集合。
     """
-    return {d: {"id": d, "acl_version": 1, "title": f"文档{d}", "level": 1,
-                "node_id": "n1", "ai_allowed": True} for d in ids}
+    return {
+        d: {
+            "id": d,
+            "acl_version": 1,
+            "title": f"文档{d}",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        }
+        for d in ids
+    }
 
 
 def test_enterprise_rerank_low_score_filtered(monkeypatch):
@@ -213,7 +229,16 @@ def test_enterprise_dedup_removes_identical_text():
 
 def test_rerank_includes_document_title(monkeypatch):
     """精排送入交叉编码器的文本应携带文档标题，避免标题写型号正文写参数被错杀。"""
-    chunks = [{"id": "k0", "text": "功率 65W", "doc_title": "LX-20 规格书", "document_id": "d1", "version": 1, "page": 1}]
+    chunks = [
+        {
+            "id": "k0",
+            "text": "功率 65W",
+            "doc_title": "LX-20 规格书",
+            "document_id": "d1",
+            "version": 1,
+            "page": 1,
+        }
+    ]
     chunks.append({"id": "k1", "text": "功率 140W", "document_id": "d2", "version": 1, "page": 1})
     fused = np.array([0.03, 0.02])
     captured = {}
@@ -238,31 +263,105 @@ def test_rerank_includes_document_title(monkeypatch):
 def test_recency_tiebreak_and_entity_diversity(monkeypatch):
     """同系列多版本非历史问句优先最新版本；多实体对比问句保底覆盖各个提及实体。"""
     chunks = [
-        {"id": "k_v1", "text": "整机保修 12 个月", "doc_title": "保修政策 V1.0（2025-03-01 生效）", "document_id": "d_v1", "version": 1, "page": 1},
-        {"id": "k_v2", "text": "整机保修 18 个月", "doc_title": "保修政策 V2.0（2026-09-01 生效）", "document_id": "d_v2", "version": 1, "page": 1},
+        {
+            "id": "k_v1",
+            "text": "整机保修 12 个月",
+            "doc_title": "保修政策 V1.0（2025-03-01 生效）",
+            "document_id": "d_v1",
+            "version": 1,
+            "page": 1,
+        },
+        {
+            "id": "k_v2",
+            "text": "整机保修 18 个月",
+            "doc_title": "保修政策 V2.0（2026-09-01 生效）",
+            "document_id": "d_v2",
+            "version": 1,
+            "page": 1,
+        },
     ]
     allowed = {
-        "d_v1": {"id": "d_v1", "acl_version": 1, "title": chunks[0]["doc_title"], "level": 1, "node_id": "n1", "ai_allowed": True},
-        "d_v2": {"id": "d_v2", "acl_version": 1, "title": chunks[1]["doc_title"], "level": 1, "node_id": "n1", "ai_allowed": True},
+        "d_v1": {
+            "id": "d_v1",
+            "acl_version": 1,
+            "title": chunks[0]["doc_title"],
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
+        "d_v2": {
+            "id": "d_v2",
+            "acl_version": 1,
+            "title": chunks[1]["doc_title"],
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
     }
     monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg())
     monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.88, 0.85])
-    out_cur = ent_retriever._finalize("整机保修期现在是多久？", chunks, np.array([0.03, 0.03]), 5, allowed, _P())
+    out_cur = ent_retriever._finalize(
+        "整机保修期现在是多久？", chunks, np.array([0.03, 0.03]), 5, allowed, _P()
+    )
     assert out_cur[0]["document_id"] == "d_v2"
-    out_hist = ent_retriever._finalize("保修政策什么时候改的？", chunks, np.array([0.03, 0.03]), 5, allowed, _P())
+    out_hist = ent_retriever._finalize(
+        "保修政策什么时候改的？", chunks, np.array([0.03, 0.03]), 5, allowed, _P()
+    )
     assert out_hist[0]["document_id"] == "d_v1"
 
     cmp_chunks = [
-        {"id": "c0", "text": "LX-21 第一段 140W", "doc_title": "LX-21 手册", "document_id": "d21", "version": 1, "page": 1},
-        {"id": "c1", "text": "LX-21 第二段 三C口", "doc_title": "LX-21 手册", "document_id": "d21", "version": 1, "page": 2},
-        {"id": "c2", "text": "LX-30 参数 120W", "doc_title": "LX-30 规格表", "document_id": "d30", "version": 1, "page": 1},
+        {
+            "id": "c0",
+            "text": "LX-21 第一段 140W",
+            "doc_title": "LX-21 手册",
+            "document_id": "d21",
+            "version": 1,
+            "page": 1,
+        },
+        {
+            "id": "c1",
+            "text": "LX-21 第二段 三C口",
+            "doc_title": "LX-21 手册",
+            "document_id": "d21",
+            "version": 1,
+            "page": 2,
+        },
+        {
+            "id": "c2",
+            "text": "LX-30 参数 120W",
+            "doc_title": "LX-30 规格表",
+            "document_id": "d30",
+            "version": 1,
+            "page": 1,
+        },
     ]
     cmp_allowed = {
-        "d21": {"id": "d21", "acl_version": 1, "title": "LX-21 手册", "level": 1, "node_id": "n1", "ai_allowed": True},
-        "d30": {"id": "d30", "acl_version": 1, "title": "LX-30 规格表", "level": 1, "node_id": "n1", "ai_allowed": True},
+        "d21": {
+            "id": "d21",
+            "acl_version": 1,
+            "title": "LX-21 手册",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
+        "d30": {
+            "id": "d30",
+            "acl_version": 1,
+            "title": "LX-30 规格表",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
     }
     monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.95, 0.90, 0.82])
-    cmp_out = ent_retriever._finalize("LX-30 和 LX-21 哪个功率高？", cmp_chunks, np.array([0.03, 0.025, 0.02]), 2, cmp_allowed, _P())
+    cmp_out = ent_retriever._finalize(
+        "LX-30 和 LX-21 哪个功率高？",
+        cmp_chunks,
+        np.array([0.03, 0.025, 0.02]),
+        2,
+        cmp_allowed,
+        _P(),
+    )
     assert {r["document_id"] for r in cmp_out} == {"d21", "d30"}
 
 
@@ -270,12 +369,36 @@ def test_search_documents_fast_path_runs_hyde_pg_ann_and_title_rerank(monkeypatc
     """ES/PG 快道中 hyde_vector 应真实参与 _pg_ann 召回，且精选切片带标题送入 rerank。"""
     from taozhi.infrastructure.knowledge import es_index
 
-    docs = [{"id": "d1", "title": "LX-30 规格", "scope": "company", "level": 1, "node_id": "n1", "ai_allowed": True, "acl_version": 1}]
-    chunks = [{"id": "c_hyde", "tenant_id": "t1", "document_id": "d1", "version": 1, "ordinal": 0, "page": 1, "text": "120W 双 C 口", "doc_title": "LX-30 规格", "embedding": None}]
+    docs = [
+        {
+            "id": "d1",
+            "title": "LX-30 规格",
+            "scope": "company",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+            "acl_version": 1,
+        }
+    ]
+    chunks = [
+        {
+            "id": "c_hyde",
+            "tenant_id": "t1",
+            "document_id": "d1",
+            "version": 1,
+            "ordinal": 0,
+            "page": 1,
+            "text": "120W 双 C 口",
+            "doc_title": "LX-30 规格",
+            "embedding": None,
+        }
+    ]
     ann_calls = []
 
     monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg())
-    monkeypatch.setattr(ent_retriever, "readable_published_documents", lambda conn, p, prefix: {"d1": docs[0]})
+    monkeypatch.setattr(
+        ent_retriever, "readable_published_documents", lambda conn, p, prefix: {"d1": docs[0]}
+    )
     monkeypatch.setattr(es_index, "search_bm25", lambda tid, allowed, q: {})
     monkeypatch.setattr(ent_embedding, "available", lambda: True)
     monkeypatch.setattr(ent_embedding, "encode_query", lambda q: np.ones((1, 512), dtype="float32"))
@@ -317,9 +440,13 @@ def test_search_documents_fast_path_runs_hyde_pg_ann_and_title_rerank(monkeypatc
     monkeypatch.setattr(tracing, "submit_span", snapshots.append)
     monkeypatch.setenv("TAOZHI_TRACING", "1")
     with tracing.job_trace("t1", "job", 1, "task.ask"):
-        out = ent_retriever.search_documents(None, _P(), "120W 充电器", limit=5, hyde_vector=hyde_vec)
-    search, = [s for s in snapshots if s["kind"] == "RETRIEVER" and s["status"] == "ok"]
-    assert search["name"] == "knowledge.search" and search["attributes"]["retrieval.result_count"] == len(out)
+        out = ent_retriever.search_documents(
+            None, _P(), "120W 充电器", limit=5, hyde_vector=hyde_vec
+        )
+    (search,) = [s for s in snapshots if s["kind"] == "RETRIEVER" and s["status"] == "ok"]
+    assert search["name"] == "knowledge.search" and search["attributes"][
+        "retrieval.result_count"
+    ] == len(out)
     assert "120W 充电器" not in str(snapshots)
     assert len(ann_calls) == 2
     assert len(out) == 1 and out[0]["chunk_id"] == "c_hyde"
@@ -335,8 +462,7 @@ def test_ingest_split_preserves_markdown_table_blocks():
         "| 型号 | 功率 | 接口 |\n"
         "| --- | --- | --- |\n"
         "| LX-20 | 65W | 2C1A |\n"
-        "| LX-30 | 120W | 2C |\n\n"
-        + ("补充说明段。" * 40)
+        "| LX-30 | 120W | 2C |\n\n" + ("补充说明段。" * 40)
     )
     chunks = split([(1, doc)], "doc_tbl", 1, max_tokens=260, overlap_tokens=60)
     assert len(chunks) >= 2
@@ -346,18 +472,62 @@ def test_ingest_split_preserves_markdown_table_blocks():
 def test_entity_diversity_prefers_title_dedicated_documents(monkeypatch):
     """多实体保底应优先保送标题命中实体的专属文档，不被通用综述文档挤占。"""
     chunks = [
-        {"id": "g0", "text": "培训手册提到 C1 与 C5 贴膜销售话术", "doc_title": "客服上岗培训手册", "document_id": "d_gen", "version": 1, "page": 1},
-        {"id": "c1", "text": "直板机屏幕保护 0.33mm", "doc_title": "C1 钢化膜（评测产品资料）", "document_id": "d_c1", "version": 1, "page": 1},
-        {"id": "c5", "text": "折叠屏内屏专用", "doc_title": "C5 全胶陶瓷膜（评测产品资料）", "document_id": "d_c5", "version": 1, "page": 1},
+        {
+            "id": "g0",
+            "text": "培训手册提到 C1 与 C5 贴膜销售话术",
+            "doc_title": "客服上岗培训手册",
+            "document_id": "d_gen",
+            "version": 1,
+            "page": 1,
+        },
+        {
+            "id": "c1",
+            "text": "直板机屏幕保护 0.33mm",
+            "doc_title": "C1 钢化膜（评测产品资料）",
+            "document_id": "d_c1",
+            "version": 1,
+            "page": 1,
+        },
+        {
+            "id": "c5",
+            "text": "折叠屏内屏专用",
+            "doc_title": "C5 全胶陶瓷膜（评测产品资料）",
+            "document_id": "d_c5",
+            "version": 1,
+            "page": 1,
+        },
     ]
     allowed = {
-        "d_gen": {"id": "d_gen", "acl_version": 1, "title": "客服上岗培训手册", "level": 1, "node_id": "n1", "ai_allowed": True},
-        "d_c1": {"id": "d_c1", "acl_version": 1, "title": "C1 钢化膜（评测产品资料）", "level": 1, "node_id": "n1", "ai_allowed": True},
-        "d_c5": {"id": "d_c5", "acl_version": 1, "title": "C5 全胶陶瓷膜（评测产品资料）", "level": 1, "node_id": "n1", "ai_allowed": True},
+        "d_gen": {
+            "id": "d_gen",
+            "acl_version": 1,
+            "title": "客服上岗培训手册",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
+        "d_c1": {
+            "id": "d_c1",
+            "acl_version": 1,
+            "title": "C1 钢化膜（评测产品资料）",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
+        "d_c5": {
+            "id": "d_c5",
+            "acl_version": 1,
+            "title": "C5 全胶陶瓷膜（评测产品资料）",
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
     }
     monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg(max_chunks_per_doc=1))
     monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.99, 0.85, 0.84])
-    out = ent_retriever._finalize("iPhone 15 贴 C5 和 C1 怎么选？", chunks, np.array([0.04, 0.03, 0.02]), 2, allowed, _P())
+    out = ent_retriever._finalize(
+        "iPhone 15 贴 C5 和 C1 怎么选？", chunks, np.array([0.04, 0.03, 0.02]), 2, allowed, _P()
+    )
     assert {r["document_id"] for r in out} == {"d_c1", "d_c5"}
 
 
@@ -382,7 +552,8 @@ def test_explicit_quoted_title_restricts_to_matching_authorized_document():
         "DOC_029": {"title": "充电器产品规格与协议指南"},
     }
     ids = ent_retriever._explicit_title_document_ids(
-        "请根据《采购与供应商管理制度》说明相关要求。", allowed,
+        "请根据《采购与供应商管理制度》说明相关要求。",
+        allowed,
     )
     assert ids == ["DOC_001"]
 

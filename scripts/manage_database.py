@@ -1,4 +1,5 @@
 """企业数据库初始化（迁移建表）、测试夹具建库与企业账号准备。"""
+
 import json
 import os
 import secrets
@@ -28,8 +29,19 @@ def organization(c, tenant, name):
     return maintenance_repo.ensure_organization(c, tenant, name)
 
 
-def add_doc(c, tenant, creator, did, title, body, node, scope="company", level=1,
-            state="published", version=1):
+def add_doc(
+    c,
+    tenant,
+    creator,
+    did,
+    title,
+    body,
+    node,
+    scope="company",
+    level=1,
+    state="published",
+    version=1,
+):
     """写入一篇文档及其版本、切片与提及索引。
 
     Args:
@@ -46,7 +58,8 @@ def add_doc(c, tenant, creator, did, title, body, node, scope="company", level=1
         version: 版本号。
     """
     maintenance_repo.insert_document(
-        c, tenant, creator, did, title, body, node, scope, level, state, version)
+        c, tenant, creator, did, title, body, node, scope, level, state, version
+    )
 
 
 def corpus():
@@ -72,6 +85,7 @@ def seed_test():
 
 def bootstrap_owner():
     """为缺少老板的租户创建 owner 账号，并把一次性口令写入运行时目录。"""
+
     def _credential():
         """生成一次性老板口令及其哈希。"""
         password = secrets.token_urlsafe(20)
@@ -83,12 +97,12 @@ def bootstrap_owner():
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         path.write_text(
             json.dumps(
-                dict(
-                    username="owner",
-                    password=item["password"],
-                    user_id=item["user_id"],
-                    tenant_code=item["tenant_code"],
-                ),
+                {
+                    "username": "owner",
+                    "password": item["password"],
+                    "user_id": item["user_id"],
+                    "tenant_code": item["tenant_code"],
+                },
                 ensure_ascii=False,
             )
         )
@@ -120,18 +134,24 @@ def _load_cfg_for_env(env_path: Path):
 
 def provision():
     """针对已运行的 PostgreSQL（如 Docker postgres 服务）执行建库（如权限允许）与 Alembic 迁移。"""
-    env_files = [Path(os.environ["ECOM_ENV_FILE"])] if os.environ.get("ECOM_ENV_FILE") else [
-        resolve_env_file(os.environ.get("ECOM_MODE", "production"))
-    ]
+    env_files = (
+        [Path(os.environ["ECOM_ENV_FILE"])]
+        if os.environ.get("ECOM_ENV_FILE")
+        else [resolve_env_file(os.environ.get("ECOM_MODE", "production"))]
+    )
     if not env_files[0].is_file():
-        raise RuntimeError(f"未找到环境配置文件：{env_files[0]}（请检查 .env 或设置 ECOM_ENV_FILE）")
+        raise RuntimeError(
+            f"未找到环境配置文件：{env_files[0]}（请检查 .env 或设置 ECOM_ENV_FILE）"
+        )
     for env_path in env_files:
         env = {**os.environ, "ECOM_ENV_FILE": str(env_path), "PYTHONPATH": str(ROOT / "src")}
         cfg = _load_cfg_for_env(env_path)
         maintenance_repo.provision_database(cfg.dsn, os.environ.get("ECOM_PG_ADMIN_DSN"))
         subprocess.run(
             [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
-            cwd=ROOT, env=env, check=True,
+            cwd=ROOT,
+            env=env,
+            check=True,
         )
     print("PostgreSQL 数据库结构与迁移已就绪")
 
@@ -156,7 +176,12 @@ def quick_passwords():
 
 if __name__ == "__main__":
     import argparse
+
     parser = argparse.ArgumentParser(description="企业数据库初始化与账号准备")
     parser.add_argument("command", choices=("provision", "bootstrap-owner", "quick-passwords"))
     args = parser.parse_args()
-    {"provision": provision, "bootstrap-owner": bootstrap_owner, "quick-passwords": quick_passwords}[args.command]()
+    {
+        "provision": provision,
+        "bootstrap-owner": bootstrap_owner,
+        "quick-passwords": quick_passwords,
+    }[args.command]()

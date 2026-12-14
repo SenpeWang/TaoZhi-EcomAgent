@@ -1,4 +1,5 @@
 """为语义缓存表补齐租户纪元列、命中统计列及 pgvector HNSW / JSONB GIN 索引。"""
+
 from __future__ import annotations
 
 from alembic import op

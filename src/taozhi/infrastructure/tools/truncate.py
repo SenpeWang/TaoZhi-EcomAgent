@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional
 
 DEFAULT_MAX_LINES = 2000
 DEFAULT_MAX_BYTES = 50 * 1024
@@ -21,7 +20,7 @@ class TruncationResult:
 
     content: str
     truncated: bool
-    truncated_by: Optional[str]
+    truncated_by: str | None
     total_lines: int
     total_bytes: int
     output_lines: int
@@ -41,7 +40,9 @@ def _utf8_safe_slice(raw_bytes: bytes, max_bytes: int, *, from_tail: bool) -> st
     if not text:
         text = raw_bytes[: max(4, min(len(raw_bytes), max_bytes))].decode("utf-8", errors="ignore")
     if max_bytes > notice_bytes + 16 and text:
-        return (f"{_TRUNCATED_NOTICE.lstrip()}\n{text}" if from_tail else f"{text}{_TRUNCATED_NOTICE}")
+        return (
+            f"{_TRUNCATED_NOTICE.lstrip()}\n{text}" if from_tail else f"{text}{_TRUNCATED_NOTICE}"
+        )
     return text
 
 

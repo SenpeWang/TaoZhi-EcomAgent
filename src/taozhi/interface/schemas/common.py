@@ -1,4 +1,5 @@
 """通用请求基类与审批决断模型。"""
+
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field

@@ -1,4 +1,5 @@
 """测评中心 Prompt 目录：Agent 盲审。"""
+
 from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec

@@ -1,4 +1,5 @@
 """AI 层单次调用墙钟预算：超时以 error/done 结束并关闭底层流。"""
+
 from __future__ import annotations
 
 import time
@@ -17,8 +18,15 @@ def _model() -> Model:
     Returns:
         测试模型。
     """
-    return Model(id="m1", name="M1", provider="fake", api="openai-completions",
-                 base_url="http://fake", context_window=8192, max_tokens=1024)
+    return Model(
+        id="m1",
+        name="M1",
+        provider="fake",
+        api="openai-completions",
+        base_url="http://fake",
+        context_window=8192,
+        max_tokens=1024,
+    )
 
 
 def _context() -> Context:
@@ -72,8 +80,9 @@ def _fallback(provider: _SlowProvider, budget: float) -> FallbackProvider:
     Returns:
         回退链。
     """
-    return FallbackProvider(id="fake", model=_model(), entries=((provider, _model()),),
-                            budget_seconds=budget)
+    return FallbackProvider(
+        id="fake", model=_model(), entries=((provider, _model()),), budget_seconds=budget
+    )
 
 
 def test_stream_stops_at_call_budget_and_closes_provider_stream():
@@ -121,8 +130,16 @@ def test_default_client_timeout_is_capped_by_budget(monkeypatch):
 
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
     provider = OpenAICompatibleProvider(
-        ProviderConfig(id="fake", name="Fake", base_url="http://fake", api_key="k",
-                       models=(_model(),), timeout=120.0, budget_seconds=7.0))
+        ProviderConfig(
+            id="fake",
+            name="Fake",
+            base_url="http://fake",
+            api_key="k",
+            models=(_model(),),
+            timeout=120.0,
+            budget_seconds=7.0,
+        )
+    )
     provider._default_client()
     assert captured["timeout"] == 7.0
     assert captured["max_retries"] == 0
@@ -139,7 +156,15 @@ def test_default_client_keeps_channel_timeout_when_budget_is_larger(monkeypatch)
 
     monkeypatch.setattr(openai, "OpenAI", fake_openai)
     provider = OpenAICompatibleProvider(
-        ProviderConfig(id="fake", name="Fake", base_url="http://fake", api_key="k",
-                       models=(_model(),), timeout=30.0, budget_seconds=300.0))
+        ProviderConfig(
+            id="fake",
+            name="Fake",
+            base_url="http://fake",
+            api_key="k",
+            models=(_model(),),
+            timeout=30.0,
+            budget_seconds=300.0,
+        )
+    )
     provider._default_client()
     assert captured["timeout"] == 30.0

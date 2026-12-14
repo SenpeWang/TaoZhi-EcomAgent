@@ -1,8 +1,10 @@
 """检索排名、答案引用和配对自举的指标实现，口径见 BENCHMARK.md。"""
+
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Iterable, Optional, Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 
@@ -69,11 +71,15 @@ def pass_at_k(success_counts: Sequence[int], trial_counts: Sequence[int], k: int
     values = []
     for successes, trials in zip(success_counts, trial_counts):
         total = comb(trials, k)
-        values.append(1.0 - (comb(trials - successes, k) / total if trials - successes >= k else 0.0))
+        values.append(
+            1.0 - (comb(trials - successes, k) / total if trials - successes >= k else 0.0)
+        )
     return float(sum(values) / len(values))
 
 
-def pass_pow_k_estimate(success_counts: Sequence[int], trial_counts: Sequence[int], k: int) -> float | None:
+def pass_pow_k_estimate(
+    success_counts: Sequence[int], trial_counts: Sequence[int], k: int
+) -> float | None:
     """pass^k 的无偏估计：每个任务 k 次尝试全部成功的平均概率。"""
     from math import comb
 
@@ -81,8 +87,10 @@ def pass_pow_k_estimate(success_counts: Sequence[int], trial_counts: Sequence[in
         return None
     if any(n < k for n in trial_counts):
         return None
-    values = [comb(successes, k) / comb(trials, k)
-              for successes, trials in zip(success_counts, trial_counts)]
+    values = [
+        comb(successes, k) / comb(trials, k)
+        for successes, trials in zip(success_counts, trial_counts)
+    ]
     return float(sum(values) / len(values))
 
 
@@ -106,13 +114,14 @@ def pass_pow_k(runs: Sequence[bool]) -> float:
     return 1.0 if runs and all(runs) else 0.0
 
 
-def summarize(values: Sequence[float], bootstrap: int = DEFAULT_BOOTSTRAP,
-              seed: int = DEFAULT_SEED) -> dict:
+def summarize(
+    values: Sequence[float], bootstrap: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED
+) -> dict:
     """点估计 + 自举置信区间。样本为空时返回 n=0，不编造数字。
 
     保留完整精度，取整交给渲染层——在计算层取整会让基线对比出现假的"无变化"。
     """
-    arr = np.asarray([v for v in values], dtype="float64")
+    arr = np.asarray(list(values), dtype="float64")
     n = int(arr.size)
     if n == 0:
         return {"n": 0, "mean": None, "ci95_low": None, "ci95_high": None}
@@ -122,13 +131,20 @@ def summarize(values: Sequence[float], bootstrap: int = DEFAULT_BOOTSTRAP,
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, n, size=(bootstrap, n))
     means = arr[idx].mean(axis=1)
-    return {"n": n, "mean": mean,
-            "ci95_low": float(np.percentile(means, 2.5)),
-            "ci95_high": float(np.percentile(means, 97.5))}
+    return {
+        "n": n,
+        "mean": mean,
+        "ci95_low": float(np.percentile(means, 2.5)),
+        "ci95_high": float(np.percentile(means, 97.5)),
+    }
 
 
-def retrieval_report(cases: Sequence[dict], max_k: int = 8, ks: Sequence[int] = (1, 3, 8),
-                     bootstrap: int = DEFAULT_BOOTSTRAP) -> dict:
+def retrieval_report(
+    cases: Sequence[dict],
+    max_k: int = 8,
+    ks: Sequence[int] = (1, 3, 8),
+    bootstrap: int = DEFAULT_BOOTSTRAP,
+) -> dict:
     """给定 [(ranked_titles, expected_titles)] 计算整套检索指标。
 
     返回每个 k 的 precision / recall / ndcg，外加 MRR 与各自置信区间。
@@ -140,11 +156,10 @@ def retrieval_report(cases: Sequence[dict], max_k: int = 8, ks: Sequence[int] = 
         if k > max_k:
             continue
         out["per_k"][f"precision@{k}"] = summarize(
-            [precision_at_k(r, e, k) for r, e in cases], bootstrap)
-        out["per_k"][f"recall@{k}"] = summarize(
-            [recall_at_k(r, e, k) for r, e in cases], bootstrap)
-        out["per_k"][f"ndcg@{k}"] = summarize(
-            [ndcg_at_k(r, e, k) for r, e in cases], bootstrap)
+            [precision_at_k(r, e, k) for r, e in cases], bootstrap
+        )
+        out["per_k"][f"recall@{k}"] = summarize([recall_at_k(r, e, k) for r, e in cases], bootstrap)
+        out["per_k"][f"ndcg@{k}"] = summarize([ndcg_at_k(r, e, k) for r, e in cases], bootstrap)
     out["mrr"] = summarize([reciprocal_rank(r, e) for r, e in cases], bootstrap)
     return out
 
@@ -164,12 +179,21 @@ def cost_report(before: dict, after: dict, n: int = 0) -> dict:
 
     差值取 max(0, …) 防御计数器被 reset 的情况；n>0 才给单题均值（否则不编造）。
     """
-    d_prompt = max(0.0, float(after.get("prompt_tokens", 0.0)) - float(before.get("prompt_tokens", 0.0)))
-    d_comp = max(0.0, float(after.get("completion_tokens", 0.0)) - float(before.get("completion_tokens", 0.0)))
+    d_prompt = max(
+        0.0, float(after.get("prompt_tokens", 0.0)) - float(before.get("prompt_tokens", 0.0))
+    )
+    d_comp = max(
+        0.0,
+        float(after.get("completion_tokens", 0.0)) - float(before.get("completion_tokens", 0.0)),
+    )
     d_cost = max(0.0, float(after.get("cost_usd", 0.0)) - float(before.get("cost_usd", 0.0)))
     total = d_prompt + d_comp
-    out = {"prompt_tokens": int(d_prompt), "completion_tokens": int(d_comp),
-           "total_tokens": int(total), "cost_usd": round(d_cost, 6)}
+    out = {
+        "prompt_tokens": int(d_prompt),
+        "completion_tokens": int(d_comp),
+        "total_tokens": int(total),
+        "cost_usd": round(d_cost, 6),
+    }
     if n > 0:
         out["tokens_per_case"] = round(total / n, 1)
         out["cost_usd_per_case"] = round(d_cost / n, 6)
@@ -194,19 +218,20 @@ def latency_report(seconds: Sequence[float]) -> dict:
 _CITE_REF_RE = re.compile(r"\[(\d+)\]")
 
 
-def cited_document_ids(answer: str, citations: Sequence[Dict[str, Any]]) -> set[str]:
+def cited_document_ids(answer: str, citations: Sequence[dict[str, Any]]) -> set[str]:
     """读取答案中有效引用标号所指的文档。"""
     indices = (int(value) for value in _CITE_REF_RE.findall(answer or ""))
     return {
-        citations[index - 1]["document_id"] for index in indices
+        citations[index - 1]["document_id"]
+        for index in indices
         if 1 <= index <= len(citations) and citations[index - 1].get("document_id")
     }
 
 
 def citation_accuracy(
     answer: str,
-    citations: Sequence[Dict[str, Any]],
-    expected_docs: Optional[Iterable[str]] = None,
+    citations: Sequence[dict[str, Any]],
+    expected_docs: Iterable[str] | None = None,
 ) -> dict:
     """回答内 [i] 引用标号的越界校验与预期出处对齐率。"""
     refs = [int(x) for x in _CITE_REF_RE.findall(answer or "")]
@@ -221,9 +246,7 @@ def citation_accuracy(
         }
     valid = [idx for idx in refs if 1 <= idx <= n_cites]
     exp_hits = (
-        sum(1 for idx in valid if (citations[idx - 1].get("document_id") in exp))
-        if exp
-        else None
+        sum(1 for idx in valid if (citations[idx - 1].get("document_id") in exp)) if exp else None
     )
     return {
         "total_refs": len(refs),
@@ -233,7 +256,7 @@ def citation_accuracy(
     }
 
 
-def sut_token_report(records: Sequence[Dict[str, Any]]) -> dict:
+def sut_token_report(records: Sequence[dict[str, Any]]) -> dict:
     """汇总业务端（SUT）真实 Token 消耗、调用放大倍率、重试与故障转移统计。"""
     n = len(records)
     if not n:
@@ -266,18 +289,26 @@ def sut_token_report(records: Sequence[Dict[str, Any]]) -> dict:
     uncached_n = len(uncached)
     uncached_tok = sum(int(r.get("total_tokens") or 0) for r in uncached)
     avg_uncached = (uncached_tok / uncached_n) if uncached_n else None
-    saved = int(round(cache_hits * avg_uncached)) if (cache_hits and avg_uncached is not None) else 0
+    saved = (
+        int(round(cache_hits * avg_uncached)) if (cache_hits and avg_uncached is not None) else 0
+    )
     per_case_tok = np.asarray([int(r.get("total_tokens") or 0) for r in records], dtype="float64")
     attempts = sum(int(r.get("llm_attempts") or 0) for r in records)
     errors = sum(int(r.get("llm_errors") or 0) for r in records)
     with_json_retry = sum(1 for r in uncached if int(r.get("json_retries") or 0) > 0)
     with_failover = sum(1 for r in uncached if int(r.get("failovers") or 0) > 0)
-    by_role: Dict[str, Dict[str, Any]] = {}
+    by_role: dict[str, dict[str, Any]] = {}
     for r in records:
         for role, rv in (r.get("by_role") or {}).items():
             b = by_role.setdefault(
                 role,
-                {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0, "llm_attempts": 0},
+                {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "cost_usd": 0.0,
+                    "llm_attempts": 0,
+                },
             )
             b["prompt_tokens"] += int(rv.get("prompt_tokens") or 0)
             b["completion_tokens"] += int(rv.get("completion_tokens") or 0)
@@ -308,19 +339,19 @@ def sut_token_report(records: Sequence[Dict[str, Any]]) -> dict:
 
 def latency_slo_report(
     e2e_seconds: Sequence[float],
-    stage_records: Optional[Sequence[Dict[str, Any]]] = None,
-    sla_pairs: Optional[Sequence[tuple]] = None,
-    degraded_records: Optional[Sequence[Dict[str, Any]]] = None,
+    stage_records: Sequence[dict[str, Any]] | None = None,
+    sla_pairs: Sequence[tuple] | None = None,
+    degraded_records: Sequence[dict[str, Any]] | None = None,
 ) -> dict:
     """端到端延迟分布 + 分阶段耗时 p50/p95（ms）+ SLA 超标率 + 基础设施降级率。"""
     base = latency_report(e2e_seconds)
-    stage_buckets: Dict[str, list] = {}
-    for sr in (stage_records or []):
+    stage_buckets: dict[str, list] = {}
+    for sr in stage_records or []:
         for k, v in (sr or {}).items():
             if isinstance(v, (int, float)) and not isinstance(v, bool) and k.endswith("_ms"):
                 stage_buckets.setdefault(k, []).append(float(v))
-    stage_p50_ms: Dict[str, int] = {}
-    stage_p95_ms: Dict[str, int] = {}
+    stage_p50_ms: dict[str, int] = {}
+    stage_p95_ms: dict[str, int] = {}
     for k, vals in sorted(stage_buckets.items()):
         arr = np.asarray(vals, dtype="float64")
         stage_p50_ms[k] = int(round(float(np.percentile(arr, 50))))
@@ -328,25 +359,39 @@ def latency_slo_report(
 
     breach_count = 0
     if sla_pairs:
-        breach_count = sum(1 for actual, limit in sla_pairs if actual is not None and limit is not None and actual > limit)
+        breach_count = sum(
+            1
+            for actual, limit in sla_pairs
+            if actual is not None and limit is not None and actual > limit
+        )
     sla_n = len(sla_pairs or [])
 
-    degraded_rates: Dict[str, float] = {}
+    degraded_rates: dict[str, float] = {}
     if degraded_records:
         dn = len(degraded_records)
-        for flag in ("es_fallback", "rerank_fallback", "ann_blocked", "hyde_used", "adaptive_retry",
-                     "json_retry_used", "llm_failover_used", "specialist_failed"):
+        for flag in (
+            "es_fallback",
+            "rerank_fallback",
+            "ann_blocked",
+            "hyde_used",
+            "adaptive_retry",
+            "json_retry_used",
+            "llm_failover_used",
+            "specialist_failed",
+        ):
             cnt = sum(1 for d in degraded_records if d and d.get(flag))
             degraded_rates[f"{flag}_rate"] = round(cnt / dn, 4)
 
-    base.update({
-        "stage_p50_ms": stage_p50_ms,
-        "stage_p95_ms": stage_p95_ms,
-        "sla_n": sla_n,
-        "sla_breach_count": breach_count,
-        "sla_breach_rate": round(breach_count / sla_n, 4) if sla_n else None,
-        "degraded_rates": degraded_rates,
-    })
+    base.update(
+        {
+            "stage_p50_ms": stage_p50_ms,
+            "stage_p95_ms": stage_p95_ms,
+            "sla_n": sla_n,
+            "sla_breach_count": breach_count,
+            "sla_breach_rate": round(breach_count / sla_n, 4) if sla_n else None,
+            "degraded_rates": degraded_rates,
+        }
+    )
     return base
 
 
@@ -358,18 +403,25 @@ def throughput_report(
 ) -> dict:
     """并发压测吞吐与延迟分布报告。"""
     rep = latency_report(e2e_seconds)
-    rep.update({
-        "concurrency": int(concurrency),
-        "submitted_n": int(n),
-        "wall_seconds": round(float(wall_seconds), 3),
-        "qps": round(n / wall_seconds, 3) if wall_seconds > 0 else 0.0,
-    })
+    rep.update(
+        {
+            "concurrency": int(concurrency),
+            "submitted_n": int(n),
+            "wall_seconds": round(float(wall_seconds), 3),
+            "qps": round(n / wall_seconds, 3) if wall_seconds > 0 else 0.0,
+        }
+    )
     return rep
 
 
-def paired_delta(baseline: Sequence[float], current: Sequence[float],
-                 n_boot: int = DEFAULT_BOOTSTRAP, seed: int = DEFAULT_SEED,
-                 higher_is_better: bool = True, min_pairs: int = 5) -> dict:
+def paired_delta(
+    baseline: Sequence[float],
+    current: Sequence[float],
+    n_boot: int = DEFAULT_BOOTSTRAP,
+    seed: int = DEFAULT_SEED,
+    higher_is_better: bool = True,
+    min_pairs: int = 5,
+) -> dict:
     """配对 bootstrap：同一批用例两次运行的差值，是否显著偏离 0。
 
     为什么不比"固定阈值差"：检索打分与 judge 判定都带方差。本项目 49 例检索集上
@@ -383,19 +435,36 @@ def paired_delta(baseline: Sequence[float], current: Sequence[float],
     b = np.asarray(list(current), dtype="float64")
     n = int(min(a.size, b.size))
     if n < min_pairs:
-        return {"n": n, "delta": None, "ci95_low": None, "ci95_high": None,
-                "significant": False, "verdict": "insufficient_data"}
+        return {
+            "n": n,
+            "delta": None,
+            "ci95_low": None,
+            "ci95_high": None,
+            "significant": False,
+            "verdict": "insufficient_data",
+        }
     d = b[:n] - a[:n]
     mean_d = float(d.mean())
     if n_boot <= 0:
-        return {"n": n, "delta": mean_d, "ci95_low": None, "ci95_high": None,
-                "significant": False, "verdict": "no_ci"}
+        return {
+            "n": n,
+            "delta": mean_d,
+            "ci95_low": None,
+            "ci95_high": None,
+            "significant": False,
+            "verdict": "no_ci",
+        }
     rng = np.random.default_rng(seed)
     idx = rng.integers(0, n, size=(n_boot, n))
     boots = d[idx].mean(axis=1)
     lo, hi = float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))
     worse = hi < 0 if higher_is_better else lo > 0
     better = lo > 0 if higher_is_better else hi < 0
-    return {"n": n, "delta": mean_d, "ci95_low": lo, "ci95_high": hi,
-            "significant": bool(worse or better),
-            "verdict": "regression" if worse else ("improved" if better else "stable")}
+    return {
+        "n": n,
+        "delta": mean_d,
+        "ci95_low": lo,
+        "ci95_high": hi,
+        "significant": bool(worse or better),
+        "verdict": "regression" if worse else ("improved" if better else "stable"),
+    }

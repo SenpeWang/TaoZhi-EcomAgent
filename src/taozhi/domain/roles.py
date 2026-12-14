@@ -1,7 +1,9 @@
 """统一角色层级：系统管理员 > 老板 > 组长 > 员工（数值越大权限越高）。"""
+
 from __future__ import annotations
 
-from typing import Any, Iterable
+from collections.abc import Iterable
+from typing import Any
 
 ROLE_LEVEL_ADMIN = 4
 ROLE_LEVEL_BOSS = 3

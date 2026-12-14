@@ -4,16 +4,23 @@ Lead 负责理解 Mission、创建 Team 任务、派发/等待子智能体、吸
 turn 循环、预算、事件与工具派发统一由 ``AgentHarness`` 负责；本模块只做策略：
 本轮上下文准备、原生工具调用与终态收敛。
 """
+
 from __future__ import annotations
 
 import time
-from typing import Any, Dict
+from typing import Any
 
 from taozhi.application.agent.contracts import AgentStop
 from taozhi.application.agent.harness import AgentHarness
 from taozhi.config import get_settings
 from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.ai.types import AssistantMessage, Context, Message, ToolResultMessage, UserMessage
+from taozhi.domain.ai.types import (
+    AssistantMessage,
+    Context,
+    Message,
+    ToolResultMessage,
+    UserMessage,
+)
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
@@ -31,7 +38,7 @@ from .lead_context import prepare_lead_turn
 from .schemas import AutonomousAgentState
 
 
-def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> Dict[str, Any]:
+def _disclosure_refusal_delta(state: AutonomousAgentState, refusal: str) -> dict[str, Any]:
     """构造越权外泄请求的确定性拒绝交付增量。
 
     Args:
@@ -98,8 +105,7 @@ class _LeadLoop:
         self.settings = get_settings()
         self.board = LeadBoard(state=state, budget=self.budget, hooks=self.hooks)
         self._initial_list_lengths = {
-            key: len(self.board.work.get(key) or [])
-            for key in _LIST_DELTA_KEYS
+            key: len(self.board.work.get(key) or []) for key in _LIST_DELTA_KEYS
         }
         self.actions = TeamActions(
             board=self.board,
@@ -135,13 +141,15 @@ class _LeadLoop:
         if not hard_stop.should_stop:
             return None
         self.halt = hard_stop
-        self.board.work.update({
-            "turn_count": turn,
-            "decision_reason": hard_stop.rationale,
-            "system_status": hard_stop.system_status,
-            "stop_reason": hard_stop.stop_reason.value,
-            "cancelled": cancelled,
-        })
+        self.board.work.update(
+            {
+                "turn_count": turn,
+                "decision_reason": hard_stop.rationale,
+                "system_status": hard_stop.system_status,
+                "stop_reason": hard_stop.stop_reason.value,
+                "cancelled": cancelled,
+            }
+        )
         return AgentStop.HALTED
 
     def turn_context(self, turn: int, messages: tuple[Message, ...]) -> Context:
@@ -168,13 +176,17 @@ class _LeadLoop:
         if self.hooks.save_recovery_fn is not None:
             try:
                 work = self.board.work
-                self.hooks.save_recovery_fn({
-                    "turn_count": turn,
-                    "outline": list(work.get("outline") or []),
-                    "evidence_pool": list(work.get("evidence_pool") or []),
-                    "invalidated_evidence_ids": list(work.get("invalidated_evidence_ids") or []),
-                    "working_memory": dict(work.get("working_memory") or {}),
-                })
+                self.hooks.save_recovery_fn(
+                    {
+                        "turn_count": turn,
+                        "outline": list(work.get("outline") or []),
+                        "evidence_pool": list(work.get("evidence_pool") or []),
+                        "invalidated_evidence_ids": list(
+                            work.get("invalidated_evidence_ids") or []
+                        ),
+                        "working_memory": dict(work.get("working_memory") or {}),
+                    }
+                )
             except Exception:
                 pass
         return Context(
@@ -200,7 +212,7 @@ class _LeadLoop:
         kept = groups[-max_turns:] if max_turns > 0 else groups
         return [item for group in kept for item in group]
 
-    def finish(self, stop: AgentStop | None = None) -> Dict[str, Any]:
+    def finish(self, stop: AgentStop | None = None) -> dict[str, Any]:
         """按停止原因收敛黑板并返回增量切片（避免 StateGraph operator.add 重复叠加）。"""
         self.board.collect()
         work = self.board.work
@@ -216,25 +228,33 @@ class _LeadLoop:
             if self.board.active_evidence():
                 self.board.merge(run_synthesizer(self.state, work))
             elif stop in (AgentStop.ERROR, AgentStop.LOOP_DETECTED):
-                work.update({
-                    "system_status": ResearchStatus.ERROR.value,
-                    "stop_reason": (
-                        StopReason.ERROR.value if stop == AgentStop.ERROR else StopReason.MAX_TURNS.value
-                    ),
-                    "cancelled": False,
-                })
+                work.update(
+                    {
+                        "system_status": ResearchStatus.ERROR.value,
+                        "stop_reason": (
+                            StopReason.ERROR.value
+                            if stop == AgentStop.ERROR
+                            else StopReason.MAX_TURNS.value
+                        ),
+                        "cancelled": False,
+                    }
+                )
             elif stop == AgentStop.TIMEOUT:
-                work.update({
-                    "system_status": ResearchStatus.TIMEOUT.value,
-                    "stop_reason": StopReason.TIMEOUT.value,
-                    "cancelled": False,
-                })
+                work.update(
+                    {
+                        "system_status": ResearchStatus.TIMEOUT.value,
+                        "stop_reason": StopReason.TIMEOUT.value,
+                        "cancelled": False,
+                    }
+                )
             else:
-                work.update({
-                    "system_status": ResearchStatus.TIMEOUT.value,
-                    "stop_reason": StopReason.MAX_TURNS.value,
-                    "cancelled": False,
-                })
+                work.update(
+                    {
+                        "system_status": ResearchStatus.TIMEOUT.value,
+                        "stop_reason": StopReason.MAX_TURNS.value,
+                        "cancelled": False,
+                    }
+                )
         work["turn_count"] = self.turn
         delta = dict(work)
         for key in _LIST_DELTA_KEYS:
@@ -247,10 +267,11 @@ class _LeadLoop:
         self.board.close()
 
 
-def lead_agent_node(state: AutonomousAgentState) -> Dict[str, Any]:
+def lead_agent_node(state: AutonomousAgentState) -> dict[str, Any]:
     """Lead Agent Loop：原生 Team 工具调用 → 证据吸收 → 收敛交付。"""
     refusal = refusal_for_disclosure_request(
-        str(state.get("user_query") or state.get("keyword") or ""))
+        str(state.get("user_query") or state.get("keyword") or "")
+    )
     if refusal:
         return _disclosure_refusal_delta(state, refusal)
     loop = _LeadLoop(state)

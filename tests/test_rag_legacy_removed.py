@@ -1,6 +1,6 @@
 """防止旧版知识问答节点名与阶段名回潮。"""
-from pathlib import Path
 
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 _TARGETS = (ROOT / "src" / "taozhi", ROOT / "web" / "src", ROOT / "documentation")

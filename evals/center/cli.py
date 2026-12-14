@@ -1,20 +1,18 @@
 """评测中心命令行：数据集登记、报告发布、基线设置、数据清理与入库自检。"""
+
 from __future__ import annotations
-
-from taozhi.interface.container import bootstrap_runtime
-
-from taozhi.config import DEFAULT_TENANT_CODE
 
 import argparse
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
 
-from evals.center import check as check_module
-from evals.center import purge as purge_module
-from evals.center import baselines, datasets, publish
+from evals.center import baselines, check as check_module, datasets, publish, purge as purge_module
+
+from taozhi.config import DEFAULT_TENANT_CODE
 from taozhi.domain.interfaces.ports import get_evaluation_store
+from taozhi.interface.container import bootstrap_runtime
 
 SCOPES = publish.SCOPE_VALUES
 MODES = publish.MODE_VALUES
@@ -29,7 +27,11 @@ def _tenant_code(args: argparse.Namespace) -> str:
     Returns:
         租户编码。
     """
-    return getattr(args, "tenant_code", None) or os.environ.get("ECOM_TENANT_CODE") or DEFAULT_TENANT_CODE
+    return (
+        getattr(args, "tenant_code", None)
+        or os.environ.get("ECOM_TENANT_CODE")
+        or DEFAULT_TENANT_CODE
+    )
 
 
 def _identity(args: argparse.Namespace) -> tuple[str, str]:
@@ -40,8 +42,12 @@ def _identity(args: argparse.Namespace) -> tuple[str, str]:
         if not (tenant_id and owner_id):
             raise ValueError("--tenant-id 与 --owner-id/--actor-id 需要同时提供")
         return tenant_id, owner_id
-    username = (getattr(args, "owner_username", None) or getattr(args, "actor_username", None)
-                or os.environ.get("ECOM_OWNER_USERNAME") or "owner")
+    username = (
+        getattr(args, "owner_username", None)
+        or getattr(args, "actor_username", None)
+        or os.environ.get("ECOM_OWNER_USERNAME")
+        or "owner"
+    )
     return publish.resolve_owner(_tenant_code(args), username)
 
 
@@ -110,7 +116,11 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     tenant_id, owner_id = _identity(args)
     if args.report is None and args.reports_dir is None:
         raise ValueError("请指定 --report 或 --reports-dir")
-    paths = [Path(args.report)] if args.report is not None else _collect_reports(args.reports_dir, args.kind)
+    paths = (
+        [Path(args.report)]
+        if args.report is not None
+        else _collect_reports(args.reports_dir, args.kind)
+    )
     if not paths:
         raise ValueError(f"目录内没有可入库的报告：{args.reports_dir}")
     created = duplicated = failed = 0
@@ -118,11 +128,19 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     for path in paths:
         try:
             result = publish.publish_report(
-                path, tenant_id=tenant_id, owner_id=owner_id, kind=args.kind,
-                profile_id=args.profile_id, mark_baseline=args.baseline,
-                dataset_id=args.dataset_id, dataset_version=args.dataset_version,
-                scope=args.scope, mode=args.mode, notes=args.notes,
-                snapshot_id=args.snapshot_id or None, run_seq=args.run_seq,
+                path,
+                tenant_id=tenant_id,
+                owner_id=owner_id,
+                kind=args.kind,
+                profile_id=args.profile_id,
+                mark_baseline=args.baseline,
+                dataset_id=args.dataset_id,
+                dataset_version=args.dataset_version,
+                scope=args.scope,
+                mode=args.mode,
+                notes=args.notes,
+                snapshot_id=args.snapshot_id or None,
+                run_seq=args.run_seq,
                 parent_run_id=args.parent_run_id or None,
                 trigger_note=args.trigger_note or None,
             )
@@ -140,7 +158,12 @@ def _cmd_publish(args: argparse.Namespace) -> int:
     if args.report is not None and len(results) == 1:
         summary = results[0]
     else:
-        summary = {"total": len(paths), "created": created, "duplicate": duplicated, "failed": failed}
+        summary = {
+            "total": len(paths),
+            "created": created,
+            "duplicate": duplicated,
+            "failed": failed,
+        }
     _print_json(summary)
     return 2 if failed else 0
 
@@ -158,17 +181,29 @@ def _cmd_baseline(args: argparse.Namespace) -> int:
     store = get_evaluation_store().evaluation_center
     with store.transaction() as tx:
         row = baselines.set_baseline(tx, tenant_id, actor_id, args.run_id, args.note)
-    _print_json({"baseline_id": row["baseline_id"], "run_id": row["run_id"],
-                 "dataset_id": row["dataset_id"], "dataset_version": row["dataset_version"],
-                 "scope": row["scope"], "mode": row["mode"]})
+    _print_json(
+        {
+            "baseline_id": row["baseline_id"],
+            "run_id": row["run_id"],
+            "dataset_id": row["dataset_id"],
+            "dataset_version": row["dataset_version"],
+            "scope": row["scope"],
+            "mode": row["mode"],
+        }
+    )
     return 0
 
 
 def _cmd_purge(args: argparse.Namespace) -> int:
     """按口径清理评测批次或数据集；默认只预演，确认后执行并留审计。"""
     tenant_id, actor_id = _identity(args)
-    stats = purge_module.purge(tenant_id=tenant_id, actor_id=actor_id, mode=args.mode,
-                               include_audit=args.include_audit, dry_run=not args.yes)
+    stats = purge_module.purge(
+        tenant_id=tenant_id,
+        actor_id=actor_id,
+        mode=args.mode,
+        include_audit=args.include_audit,
+        dry_run=not args.yes,
+    )
     _print_json(stats)
     return 0
 
@@ -190,11 +225,13 @@ def _cmd_check(args: argparse.Namespace) -> int:
         return 1
     for failure in failures:
         print(f"FAIL {failure}")
-    print(f"自检{'通过' if not failures else '未通过'}：数据集 {stats['checked_suites']} 个套件、"
-          f"批次 {stats['runs']}、用例 {stats['cases']}、active 基线 {stats['baselines_active']}、"
-          f"报告 {stats['reports_checked']}、快照 {stats['runs_with_snapshot']} 个批次"
-          f"（缺失 {stats['snapshot_missing']}、未绑定 {stats['runs_without_snapshot']}、"
-          f"序号重复 {stats['run_seq_duplicates']}）")
+    print(
+        f"自检{'通过' if not failures else '未通过'}：数据集 {stats['checked_suites']} 个套件、"
+        f"批次 {stats['runs']}、用例 {stats['cases']}、active 基线 {stats['baselines_active']}、"
+        f"报告 {stats['reports_checked']}、快照 {stats['runs_with_snapshot']} 个批次"
+        f"（缺失 {stats['snapshot_missing']}、未绑定 {stats['runs_without_snapshot']}、"
+        f"序号重复 {stats['run_seq_duplicates']}）"
+    )
     _print_json({"ok": not failures, "failures": len(failures), **stats})
     return 1 if failures else 0
 
@@ -222,8 +259,11 @@ def build_parser() -> argparse.ArgumentParser:
     register.add_argument("--version", help="同时指定 RAG 与 Agent 的数据集版本")
     register.add_argument("--rag-version", help="RAG 数据集版本，默认最新 rag_v*")
     register.add_argument("--agent-version", help="Agent 数据集版本，默认最新 agent_v*")
-    register.add_argument("--refresh", action="store_true",
-                          help="用仓库原始用例覆盖已登记元数据与用例明细（存量数据透明化刷新）")
+    register.add_argument(
+        "--refresh",
+        action="store_true",
+        help="用仓库原始用例覆盖已登记元数据与用例明细（存量数据透明化刷新）",
+    )
     _add_identity(register, actor_name="actor")
     register.set_defaults(handler=_cmd_register)
 
@@ -255,8 +295,12 @@ def build_parser() -> argparse.ArgumentParser:
     baseline.set_defaults(handler=_cmd_baseline)
 
     purge_cmd = sub.add_parser("purge", help="清理评测批次或数据集（默认预演）")
-    purge_cmd.add_argument("--mode", choices=purge_module.MODES, default="runs",
-                           help="runs=全部批次与算法版本；all=同时删数据集")
+    purge_cmd.add_argument(
+        "--mode",
+        choices=purge_module.MODES,
+        default="runs",
+        help="runs=全部批次与算法版本；all=同时删数据集",
+    )
     purge_cmd.add_argument("--include-audit", action="store_true", help="同时删除审计留痕")
     purge_cmd.add_argument("--yes", action="store_true", help="确认执行；缺省只预演")
     _add_identity(purge_cmd, actor_name="actor")

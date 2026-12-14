@@ -1,4 +1,5 @@
 """文档导入基础设施适配器：解析、嵌入、索引、原件归档与编号。"""
+
 from __future__ import annotations
 
 from taozhi.domain.interfaces.common import IdGenerator
@@ -9,8 +10,8 @@ from taozhi.domain.interfaces.documents import (
     EmbeddingEncoder,
     EmbeddingUnavailable,
     LexicalIndex,
-    ParseError,
     ParsedDocument,
+    ParseError,
     UnsupportedFormat,
 )
 from taozhi.infrastructure.knowledge import es_index
@@ -30,8 +31,11 @@ class OriginalDocumentParser(DocumentParser):
 
     def parse(self, data: bytes, mime_type: str) -> ParsedDocument:
         """解析原件并转换为端口值对象。"""
-        if mime_type not in {"application/pdf", "text/markdown",
-                             "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}:
+        if mime_type not in {
+            "application/pdf",
+            "text/markdown",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        }:
             raise UnsupportedFormat(mime_type)
         try:
             body, pages = ingest_parse(data, mime_type)
@@ -77,7 +81,8 @@ class ElasticLexicalIndex(LexicalIndex):
                 conn,
                 "SELECT c.id,c.tenant_id,c.document_id,c.version,c.ordinal,c.page,c.text,d.title "
                 "FROM chunks c JOIN documents d ON d.id=c.document_id "
-                "WHERE c.document_id=%s AND c.version=%s", (doc_id, version),
+                "WHERE c.document_id=%s AND c.version=%s",
+                (doc_id, version),
             )
         es_index.index_chunks(rows)
 

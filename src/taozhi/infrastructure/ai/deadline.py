@@ -1,17 +1,18 @@
 """模型调用的墙钟预算：单次调用上限与整次运行的硬截止。"""
+
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from typing import Iterator, Optional
 
 
 class ModelDeadlineExceeded(RuntimeError):
     """模型调用或整次运行的墙钟预算已耗尽。"""
 
 
-_RUN_DEADLINE: ContextVar[Optional[float]] = ContextVar("taozhi_model_run_deadline", default=None)
+_RUN_DEADLINE: ContextVar[float | None] = ContextVar("taozhi_model_run_deadline", default=None)
 
 
 @contextmanager
@@ -29,7 +30,7 @@ def model_run_budget(seconds: float) -> Iterator[None]:
         _RUN_DEADLINE.reset(token)
 
 
-def remaining_run_seconds() -> Optional[float]:
+def remaining_run_seconds() -> float | None:
     """返回当前运行剩余的墙钟秒数。
 
     Returns:

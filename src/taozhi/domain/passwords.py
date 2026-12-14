@@ -1,4 +1,5 @@
 """口令策略校验与基于 scrypt 的抗碰撞口令哈希实现。"""
+
 from __future__ import annotations
 
 import hashlib

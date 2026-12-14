@@ -1,14 +1,16 @@
 """Lead 的 Team 动作集合：每个动作是一个带 JSON Schema 的原生工具。"""
+
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Dict, List, Mapping
+from collections.abc import Callable, Mapping
+from typing import Any
 
 from pydantic import BaseModel, ValidationError
-from taozhi.domain import telemetry
 
 from taozhi.application.agent.contracts import AgentTool
 from taozhi.application.memory.working import normalize_working_steps
+from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool
 from taozhi.domain.research import (
@@ -38,7 +40,7 @@ from .schemas import (
     WaitSubagentsArguments,
 )
 
-_ACTION_TOOLS: Dict[str, tuple[str, type[BaseModel]]] = {
+_ACTION_TOOLS: dict[str, tuple[str, type[BaseModel]]] = {
     "team_task_create": (
         "在 Team 任务板登记待派发的互不重叠子任务（至少 1 项 subtasks）；本轮仅登记不立即执行，后续可用 spawn_subagent 按 task_id 或新 subtasks 派发。",
         TeamTaskCreateArguments,
@@ -89,45 +91,50 @@ _NEXT_ACTION_LABELS = {
 }
 
 
-def run_synthesizer(state: Dict[str, Any], work: Dict[str, Any]) -> Dict[str, Any]:
+def run_synthesizer(state: dict[str, Any], work: dict[str, Any]) -> dict[str, Any]:
     """在研报分析师 AGENT span 内合成报告并返回黑板增量。"""
-    with telemetry.node_span("research.synthesizer", "AGENT",
-                             {"agent.name": "research.synthesizer"}) as span:
-        delta = synthesizer_node({**state, **work,
-                                  "hook_run_id": state.get("hook_run_id", "")})
+    with telemetry.node_span(
+        "research.synthesizer", "AGENT", {"agent.name": "research.synthesizer"}
+    ) as span:
+        delta = synthesizer_node({**state, **work, "hook_run_id": state.get("hook_run_id", "")})
         transition = next(iter(delta.get("audit_trail") or []), None)
         if span is not None and isinstance(transition, dict):
             span.set_attribute("agent_id", str(transition.get("agent_id") or ""))
         return delta
 
 
-def run_quick_answer(state: Dict[str, Any], work: Dict[str, Any]) -> Dict[str, Any]:
+def run_quick_answer(state: dict[str, Any], work: dict[str, Any]) -> dict[str, Any]:
     """在速答 Worker AGENT span 内完成一次问答并返回黑板增量。"""
-    with telemetry.node_span("research.quick_answer_worker", "AGENT",
-                             {"agent.name": "research.quick_answer"}):
-        return quick_answer_worker_node({**state, **work,
-                                         "hook_run_id": state.get("hook_run_id", "")})
+    with telemetry.node_span(
+        "research.quick_answer_worker", "AGENT", {"agent.name": "research.quick_answer"}
+    ):
+        return quick_answer_worker_node(
+            {**state, **work, "hook_run_id": state.get("hook_run_id", "")}
+        )
 
 
 def specs_from_decision(
     arguments: SpawnSubagentArguments | TeamTaskCreateArguments,
     keyword: str,
     turn: int,
-) -> List[SubagentTaskSpec]:
+) -> list[SubagentTaskSpec]:
     """把 Team 工具参数中的子任务提案转换为领域子任务规约。"""
-    return [SubagentTaskSpec(
-        task_id=f"t{turn}_sub{index + 1}_{int(time.time() * 1000) % 100000}",
-        role=sub.role,
-        goal=sub.goal,
-        suggested_tools=tuple(sub.suggested_tools),
-        seed_queries=tuple(sub.seed_queries or [keyword]),
-        channel_hint=sub.channel_hint,
-        output_format=sub.output_format,
-        source_guidance=sub.source_guidance,
-        boundaries=sub.boundaries,
-        expected_evidence=sub.expected_evidence,
-        model_tier=sub.model_tier,
-    ) for index, sub in enumerate(arguments.subtasks)]
+    return [
+        SubagentTaskSpec(
+            task_id=f"t{turn}_sub{index + 1}_{int(time.time() * 1000) % 100000}",
+            role=sub.role,
+            goal=sub.goal,
+            suggested_tools=tuple(sub.suggested_tools),
+            seed_queries=tuple(sub.seed_queries or [keyword]),
+            channel_hint=sub.channel_hint,
+            output_format=sub.output_format,
+            source_guidance=sub.source_guidance,
+            boundaries=sub.boundaries,
+            expected_evidence=sub.expected_evidence,
+            model_tier=sub.model_tier,
+        )
+        for index, sub in enumerate(arguments.subtasks)
+    ]
 
 
 class TeamActions:
@@ -137,7 +144,7 @@ class TeamActions:
         self,
         *,
         board: LeadBoard,
-        state: Dict[str, Any],
+        state: dict[str, Any],
         hooks: RuntimeHooks,
         budget: ResearchBudget,
         started_at: float,
@@ -182,7 +189,7 @@ class TeamActions:
             except ValidationError as exc:
                 raise ValueError(f"{action} 参数不合法：{exc.errors()[0].get('msg', '')}") from exc
             self._apply_common(parsed)
-            handlers: Dict[str, Callable[[Any], str]] = {
+            handlers: dict[str, Callable[[Any], str]] = {
                 "team_task_create": self._create_team_tasks,
                 "spawn_subagent": self._spawn_subagents,
                 "wait_subagents": self._wait_subagents,
@@ -192,11 +199,13 @@ class TeamActions:
                 "quick_answer": self._quick_answer,
                 "finalize_report": self._finalize,
             }
-            with telemetry.node_span("research.orchestrator", "AGENT",
-                                     {"agent.name": "research.orchestrator"}) as span:
+            with telemetry.node_span(
+                "research.orchestrator", "AGENT", {"agent.name": "research.orchestrator"}
+            ) as span:
                 if span is not None:
                     span.set_attribute(
-                        "research.next_action", _NEXT_ACTION_LABELS.get(action, action))
+                        "research.next_action", _NEXT_ACTION_LABELS.get(action, action)
+                    )
                     dispatched = len(getattr(parsed, "subtasks", []) or [])
                     if dispatched:
                         span.set_attribute("research.dispatched_count", dispatched)
@@ -230,7 +239,9 @@ class TeamActions:
             work["outline"] = [str(item) for item in arguments.outline[:4]]
         elif not work["outline"]:
             work["outline"] = [
-                "市场概况与消费者痛点", "竞品价格带与卖点格局", "选品优化与落地建议",
+                "市场概况与消费者痛点",
+                "竞品价格带与卖点格局",
+                "选品优化与落地建议",
             ]
         if arguments.working_steps:
             turn_view = self._require_turn()
@@ -244,20 +255,24 @@ class TeamActions:
             if normalized != turn_view.working.steps:
                 turn_view.working.steps = normalized
                 work["working_memory"] = turn_view.working.to_dict()
-                emit_working_memory(self.hooks, {
-                    "goal": turn_view.working.goal,
-                    "steps": normalized,
-                    "turn": self.turn,
-                    "dropped": dropped,
-                })
+                emit_working_memory(
+                    self.hooks,
+                    {
+                        "goal": turn_view.working.goal,
+                        "steps": normalized,
+                        "turn": self.turn,
+                        "dropped": dropped,
+                    },
+                )
         invalid_delta = [str(eid) for eid in arguments.invalidate_evidence_ids if eid]
         if not invalid_delta and self._require_turn().delta_texts and self.board.active_evidence():
             for instruction in self._require_turn().delta_texts:
                 impact = classify_steering_impact(instruction)
                 for evidence in self.board.active_evidence():
                     channel = evidence.get("channel")
-                    if ((impact.invalidate_web and channel == "web")
-                            or (impact.invalidate_wholesale and channel == "sourcing")):
+                    if (impact.invalidate_web and channel == "web") or (
+                        impact.invalidate_wholesale and channel == "sourcing"
+                    ):
                         if evidence["evidence_id"] not in invalid_delta:
                             invalid_delta.append(evidence["evidence_id"])
         if invalid_delta:
@@ -265,10 +280,10 @@ class TeamActions:
 
     def _authorize(
         self,
-        specs: List[SubagentTaskSpec],
+        specs: list[SubagentTaskSpec],
         *,
         create_on_board: bool = True,
-    ) -> List[SubagentTaskSpec]:
+    ) -> list[SubagentTaskSpec]:
         """按领域预算授权子任务；仅新任务写入持久任务板。"""
         history_goals = [str(ev.get("goal") or "") for ev in self.board.active_evidence()]
         plan = authorize_subagent_tasks(
@@ -281,14 +296,17 @@ class TeamActions:
         authorized = list(plan.tasks)
         self.board.guard_rejections.extend(plan.guard_rejections)
         if not authorized and create_on_board:
-            authorized = list(authorize_subagent_tasks(
-                default_fallback_tasks(
-                    self.keyword, self._require_scope(), self.board.work["steering_inbox"]),
-                scope=self._require_scope(),
-                budget=self.budget,
-                history_goals=history_goals,
-                active_running=len(self.board.running),
-            ).tasks)
+            authorized = list(
+                authorize_subagent_tasks(
+                    default_fallback_tasks(
+                        self.keyword, self._require_scope(), self.board.work["steering_inbox"]
+                    ),
+                    scope=self._require_scope(),
+                    budget=self.budget,
+                    history_goals=history_goals,
+                    active_running=len(self.board.running),
+                ).tasks
+            )
             self.board.guard_rejections.append("Lead 提案均超出调研边界，已按白名单重置起步任务")
         if create_on_board and self.board.task_board is not None and authorized:
             try:
@@ -299,7 +317,7 @@ class TeamActions:
                 authorized = []
         return authorized
 
-    def _register(self, tasks: List[SubagentTaskSpec]) -> None:
+    def _register(self, tasks: list[SubagentTaskSpec]) -> None:
         """把授权任务登记到黑板。"""
         for task in tasks:
             self.board.team_tasks[task.task_id] = task
@@ -332,7 +350,8 @@ class TeamActions:
             )
         else:
             specs = default_fallback_tasks(
-                self.keyword, self._require_scope(), self.board.work["steering_inbox"])
+                self.keyword, self._require_scope(), self.board.work["steering_inbox"]
+            )
             authorized = self._authorize(specs, create_on_board=True)
 
         if not authorized:
@@ -344,7 +363,9 @@ class TeamActions:
         roles = " / ".join(agent_display_name(task.role) for task in authorized)
         handles = ", ".join(f"{task.task_id}({task.role})" for task in authorized)
         bump_progress(
-            self.hooks, 10, 25,
+            self.hooks,
+            10,
+            25,
             f"[agent_start] 第 {self.turn} 轮派发 {len(authorized)} 项专职分析（{roles}）",
         )
         self.board.dispatch(authorized)
@@ -370,7 +391,8 @@ class TeamActions:
             self.board.collect()
             return "当前无在跑子智能体，黑板证据已处于最新状态"
         timeout = (
-            arguments.timeout_ms / 1000.0 if arguments.timeout_ms
+            arguments.timeout_ms / 1000.0
+            if arguments.timeout_ms
             else self.board.remaining_seconds()
         )
         completed, still_running = self.board.wait(timeout, task_ids=arguments.task_ids or None)
@@ -438,15 +460,17 @@ class TeamActions:
         previous_calls = self.board.coordinator_calls
         self.board.coordinator_calls += 1
         self.board.work["coordinator_tool_calls"] = self.board.coordinator_calls
-        delta = coordinator_tool_node({
-            **self.state,
-            **self.board.work,
-            "coordinator_tool_calls": previous_calls,
-            "tool_name": arguments.tool_name.strip(),
-            "query_or_url": arguments.query_or_url.strip(),
-            "timezone": arguments.timezone,
-            "tool_args": dict(arguments.tool_args),
-        })
+        delta = coordinator_tool_node(
+            {
+                **self.state,
+                **self.board.work,
+                "coordinator_tool_calls": previous_calls,
+                "tool_name": arguments.tool_name.strip(),
+                "query_or_url": arguments.query_or_url.strip(),
+                "timezone": arguments.timezone,
+                "tool_args": dict(arguments.tool_args),
+            }
+        )
         self.board.merge(delta)
         return f"已调用 {arguments.tool_name.strip()} 并吸收结果"
 
@@ -459,7 +483,9 @@ class TeamActions:
             and not self.board.work["steering_inbox"]
         )
         if not direct:
-            raise ValueError("当前不满足速答条件（仅首轮、无证据、无干预时可用），请改派子智能体或收敛交付。")
+            raise ValueError(
+                "当前不满足速答条件（仅首轮、无证据、无干预时可用），请改派子智能体或收敛交付。"
+            )
         self.board.merge(run_quick_answer(self.state, self.board.work))
         self.finished = True
         return "速答已完成"

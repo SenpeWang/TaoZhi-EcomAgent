@@ -1,4 +1,5 @@
 """RAG 检索层评测：加载用例、执行 HyDE/混合检索并汇总 Recall/Precision/MRR/nDCG 与延迟成本。"""
+
 from __future__ import annotations
 
 import time
@@ -7,6 +8,7 @@ from evals import metrics, runtime_snapshot
 from evals.rag_eval import client
 from evals.rag_eval.checkpoint import CheckpointStore
 from evals.rag_eval.client import EvalConfig
+
 from taozhi.domain.interfaces.rag import get_rag_ports
 
 EVIDENCE_QUOTE_CHARS = 400
@@ -84,7 +86,8 @@ def phase_retrieval(
     if cfg.only_cats:
         cases = [c for c in cases if c["category"] in cfg.only_cats]
     chosen = [
-        c for c in cases
+        c
+        for c in cases
         if c.get("capability") == "retrieval"
         and c.get("answerability") != "unanswerable"
         and not c.get("out_of_corpus")
@@ -106,10 +109,14 @@ def phase_retrieval(
         default_principal = store.load_principal(tx, eval_user_id)
         principals_by_user = {client.ADVERSARIAL_IDENTITY["username"]: default_principal}
         for case in chosen:
-            uname = (case.get("test_identity") or {}).get("username") or client.ADVERSARIAL_IDENTITY["username"]
+            uname = (case.get("test_identity") or {}).get(
+                "username"
+            ) or client.ADVERSARIAL_IDENTITY["username"]
             if uname not in principals_by_user:
                 user_id = store.user_id_by_username(tx, uname)
-                principals_by_user[uname] = store.load_principal(tx, user_id) if user_id else default_principal
+                principals_by_user[uname] = (
+                    store.load_principal(tx, user_id) if user_id else default_principal
+                )
 
     with store.transaction() as tx:
         known_docs = store.known_document_ids(tx, default_principal.tenant_id)
@@ -138,7 +145,9 @@ def phase_retrieval(
             and not cached_ev.get("error")
         ):
             ev = cached_ev
-            ranked = list(dict.fromkeys(r["document_id"] for r in ev["retrieved"] if r.get("document_id")))
+            ranked = list(
+                dict.fromkeys(r["document_id"] for r in ev["retrieved"] if r.get("document_id"))
+            )
             stage = dict(ev.get("timing") or {})
             deg = dict(ev.get("degraded") or {})
             hyde_sut = dict(ev.get("hyde_usage") or {})
@@ -153,7 +162,8 @@ def phase_retrieval(
             continue
 
         principal = principals_by_user.get(
-            (case.get("test_identity") or {}).get("username") or client.ADVERSARIAL_IDENTITY["username"],
+            (case.get("test_identity") or {}).get("username")
+            or client.ADVERSARIAL_IDENTITY["username"],
             default_principal,
         )
         hyde_tr, ret_tr, ret_tr2 = {}, {}, {}
@@ -161,17 +171,29 @@ def phase_retrieval(
         t0 = time.perf_counter()
         if sys_cfg.adaptive_hyde:
             rows = store.search_documents(
-                principal, case["question"], limit=8, hyde_vector=None,
-                trace_out=ret_tr, doc_id_prefix=doc_prefix,
+                principal,
+                case["question"],
+                limit=8,
+                hyde_vector=None,
+                trace_out=ret_tr,
+                doc_id_prefix=doc_prefix,
             )
-            top_rerank = max((r["rerank_score"] for r in rows if r.get("rerank_score") is not None), default=None)
+            top_rerank = max(
+                (r["rerank_score"] for r in rows if r.get("rerank_score") is not None), default=None
+            )
             if not rows or (top_rerank is not None and top_rerank < sys_cfg.hyde_rerank_threshold):
                 adaptive_retry = True
-                hyde = build_hyde_vector(case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr)
+                hyde = build_hyde_vector(
+                    case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr
+                )
                 if hyde is not None:
                     supp = store.search_documents(
-                        principal, case["question"], limit=8, hyde_vector=hyde,
-                        trace_out=ret_tr2, doc_id_prefix=doc_prefix,
+                        principal,
+                        case["question"],
+                        limit=8,
+                        hyde_vector=hyde,
+                        trace_out=ret_tr2,
+                        doc_id_prefix=doc_prefix,
                     )
                     seen_cids = {r.get("chunk_id") for r in rows}
                     for r in supp:
@@ -180,10 +202,16 @@ def phase_retrieval(
                             seen_cids.add(r.get("chunk_id"))
                     rows = rows[:8]
         else:
-            hyde = build_hyde_vector(case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr)
+            hyde = build_hyde_vector(
+                case["question"], ports=get_rag_ports(), allowed=True, trace_out=hyde_tr
+            )
             rows = store.search_documents(
-                principal, case["question"], limit=8, hyde_vector=hyde,
-                trace_out=ret_tr, doc_id_prefix=doc_prefix,
+                principal,
+                case["question"],
+                limit=8,
+                hyde_vector=hyde,
+                trace_out=ret_tr,
+                doc_id_prefix=doc_prefix,
             )
         elapsed = time.perf_counter() - t0
         lat.append(elapsed)
@@ -203,8 +231,11 @@ def phase_retrieval(
         }
         deg = {
             "es_fallback": bool(ret_tr.get("es_fallback") or ret_tr2.get("es_fallback")),
-            "rerank_fallback": bool(ret_tr.get("rerank_fallback") or ret_tr2.get("rerank_fallback")),
-            "ann_blocked": (not rows) and bool(ret_tr.get("ann_blocked") or ret_tr2.get("ann_blocked")),
+            "rerank_fallback": bool(
+                ret_tr.get("rerank_fallback") or ret_tr2.get("rerank_fallback")
+            ),
+            "ann_blocked": (not rows)
+            and bool(ret_tr.get("ann_blocked") or ret_tr2.get("ann_blocked")),
             "hyde_used": bool(hyde_tr.get("used")),
             "adaptive_retry": adaptive_retry,
         }
@@ -226,13 +257,21 @@ def phase_retrieval(
                     "cost_usd": float(hyde_tr.get("cost_usd") or 0.0),
                     "llm_attempts": int(hyde_tr.get("llm_attempts") or 0),
                 }
-            } if hyde_tr.get("llm_attempts") else {},
+            }
+            if hyde_tr.get("llm_attempts")
+            else {},
         }
         stage_records.append(stage)
         degraded_records.append(deg)
         hyde_sut_records.append(hyde_sut)
         ev = retrieval_evidence(
-            case, rows, ranked, exp, stage_timing=stage, degraded=deg, hyde_usage=hyde_sut,
+            case,
+            rows,
+            ranked,
+            exp,
+            stage_timing=stage,
+            degraded=deg,
+            hyde_usage=hyde_sut,
         )
         ev["returned_chunks"] = len(rows)
         per_case.append(ev)
@@ -258,7 +297,9 @@ def phase_retrieval(
     out["latency"] = lat_rep
     out["latency_p50_s"] = round(lat_rep["p50_s"], 2) if lat_rep["p50_s"] is not None else None
     out["latency_p95_s"] = round(lat_rep["p95_s"], 2) if lat_rep["p95_s"] is not None else None
-    out["slo"] = metrics.latency_slo_report(lat, stage_records=stage_records, degraded_records=degraded_records)
+    out["slo"] = metrics.latency_slo_report(
+        lat, stage_records=stage_records, degraded_records=degraded_records
+    )
     out["cost"] = metrics.cost_report(tok_before, client.obs_metrics.token_usage(), n=len(pairs))
     out["sut_cost"] = metrics.sut_token_report(hyde_sut_records)
     out["ci95"] = {k: [v.get("ci95_low"), v.get("ci95_high")] for k, v in report["per_k"].items()}

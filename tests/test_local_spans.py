@@ -1,4 +1,5 @@
 """内建 OpenTelemetry 采集器的隔离、失败与队列边界。"""
+
 import queue
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
@@ -50,7 +51,11 @@ def test_attempt_context_crosses_selected_threads_without_crossing_jobs(monkeypa
     assert ended["agent.product"]["parent_span_id"] == ended["task.ask"]["span_id"]
     assert ended["tool.search"]["parent_span_id"] == ended["agent.product"]["span_id"]
     assert all(r["run_version"] == 2 for r in rows if r["trace_id"] == retry_id)
-    assert all(r["tenant_id"] == "tenant_b" and r["job_id"] == "b" for r in rows if r["trace_id"] == other_id)
+    assert all(
+        r["tenant_id"] == "tenant_b" and r["job_id"] == "b"
+        for r in rows
+        if r["trace_id"] == other_id
+    )
     assert not any(r["name"] == "standalone.eval" for r in rows)
 
 
@@ -79,7 +84,9 @@ def test_tool_pool_propagates_only_the_trace_and_cleans_it_on_error(monkeypatch)
             job_trace_id = tracing.current_trace_id()
             token = transaction.set("connection-on-calling-thread")
             try:
-                result = outcome.execute_tool_with_outcome("search", failed_tool, {}, remaining_seconds=2)
+                result = outcome.execute_tool_with_outcome(
+                    "search", failed_tool, {}, remaining_seconds=2
+                )
             finally:
                 transaction.reset(token)
         assert result.status == "error"
@@ -106,7 +113,11 @@ def test_retrieval_routes_export_only_declared_decisions_and_counts(monkeypatch)
         )
         traced_node("generate_answer", dict.copy)({"verification_issue": "model_unavailable"})
         traced_node("verify_and_finalize", dict.copy)(
-            {"answer_basis": "source_excerpt", "verification_issue": "private-query", "phase": "answer_finalized"}
+            {
+                "answer_basis": "source_excerpt",
+                "verification_issue": "private-query",
+                "phase": "answer_finalized",
+            }
         )
 
     ended = {r["name"]: r["attributes"] for r in rows if r["status"] == "ok"}
@@ -117,7 +128,10 @@ def test_retrieval_routes_export_only_declared_decisions_and_counts(monkeypatch)
     assert ended["pipeline.verify_and_finalize"]["rag.phase"] == "answer_finalized"
     assert "private-query" not in str(rows)
     assert set(ended) - {"task.ask"} <= set(_KEY_ACTIVITY_STEPS)
-    assert _span_display_name("CHAIN", "pipeline.retrieve_evidence", {}) == "检索授权资料并汇集答复上下文"
+    assert (
+        _span_display_name("CHAIN", "pipeline.retrieve_evidence", {})
+        == "检索授权资料并汇集答复上下文"
+    )
     assert activity_category("CHAIN", "pipeline.retrieve_evidence") == "CONTEXT"
 
 
@@ -169,9 +183,13 @@ def test_workflow_agent_and_tool_names_use_inference_semantics(monkeypatch):
     monkeypatch.setenv("TAOZHI_TRACING", "1")
     monkeypatch.setattr(tracing, "submit_span", snapshots.append)
     with tracing.job_trace("tenant", "research-job", 1, "task.research"):
-        with tracing.node_span("research.market", "AGENT", {SpanAttributes.AGENT_NAME: "market"}) as agent:
+        with tracing.node_span(
+            "research.market", "AGENT", {SpanAttributes.AGENT_NAME: "market"}
+        ) as agent:
             assert agent.attributes[SpanAttributes.AGENT_NAME] == "market"
-            with tracing.node_span("mcp.call_tool", "TOOL", {SpanAttributes.TOOL_NAME: "search"}) as tool:
+            with tracing.node_span(
+                "mcp.call_tool", "TOOL", {SpanAttributes.TOOL_NAME: "search"}
+            ) as tool:
                 assert tool.attributes[SpanAttributes.TOOL_NAME] == "search"
 
     completed = {row["kind"]: row for row in snapshots if row["status"] == "ok"}
@@ -209,14 +227,20 @@ def test_retrieval_model_spans_only_measure_real_requests(monkeypatch):
     snapshots = []
     monkeypatch.setenv("TAOZHI_TRACING", "1")
     monkeypatch.setattr(tracing, "submit_span", snapshots.append)
-    monkeypatch.setattr(embedding, "load_config", lambda: SimpleNamespace(embed_service_url="http://local", rerank_timeout=5))
+    monkeypatch.setattr(
+        embedding,
+        "load_config",
+        lambda: SimpleNamespace(embed_service_url="http://local", rerank_timeout=5),
+    )
     monkeypatch.setattr(embedding, "model_signature", lambda: "encoder:2")
     monkeypatch.setattr(embedding, "_query_cache", embedding.OrderedDict())
-    post = Mock(side_effect=[
-        Mock(json=lambda: {"model": "encoder", "vectors": [[0.1, 0.2]]}),
-        Mock(json=lambda: {"model": "reranker", "scores": [0.95]}),
-        TimeoutError("private-content"),
-    ])
+    post = Mock(
+        side_effect=[
+            Mock(json=lambda: {"model": "encoder", "vectors": [[0.1, 0.2]]}),
+            Mock(json=lambda: {"model": "reranker", "scores": [0.95]}),
+            TimeoutError("private-content"),
+        ]
+    )
     monkeypatch.setattr(embedding.httpx, "post", post)
     with tracing.job_trace("tenant", "job", 1, "task.ask"):
         with tracing.node_span("knowledge.search", "RETRIEVER") as search:
@@ -225,9 +249,16 @@ def test_retrieval_model_spans_only_measure_real_requests(monkeypatch):
             assert embedding.rerank("private-content", ["private-content"]) == [0.95]
             with pytest.raises(TimeoutError):
                 embedding.encode_passages(["private-content"])
-    children = [s for s in snapshots if s["ended_at"] and s["parent_span_id"] == trace.format_span_id(search.get_span_context().span_id)]
+    children = [
+        s
+        for s in snapshots
+        if s["ended_at"]
+        and s["parent_span_id"] == trace.format_span_id(search.get_span_context().span_id)
+    ]
     assert [(s["kind"], s["name"], s["status"]) for s in children] == [
-        ("EMBEDDING", "embedding.query", "ok"), ("RERANKER", "reranker.rerank", "ok"), ("EMBEDDING", "embedding.passages", "error"),
+        ("EMBEDDING", "embedding.query", "ok"),
+        ("RERANKER", "reranker.rerank", "ok"),
+        ("EMBEDDING", "embedding.passages", "error"),
     ]
     assert children[0]["attributes"]["embedding.model_name"] == "encoder"
     assert children[1]["attributes"]["reranker.model_name"] == "reranker"
@@ -310,7 +341,10 @@ def test_native_sdk_child_keeps_start_tenant_when_ended_in_another_job(monkeypat
         unbound.end()
     emitted = [r for r in rows if r["name"] == "vendor.instrumentation.internal"]
     assert [r["status"] for r in emitted] == ["running", "error"]
-    assert all(r["tenant_id"] == "first" and r["job_id"] == "job1" and r["parent_span_id"] == root_id for r in emitted)
+    assert all(
+        r["tenant_id"] == "first" and r["job_id"] == "job1" and r["parent_span_id"] == root_id
+        for r in emitted
+    )
     assert "request-value-secret" not in str(rows)
 
 
@@ -323,24 +357,35 @@ def test_live_diagnostics_keep_multiple_failures_private_and_attributed(monkeypa
         with tracing.job_trace("tenant_a", "job", 2, "task.research"):
             with tracing.node_span("research.subagent_worker", "AGENT"):
                 with tracing.node_span("mcp.call_tool", "TOOL") as span:
-                    tracing.record_diagnostic("tool.gateway", "fallback", TypeError("private-http-url"), http_status=503)
-                    assert rows[-1]["status"] == "running" and rows[-1]["diagnostics"][0]["http_status"] == 503
+                    tracing.record_diagnostic(
+                        "tool.gateway", "fallback", TypeError("private-http-url"), http_status=503
+                    )
+                    assert (
+                        rows[-1]["status"] == "running"
+                        and rows[-1]["diagnostics"][0]["http_status"] == 503
+                    )
                     span.add_event("exception", {"exception.message": "private-payload"})
                     raise ValueError("private-payload")
     tool = next(row for row in rows if row["kind"] == "TOOL" and row["ended_at"])
     assert [(d["code"], d["level"], d["exception_type"]) for d in tool["diagnostics"]] == [
-        ("tool.gateway", "warning", "TypeError"), ("tool.error", "error", "ValueError"),
+        ("tool.gateway", "warning", "TypeError"),
+        ("tool.error", "error", "ValueError"),
     ]
     assert all(row["diagnostics"] == [] for row in rows if row["kind"] != "TOOL")
     assert all(row["tenant_id"] == "tenant_a" and row["run_version"] == 2 for row in rows)
-    assert caplog.records[-1].trace_id == tool["trace_id"] and caplog.records[-1].span_id == tool["span_id"]
+    assert (
+        caplog.records[-1].trace_id == tool["trace_id"]
+        and caplog.records[-1].span_id == tool["span_id"]
+    )
     assert "private-" not in str(rows) and "private-" not in caplog.text
 
 
 def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path):
     """走真实 MCP 调用线程，验证网关故障、缺失抓手和合法空结果有各自的状态。"""
     import importlib
+
     import httpx
+
     from taozhi.infrastructure.mcp.adapter import McpClientAdapter
     from taozhi.infrastructure.mcp.server import EcommerceMcpServer
 
@@ -351,6 +396,7 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
     monkeypatch.setattr(search, "resolve_runtime_dir", lambda: tmp_path)
     monkeypatch.setenv("ECOM_RESEARCH_P1688_URL", "https://example.test/gateway")
     responses = iter([httpx.Response(502), httpx.Response(200, json={"items": []})])
+
     def respond(transport, request):
         """按预设响应序列返回 httpx 响应并绑定请求对象。
 
@@ -361,6 +407,7 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
         response = next(responses)
         response.request = request
         return response
+
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", respond)
     adapter = McpClientAdapter(server=EcommerceMcpServer())
     with tracing.job_trace("t", "j", 1, "task.research"):
@@ -369,7 +416,9 @@ def test_failed_scraper_is_not_reported_as_an_empty_search(monkeypatch, tmp_path
             empty = adapter.call_tool("search_1688", {"keyword": "private-keyword"})
     assert (failed.status, empty.status) == ("error", "empty")
     tools = [row for row in rows if row["kind"] == "TOOL" and row["ended_at"]]
-    assert [row["parent_span_id"] for row in tools] == [trace.format_span_id(agent.get_span_context().span_id)] * 2
+    assert [row["parent_span_id"] for row in tools] == [
+        trace.format_span_id(agent.get_span_context().span_id)
+    ] * 2
     assert [e["code"] for e in tools[0]["diagnostics"]] == [
         "tool.gateway",
         "tool.channel_unavailable",

@@ -1,6 +1,6 @@
 """工作台概览与经营指标看板的授权查询和结果汇总。"""
-from __future__ import annotations
 
+from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
@@ -20,16 +20,16 @@ def get_dashboard_summary(bi_store: Any, store: Any, p: Principal) -> dict[str, 
         validity = bi_store.access.batch_sources_validity(c, p, permitted)
         visible = [r for r in permitted if validity.get(r["id"], False)]
     settings = get_settings()
-    return dict(
-        documents=len(docs),
-        tasks=len(visible),
-        review=sum(r["state"] == "review" for r in visible),
-        completed=sum(r["state"] == "completed" for r in visible),
-        teams=[p.nodes[m["node_id"]]["name"] for m in p.memberships if m["role"] != "boss"],
-        model_ready=settings.has_llm,
-        business_ready=bool(settings.business_api_url and settings.business_api_token),
-        mode=load_config().mode,
-    )
+    return {
+        "documents": len(docs),
+        "tasks": len(visible),
+        "review": sum(r["state"] == "review" for r in visible),
+        "completed": sum(r["state"] == "completed" for r in visible),
+        "teams": [p.nodes[m["node_id"]]["name"] for m in p.memberships if m["role"] != "boss"],
+        "model_ready": settings.has_llm,
+        "business_ready": bool(settings.business_api_url and settings.business_api_token),
+        "mode": load_config().mode,
+    }
 
 
 def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
@@ -51,15 +51,15 @@ def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
                 return None
             try:
                 cols, rows, meta = bi_store.metric_execution.execute_metric(p, m, intent or {})
-                return dict(
-                    columns=cols,
-                    rows=bi_store.metric_execution.jsonable_rows(rows),
-                    meta=meta,
-                    name=m["name"],
-                    unit=m["unit"],
-                    level=m["level"],
-                    description=m["description"],
-                )
+                return {
+                    "columns": cols,
+                    "rows": bi_store.metric_execution.jsonable_rows(rows),
+                    "meta": meta,
+                    "name": m["name"],
+                    "unit": m["unit"],
+                    "level": m["level"],
+                    "description": m["description"],
+                }
             except Exception:
                 return None
 
@@ -75,7 +75,9 @@ def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
         if not block or not block["rows"]:
             return None
         try:
-            return round(sum(float(r[-1]) for r in block["rows"] if isinstance(r[-1], (int, float))), 2)
+            return round(
+                sum(float(r[-1]) for r in block["rows"] if isinstance(r[-1], (int, float))), 2
+            )
         except (TypeError, ValueError):
             return None
 
@@ -88,17 +90,21 @@ def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
     with bi_store.connection() as c:
         latest_order_at = bi_store.bi_repo.get_latest_order_at(c, p.tenant_id)
 
-    cards: dict[str, Any] = dict(
-        gsv_30d=total(gsv),
-        orders_30d=total(orders),
-        gross_profit_30d=total(profit),
-        low_stock=total(low),
-        aftersales_count=total(aftersales),
-    )
+    cards: dict[str, Any] = {
+        "gsv_30d": total(gsv),
+        "orders_30d": total(orders),
+        "gross_profit_30d": total(profit),
+        "low_stock": total(low),
+        "aftersales_count": total(aftersales),
+    }
     if rate and rate["rows"]:
-        worst = max(rate["rows"], key=lambda r: float(r[-1]) if isinstance(r[-1], (int, float)) else 0)
+        worst = max(
+            rate["rows"], key=lambda r: float(r[-1]) if isinstance(r[-1], (int, float)) else 0
+        )
         cards["worst_refund_channel"] = {"channel": worst[0], "rate": worst[-1]}
-        cards["avg_refund_rate"] = round(sum(float(r[-1]) for r in rate["rows"]) / len(rate["rows"]), 2)
+        cards["avg_refund_rate"] = round(
+            sum(float(r[-1]) for r in rate["rows"]) / len(rate["rows"]), 2
+        )
 
     channel_gsv = None
     if gsv and gsv["rows"]:
@@ -117,24 +123,24 @@ def get_bi_dashboard(bi_store: Any, p: Principal, days: int) -> dict[str, Any]:
             for r in profit["rows"]:
                 cat_profit[r[1]] = round(cat_profit.get(r[1], 0) + float(r[-1]), 2)
         category_summary = [
-            dict(
-                category=cat,
-                gsv=val,
-                gross_profit=cat_profit.get(cat) if profit and profit["rows"] else None,
-            )
+            {
+                "category": cat,
+                "gsv": val,
+                "gross_profit": cat_profit.get(cat) if profit and profit["rows"] else None,
+            }
             for cat, val in sorted(cat_gsv.items(), key=lambda x: -x[1])
         ]
 
-    return dict(
-        days=days,
-        latest_order_at=latest_order_at,
-        cards=cards,
-        trend=trend,
-        channel_gsv=channel_gsv,
-        category_summary=category_summary,
-        refund_rate=rate,
-        aftersales=aftersales,
-        low_stock=low,
-        gross_profit=profit,
-        generated_at=datetime.now(timezone.utc).isoformat(),
-    )
+    return {
+        "days": days,
+        "latest_order_at": latest_order_at,
+        "cards": cards,
+        "trend": trend,
+        "channel_gsv": channel_gsv,
+        "category_summary": category_summary,
+        "refund_rate": rate,
+        "aftersales": aftersales,
+        "low_stock": low,
+        "gross_profit": profit,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+    }

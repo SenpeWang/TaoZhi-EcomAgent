@@ -4,8 +4,10 @@
 def pair_case_results(records: list[dict], baseline_rows: list[dict]) -> dict:
     """双方使用相同模式和裁判时，按可判定的同版本样本配对。"""
     previous = {row["case_id"]: row for row in baseline_rows}
-    changes = {group: {"stable_passed": [], "stable_failed": [], "fixed": [], "regressed": []}
-               for group in ("standard", "challenge")}
+    changes = {
+        group: {"stable_passed": [], "stable_failed": [], "fixed": [], "regressed": []}
+        for group in ("standard", "challenge")
+    }
     excluded = {"new": [], "baseline_only": [], "definition_changed": [], "unassessable": []}
     for row in records:
         case_id = row["case_id"]
@@ -25,9 +27,16 @@ def pair_case_results(records: list[dict], baseline_rows: list[dict]) -> dict:
             changes[group][change].append(case_id)
     excluded["baseline_only"] = sorted(previous)
     count = {group: sum(len(ids) for ids in results.values()) for group, results in changes.items()}
-    comparable = count["standard"] > 0 if any(row["suite"] != "challenge" for row in records) else count["challenge"] > 0
+    comparable = (
+        count["standard"] > 0
+        if any(row["suite"] != "challenge" for row in records)
+        else count["challenge"] > 0
+    )
     return {
-        "paired_counts": count, "changes": changes,
-        "excluded_count": sum(len(ids) for ids in excluded.values()), "excluded": excluded,
-        "comparable": comparable, "passed": comparable and not changes["standard"]["regressed"],
+        "paired_counts": count,
+        "changes": changes,
+        "excluded_count": sum(len(ids) for ids in excluded.values()),
+        "excluded": excluded,
+        "comparable": comparable,
+        "passed": comparable and not changes["standard"]["regressed"],
     }

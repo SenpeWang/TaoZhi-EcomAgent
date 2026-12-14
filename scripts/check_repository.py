@@ -1,4 +1,5 @@
 """检查 Git 实际提交内容，拒绝私有数据、秘密及未登记目录；只输出路径和类别。"""
+
 from __future__ import annotations
 
 import argparse
@@ -10,19 +11,52 @@ from pathlib import Path, PurePosixPath
 ROOT = Path(__file__).resolve().parents[1]
 MAX_FILE_BYTES = 1024 * 1024
 FORBIDDEN_DIRECTORIES = {
-    "node_modules", "__pycache__", ".venv", "venv",
-    ".pytest_cache", ".mypy_cache", ".ruff_cache", ".idea", ".vscode",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".idea",
+    ".vscode",
 }
 FORBIDDEN_SUFFIXES = {
-    ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".sqlite", ".sqlite3",
-    ".db", ".dump", ".pem", ".key", ".p12", ".pfx", ".token",
-    ".zip", ".tar", ".gz", ".7z", ".bak", ".old", ".orig", ".log", ".pid",
+    ".pdf",
+    ".doc",
+    ".docx",
+    ".xls",
+    ".xlsx",
+    ".sqlite",
+    ".sqlite3",
+    ".db",
+    ".dump",
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".token",
+    ".zip",
+    ".tar",
+    ".gz",
+    ".7z",
+    ".bak",
+    ".old",
+    ".orig",
+    ".log",
+    ".pid",
 }
 SECRET_PATTERNS = [
     ("疑似 API 密钥", re.compile(rb"\bsk-[A-Za-z0-9_-]{20,}\b")),
-    ("疑似 GitHub 凭据", re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})\b")),
+    (
+        "疑似 GitHub 凭据",
+        re.compile(rb"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{30,})\b"),
+    ),
     ("私钥", re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----")),
-    ("内嵌数据库密码", re.compile(rb"postgres(?:ql)?(?:\+psycopg)?://[A-Za-z0-9_%.-]+:([A-Za-z0-9_%.~!$*+-]+)@")),
+    (
+        "内嵌数据库密码",
+        re.compile(rb"postgres(?:ql)?(?:\+psycopg)?://[A-Za-z0-9_%.-]+:([A-Za-z0-9_%.~!$*+-]+)@"),
+    ),
     ("内嵌 HTTPS 凭据", re.compile(rb"https://[^/\s:]+:[^@\s]+@")),
 ]
 
@@ -63,7 +97,9 @@ def blocked_path(path: str) -> str | None:
         return "构建产物"
     if item.name.startswith(".env") and item.name != ".env.example":
         return "私有环境配置"
-    if item.name in {"database-secrets.json", "initdb-password"} or item.name.startswith("bootstrap-owner-"):
+    if item.name in {"database-secrets.json", "initdb-password"} or item.name.startswith(
+        "bootstrap-owner-"
+    ):
         return "私有身份凭据"
     if item.parts and item.parts[0] == "data":
         if item.parts[:3] == ("data", "private", "accessory_pdfs"):
@@ -98,7 +134,8 @@ def inspect_blob(path: str, content: bytes) -> list[str]:
     for label, pattern in SECRET_PATTERNS:
         for match in pattern.finditer(content):
             if label == "内嵌数据库密码" and (
-                match.group(1).startswith(bytes([36, 123])) or match.group(1) in {b"PASSWORD", b"<password>"}
+                match.group(1).startswith(bytes([36, 123]))
+                or match.group(1) in {b"PASSWORD", b"<password>"}
             ):
                 continue
             problems.append(label)
@@ -129,8 +166,10 @@ def read_entries(revision: str | None) -> list[tuple[str, str, str]]:
             result.append((path.decode(), mode, sha))
         return result
     records = git("ls-tree", "-r", "-z", revision).split(b"\0")
-    return [(path.decode(), metadata.decode().split()[0], metadata.decode().split()[2])
-            for metadata, path in (record.split(b"\t", 1) for record in filter(None, records))]
+    return [
+        (path.decode(), metadata.decode().split()[0], metadata.decode().split()[2])
+        for metadata, path in (record.split(b"\t", 1) for record in filter(None, records))
+    ]
 
 
 def inspect_tree(revision: str | None) -> list[str]:
@@ -167,7 +206,8 @@ def inspect_tree(revision: str | None) -> list[str]:
         if f"{prefix}README.md" not in blobs and f"{prefix}AGENTS.md" not in blobs:
             problems.append(f"{directory}: 缺少 README.md 或 AGENTS.md")
     directories = {
-        item for item in all_directories
+        item
+        for item in all_directories
         if item != "./" and (item == "data/" or not item.startswith("data/"))
     }
     registered = {item for item in registered if item == "data/" or not item.startswith("data/")}
@@ -210,7 +250,9 @@ def main() -> int:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--staged", action="store_true", help="检查完整 Git 索引")
     group.add_argument("--tracked", action="store_true", help="检查 HEAD 已提交树")
-    group.add_argument("--pre-push", action="store_true", help="从 Git 钩子读取推送范围并检查所有新增提交")
+    group.add_argument(
+        "--pre-push", action="store_true", help="从 Git 钩子读取推送范围并检查所有新增提交"
+    )
     args = parser.parse_args()
     try:
         if args.pre_push:

@@ -1,8 +1,9 @@
 """AI Models 注册表、事件流与 complete 聚合契约测试。"""
+
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Iterator
 
 import pytest
 
@@ -14,7 +15,7 @@ from taozhi.domain.ai.types import (
     ToolCall,
     Usage,
 )
-from taozhi.infrastructure.ai.models import Models, ModelNotFound
+from taozhi.infrastructure.ai.models import ModelNotFound, Models
 
 
 @dataclass
@@ -23,9 +24,11 @@ class FakeProvider:
 
     events: tuple[StreamEvent, ...]
     id: str = "fake"
+
     def models(self) -> tuple[Model, ...]:
         """返回单个 fake 模型。"""
         return (_MODEL,)
+
     def stream(self, model: Model, context: Context) -> Iterator[StreamEvent]:
         """返回预置事件流。"""
         yield from self.events
@@ -79,12 +82,16 @@ def test_complete_aggregates_text_usage_and_stop_reason() -> None:
     """complete 聚合文本、usage 与正常 stop reason。"""
     usage = Usage(input_tokens=10, output_tokens=2, cache_read_tokens=4)
     models = Models()
-    models.register(FakeProvider((
-        StreamEvent(type="start"),
-        StreamEvent(type="text_delta", delta="你"),
-        StreamEvent(type="text_delta", delta="好"),
-        StreamEvent(type="done", usage=usage),
-    )))
+    models.register(
+        FakeProvider(
+            (
+                StreamEvent(type="start"),
+                StreamEvent(type="text_delta", delta="你"),
+                StreamEvent(type="text_delta", delta="好"),
+                StreamEvent(type="done", usage=usage),
+            )
+        )
+    )
     message = models.complete(_MODEL, _context())
     assert isinstance(message, AssistantMessage)
     assert message.content == "你好"
@@ -97,10 +104,14 @@ def test_complete_collects_tool_calls() -> None:
     """tool_call 事件进入 AssistantMessage，供 Agent 执行。"""
     call = ToolCall(id="call-1", name="search", arguments={"query": "x"})
     models = Models()
-    models.register(FakeProvider((
-        StreamEvent(type="tool_call", tool_call=call),
-        StreamEvent(type="done"),
-    )))
+    models.register(
+        FakeProvider(
+            (
+                StreamEvent(type="tool_call", tool_call=call),
+                StreamEvent(type="done"),
+            )
+        )
+    )
     message = models.complete(_MODEL, _context())
     assert message.tool_calls == (call,)
     assert message.stop_reason == "tool_calls"
@@ -109,10 +120,14 @@ def test_complete_collects_tool_calls() -> None:
 def test_error_event_sets_error_stop_reason() -> None:
     """Provider 错误必须进入 stop_reason=error，而非静默成功。"""
     models = Models()
-    models.register(FakeProvider((
-        StreamEvent(type="error", error="upstream down"),
-        StreamEvent(type="done", error="upstream down"),
-    )))
+    models.register(
+        FakeProvider(
+            (
+                StreamEvent(type="error", error="upstream down"),
+                StreamEvent(type="done", error="upstream down"),
+            )
+        )
+    )
     message = models.complete(_MODEL, _context())
     assert message.stop_reason == "error"
     assert message.error == "upstream down"

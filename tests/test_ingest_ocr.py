@@ -1,4 +1,5 @@
 """PDF 文本层与 OCR 回退的行为测试。"""
+
 from __future__ import annotations
 
 import fitz
@@ -29,7 +30,9 @@ def _blank_pdf() -> bytes:
 def test_text_pdf_skips_ocr(monkeypatch):
     """文本层充足时不触发 OCR。"""
     called = {"n": 0}
-    monkeypatch.setattr(ingest, "_ocr_pdf_pages", lambda *a, **k: called.__setitem__("n", called["n"] + 1) or [])
+    monkeypatch.setattr(
+        ingest, "_ocr_pdf_pages", lambda *a, **k: called.__setitem__("n", called["n"] + 1) or []
+    )
     pages = ingest.extract_pdf_pages_bytes(_text_pdf())
     assert pages and "Screen protector" in pages[0][1]
     assert called["n"] == 0

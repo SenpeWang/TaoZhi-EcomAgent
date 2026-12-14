@@ -1,4 +1,5 @@
 """1688 源头工厂货源探查工具。"""
+
 from __future__ import annotations
 
 import inspect
@@ -6,10 +7,11 @@ import json
 import logging
 import re
 import subprocess
-from typing import Any, Dict, List
+from typing import Any
 
 from taozhi.config import resolve_runtime_dir, resolve_setting
 from taozhi.infrastructure.observability.tracing import record_diagnostic
+
 from .channels import ChannelResult, ChannelSpec, degrade, post_gateway_channel
 from .outcome import ToolCancelled, ToolInvocationError, is_http_url, raise_if_cancelled
 
@@ -24,7 +26,9 @@ def _sanitize_cli_keyword(keyword: str) -> str:
     return cleaned
 
 
-def _run_local_scraper(python_path: str, script_path: str, keyword: str, limit: int, budget: float) -> str:
+def _run_local_scraper(
+    python_path: str, script_path: str, keyword: str, limit: int, budget: float
+) -> str:
     """启动本地采集脚本并用流式 communicate 等待完成，消除管道缓冲区死锁。"""
     safe_keyword = _sanitize_cli_keyword(keyword)
     process = subprocess.Popen(
@@ -88,7 +92,9 @@ def _number(value: Any) -> float | None:
         return float(value)
     if not isinstance(value, str):
         return None
-    match = re.fullmatch(r"\s*[¥￥$]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:元(?:/[件套个台包])?|起)?\s*", value)
+    match = re.fullmatch(
+        r"\s*[¥￥$]?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:元(?:/[件套个台包])?|起)?\s*", value
+    )
     return float(match.group(1)) if match else None
 
 
@@ -118,12 +124,12 @@ def _absolute_url(value: Any) -> str | None:
     return url if is_http_url(url) else None
 
 
-def _normalize_items(payload: object, limit: int, *, source: str) -> List[Dict[str, Any]]:
+def _normalize_items(payload: object, limit: int, *, source: str) -> list[dict[str, Any]]:
     """把网关或本地采集载荷归一为固定字段的货源条目。"""
     items = payload.get("items") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         raise ToolInvocationError("tool.invalid_response")
-    cleaned: List[Dict[str, Any]] = []
+    cleaned: list[dict[str, Any]] = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -156,7 +162,7 @@ def _normalize_items(payload: object, limit: int, *, source: str) -> List[Dict[s
     return cleaned
 
 
-def _parse_local_output(output: str, limit: int) -> List[Dict[str, Any]]:
+def _parse_local_output(output: str, limit: int) -> list[dict[str, Any]]:
     """解析本地采集脚本输出的最后一条 JSON 结果。"""
     for line in reversed(output.splitlines()):
         if not line.lstrip().startswith("{"):
@@ -221,7 +227,7 @@ def search_1688(
     keyword: str,
     limit: int = 20,
     timeout: float = 90.0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """搜索 1688 批发平台真实货源（优先网关，其次本地 Playwright 抓手）。"""
     safe_limit = max(1, min(int(limit), 50))
     budget = max(1.0, float(timeout))

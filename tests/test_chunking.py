@@ -1,4 +1,5 @@
 """切片契约：token 预算、递归边界、重叠与页码保留。"""
+
 from __future__ import annotations
 
 from taozhi.domain.context_budget import TokenProfile, estimate_tokens
@@ -47,14 +48,15 @@ def test_overlap_reuses_tail_paragraph_within_budget():
             else:
                 break
         assert overlap_blocks
-        assert previous_blocks[-len(overlap_blocks):] == overlap_blocks
+        assert previous_blocks[-len(overlap_blocks) :] == overlap_blocks
         assert _tokens("\n\n".join(overlap_blocks)) <= 40
 
 
 def test_pages_are_never_merged_across_boundaries():
     """不同页面的正文不得合并进同一片，页码保持原值。"""
     chunks = split_document_chunks(
-        [(1, "第一页内容。"), (2, "第二页内容。")], "DOC_003", 1, max_tokens=384, overlap_tokens=64)
+        [(1, "第一页内容。"), (2, "第二页内容。")], "DOC_003", 1, max_tokens=384, overlap_tokens=64
+    )
     assert [(chunk["page"], chunk["text"]) for chunk in chunks] == [
         (1, "第一页内容。"),
         (2, "第二页内容。"),
@@ -95,12 +97,13 @@ def test_structure_aware_chunker_uses_tiktoken_markdown_headers_and_table_repeat
     chunker = StructureAwareChunker()
     table_rows = "\n".join(f"| SKU-{i:02d} | 支持 120W 双口快充参数明细行 |" for i in range(12))
     page1 = (
-        "# 第一章 充电规范\n\n"
-        "## 1.1 功率与接口\n\n"
-        "| 型号 | 特性 |\n| --- | --- |\n"
-        + table_rows
+        "# 第一章 充电规范\n\n## 1.1 功率与接口\n\n| 型号 | 特性 |\n| --- | --- |\n" + table_rows
     )
-    code = "```python\n" + "\n".join(f"# heading_inside_fence_{i}\nx_{i} = {i}" for i in range(6)) + "\n```"
+    code = (
+        "```python\n"
+        + "\n".join(f"# heading_inside_fence_{i}\nx_{i} = {i}" for i in range(6))
+        + "\n```"
+    )
     prose = "支持过压与过流双重硬件保护机制。" * 45
     page2 = f"{code}\n\n{prose}"
 

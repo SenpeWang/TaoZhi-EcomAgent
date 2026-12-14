@@ -1,13 +1,14 @@
 """嵌入索引缓存：指纹命中就复用，未命中才调模型；口径变了必须重算。"""
+
 from collections import OrderedDict
 
 import numpy as np
 import pytest
 
-from taozhi.infrastructure.knowledge import embedding, index_cache
 from taozhi.config import load_config
-from taozhi.infrastructure.persistence.database import database_connection, fetch_all
+from taozhi.infrastructure.knowledge import embedding, index_cache
 from taozhi.infrastructure.knowledge.embedding import embedding_input
+from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
 DIM = 512
 
@@ -26,6 +27,7 @@ def _env(monkeypatch):
 
 def _stub(monkeypatch, calls):
     """替掉真实嵌入服务：记录每次请求，返回固定 512 维向量。"""
+
     def fake(texts, instruct=False):
         """替身嵌入函数，记录调用文本并返回固定向量矩阵。
 
@@ -35,6 +37,7 @@ def _stub(monkeypatch, calls):
         """
         calls.append(list(texts))
         return np.tile(np.arange(DIM, dtype="float32"), (len(texts), 1))
+
     monkeypatch.setattr(index_cache, "model_signature", lambda: f"test-model:{DIM}")
     monkeypatch.setattr(index_cache, "encode_passages", fake)
 
@@ -45,6 +48,7 @@ def _stub_query(monkeypatch, calls, tag="test-model:512"):
     返回值必须随输入变化——否则"不同问题"也会拿到同一个向量，
     断言 `not allclose` 就成了假失败。
     """
+
     def fake_post(texts, instruct=False):
         """替身嵌入请求函数，按文本内容生成可复现向量。
 
@@ -55,6 +59,7 @@ def _stub_query(monkeypatch, calls, tag="test-model:512"):
         calls.append((list(texts), instruct))
         seed = float(abs(hash("|".join(texts))) % 900 + 1)
         return np.tile(np.arange(DIM, dtype="float32") + seed, (len(texts), 1))
+
     monkeypatch.setattr(embedding, "model_signature", lambda: tag)
     monkeypatch.setattr(embedding, "_post", fake_post)
 
@@ -66,8 +71,9 @@ def _count(conn, tenant):
         conn: 数据库连接。
         tenant: 租户标识。
     """
-    rows = fetch_all(conn, "SELECT count(*) AS n FROM embedding_cache WHERE tenant_id=%s",
-                     (tenant,))
+    rows = fetch_all(
+        conn, "SELECT count(*) AS n FROM embedding_cache WHERE tenant_id=%s", (tenant,)
+    )
     return rows[0]["n"]
 
 
@@ -118,8 +124,10 @@ def test_encode_index_skips_other_tenants_cache(monkeypatch):
         index_cache.encode_index(conn, "tenant_index_cache_c", [("A", "same-text")])
         calls.clear()
         index_cache.encode_index(conn, "tenant_index_cache_d", [("A", "same-text")])
-        conn.execute("DELETE FROM embedding_cache "
-                     "WHERE tenant_id IN ('tenant_index_cache_c','tenant_index_cache_d')")
+        conn.execute(
+            "DELETE FROM embedding_cache "
+            "WHERE tenant_id IN ('tenant_index_cache_c','tenant_index_cache_d')"
+        )
     assert len(calls) == 1
 
 
@@ -151,9 +159,11 @@ def test_query_embedding_cache_hits(monkeypatch):
 
 def test_query_embedding_cache_evicts_oldest(monkeypatch):
     """LRU 有上限：超容量时淘汰最久未用的那条。"""
-    monkeypatch.setattr(embedding, "_post",
-                        lambda texts, instruct=False: np.tile(
-                            np.arange(DIM, dtype="float32"), (len(texts), 1)))
+    monkeypatch.setattr(
+        embedding,
+        "_post",
+        lambda texts, instruct=False: np.tile(np.arange(DIM, dtype="float32"), (len(texts), 1)),
+    )
     monkeypatch.setattr(embedding, "QUERY_CACHE_MAX", 3)
     for i in range(5):
         embedding.encode_query(f"问题{i}")

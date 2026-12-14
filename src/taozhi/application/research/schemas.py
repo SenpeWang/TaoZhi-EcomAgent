@@ -1,8 +1,9 @@
 """市场调研多智能体结构化输出契约与全局黑板状态定义。"""
+
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Any, Dict, List, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from typing_extensions import TypedDict
@@ -16,15 +17,19 @@ class LeadSubtaskSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     role: Literal[
-        "research.market_intelligence", "research.sourcing",
-        "research.amazon_benchmark", "research.generalist",
-    ] = Field(description="执行角色编号：research.market_intelligence（市场情报）、research.sourcing（1688 采购）、research.amazon_benchmark（亚马逊比价）或 research.generalist（综合调研）")
+        "research.market_intelligence",
+        "research.sourcing",
+        "research.amazon_benchmark",
+        "research.generalist",
+    ] = Field(
+        description="执行角色编号：research.market_intelligence（市场情报）、research.sourcing（1688 采购）、research.amazon_benchmark（亚马逊比价）或 research.generalist（综合调研）"
+    )
     goal: str = Field(min_length=1, description="本轮指派给该子智能体的明确、非空调查目标")
-    suggested_tools: List[str] = Field(
+    suggested_tools: list[str] = Field(
         default_factory=list,
         description="建议子智能体优先考虑的 MCP 工具名列表（仅作参考，受调研边界白名单约束）",
     )
-    seed_queries: List[str] = Field(
+    seed_queries: list[str] = Field(
         default_factory=list,
         description="建议起步检索关键词或目标 URL 列表；留空时默认回落调研主关键词",
     )
@@ -32,9 +37,16 @@ class LeadSubtaskSchema(BaseModel):
         default="auto",
         description="渠道提示：web（全网/文档）、sourcing（1688/Amazon 货源比价）或 auto（由工具调用自动判定）",
     )
-    output_format: str = Field(default="findings_summary + key_metrics + gaps_or_errors 三段式结论", description="期望交付格式")
-    source_guidance: str = Field(default="优先官方/规格/平台原始页面，保留 URL 与数据时间", description="来源要求")
-    boundaries: str = Field(default="只覆盖本目标，不重复其他子任务，不补充未授权渠道", description="任务边界")
+    output_format: str = Field(
+        default="findings_summary + key_metrics + gaps_or_errors 三段式结论",
+        description="期望交付格式",
+    )
+    source_guidance: str = Field(
+        default="优先官方/规格/平台原始页面，保留 URL 与数据时间", description="来源要求"
+    )
+    boundaries: str = Field(
+        default="只覆盖本目标，不重复其他子任务，不补充未授权渠道", description="任务边界"
+    )
     expected_evidence: str = Field(default="可核对的来源、关键数字与缺口", description="预期证据")
     model_tier: Literal["fast", "strong"] = Field(
         default="fast",
@@ -62,11 +74,11 @@ class SubagentFindingsSchema(BaseModel):
         min_length=1,
         description="基于工具实测结果的客观结论摘要（非空）；若工具失败或无结果也需如实概括",
     )
-    key_metrics: List[str] = Field(
+    key_metrics: list[str] = Field(
         default_factory=list,
         description="从工具结果直接提取的关键数据事实（含价格/起订量/销量/痛点，严禁编造）",
     )
-    gaps_or_errors: List[str] = Field(
+    gaps_or_errors: list[str] = Field(
         default_factory=list,
         description="客观存在的空结果、抓包失败或尚待补充的缺口",
     )
@@ -78,9 +90,11 @@ class LeadToolArguments(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     reason: str = Field(min_length=1, description="本轮决策依据（非空，写入审计轨迹）")
-    outline: List[str] = Field(default_factory=list, description="3-4 个核心研报章节维度")
-    invalidate_evidence_ids: List[str] = Field(default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）")
-    working_steps: List[LeadTaskStepSchema] = Field(
+    outline: list[str] = Field(default_factory=list, description="3-4 个核心研报章节维度")
+    invalidate_evidence_ids: list[str] = Field(
+        default_factory=list, description="需要作废的既有证据 ID（如被中途 Steering 推翻）"
+    )
+    working_steps: list[LeadTaskStepSchema] = Field(
         default_factory=list,
         description="调研需要 2 步及以上时的工作步骤清单；每轮回写最新状态，单步速答可留空",
     )
@@ -89,7 +103,7 @@ class LeadToolArguments(BaseModel):
 class TeamTaskCreateArguments(LeadToolArguments):
     """team_task_create：把调研拆成互不重叠的 Team 任务写入任务板（本轮不派发）。"""
 
-    subtasks: List[LeadSubtaskSchema] = Field(
+    subtasks: list[LeadSubtaskSchema] = Field(
         min_length=1,
         description="待写入任务板的互不重叠子任务列表（至少 1 项）；本工具仅登记，本轮不派发执行",
     )
@@ -98,7 +112,7 @@ class TeamTaskCreateArguments(LeadToolArguments):
 class SpawnSubagentArguments(LeadToolArguments):
     """spawn_subagent：并发派发子智能体波次（默认收集本波次结果，可选 background 异步返回句柄）。"""
 
-    subtasks: List[LeadSubtaskSchema] = Field(
+    subtasks: list[LeadSubtaskSchema] = Field(
         default_factory=list,
         description="本轮并发派发的新子任务列表；传非空列表时优先按列表派发，留空时配合 task_id 复用任务板已有任务",
     )
@@ -115,17 +129,21 @@ class SpawnSubagentArguments(LeadToolArguments):
 class WaitSubagentsArguments(LeadToolArguments):
     """wait_subagents：等待全部或指定在跑子智能体完成或超时并回收结果。"""
 
-    task_ids: List[str] = Field(
+    task_ids: list[str] = Field(
         default_factory=list,
         description="可选，仅等待指定的在跑 task_id 列表；留空表示等待当前所有在跑子智能体",
     )
-    timeout_ms: int = Field(default=0, ge=0, description="等待上限（毫秒）；0 表示等待至本轮剩余全局时间预算上限")
+    timeout_ms: int = Field(
+        default=0, ge=0, description="等待上限（毫秒）；0 表示等待至本轮剩余全局时间预算上限"
+    )
 
 
 class SendSubagentMessageArguments(LeadToolArguments):
     """send_subagent_message：向在跑或待派发子智能体补充要求。"""
 
-    task_id: str = Field(default="", description="目标 Team 任务编号（优先匹配，与 subagent_name 至少填一项）")
+    task_id: str = Field(
+        default="", description="目标 Team 任务编号（优先匹配，与 subagent_name 至少填一项）"
+    )
     subagent_name: str = Field(
         default="",
         description="目标子智能体角色编号（如 research.market_intelligence）或任务编号，非中文展示名；与 task_id 至少填一项",
@@ -143,7 +161,9 @@ class SendSubagentMessageArguments(LeadToolArguments):
 class InterruptAgentArguments(LeadToolArguments):
     """interrupt_agent：请求中断一个在跑子智能体。"""
 
-    task_id: str = Field(default="", description="目标 Team 任务编号（优先匹配，与 subagent_name 至少填一项）")
+    task_id: str = Field(
+        default="", description="目标 Team 任务编号（优先匹配，与 subagent_name 至少填一项）"
+    )
     subagent_name: str = Field(
         default="",
         description="目标子智能体角色编号（如 research.market_intelligence）或任务编号，非中文展示名；与 task_id 至少填一项",
@@ -172,7 +192,7 @@ class CallToolArguments(LeadToolArguments):
         default=None,
         description="仅调用 get_current_time 且未传 tool_args 时可选的 IANA 时区名（如 Asia/Shanghai、UTC）",
     )
-    tool_args: Dict[str, Any] = Field(
+    tool_args: dict[str, Any] = Field(
         default_factory=dict,
         description="结构化参数对象（优先于 query_or_url/timezone）；用于多参数工具调用",
     )
@@ -197,8 +217,8 @@ class AutonomousAgentState(TypedDict):
     user_query: str
     keyword: str
 
-    steering_inbox: Annotated[List[str], operator.add]
-    steering_event_ids: Annotated[List[str], operator.add]
+    steering_inbox: Annotated[list[str], operator.add]
+    steering_event_ids: Annotated[list[str], operator.add]
 
     system_status: str
     decision_reason: str
@@ -213,17 +233,17 @@ class AutonomousAgentState(TypedDict):
     cancelled: bool
     stop_reason: str
 
-    outline: List[str]
-    evidence_pool: Annotated[List[EvidenceRecord], operator.add]
-    invalidated_evidence_ids: Annotated[List[str], operator.add]
+    outline: list[str]
+    evidence_pool: Annotated[list[EvidenceRecord], operator.add]
+    invalidated_evidence_ids: Annotated[list[str], operator.add]
 
-    long_term_memory: List[Dict[str, Any]]
-    working_memory: Dict[str, Any]
-    compactions: Annotated[List[Dict[str, Any]], operator.add]
-    context_stats: Dict[str, Any]
+    long_term_memory: list[dict[str, Any]]
+    working_memory: dict[str, Any]
+    compactions: Annotated[list[dict[str, Any]], operator.add]
+    context_stats: dict[str, Any]
 
-    audit_trail: Annotated[List[Dict[str, Any]], operator.add]
-    artifacts: Annotated[List[str], operator.add]
+    audit_trail: Annotated[list[dict[str, Any]], operator.add]
+    artifacts: Annotated[list[str], operator.add]
     report: str
 
 

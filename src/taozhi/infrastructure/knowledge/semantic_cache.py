@@ -10,20 +10,20 @@ import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any
 from uuid import uuid4
 
 import numpy as np
 
 from taozhi.config import Config, load_config
+from taozhi.domain.entity_extraction import extract_entities
+from taozhi.domain.privacy import redact
 from taozhi.infrastructure.knowledge.embedding import (
     available as embedding_available,
     encode_query,
     model_signature,
     to_vector,
 )
-from taozhi.domain.entity_extraction import extract_entities
-from taozhi.domain.privacy import redact
 from taozhi.infrastructure.observability.tracing import record_diagnostic
 
 logger = logging.getLogger("taozhi.interface.semantic_cache")
@@ -32,16 +32,17 @@ logger = logging.getLogger("taozhi.interface.semantic_cache")
 @dataclass
 class CacheEntry:
     """语义缓存条目。"""
+
     id: str
     embedding: np.ndarray
     answer: str
-    citations: List[Dict[str, Any]]
-    sources: List[Dict[str, Any]]
+    citations: list[dict[str, Any]]
+    sources: list[dict[str, Any]]
     input_level: int
     created_at: float
     hits: int = 0
     redacted: bool = False
-    entities: Tuple[str, ...] = field(default_factory=tuple)
+    entities: tuple[str, ...] = field(default_factory=tuple)
     fact_question: bytes = b""
     acl_scope_hash: str = ""
     model_tag: str = ""
@@ -54,7 +55,8 @@ _BUSINESS_FACT = re.compile(
     r"库存|交期|账期|订单|运费|包邮|适配|兼容|型号|规格|切幅|尺寸|功率|支持|承诺|授权|"
     r"线上|线下|直营|经销|门店|平台|渠道|生效|今年|去年|明年|多久|几天|退货期|维修|"
     r"营业|上班|下班|值班|联系人|客服电话|供应链|售后|发票|赔偿|返利|[0-9]|"
-    r"usb|type-c|蓝牙|bluetooth|gtin|sku|\bble\b", re.I,
+    r"usb|type-c|蓝牙|bluetooth|gtin|sku|\bble\b",
+    re.I,
 )
 
 
@@ -66,7 +68,7 @@ def _fact_question(query: str) -> bytes:
     return hashlib.sha256(normalized.encode()).digest()
 
 
-def _norm_entities(query: str) -> Tuple[str, ...]:
+def _norm_entities(query: str) -> tuple[str, ...]:
     """提取查询中的规范化型号/实体集合，阻止仅型号不同的问题跨命中缓存。"""
     return tuple(sorted({e.upper() for e in extract_entities(query)}))
 
@@ -76,9 +78,9 @@ class SemanticCache:
 
     def __init__(
         self,
-        similarity_threshold: Optional[float] = None,
-        ttl_seconds: Optional[int] = None,
-        max_entries_per_tenant: Optional[int] = None,
+        similarity_threshold: float | None = None,
+        ttl_seconds: int | None = None,
+        max_entries_per_tenant: int | None = None,
         pg_sync: bool = False,
     ) -> None:
         try:
@@ -92,7 +94,9 @@ class SemanticCache:
             else getattr(cfg, "semantic_cache_threshold", Config.semantic_cache_threshold)
         )
         self.ttl_seconds = int(
-            ttl_seconds if ttl_seconds is not None else getattr(cfg, "semantic_cache_ttl", Config.semantic_cache_ttl)
+            ttl_seconds
+            if ttl_seconds is not None
+            else getattr(cfg, "semantic_cache_ttl", Config.semantic_cache_ttl)
         )
         self.max_entries_per_tenant = int(
             max_entries_per_tenant
@@ -102,18 +106,20 @@ class SemanticCache:
         self._pg_sync = bool(pg_sync)
 
         self._lock = threading.Lock()
-        self._entries: Dict[str, List[CacheEntry]] = {}
-        self._matrices: Dict[str, np.ndarray] = {}
-        self._tenant_epochs: Dict[str, int] = {}
-        self._inflight: Dict[str, threading.Event] = {}
+        self._entries: dict[str, list[CacheEntry]] = {}
+        self._matrices: dict[str, np.ndarray] = {}
+        self._tenant_epochs: dict[str, int] = {}
+        self._inflight: dict[str, threading.Event] = {}
 
         self._hits = 0
         self._misses = 0
 
-    def acquire_inflight(self, tenant_id: str, acl_scope_hash: str, query: str) -> Tuple[str, threading.Event, bool]:
+    def acquire_inflight(
+        self, tenant_id: str, acl_scope_hash: str, query: str
+    ) -> tuple[str, threading.Event, bool]:
         """同一租户权限域与归一化问句的进程内 single-flight 并发合并。"""
         norm_q = unicodedata.normalize("NFKC", query).strip().rstrip("?。!").strip()
-        key = hashlib.sha256(f"{tenant_id}|{acl_scope_hash}|{norm_q}".encode("utf-8")).hexdigest()
+        key = hashlib.sha256(f"{tenant_id}|{acl_scope_hash}|{norm_q}".encode()).hexdigest()
         with self._lock:
             existing = self._inflight.get(key)
             if existing is not None:
@@ -129,7 +135,7 @@ class SemanticCache:
                 self._inflight.pop(key, None)
         evt.set()
 
-    def _sync_epoch_unlocked(self, tenant_id: str, epoch: Optional[int]) -> bool:
+    def _sync_epoch_unlocked(self, tenant_id: str, epoch: int | None) -> bool:
         """在持有锁的前提下比对租户代际版本；发生跨进程撤权或删改时清空旧缓存并通知清理库表。"""
         if epoch is None:
             return False
@@ -174,17 +180,17 @@ class SemanticCache:
         q_vec: np.ndarray,
         acl_scope_hash: str,
         effective_tag: str,
-        epoch: Optional[int] = None,
-    ) -> List[CacheEntry]:
+        epoch: int | None = None,
+    ) -> list[CacheEntry]:
         """跨副本回源查询 PostgreSQL semantic_cache_entries 表，返回达到阈值的所有候选条目。"""
         if not self._pg_sync or len(q_vec) != 512:
             return []
-        candidates: List[CacheEntry] = []
+        candidates: list[CacheEntry] = []
         try:
             from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 
             where = "WHERE tenant_id=%s AND acl_scope_hash=%s AND model_tag=%s AND expires_at>now()"
-            params: List[Any] = [tenant_id, acl_scope_hash, effective_tag]
+            params: list[Any] = [tenant_id, acl_scope_hash, effective_tag]
             if epoch is not None:
                 where += " AND tenant_epoch=%s"
                 params.append(int(epoch))
@@ -218,7 +224,9 @@ class SemanticCache:
                         hits=int(row.get("hits") or 0),
                         redacted=bool(payload.get("redacted", False)),
                         entities=tuple(payload.get("entities") or ()),
-                        fact_question=bytes.fromhex(payload["fact_question_hex"]) if payload.get("fact_question_hex") else b"",
+                        fact_question=bytes.fromhex(payload["fact_question_hex"])
+                        if payload.get("fact_question_hex")
+                        else b"",
                         acl_scope_hash=acl_scope_hash,
                         model_tag=effective_tag,
                         tenant_epoch=int(row.get("tenant_epoch") or 0),
@@ -274,7 +282,9 @@ class SemanticCache:
                 "entities": list(entry.entities),
                 "fact_question_hex": entry.fact_question.hex(),
             }
-            doc_ids = [str(s.get("document_id") or "") for s in entry.sources if s.get("document_id")]
+            doc_ids = [
+                str(s.get("document_id") or "") for s in entry.sources if s.get("document_id")
+            ]
             with database_connection() as conn, conn.transaction():
                 conn.execute(
                     "DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND expires_at <= now()",
@@ -308,12 +318,12 @@ class SemanticCache:
         query: str,
         input_level: int = 1,
         boss: bool = False,
-        epoch: Optional[int] = None,
+        epoch: int | None = None,
         *,
         acl_scope_hash: str = "",
         model_tag: str = "",
-        exclude_ids: Optional[Set[str]] = None,
-    ) -> Optional[Dict[str, Any]]:
+        exclude_ids: set[str] | None = None,
+    ) -> dict[str, Any] | None:
         """检索语义缓存并严格校验租户、ACL 权限域、模型标签与密级范围。"""
         if not embedding_available():
             with self._lock:
@@ -334,21 +344,27 @@ class SemanticCache:
             epoch_changed = self._sync_epoch_unlocked(tenant_id, epoch)
             entries_ref = self._entries.get(tenant_id, [])
             matrix = self._matrices.get(tenant_id)
-            snapshot_entries = list(entries_ref) if (entries_ref and matrix is not None and matrix.shape[1] == len(q_vec)) else []
+            snapshot_entries = (
+                list(entries_ref)
+                if (entries_ref and matrix is not None and matrix.shape[1] == len(q_vec))
+                else []
+            )
 
         if epoch_changed and epoch is not None:
             self._pg_evict_stale_epoch(tenant_id, int(epoch))
 
         q_entities = _norm_entities(query)
         fact_question = _fact_question(query)
-        matched_entry: Optional[CacheEntry] = None
+        matched_entry: CacheEntry | None = None
         best_sim = 0.0
-        expired_ids: Set[str] = set()
+        expired_ids: set[str] = set()
         pg_hit = False
 
         if snapshot_entries and matrix is not None:
-            sims = np.dot(matrix[:len(snapshot_entries)], q_vec)
-            candidates = [int(i) for i in np.argsort(-sims) if float(sims[i]) >= self.similarity_threshold]
+            sims = np.dot(matrix[: len(snapshot_entries)], q_vec)
+            candidates = [
+                int(i) for i in np.argsort(-sims) if float(sims[i]) >= self.similarity_threshold
+            ]
             now = time.monotonic()
             for idx in candidates:
                 entry = snapshot_entries[idx]
@@ -370,7 +386,9 @@ class SemanticCache:
                 break
 
         if matched_entry is None and self._pg_sync:
-            for pg_entry in self._pg_lookup(tenant_id, q_vec, acl_scope_hash, effective_tag, epoch=epoch):
+            for pg_entry in self._pg_lookup(
+                tenant_id, q_vec, acl_scope_hash, effective_tag, epoch=epoch
+            ):
                 if exclude_ids and pg_entry.id in exclude_ids:
                     continue
                 if pg_entry.input_level > input_level:
@@ -384,7 +402,7 @@ class SemanticCache:
                 pg_hit = True
                 break
 
-        hit_payload: Optional[Dict[str, Any]] = None
+        hit_payload: dict[str, Any] | None = None
         if expired_ids or matched_entry is not None:
             with self._lock:
                 if expired_ids and tenant_id in self._entries:
@@ -430,11 +448,11 @@ class SemanticCache:
         tenant_id: str,
         query: str,
         answer: str,
-        citations: List[Dict[str, Any]],
-        sources: List[Dict[str, Any]],
+        citations: list[dict[str, Any]],
+        sources: list[dict[str, Any]],
         input_level: int = 1,
         redacted: bool = False,
-        epoch: Optional[int] = None,
+        epoch: int | None = None,
         *,
         acl_scope_hash: str = "",
         model_tag: str = "",
@@ -481,8 +499,8 @@ class SemanticCache:
         self,
         tenant_id: str,
         *,
-        entry_id: Optional[str] = None,
-        document_id: Optional[str] = None,
+        entry_id: str | None = None,
+        document_id: str | None = None,
     ) -> None:
         """同步删除 PostgreSQL semantic_cache_entries 中已失效的条目。"""
         if not self._pg_sync or (not entry_id and not document_id):
@@ -504,7 +522,7 @@ class SemanticCache:
         except Exception as exc:
             record_diagnostic("storage.semantic_cache", "skipped", exc)
 
-    def _pg_clear(self, tenant_id: Optional[str] = None) -> None:
+    def _pg_clear(self, tenant_id: str | None = None) -> None:
         """同步清空 PostgreSQL semantic_cache_entries 中的缓存条目。"""
         if not self._pg_sync:
             return
@@ -525,8 +543,8 @@ class SemanticCache:
     def invalidate(
         self,
         tenant_id: str,
-        entry_id: Optional[str] = None,
-        document_id: Optional[str] = None,
+        entry_id: str | None = None,
+        document_id: str | None = None,
     ) -> int:
         """按条目 ID 或来源文档 ID 精准淘汰失效缓存，避免阻塞后续合规条目。"""
         removed = 0
@@ -538,7 +556,9 @@ class SemanticCache:
                 for entry in entries:
                     if entry_id and entry.id == entry_id:
                         continue
-                    if document_id and any(s.get("document_id") == document_id for s in (entry.sources or [])):
+                    if document_id and any(
+                        s.get("document_id") == document_id for s in (entry.sources or [])
+                    ):
                         continue
                     kept.append(entry)
                 removed = before - len(kept)
@@ -548,7 +568,7 @@ class SemanticCache:
         self._pg_invalidate(tenant_id, entry_id=entry_id, document_id=document_id)
         return removed
 
-    def clear(self, tenant_id: Optional[str] = None) -> None:
+    def clear(self, tenant_id: str | None = None) -> None:
         """清空缓存（如知识库主版本（major）变更时调用）。"""
         with self._lock:
             if tenant_id:
@@ -561,7 +581,7 @@ class SemanticCache:
                 self._tenant_epochs.clear()
         self._pg_clear(tenant_id)
 
-    def stats(self) -> Dict[str, Any]:
+    def stats(self) -> dict[str, Any]:
         """返回缓存统计监控指标。"""
         with self._lock:
             total = self._hits + self._misses
@@ -577,7 +597,7 @@ class SemanticCache:
             }
 
 
-_global_semantic_cache: Optional[SemanticCache] = None
+_global_semantic_cache: SemanticCache | None = None
 _cache_init_lock = threading.Lock()
 
 

@@ -1,9 +1,10 @@
 """评测台账增量追加记录器（只追加不覆盖，保留全部历史文档与实验数据）。"""
+
 from __future__ import annotations
 
-from hashlib import sha256
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from typing import Any
 def _collect_tech_stack() -> dict[str, str]:
     """从当前运行配置动态读取技术栈、实际主通道与故障转移顺序。"""
     from evals.runtime_snapshot import llm_endpoints
+
     from taozhi.config import get_settings, load_config
 
     settings = get_settings()
@@ -20,8 +22,11 @@ def _collect_tech_stack() -> dict[str, str]:
     fallback = " -> ".join(f"{eid}({mid})" for eid, mid in endpoints[1:]) or "无"
     return {
         "orchestration": "LangGraph + FastAPI + PostgreSQL (pgvector)",
-        "llm_channel": (f"{primary[0]}（{primary[0]}，{primary[1]}）"
-                        if primary is not None else "未配置模型通道"),
+        "llm_channel": (
+            f"{primary[0]}（{primary[0]}，{primary[1]}）"
+            if primary is not None
+            else "未配置模型通道"
+        ),
         "llm_fallback": fallback,
         "llm_model": primary[1] if primary is not None else settings.model,
         "retrieval_stack": (

@@ -1,17 +1,26 @@
 """Amazon 全球站跨境商品搜索与结构化提取工具（零虚假兜底）。"""
+
 from __future__ import annotations
 
 import html
 import inspect
 import re
-from typing import Any, Callable, Dict, List
+from collections.abc import Callable
+from typing import Any
 from urllib.parse import quote_plus, urlsplit
 
 import httpx
 
 from taozhi.config import resolve_setting
+
 from .channels import ChannelResult, ChannelSpec, degrade, post_gateway_channel
-from .outcome import ToolCancelled, ToolInvocationError, dedupe_items, raise_if_cancelled, result_items
+from .outcome import (
+    ToolCancelled,
+    ToolInvocationError,
+    dedupe_items,
+    raise_if_cancelled,
+    result_items,
+)
 from .search_web import _SerpBlockedError, search_bing_html, search_duckduckgo_html
 
 AMAZON_BASE_URL = "https://www.amazon.com/"
@@ -28,13 +37,15 @@ _HEADERS = {
 
 
 _CURRENCY_SYMBOLS = {"$": "USD", "£": "GBP", "€": "EUR", "¥": "JPY", "￥": "CNY"}
-_FOOTER_BOUNDARY = re.compile(r'<div[^>]+(?:id="navFooter"|class="[^"]*s-pagination-strip)', re.IGNORECASE)
+_FOOTER_BOUNDARY = re.compile(
+    r'<div[^>]+(?:id="navFooter"|class="[^"]*s-pagination-strip)', re.IGNORECASE
+)
 
 
-def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
+def _parse_cards(raw_html: str, limit: int) -> list[dict[str, Any]]:
     """解析 Amazon 搜索页商品卡片，保持属性顺序无关并隔离尾页导航污染。"""
     openings = list(re.finditer(r'<div[^>]*data-component-type="s-search-result"[^>]*>', raw_html))
-    items: List[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for index, opening in enumerate(openings):
         asin_match = re.search(r'data-asin="([A-Z0-9]{10})"', opening.group(0))
         if asin_match is None:
@@ -45,16 +56,20 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
         else:
             footer = _FOOTER_BOUNDARY.search(raw_html, opening.end())
             end = footer.start() if footer else len(raw_html)
-        card_html = raw_html[opening.end():end]
+        card_html = raw_html[opening.end() : end]
         try:
-            title_m = re.search(r'<span class="a-size-[^"]*a-text-normal"[^>]*>(.*?)</span>', card_html, re.DOTALL)
+            title_m = re.search(
+                r'<span class="a-size-[^"]*a-text-normal"[^>]*>(.*?)</span>', card_html, re.DOTALL
+            )
             if not title_m:
                 title_m = re.search(r"<h2[^>]*>.*?<span[^>]*>(.*?)</span>", card_html, re.DOTALL)
             if not title_m:
                 continue
             title = html.unescape(re.sub(r"<[^<]+?>", "", title_m.group(1)).strip())
 
-            price_m = re.search(r'<span class="a-offscreen"[^>]*>([\$£€¥￥][0-9,.]+)</span>', card_html)
+            price_m = re.search(
+                r'<span class="a-offscreen"[^>]*>([\$£€¥￥][0-9,.]+)</span>', card_html
+            )
             if not price_m:
                 price_m = re.search(
                     r'<span class="a-price-whole">([0-9,]+)</span>.*?<span class="a-price-fraction">([0-9]+)</span>',
@@ -65,9 +80,13 @@ def _parse_cards(raw_html: str, limit: int) -> List[Dict[str, Any]]:
             else:
                 price_str = price_m.group(1)
 
-            rating_m = re.search(r'<span class="a-icon-alt"[^>]*>([0-9.]+ out of 5 stars)</span>', card_html)
+            rating_m = re.search(
+                r'<span class="a-icon-alt"[^>]*>([0-9.]+ out of 5 stars)</span>', card_html
+            )
             rating = rating_m.group(1) if rating_m else ""
-            reviews_m = re.search(r'<span class="a-size-base s-underline-text"[^>]*>([0-9,]+)</span>', card_html)
+            reviews_m = re.search(
+                r'<span class="a-size-base s-underline-text"[^>]*>([0-9,]+)</span>', card_html
+            )
             reviews_cnt = int(reviews_m.group(1).replace(",", "")) if reviews_m else None
             price_val = None
             currency = None
@@ -127,9 +146,9 @@ def _gateway_int(value: Any) -> int | None:
     return int(cleaned) if cleaned.isdigit() else None
 
 
-def _normalize_gateway_items(raw_items: List[Dict[str, Any]], limit: int) -> List[Dict[str, Any]]:
+def _normalize_gateway_items(raw_items: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
     """把外部亚马逊网关条目归一化为闭合输出契约的 11 个字段。"""
-    normalized: List[Dict[str, Any]] = []
+    normalized: list[dict[str, Any]] = []
     for item in raw_items:
         title = str(item.get("title") or "").strip()
         asin = str(item.get("asin") or "").strip() or None
@@ -141,12 +160,16 @@ def _normalize_gateway_items(raw_items: List[Dict[str, Any]], limit: int) -> Lis
         if asin is None:
             asin_match = re.search(r"/(?:dp|gp/product)/([A-Z0-9]{10})", url)
             asin = asin_match.group(1) if asin_match else None
-        raw_price_text = item.get("price_text") if item.get("price_text") is not None else item.get("price")
+        raw_price_text = (
+            item.get("price_text") if item.get("price_text") is not None else item.get("price")
+        )
         price_text = str(raw_price_text).strip() if raw_price_text is not None else ""
         price_value = _gateway_float(item.get("price_value"))
         if price_value is None:
             price_value = _gateway_float(raw_price_text)
-        currency = str(item.get("currency") or "").strip() or ("USD" if price_value is not None else None)
+        currency = str(item.get("currency") or "").strip() or (
+            "USD" if price_value is not None else None
+        )
         rating_value = _gateway_float(item.get("rating_value"))
         reviews_count = _gateway_int(item.get("reviews_count"))
         raw_prime = item.get("is_prime")
@@ -210,7 +233,7 @@ def _page_channel(query: str, limit: int, timeout: float) -> ChannelResult:
 
 def _serp_channel(
     name: str,
-    engine: Callable[..., List[Dict[str, Any]]],
+    engine: Callable[..., list[dict[str, Any]]],
     source: str,
     query: str,
     limit: int,
@@ -244,7 +267,7 @@ def search_amazon(
     query: str,
     limit: int = 10,
     timeout: float = 12.0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """检索 Amazon 平台跨境真实商品定价、ASIN 编码与市场表现。"""
     clean_query = query.strip()
     if not clean_query:
@@ -252,24 +275,38 @@ def search_amazon(
     raise_if_cancelled()
     total_budget = max(1.0, float(timeout))
     per_channel = min(total_budget, 10.0)
-    specs: List[ChannelSpec] = []
+    specs: list[ChannelSpec] = []
     if str(resolve_setting("amazon_search_url", "ECOM_AMAZON_SEARCH_URL") or "").strip():
         specs.append(
-            ChannelSpec("amazon-gateway", lambda budget: _gateway_channel(clean_query, limit, budget), timeout=per_channel)
+            ChannelSpec(
+                "amazon-gateway",
+                lambda budget: _gateway_channel(clean_query, limit, budget),
+                timeout=per_channel,
+            )
         )
-    specs.extend([
-        ChannelSpec("amazon-page", lambda budget: _page_channel(clean_query, limit, budget), timeout=per_channel),
-        ChannelSpec(
-            "amazon-ddg",
-            lambda budget: _serp_channel("amazon-ddg", search_duckduckgo_html, "amazon-ddg", clean_query, limit, budget),
-            timeout=per_channel,
-        ),
-        ChannelSpec(
-            "amazon-bing",
-            lambda budget: _serp_channel("amazon-bing", search_bing_html, "amazon-bing", clean_query, limit, budget),
-            timeout=per_channel,
-        ),
-    ])
+    specs.extend(
+        [
+            ChannelSpec(
+                "amazon-page",
+                lambda budget: _page_channel(clean_query, limit, budget),
+                timeout=per_channel,
+            ),
+            ChannelSpec(
+                "amazon-ddg",
+                lambda budget: _serp_channel(
+                    "amazon-ddg", search_duckduckgo_html, "amazon-ddg", clean_query, limit, budget
+                ),
+                timeout=per_channel,
+            ),
+            ChannelSpec(
+                "amazon-bing",
+                lambda budget: _serp_channel(
+                    "amazon-bing", search_bing_html, "amazon-bing", clean_query, limit, budget
+                ),
+                timeout=per_channel,
+            ),
+        ]
+    )
     result = degrade(
         "search_amazon",
         specs,
@@ -302,10 +339,10 @@ def _fallback_search_amazon(
     *,
     limit: int,
     timeout: float,
-    engine: Callable[..., List[Dict[str, Any]]],
+    engine: Callable[..., list[dict[str, Any]]],
     source: str,
     raise_on_block: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """用指定搜索引擎的 site:amazon.com 结果构造二手商品条目。"""
     raise_if_cancelled()
     try:
@@ -320,7 +357,7 @@ def _fallback_search_amazon(
         source=source,
         **extra,
     )
-    fallback_items: List[Dict[str, Any]] = []
+    fallback_items: list[dict[str, Any]] = []
     for row in rows:
         raise_if_cancelled()
         actual_url = _amazon_product_url(row.get("url"))

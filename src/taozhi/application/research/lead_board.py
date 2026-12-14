@@ -1,12 +1,14 @@
 """Lead 黑板与 Team 执行：证据、Team 任务、在跑子智能体与预算计数。"""
+
 from __future__ import annotations
 
 import contextvars
 import threading
 import time
+from collections.abc import Sequence
 from concurrent.futures import Future, wait as wait_futures
 from dataclasses import dataclass
-from typing import Any, Dict, List, Sequence
+from typing import Any
 
 from opentelemetry import context as otel_context
 
@@ -52,18 +54,18 @@ class RunningSubagent:
 
     future: Future
     cancel_event: threading.Event
-    messages: List[str]
+    messages: list[str]
 
 
 def _run_subagent(
-    state: Dict[str, Any],
+    state: dict[str, Any],
     task: SubagentTaskSpec,
     cancel_event: Any,
-    steering_messages: List[str],
+    steering_messages: list[str],
     parent_context: Any = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """在独立线程上下文执行一个受控子智能体并返回黑板增量。"""
-    sub_state: Dict[str, Any] = {
+    sub_state: dict[str, Any] = {
         "current_task": serialize_task(task),
         "job_id": state.get("job_id", ""),
         "tenant_id": state.get("tenant_id", "default"),
@@ -82,8 +84,9 @@ def _run_subagent(
     }
     token = otel_context.attach(parent_context) if parent_context is not None else None
     try:
-        with telemetry.node_span("research.subagent_worker", "AGENT",
-                                 {"agent.name": task.role}) as span:
+        with telemetry.node_span(
+            "research.subagent_worker", "AGENT", {"agent.name": task.role}
+        ) as span:
             delta = subagent_worker_node(sub_state)
             transition = next(iter(delta.get("audit_trail") or []), None)
             if span is not None and isinstance(transition, dict):
@@ -97,8 +100,14 @@ def _run_subagent(
 class LeadBoard:
     """Lead 黑板：证据池、Team 任务、在跑子智能体、预算计数与终态。"""
 
-    def __init__(self, *, state: Dict[str, Any], budget: ResearchBudget, hooks: RuntimeHooks,
-                 join_seconds: float | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        state: dict[str, Any],
+        budget: ResearchBudget,
+        hooks: RuntimeHooks,
+        join_seconds: float | None = None,
+    ) -> None:
         """从图状态恢复黑板字段与子智能体线程状态。
 
         Args:
@@ -110,7 +119,7 @@ class LeadBoard:
         self.state = state
         self.budget = budget
         self.hooks = hooks
-        self.work: Dict[str, Any] = {
+        self.work: dict[str, Any] = {
             "evidence_pool": list(state.get("evidence_pool") or []),
             "invalidated_evidence_ids": list(state.get("invalidated_evidence_ids") or []),
             "audit_trail": list(state.get("audit_trail") or []),
@@ -129,10 +138,10 @@ class LeadBoard:
             "compactions": list(state["compactions"]),
             "context_stats": dict(state["context_stats"]),
         }
-        self.team_tasks: Dict[str, SubagentTaskSpec] = {}
-        self.running: Dict[str, RunningSubagent] = {}
-        self.queued_messages: Dict[str, List[str]] = {}
-        self.guard_rejections: List[str] = []
+        self.team_tasks: dict[str, SubagentTaskSpec] = {}
+        self.running: dict[str, RunningSubagent] = {}
+        self.queued_messages: dict[str, list[str]] = {}
+        self.guard_rejections: list[str] = []
         self.coordinator_calls = int(state.get("coordinator_tool_calls", 0))
         self.task_board = current_task_board()
         self.bus = MissionBus(
@@ -141,7 +150,7 @@ class LeadBoard:
         self._join_seconds = float(
             get_settings().research_subagent_join_seconds if join_seconds is None else join_seconds
         )
-        self._threads: Dict[str, threading.Thread] = {}
+        self._threads: dict[str, threading.Thread] = {}
 
     @property
     def join_seconds(self) -> float:
@@ -152,11 +161,11 @@ class LeadBoard:
         """
         return self._join_seconds
 
-    def active_evidence(self) -> List[EvidenceRecord]:
+    def active_evidence(self) -> list[EvidenceRecord]:
         """返回黑板当前有效的证据包。"""
         return active_evidence(self.work)
 
-    def merge(self, delta: Dict[str, Any]) -> None:
+    def merge(self, delta: dict[str, Any]) -> None:
         """把子智能体/速答节点返回的增量合并进黑板。"""
         for key in _MERGE_LIST_KEYS:
             value = delta.get(key)
@@ -166,9 +175,9 @@ class LeadBoard:
             if key in delta and delta[key] is not None:
                 self.work[key] = delta[key]
 
-    def collect(self) -> List[str]:
+    def collect(self) -> list[str]:
         """收取所有已完成的子智能体结果并更新证据与审计，返回本次回收的任务编号列表。"""
-        collected: List[str] = []
+        collected: list[str] = []
         for task_id, running in list(self.running.items()):
             if not running.future.done():
                 continue
@@ -196,7 +205,7 @@ class LeadBoard:
         self,
         timeout: float,
         task_ids: Sequence[str] | None = None,
-    ) -> tuple[List[str], List[str]]:
+    ) -> tuple[list[str], list[str]]:
         """等待全部或指定在跑子智能体结束（最多 timeout 秒）并收取结果。"""
         if not self.running:
             return [], []
@@ -209,7 +218,7 @@ class LeadBoard:
         completed = self.collect()
         return completed, sorted(self.running)
 
-    def dispatch(self, tasks: List[SubagentTaskSpec]) -> None:
+    def dispatch(self, tasks: list[SubagentTaskSpec]) -> None:
         """并发派发子智能体，每项运行在带联动取消和协同总线的守护线程并继承追踪上下文。"""
         team_context = otel_context.get_current()
         for task in tasks:
@@ -232,9 +241,15 @@ class LeadBoard:
             thread.start()
             self.running[task.task_id] = RunningSubagent(future, sub_event, messages)
 
-    def _run_in_thread(self, task: SubagentTaskSpec, cancel_event: Any,
-                       messages: List[str], team_context: Any, future: Future,
-                       child_context: contextvars.Context) -> None:
+    def _run_in_thread(
+        self,
+        task: SubagentTaskSpec,
+        cancel_event: Any,
+        messages: list[str],
+        team_context: Any,
+        future: Future,
+        child_context: contextvars.Context,
+    ) -> None:
         """在守护线程内执行子智能体并把结果交给 Future。
 
         Args:

@@ -4,13 +4,15 @@
 ``(phase, case_id, round_idx)``（其中 ``phase`` 为 ``"retrieval"`` 或
 ``"behavior"``，``round_idx`` 为从 ``0`` 开始的整数轮次索引）。
 """
+
 from __future__ import annotations
 
 import json
 import os
 import threading
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 
 class CheckpointStore:
@@ -135,9 +137,7 @@ def failed_retrieval_ids(report: Mapping[str, Any]) -> set[str]:
         metrics_obj = item.get("metrics")
         recall8 = metrics_obj.get("recall@8") if isinstance(metrics_obj, Mapping) else None
         zero_recall = (
-            recall8 is not None
-            and not isinstance(recall8, bool)
-            and float(recall8) == 0.0
+            recall8 is not None and not isinstance(recall8, bool) and float(recall8) == 0.0
         )
         if has_error or zero_recall:
             failed.add(cid)

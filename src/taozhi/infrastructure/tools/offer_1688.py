@@ -1,14 +1,16 @@
 """1688 商品详情页结构化提取工具（通道级熔断降级 + SSRF 防护抓取）。"""
+
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from taozhi.config import resolve_setting
 from taozhi.domain.errors import Denied
+
 from .channels import ChannelResult, ChannelSpec, degrade
 from .outcome import ToolCancelled, raise_if_cancelled
 from .web_scraper import fetch_web_page
@@ -16,7 +18,7 @@ from .web_scraper import fetch_web_page
 _OFFER_ID_RE = re.compile(r"/offer/([0-9]+)\.html", re.IGNORECASE)
 
 
-def _offer_error(url: str, offer_id: str | None, message: str, code: str) -> Dict[str, Any]:
+def _offer_error(url: str, offer_id: str | None, message: str, code: str) -> dict[str, Any]:
     """构造统一的 1688 详情提取失败回执。"""
     return {
         "offer_id": offer_id,
@@ -44,7 +46,9 @@ def _validate_1688_url(url: str) -> tuple[str, str | None]:
     return clean, (match.group(1) if match else None)
 
 
-def _gateway_detail_channel(gateway_url: str, clean_url: str, offer_id: str | None, timeout: float) -> ChannelResult:
+def _gateway_detail_channel(
+    gateway_url: str, clean_url: str, offer_id: str | None, timeout: float
+) -> ChannelResult:
     """经外部 1688 详情网关提取结构化阶梯价与店铺信息。"""
     try:
         headers = {"Content-Type": "application/json"}
@@ -92,9 +96,11 @@ def _web_detail_channel(clean_url: str, offer_id: str | None, timeout: float) ->
             error_code=str(page.get("error_code") or "FETCH_FAILED"),
         )
     text = str(page.get("text") or "")
-    tiers: List[str] = [
+    tiers: list[str] = [
         match.group(0).strip()
-        for match in re.finditer(r"[¥￥]\s*[0-9]+(?:\.[0-9]{1,2})?(?:\s*[~-]\s*[¥￥]?\s*[0-9]+(?:\.[0-9]{1,2})?)?", text)
+        for match in re.finditer(
+            r"[¥￥]\s*[0-9]+(?:\.[0-9]{1,2})?(?:\s*[~-]\s*[¥￥]?\s*[0-9]+(?:\.[0-9]{1,2})?)?", text
+        )
     ][:6]
     moq_m = re.search(r"([0-9]+)\s*(?:件|个|台|套|双|包)?起批", text)
     moq_val = int(moq_m.group(1)) if moq_m else None
@@ -115,7 +121,7 @@ def _web_detail_channel(clean_url: str, offer_id: str | None, timeout: float) ->
     return ChannelResult("1688-detail-web", "ok", items=[item])
 
 
-def fetch_1688_offer_detail(url: str, timeout: float = 12.0) -> Dict[str, Any]:
+def fetch_1688_offer_detail(url: str, timeout: float = 12.0) -> dict[str, Any]:
     """抓取 1688 商品详情页的阶梯报价、起订量、供应商与产区信息。"""
     raise_if_cancelled()
     try:
@@ -124,8 +130,10 @@ def fetch_1688_offer_detail(url: str, timeout: float = 12.0) -> Dict[str, Any]:
         return _offer_error(str(url or ""), None, exc.message, exc.code)
 
     budget = max(1.0, float(timeout))
-    specs: List[ChannelSpec] = []
-    gateway_url = str(resolve_setting("p1688_detail_url", "ECOM_RESEARCH_P1688_DETAIL_URL") or "").strip()
+    specs: list[ChannelSpec] = []
+    gateway_url = str(
+        resolve_setting("p1688_detail_url", "ECOM_RESEARCH_P1688_DETAIL_URL") or ""
+    ).strip()
     if gateway_url:
         specs.append(
             ChannelSpec(
@@ -145,4 +153,6 @@ def fetch_1688_offer_detail(url: str, timeout: float = 12.0) -> Dict[str, Any]:
     res = degrade("fetch_1688_offer_detail", specs, limit=1, budget_seconds=budget)
     if res.status == "ok" and res.items:
         return res.items[0]
-    return _offer_error(clean_url, offer_id, "1688 详情页抓取失败", res.error_code or "FETCH_FAILED")
+    return _offer_error(
+        clean_url, offer_id, "1688 详情页抓取失败", res.error_code or "FETCH_FAILED"
+    )

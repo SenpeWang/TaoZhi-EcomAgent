@@ -1,4 +1,5 @@
 """MCP 协议规范、EcommerceMcpServer / McpClientAdapter 与领域工具边界测试。"""
+
 from __future__ import annotations
 
 import importlib
@@ -46,7 +47,7 @@ def test_current_time_through_mcp_uses_the_system_clock_and_default_timezone():
     outcome = adapter.call_tool("get_current_time", {}, remaining_seconds=2)
     after = datetime.now(timezone.utc)
     assert outcome.status == "ok" and outcome.dispatched and outcome.data_count == 1
-    item, = outcome.items
+    (item,) = outcome.items
     assert item["timezone"] == "Asia/Shanghai"
     current_time = datetime.fromisoformat(item["current_time"])
     assert before <= current_time <= after
@@ -65,7 +66,9 @@ def test_current_time_observes_the_requested_timezone(month, offset):
     instant = datetime(2026, month, 1, 12, tzinfo=timezone.utc)
     with patch("taozhi.infrastructure.tools.current_time.datetime") as clock:
         clock.now.side_effect = instant.astimezone
-        result = EcommerceMcpServer().call_tool("get_current_time", {"timezone": "America/New_York"})
+        result = EcommerceMcpServer().call_tool(
+            "get_current_time", {"timezone": "America/New_York"}
+        )
     assert not result.isError
     item = json.loads(result.content[0].text)
     assert item["timezone"] == "America/New_York"
@@ -89,7 +92,7 @@ def test_search_amazon_execution_and_data_structure():
     """测试 search_amazon 工具对 Amazon 搜索页 HTML DOM 的真实解析与结构契约。"""
     fake_html = (
         '<div data-component-type="s-search-result" data-asin="B0REAL0001">'
-        '<h2><span>iPhone 16 Magnetic Case</span></h2>'
+        "<h2><span>iPhone 16 Magnetic Case</span></h2>"
         '<span class="a-offscreen">$15.99</span>'
         '<span class="a-icon-alt">4.6 out of 5 stars</span>'
         '<span class="a-size-base s-underline-text">1,240</span>'
@@ -121,9 +124,9 @@ def test_search_amazon_parses_cards_with_asin_before_component_type():
     """真实页面常把 data-asin 写在 data-component-type 之前，解析结果不能受属性顺序影响。"""
     fake_html = (
         '<div data-asin="B0REAL0002" data-component-type="s-search-result">'
-        '<h2><span>Phone Case</span></h2>'
+        "<h2><span>Phone Case</span></h2>"
         '<span class="a-offscreen">$9.99</span>'
-        '</div>'
+        "</div>"
     )
     fake_resp = MagicMock(status_code=200, text=fake_html)
     with patch.object(_search_amazon_mod.httpx, "Client") as mock_client_cls:
@@ -139,7 +142,15 @@ def test_mcp_server_enforces_canonical_tool_names_and_parameters():
 
     with patch(
         "taozhi.infrastructure.tools.search_amazon.search_amazon",
-        return_value=[{"title": "Thermal Mug", "price": "$22.50", "asin": "B0MUG00001", "url": f"{AMAZON_BASE_URL}dp/B0MUG00001", "source": "amazon"}],
+        return_value=[
+            {
+                "title": "Thermal Mug",
+                "price": "$22.50",
+                "asin": "B0MUG00001",
+                "url": f"{AMAZON_BASE_URL}dp/B0MUG00001",
+                "source": "amazon",
+            }
+        ],
     ):
         res = server.call_tool("search_amazon", {"query": "thermal mug", "limit": 2})
     assert isinstance(res, McpCallToolResult)
@@ -154,7 +165,13 @@ def test_mcp_server_enforces_canonical_tool_names_and_parameters():
 
     with patch(
         "taozhi.infrastructure.tools.search_1688.search_1688",
-        return_value=[{"title": "东莞源头厂保温杯", "url": "https://detail.1688.com/offer/1.html", "price": 18.5}],
+        return_value=[
+            {
+                "title": "东莞源头厂保温杯",
+                "url": "https://detail.1688.com/offer/1.html",
+                "price": 18.5,
+            }
+        ],
     ) as search:
         ws_res = server.call_tool("search_1688", {"keyword": "保温杯", "limit": 2})
         for invalid_arguments in (

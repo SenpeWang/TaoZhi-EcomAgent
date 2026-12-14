@@ -1,8 +1,10 @@
 """业务 Agent 运行层：工具账本与统一的原生工具调用执行入口。"""
+
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping
+from typing import Any
 
 from taozhi.domain.ai.provider import AgentModelSession
 from taozhi.domain.tool_result import ToolOutcome

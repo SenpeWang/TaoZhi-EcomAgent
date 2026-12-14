@@ -1,4 +1,5 @@
 """增加生产级 RAG 发布版本追踪、ES Outbox、语义缓存表及多副本长期记忆表。"""
+
 from __future__ import annotations
 
 from alembic import op

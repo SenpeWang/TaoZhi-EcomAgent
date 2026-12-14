@@ -1,4 +1,5 @@
 """Taozhi 内建任务追踪，使用 OpenTelemetry SDK 采集并在租户数据库留存。"""
+
 from __future__ import annotations
 
 import logging
@@ -13,14 +14,14 @@ from uuid import uuid4
 
 from openinference.instrumentation import OITracer, TraceConfig
 from openinference.semconv.trace import OpenInferenceSpanKindValues, SpanAttributes
-from opentelemetry import context as otel_context
-from opentelemetry import trace
+from opentelemetry import context as otel_context, trace
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import SpanKind, StatusCode
 
 from taozhi.domain.trace_diagnostic import CATALOG, OUTCOMES, DiagnosticOutcome
+
 from .diagnostics import EVENT_NAME, diagnostic_events, failure_code, http_status_of
 from .span_attributes import safe_attributes
 from .span_writer import submit_span
@@ -108,11 +109,17 @@ class _TaskSpanProcessor(SpanProcessor):
             attributes = safe_attributes(span.attributes)
             attributes["otel.span.kind"] = span.kind.name
             start, end = span.start_time, span.end_time
-            status = "running" if end is None else ("error" if span.status.status_code == StatusCode.ERROR else "ok")
+            status = (
+                "running"
+                if end is None
+                else ("error" if span.status.status_code == StatusCode.ERROR else "ok")
+            )
             if status == "error" and "error.type" not in attributes:
                 for event in reversed(span.events):
                     if event.name == "exception" and event.attributes:
-                        attributes.update(safe_attributes({"error.type": event.attributes.get("exception.type")}))
+                        attributes.update(
+                            safe_attributes({"error.type": event.attributes.get("exception.type")})
+                        )
                         break
             scope = getattr(span.instrumentation_scope, "name", "") or ""
             if scope == _INSTRUMENTATION and _SPAN_NAME.fullmatch(span.name):
@@ -120,23 +127,31 @@ class _TaskSpanProcessor(SpanProcessor):
             else:
                 library = scope if _SPAN_NAME.fullmatch(scope) else "library"
                 name = f"{library}.{span.kind.name.lower()}"
-            submit_span({
-                "tenant_id": tenant_id,
-                "job_id": job_id,
-                "run_version": run_version,
-                "trace_id": trace.format_trace_id(span.context.trace_id),
-                "span_id": trace.format_span_id(span.context.span_id),
-                "parent_span_id": trace.format_span_id(span.parent.span_id) if span.parent else None,
-                "name": name,
-                "kind": attributes.pop(SpanAttributes.OPENINFERENCE_SPAN_KIND, "INTERNAL"),
-                "status": status,
-                "started_at": datetime.fromtimestamp(start / 1e9, timezone.utc),
-                "ended_at": datetime.fromtimestamp(end / 1e9, timezone.utc) if end is not None else None,
-                "duration_ms": max(0, (end - start) // 1_000_000) if end is not None else None,
-                "error_type": attributes.get("error.type"),
-                "attributes": attributes,
-                "diagnostics": diagnostic_events(span.events) if scope == _INSTRUMENTATION else [],
-            })
+            submit_span(
+                {
+                    "tenant_id": tenant_id,
+                    "job_id": job_id,
+                    "run_version": run_version,
+                    "trace_id": trace.format_trace_id(span.context.trace_id),
+                    "span_id": trace.format_span_id(span.context.span_id),
+                    "parent_span_id": trace.format_span_id(span.parent.span_id)
+                    if span.parent
+                    else None,
+                    "name": name,
+                    "kind": attributes.pop(SpanAttributes.OPENINFERENCE_SPAN_KIND, "INTERNAL"),
+                    "status": status,
+                    "started_at": datetime.fromtimestamp(start / 1e9, timezone.utc),
+                    "ended_at": datetime.fromtimestamp(end / 1e9, timezone.utc)
+                    if end is not None
+                    else None,
+                    "duration_ms": max(0, (end - start) // 1_000_000) if end is not None else None,
+                    "error_type": attributes.get("error.type"),
+                    "attributes": attributes,
+                    "diagnostics": diagnostic_events(span.events)
+                    if scope == _INSTRUMENTATION
+                    else [],
+                }
+            )
         except Exception as exc:
             _LOG.warning("执行链路采集失败 (%s)", type(exc).__name__)
 
@@ -182,13 +197,19 @@ def _workflow_tracer() -> OITracer:
     """在本地 OTel provider 上生成 AI 语义 span，过滤模型输入输出。"""
     return OITracer(
         _local_provider().get_tracer(_INSTRUMENTATION),
-        config=TraceConfig(hide_inputs=True, hide_outputs=True, hide_llm_invocation_parameters=True),
+        config=TraceConfig(
+            hide_inputs=True, hide_outputs=True, hide_llm_invocation_parameters=True
+        ),
     )
 
 
 def record_diagnostic(
-    code: str, outcome: DiagnosticOutcome, exc: BaseException | None = None, *,
-    http_status: int | None = None, publish_now: bool = True,
+    code: str,
+    outcome: DiagnosticOutcome,
+    exc: BaseException | None = None,
+    *,
+    http_status: int | None = None,
+    publish_now: bool = True,
 ) -> None:
     """在捕获处记录安全的中文诊断，同一事件关联进程日志、任务、链路与节点。"""
     try:
@@ -207,13 +228,32 @@ def record_diagnostic(
         step = step if _SPAN_NAME.fullmatch(step) else ""
         trace_id = trace.format_trace_id(ctx.trace_id) if ctx.is_valid else ""
         span_id = trace.format_span_id(ctx.span_id) if ctx.is_valid else ""
-        _LOG.log(logging.ERROR if outcome == "failed" else logging.WARNING,
-                 "%s。%s（故障码=%s，HTTP=%s，异常类型=%s，步骤=%s，链路=%s，节点=%s）",
-                 message, OUTCOMES[outcome], code, attrs.get("http_status", "无"), attrs.get("exception_type", "无"),
-                 step or "未采集", trace_id or "未采集", span_id or "未采集",
-                 extra={"diagnostic_code": code, "diagnostic_category": category, "diagnostic_outcome": outcome,
-                        "trace_id": trace_id, "span_id": span_id, "step": step})
-        if job and scope == _INSTRUMENTATION and _PROCESSOR.add_diagnostic(span, job, attrs, publish_now) and exc is not None:
+        _LOG.log(
+            logging.ERROR if outcome == "failed" else logging.WARNING,
+            "%s。%s（故障码=%s，HTTP=%s，异常类型=%s，步骤=%s，链路=%s，节点=%s）",
+            message,
+            OUTCOMES[outcome],
+            code,
+            attrs.get("http_status", "无"),
+            attrs.get("exception_type", "无"),
+            step or "未采集",
+            trace_id or "未采集",
+            span_id or "未采集",
+            extra={
+                "diagnostic_code": code,
+                "diagnostic_category": category,
+                "diagnostic_outcome": outcome,
+                "trace_id": trace_id,
+                "span_id": span_id,
+                "step": step,
+            },
+        )
+        if (
+            job
+            and scope == _INSTRUMENTATION
+            and _PROCESSOR.add_diagnostic(span, job, attrs, publish_now)
+            and exc is not None
+        ):
             setattr(exc, "_taozhi_diagnostic_trace", ctx.trace_id)
     except Exception as diagnostic_error:
         _LOG.warning("节点诊断未能记录（%s）", type(diagnostic_error).__name__)
@@ -231,15 +271,22 @@ def node_span(name: str, kind: str, attributes: dict | None = None, *, context=N
             name,
             attributes=safe_attributes(attributes),
             openinference_span_kind=OpenInferenceSpanKindValues(kind),
-            kind=SpanKind.CLIENT if kind in {"LLM", "TOOL", "EMBEDDING", "RERANKER"} else SpanKind.INTERNAL,
+            kind=SpanKind.CLIENT
+            if kind in {"LLM", "TOOL", "EMBEDDING", "RERANKER"}
+            else SpanKind.INTERNAL,
             record_exception=False,
             set_status_on_exception=False,
         ) as span:
             try:
                 yield span
             except BaseException as exc:
-                if getattr(exc, "_taozhi_diagnostic_trace", None) != span.get_span_context().trace_id:
-                    record_diagnostic(failure_code(kind, name, exc), "failed", exc, publish_now=False)
+                if (
+                    getattr(exc, "_taozhi_diagnostic_trace", None)
+                    != span.get_span_context().trace_id
+                ):
+                    record_diagnostic(
+                        failure_code(kind, name, exc), "failed", exc, publish_now=False
+                    )
                 span.set_attribute("error.type", type(exc).__name__)
                 span.set_status(StatusCode.ERROR)
                 raise

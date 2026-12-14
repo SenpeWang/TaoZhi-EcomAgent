@@ -4,23 +4,24 @@
 在嵌套调用 ``database_connection()`` 时打开保存点（SAVEPOINT）复用外层同一连接，
 杜绝多处建连开销与嵌套事务死锁。
 """
+
 from __future__ import annotations
 
 import atexit
 import contextvars
 import logging
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any, Iterator
+from typing import Any
 
 import psycopg
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
-from taozhi.domain.text_guard import strip_invalid_text
-
 from taozhi.config import load_config
+from taozhi.domain.text_guard import strip_invalid_text
 
 _LOG = logging.getLogger(__name__)
 _POOL_LOCK = threading.Lock()

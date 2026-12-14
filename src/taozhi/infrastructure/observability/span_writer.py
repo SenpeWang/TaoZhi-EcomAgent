@@ -1,4 +1,5 @@
 """后台限量批写 Span，任务执行线程只投递不可变快照。"""
+
 from __future__ import annotations
 
 import logging
@@ -19,6 +20,7 @@ _last_warning = float("-inf")
 @dataclass
 class _Flush:
     """后台批写栅栏：等待此前入队记录提交完成。"""
+
     done: threading.Event = field(default_factory=threading.Event)
     success: bool = False
 

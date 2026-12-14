@@ -1,10 +1,12 @@
 """评测中心完整性自检：校验数据集摘要、快照一致性、基线唯一性与原始报告对象。"""
+
 from __future__ import annotations
 
 from hashlib import sha256
 from typing import Any
 
 from evals.center import datasets, publish
+
 from taozhi.domain.interfaces.ports import get_evaluation_store
 
 
@@ -147,13 +149,15 @@ def run_check(tenant_code: str) -> tuple[list[str], dict]:
             failures.append(f"批次缺少原始报告：{row['run_id']}")
 
         snapshot_stats = _check_run_snapshots(tx, tenant_id, failures)
-        stats.update({
-            "datasets": len(registered),
-            "runs": store.count_runs(tx, tenant_id),
-            "cases": store.count_case_results(tx, tenant_id),
-            "baselines_active": store.count_active_baselines(tx, tenant_id),
-            "reports_checked": len(reports),
-            "orphan_runs": len(orphan_runs),
-            **snapshot_stats,
-        })
+        stats.update(
+            {
+                "datasets": len(registered),
+                "runs": store.count_runs(tx, tenant_id),
+                "cases": store.count_case_results(tx, tenant_id),
+                "baselines_active": store.count_active_baselines(tx, tenant_id),
+                "reports_checked": len(reports),
+                "orphan_runs": len(orphan_runs),
+                **snapshot_stats,
+            }
+        )
     return failures, stats

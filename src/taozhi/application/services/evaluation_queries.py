@@ -1,4 +1,5 @@
 """评测中心只读查询服务：数据集目录/原文、算法版本、基线、批次、用例与快照读取。"""
+
 from __future__ import annotations
 
 from hashlib import sha256
@@ -26,12 +27,10 @@ def require_eval_writer(p: Principal) -> None:
 def decorate_run(run: dict) -> dict:
     """补齐可比性标记与按口径定义的标准指标摘要。"""
     comparable_raw = run.pop("comparable_raw", None)
-    run["comparable"] = (
-        comparable_raw != "false"
-        and run.get("dataset_status") != "archived"
+    run["comparable"] = comparable_raw != "false" and run.get("dataset_status") != "archived"
+    summary = evaluation_metrics.extract(
+        run.get("eval_kind"), run.get("scope"), run.get("metrics"), run
     )
-    summary = evaluation_metrics.extract(run.get("eval_kind"), run.get("scope"),
-                                         run.get("metrics"), run)
     run["summary"] = summary
     run["metric_schema_version"] = run.get("metric_schema_version")
     return run
@@ -58,7 +57,9 @@ def require_run(store: Any, conn: Any, p: Principal, run_id: str) -> dict:
     return decorate_run(row)
 
 
-def compare_pair(store: Any, conn: Any, tenant_id: str, current: dict, baseline: dict | None) -> dict | None:
+def compare_pair(
+    store: Any, conn: Any, tenant_id: str, current: dict, baseline: dict | None
+) -> dict | None:
     """逐例配对比较；口径、执行方式或判定器版本不同则拒绝给出对比结论。"""
     if baseline is None:
         return None
@@ -68,8 +69,10 @@ def compare_pair(store: Any, conn: Any, tenant_id: str, current: dict, baseline:
         return None
     return {
         "baseline_sha256": baseline["report_sha256"],
-        **pair_case_results(store.eval_run_repo.comparison_rows(conn, tenant_id, current["run_id"]),
-                            store.eval_run_repo.comparison_rows(conn, tenant_id, baseline["run_id"])),
+        **pair_case_results(
+            store.eval_run_repo.comparison_rows(conn, tenant_id, current["run_id"]),
+            store.eval_run_repo.comparison_rows(conn, tenant_id, baseline["run_id"]),
+        ),
     }
 
 
@@ -103,33 +106,70 @@ def require_job(store: Any, p: Principal, conn: Any, job_id: str) -> dict:
     return job
 
 
-def list_runs(store: Any, p: Principal, *, owner_id: str | None, eval_kind: str | None, mode: str | None,
-              gate_passed: bool | None, dataset_id: str | None, dataset_version: str | None,
-              profile_id: str | None, scope: str | None, algorithm_version: str | None,
-              baseline_only: bool, cursor: str | None, limit: int) -> dict:
+def list_runs(
+    store: Any,
+    p: Principal,
+    *,
+    owner_id: str | None,
+    eval_kind: str | None,
+    mode: str | None,
+    gate_passed: bool | None,
+    dataset_id: str | None,
+    dataset_version: str | None,
+    profile_id: str | None,
+    scope: str | None,
+    algorithm_version: str | None,
+    baseline_only: bool,
+    cursor: str | None,
+    limit: int,
+) -> dict:
     """按可见范围筛选评测批次，返回游标分页。"""
     owner = visible_owner_id(p, owner_id)
     before = decode_time_cursor(cursor)
     with store.connection() as conn:
         rows = store.eval_run_repo.runs(
-            conn, p.tenant_id, owner, eval_kind=eval_kind, mode=mode, gate=gate_passed,
-            dataset_id=dataset_id, dataset_version=dataset_version,
-            profile_id=profile_id, scope=scope,
-            algorithm_version=algorithm_version, baseline_only=baseline_only,
-            before=before, limit=limit + 1,
+            conn,
+            p.tenant_id,
+            owner,
+            eval_kind=eval_kind,
+            mode=mode,
+            gate=gate_passed,
+            dataset_id=dataset_id,
+            dataset_version=dataset_version,
+            profile_id=profile_id,
+            scope=scope,
+            algorithm_version=algorithm_version,
+            baseline_only=baseline_only,
+            before=before,
+            limit=limit + 1,
         )
     items = [decorate_run(row) for row in rows[:limit]]
-    following = f"{items[-1]['created_at'].isoformat()}|{items[-1]['run_id']}" if len(rows) > limit else None
+    following = (
+        f"{items[-1]['created_at'].isoformat()}|{items[-1]['run_id']}"
+        if len(rows) > limit
+        else None
+    )
     return {"items": items, "next_cursor": following}
 
 
-def list_datasets(store: Any, p: Principal, *, eval_kind: str | None = None, version: str | None = None,
-                  source_corpus_sha256: str | None = None, include_archived: bool = False) -> dict:
+def list_datasets(
+    store: Any,
+    p: Principal,
+    *,
+    eval_kind: str | None = None,
+    version: str | None = None,
+    source_corpus_sha256: str | None = None,
+    include_archived: bool = False,
+) -> dict:
     """汇总当前账号可见范围内的数据集版本与批次指标。"""
     with store.connection() as conn:
         rows = store.eval_dataset_repo.datasets(
-            conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind,
-            version=version, source_corpus_sha256=source_corpus_sha256,
+            conn,
+            p.tenant_id,
+            visible_owner_id(p),
+            eval_kind=eval_kind,
+            version=version,
+            source_corpus_sha256=source_corpus_sha256,
             include_archived=include_archived,
         )
     for row in rows:
@@ -137,23 +177,33 @@ def list_datasets(store: Any, p: Principal, *, eval_kind: str | None = None, ver
     return {"items": rows}
 
 
-def get_dataset(store: Any, p: Principal, dataset_id: str, *, cursor: str | None, limit: int,
-                suite: str | None = None) -> dict:
+def get_dataset(
+    store: Any,
+    p: Principal,
+    dataset_id: str,
+    *,
+    cursor: str | None,
+    limit: int,
+    suite: str | None = None,
+) -> dict:
     """读取数据集版本详情与用例清单，用例按 offset 游标分页。"""
     with store.connection() as conn:
-        row = store.eval_dataset_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
+        row = store.eval_dataset_repo.dataset_detail(
+            conn, p.tenant_id, visible_owner_id(p), dataset_id
+        )
         if row is None:
             raise Denied("评测数据集不存在", "NOT_FOUND", 404)
         dc_rows = store.eval_dataset_repo.dataset_cases(conn, dataset_id)
     row["execution_modes"] = real_modes(row.get("metadata"))
     if suite:
         dc_rows = [
-            item for item in dc_rows
+            item
+            for item in dc_rows
             if item["suite"] == suite or (item.get("case_payload") or {}).get("suite") == suite
         ]
     payload = [item["case_payload"] for item in dc_rows]
     offset = int(cursor) if cursor else 0
-    page = payload[offset:offset + limit]
+    page = payload[offset : offset + limit]
     following = str(offset + limit) if offset + limit < len(payload) else None
     return {"dataset": row, "cases": page, "next_cursor": following, "total_cases": len(payload)}
 
@@ -196,23 +246,37 @@ def get_dataset_file(store: Any, dataset_id: str, relative: str) -> dict:
     return {"filename": path.name, "payload": payload, "sha256": digest}
 
 
-def list_profiles(store: Any, p: Principal, *, eval_kind: str | None = None,
-                  dataset_version: str | None = None) -> dict:
+def list_profiles(
+    store: Any, p: Principal, *, eval_kind: str | None = None, dataset_version: str | None = None
+) -> dict:
     """列出算法版本（技术栈 + 检索参数 + Prompt 快照）与关联批次聚合指标。"""
     with store.connection() as conn:
         rows = store.eval_profile_repo.profiles(
-            conn, p.tenant_id, visible_owner_id(p), eval_kind=eval_kind, dataset_version=dataset_version,
+            conn,
+            p.tenant_id,
+            visible_owner_id(p),
+            eval_kind=eval_kind,
+            dataset_version=dataset_version,
         )
     return {"items": rows}
 
 
-def list_baselines(store: Any, p: Principal, *, eval_kind: str | None = None, dataset_version: str | None = None,
-                   include_history: bool = True) -> dict:
+def list_baselines(
+    store: Any,
+    p: Principal,
+    *,
+    eval_kind: str | None = None,
+    dataset_version: str | None = None,
+    include_history: bool = True,
+) -> dict:
     """列出 active 与历史基线（含原始基线），附带对应批次指标与算法版本。"""
     with store.connection() as conn:
         rows = store.eval_profile_repo.baselines(
-            conn, p.tenant_id, eval_kind=eval_kind,
-            dataset_version=dataset_version, include_history=include_history,
+            conn,
+            p.tenant_id,
+            eval_kind=eval_kind,
+            dataset_version=dataset_version,
+            include_history=include_history,
         )
     return {"items": rows}
 
@@ -222,15 +286,26 @@ def get_run(store: Any, p: Principal, run_id: str) -> dict:
     with store.connection() as conn:
         current = require_run(store, conn, p, run_id)
         digest = current["baseline_sha256"]
-        baseline = store.eval_run_repo.get_run(
-            conn, p.tenant_id, visible_owner_id(p), report_digest=digest,
-        ) if digest else None
-        comparison = compare_pair(store, conn, p.tenant_id, current, decorate_run(baseline) if baseline else None)
+        baseline = (
+            store.eval_run_repo.get_run(
+                conn,
+                p.tenant_id,
+                visible_owner_id(p),
+                report_digest=digest,
+            )
+            if digest
+            else None
+        )
+        comparison = compare_pair(
+            store, conn, p.tenant_id, current, decorate_run(baseline) if baseline else None
+        )
     snapshot = None
     if current.get("dataset_snapshot_id"):
         with store.connection() as conn:
             snapshot = store.eval_dataset_repo.dataset_snapshot_row(
-                conn, p.tenant_id, current["dataset_snapshot_id"],
+                conn,
+                p.tenant_id,
+                current["dataset_snapshot_id"],
             )
     return {
         "run": current,
@@ -251,8 +326,13 @@ def get_run_report(store: Any, p: Principal, run_id: str) -> dict:
     payload = store.blob_store.open_blob(p.tenant_id, recorded["object_key"])
     if sha256(payload).hexdigest() != recorded["sha256"]:
         raise Denied("原始报告校验失败，可能已被篡改", "CORRUPT_REPORT", 409)
-    return {"run_id": run_id, "payload": payload, "sha256": recorded["sha256"],
-            "byte_size": recorded["byte_size"], "content_type": recorded["content_type"]}
+    return {
+        "run_id": run_id,
+        "payload": payload,
+        "sha256": recorded["sha256"],
+        "byte_size": recorded["byte_size"],
+        "content_type": recorded["content_type"],
+    }
 
 
 def layers(store: Any, p: Principal, run_id: str) -> dict:
@@ -261,17 +341,34 @@ def layers(store: Any, p: Principal, run_id: str) -> dict:
         run = require_run(store, conn, p, run_id)
     metrics = run["metrics"] or {}
     names = ("retrieval", "adversarial", "behavior", "six_metrics")
-    return {"run_id": run_id, "eval_kind": run["eval_kind"],
-            "layers": {name: metrics.get(name) for name in names if metrics.get(name) is not None}}
+    return {
+        "run_id": run_id,
+        "eval_kind": run["eval_kind"],
+        "layers": {name: metrics.get(name) for name in names if metrics.get(name) is not None},
+    }
 
 
-def list_cases(store: Any, p: Principal, run_id: str, *, status: str | None, suite: str | None,
-               cursor: str | None, limit: int) -> dict:
+def list_cases(
+    store: Any,
+    p: Principal,
+    run_id: str,
+    *,
+    status: str | None,
+    suite: str | None,
+    cursor: str | None,
+    limit: int,
+) -> dict:
     """按状态与用例分组读取批次逐例判定。"""
     with store.connection() as conn:
         require_run(store, conn, p, run_id)
         rows = store.eval_run_repo.cases(
-            conn, p.tenant_id, run_id, status=status, suite=suite, after=cursor, limit=limit + 1,
+            conn,
+            p.tenant_id,
+            run_id,
+            status=status,
+            suite=suite,
+            after=cursor,
+            limit=limit + 1,
         )
     items = rows[:limit]
     return {"items": items, "next_cursor": items[-1]["case_id"] if len(rows) > limit else None}
@@ -298,25 +395,38 @@ def get_case(store: Any, p: Principal, run_id: str, case_id: str) -> dict:
         if row is None:
             raise Denied("评测用例不存在", "NOT_FOUND", 404)
         trace_id = row.pop("trace_id")
-        link = (store.eval_run_repo.trace_link(conn, p.tenant_id, visible_owner_id(p), trace_id)
-                if trace_id and current["mode"] == "live" else None)
+        link = (
+            store.eval_run_repo.trace_link(conn, p.tenant_id, visible_owner_id(p), trace_id)
+            if trace_id and current["mode"] == "live"
+            else None
+        )
         dataset_case = None
         dataset_case_sha256 = None
         if current.get("dataset_snapshot_id"):
             snapshot_cases = store.eval_dataset_repo.dataset_snapshot_cases(
-                conn, p.tenant_id, current["dataset_snapshot_id"],
+                conn,
+                p.tenant_id,
+                current["dataset_snapshot_id"],
             )
             matched = snapshots.lookup_case(snapshot_cases, row["case_id"])
             if matched is not None:
                 dataset_case = matched["case_payload"]
                 dataset_case_sha256 = matched["case_sha256"]
-    return {"expected": row.pop("expected"), "observed": row.pop("observed"),
-            "verdicts": row.pop("verdicts"), "steps_complete": row.pop("steps_complete"),
-            "case": row, "trace_link": link, "dataset_case": dataset_case,
-            "dataset_case_sha256": dataset_case_sha256}
+    return {
+        "expected": row.pop("expected"),
+        "observed": row.pop("observed"),
+        "verdicts": row.pop("verdicts"),
+        "steps_complete": row.pop("steps_complete"),
+        "case": row,
+        "trace_link": link,
+        "dataset_case": dataset_case,
+        "dataset_case_sha256": dataset_case_sha256,
+    }
 
 
-def get_run_snapshot(store: Any, p: Principal, run_id: str, *, cursor: str | None, limit: int) -> dict:
+def get_run_snapshot(
+    store: Any, p: Principal, run_id: str, *, cursor: str | None, limit: int
+) -> dict:
     """读取批次对应的数据集内容快照（元信息与原始用例分页）。"""
     with store.connection() as conn:
         current = require_run(store, conn, p, run_id)
@@ -326,21 +436,31 @@ def get_run_snapshot(store: Any, p: Principal, run_id: str, *, cursor: str | Non
         snapshot = store.eval_dataset_repo.dataset_snapshot_row(conn, p.tenant_id, snapshot_id)
         cases = store.eval_dataset_repo.dataset_snapshot_cases(conn, p.tenant_id, snapshot_id)
     offset = int(cursor) if cursor else 0
-    page = cases[offset:offset + limit]
+    page = cases[offset : offset + limit]
     following = str(offset + limit) if offset + limit < len(cases) else None
     return {"snapshot": snapshot, "items": page, "next_cursor": following, "total": len(cases)}
 
 
-def list_audit_logs(store: Any, p: Principal, *, action: str | None, cursor: str | None, limit: int) -> dict:
+def list_audit_logs(
+    store: Any, p: Principal, *, action: str | None, cursor: str | None, limit: int
+) -> dict:
     """读取评测写入审计留痕（登记数据集/配置、触发、设基线）。"""
     require_eval_writer(p)
     before = decode_time_cursor(cursor)
     with store.connection() as conn:
         rows = store.eval_profile_repo.audit_logs(
-            conn, p.tenant_id, action=action, before=before, limit=limit + 1,
+            conn,
+            p.tenant_id,
+            action=action,
+            before=before,
+            limit=limit + 1,
         )
     items = rows[:limit]
-    following = f"{items[-1]['created_at'].isoformat()}|{items[-1]['audit_id']}" if len(rows) > limit else None
+    following = (
+        f"{items[-1]['created_at'].isoformat()}|{items[-1]['audit_id']}"
+        if len(rows) > limit
+        else None
+    )
     return {"items": items, "next_cursor": following}
 
 
@@ -348,9 +468,17 @@ def job_status(store: Any, p: Principal, job_id: str) -> dict:
     """读取评测任务状态、阶段进度与终态结果。"""
     with store.connection() as conn:
         job = require_job(store, p, conn, job_id)
-    return {"job_id": job["id"], "state": job["state"], "stage": job["stage"], "progress": job["progress"],
-            "result": job["result"], "error": job["error"], "created_at": job["created_at"],
-            "started_at": job["started_at"], "finished_at": job["finished_at"]}
+    return {
+        "job_id": job["id"],
+        "state": job["state"],
+        "stage": job["stage"],
+        "progress": job["progress"],
+        "result": job["result"],
+        "error": job["error"],
+        "created_at": job["created_at"],
+        "started_at": job["started_at"],
+        "finished_at": job["finished_at"],
+    }
 
 
 def catalog() -> dict:

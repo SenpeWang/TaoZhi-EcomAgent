@@ -1,4 +1,5 @@
 """按问答外发许可和调用预算生成 HyDE 检索向量。"""
+
 from __future__ import annotations
 
 import time
@@ -11,7 +12,7 @@ from taozhi.domain.interfaces.model import ModelError
 from taozhi.domain.interfaces.rag import RagPorts
 
 if TYPE_CHECKING:
-    import numpy as np
+    pass
 
 
 class HydePassage(BaseModel):
@@ -63,7 +64,9 @@ def build_hyde_vector(
         with usage_scope() as hyde_usage:
             raw_text = ports.model.chat(
                 [{"role": "user", "content": redact(query)}],
-                tier="fast", system=system or "", max_tokens=ports.hyde.max_tokens,
+                tier="fast",
+                system=system or "",
+                max_tokens=ports.hyde.max_tokens,
             )
             usage = hyde_usage.to_dict()
         trace.update(
@@ -78,12 +81,16 @@ def build_hyde_vector(
         try:
             passage = HydePassage(text=raw_text)
         except ValidationError:
-            trace.update(used=False, elapsed_ms=int((time.perf_counter() - started) * 1000),
-                         outcome="short_or_empty")
+            trace.update(
+                used=False,
+                elapsed_ms=int((time.perf_counter() - started) * 1000),
+                outcome="short_or_empty",
+            )
             return None
-        trace.update(used=True, elapsed_ms=int((time.perf_counter() - started) * 1000),
-                     outcome="ok")
-        return ports.embeddings.encode([passage.text[:ports.hyde.passage_chars]])[0]
+        trace.update(
+            used=True, elapsed_ms=int((time.perf_counter() - started) * 1000), outcome="ok"
+        )
+        return ports.embeddings.encode([passage.text[: ports.hyde.passage_chars]])[0]
     except ModelError as exc:
         trace["outcome"] = "failed"
         trace["llm_attempts"] = max(1, trace["llm_attempts"])

@@ -1,16 +1,16 @@
 """Lead 每轮决策的上下文准备：干预收集、证据压缩、工作记忆与提示词渲染。"""
+
 from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List
-
-from taozhi.domain import telemetry
+from typing import Any
 
 from taozhi.application.memory.compression import compact_evidence
 from taozhi.application.memory.context import ContextWindow, context_budget, token_profile
 from taozhi.application.memory.recall import render_long_term
 from taozhi.application.memory.working import WorkingMemory
+from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.context_budget import plan_sections
 from taozhi.domain.interfaces.mcp import get_mcp_client
@@ -37,7 +37,7 @@ class LeadTurn:
     prompt: str
     scope: ResearchScope
     working: WorkingMemory
-    delta_texts: List[str]
+    delta_texts: list[str]
 
 
 def summarize_context(hooks: RuntimeHooks, settings: Any, payload: str) -> str:
@@ -70,13 +70,14 @@ def summarize_context(hooks: RuntimeHooks, settings: Any, payload: str) -> str:
         return ""
 
 
-def _collect_steering(
-    board: LeadBoard, hooks: RuntimeHooks
-) -> tuple[List[str], List[str]]:
+def _collect_steering(board: LeadBoard, hooks: RuntimeHooks) -> tuple[list[str], list[str]]:
     """拉取并去重新到干预指令，写回黑板并广播进度。"""
     delta_texts, delta_ids, all_steering = collect_new_steering(
-        {**board.state, "steering_inbox": board.work["steering_inbox"],
-         "steering_event_ids": board.work["steering_event_ids"]},
+        {
+            **board.state,
+            "steering_inbox": board.work["steering_inbox"],
+            "steering_event_ids": board.work["steering_event_ids"],
+        },
         hooks,
     )
     if delta_texts:
@@ -91,13 +92,13 @@ def _collect_steering(
 
 def _compact_evidence(
     *,
-    active_evidence: List[Any],
+    active_evidence: list[Any],
     working_block: str,
     memory_block: str,
     settings: Any,
     hooks: RuntimeHooks,
     profile: Any,
-) -> tuple[Any, Dict[str, int], str]:
+) -> tuple[Any, dict[str, int], str]:
     """按上下文预算压缩证据，返回压缩结果、分节用量与压缩说明。"""
     compaction = compact_evidence(
         active_evidence,
@@ -106,13 +107,17 @@ def _compact_evidence(
         excerpt_chars=int(settings.memory_evidence_excerpt_chars),
         profile=profile,
     )
-    window = ContextWindow(sections={
-        "working": working_block,
-        "long_term": memory_block,
-        "short_term": "".join(str(item.get("summary") or "") for item in active_evidence),
-    })
+    window = ContextWindow(
+        sections={
+            "working": working_block,
+            "long_term": memory_block,
+            "short_term": "".join(str(item.get("summary") or "") for item in active_evidence),
+        }
+    )
     section_tokens = window.tokens(profile=profile)
-    if settings.context_compression_enabled and bool(plan_sections(section_tokens, context_budget(settings))):
+    if settings.context_compression_enabled and bool(
+        plan_sections(section_tokens, context_budget(settings))
+    ):
         compaction = compact_evidence(
             active_evidence,
             budget_tokens=int(settings.context_evidence_budget_tokens),
@@ -130,7 +135,7 @@ def _compact_evidence(
     return compaction, section_tokens, context_note
 
 
-def _team_board_lines(team_tasks: Dict[str, Any]) -> List[str]:
+def _team_board_lines(team_tasks: dict[str, Any]) -> list[str]:
     """渲染 Team 任务板摘要。"""
     lines = [
         f"- {task_id}: {agent_display_name(task.role)} | {task.goal[:80]}"
@@ -139,7 +144,7 @@ def _team_board_lines(team_tasks: Dict[str, Any]) -> List[str]:
     return lines or ["（暂无 Team 任务）"]
 
 
-def _subagent_lines(running: Dict[str, Any], team_tasks: Dict[str, Any]) -> List[str]:
+def _subagent_lines(running: dict[str, Any], team_tasks: dict[str, Any]) -> list[str]:
     """渲染在跑子智能体摘要。"""
     lines = []
     for task_id, item in running.items():
@@ -193,7 +198,8 @@ def prepare_lead_turn(
                 "task_id": task_id,
                 "status": (
                     ("running" if not board.running[task_id].future.done() else "done")
-                    if task_id in board.running else "pending"
+                    if task_id in board.running
+                    else "pending"
                 ),
                 "goal": task.goal,
             }
@@ -220,9 +226,7 @@ def prepare_lead_turn(
     )
     if compaction.dropped_ids:
         work["compactions"].append(compaction.to_dict())
-        work["compactions"] = work["compactions"][
-            -int(settings.context_compaction_history_limit):
-        ]
+        work["compactions"] = work["compactions"][-int(settings.context_compaction_history_limit) :]
     work["context_stats"] = {
         "turn": turn,
         "evidence_total": len(active),
@@ -233,26 +237,38 @@ def prepare_lead_turn(
         "used_model": compaction.used_model,
         "section_tokens": section_tokens,
     }
-    with telemetry.node_span("context.compact", "CHAIN", {
-        "context.tokens_before": compaction.tokens_before,
-        "context.tokens_after": compaction.tokens_after,
-        "context.dropped": len(compaction.dropped_ids),
-        "context.used_model": compaction.used_model,
-    }):
+    with telemetry.node_span(
+        "context.compact",
+        "CHAIN",
+        {
+            "context.tokens_before": compaction.tokens_before,
+            "context.tokens_after": compaction.tokens_after,
+            "context.dropped": len(compaction.dropped_ids),
+            "context.used_model": compaction.used_model,
+        },
+    ):
         pass
-    with telemetry.node_span("context.prepare_coordinator", "CHAIN", {
-        "context.evidence_count": len(active),
-        "context.tool_count": len(mcp_specs),
-    }) as prepare_span:
+    with telemetry.node_span(
+        "context.prepare_coordinator",
+        "CHAIN",
+        {
+            "context.evidence_count": len(active),
+            "context.tool_count": len(mcp_specs),
+        },
+    ) as prepare_span:
         system, prompt = build_lead_prompt(
-            keyword=keyword, query=query, newly_arrived=delta_texts,
-            all_inbox=work["steering_inbox"], notices=board.guard_rejections,
+            keyword=keyword,
+            query=query,
+            newly_arrived=delta_texts,
+            all_inbox=work["steering_inbox"],
+            notices=board.guard_rejections,
             mcp_specs=mcp_specs,
             remaining_turns=max(0, budget.max_turns - turn),
             remaining_sec=max(0.0, budget.timeout_seconds - (time.time() - started_at)),
             max_parallel_subagents=budget.max_parallel_subagents,
             remaining_coordinator_calls=max(
-                0, budget.max_coordinator_tool_calls - board.coordinator_calls),
+                0, budget.max_coordinator_tool_calls - board.coordinator_calls
+            ),
             active_ev=compaction.kept,
             memory_block=memory_block,
             working_block=working_block,
@@ -260,8 +276,11 @@ def prepare_lead_turn(
             evidence_total=len(active),
         )
         prompt = (
-            prompt + "\n\nTeam 任务板：\n" + "\n".join(_team_board_lines(board.team_tasks))
-            + "\n\n子智能体目录：\n" + "\n".join(_subagent_lines(board.running, board.team_tasks))
+            prompt
+            + "\n\nTeam 任务板：\n"
+            + "\n".join(_team_board_lines(board.team_tasks))
+            + "\n\n子智能体目录：\n"
+            + "\n".join(_subagent_lines(board.running, board.team_tasks))
         )
         peer_digest = board.bus.peer_digest() if getattr(board, "bus", None) is not None else ""
         if peer_digest:

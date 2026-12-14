@@ -1,4 +1,5 @@
 """创建 PostgreSQL 一致性快照和本地附件归档，在隔离数据库中核验恢复结果。"""
+
 from __future__ import annotations
 
 import argparse
@@ -46,9 +47,14 @@ def _client_environment(conn: psycopg.Connection) -> Iterator[dict[str, str]]:
     options["user"] = conn.info.user
     if conn.info.password:
         options["password"] = conn.info.password
-    variables = {option.keyword.decode(): option.envvar.decode()
-                 for option in pq.Conninfo.get_defaults() if option.envvar}
-    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", prefix="backup-service-") as profile:
+    variables = {
+        option.keyword.decode(): option.envvar.decode()
+        for option in pq.Conninfo.get_defaults()
+        if option.envvar
+    }
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", prefix="backup-service-"
+    ) as profile:
         profile.write("[backup]\n")
         for name, value in options.items():
             if name in variables:
@@ -68,8 +74,11 @@ def _run_client(name: str, conn: psycopg.Connection, *arguments: str) -> None:
     if not executable:
         raise RuntimeError(f"缺少 {name} 工具")
     with _client_environment(conn) as environment:
-        subprocess.run([executable, "--no-password", "--dbname=service=backup", *arguments],
-                       env=environment, check=True)
+        subprocess.run(
+            [executable, "--no-password", "--dbname=service=backup", *arguments],
+            env=environment,
+            check=True,
+        )
 
 
 def signatures(conn: psycopg.Connection) -> dict[str, str]:
@@ -81,8 +90,12 @@ def signatures(conn: psycopg.Connection) -> dict[str, str]:
         identifier = sql.Identifier(schema, table)
         digest = hashlib.sha256()
         with conn.cursor(name="backup_rows") as cursor:
-            cursor.execute(sql.SQL('SELECT row_to_json(t)::text AS body FROM ONLY {} AS t '
-                                   'ORDER BY row_to_json(t)::text COLLATE "C"').format(identifier))
+            cursor.execute(
+                sql.SQL(
+                    "SELECT row_to_json(t)::text AS body FROM ONLY {} AS t "
+                    'ORDER BY row_to_json(t)::text COLLATE "C"'
+                ).format(identifier)
+            )
             for (body,) in cursor:
                 data = body.encode("utf-8")
                 digest.update(len(data).to_bytes(8, "big"))
@@ -95,15 +108,29 @@ def _dump_snapshot(conn: psycopg.Connection, path: Path) -> dict[str, str]:
     """让源库签名与 pg_dump 共享同一导出快照，包括备份期间并发修改的表。"""
     with conn.transaction():
         snapshot = maintenance_repo.export_snapshot(conn)
-        _run_client("pg_dump", conn, "--format=custom", "--no-owner", "--no-privileges",
-                    "--snapshot", snapshot, "--file", str(path))
+        _run_client(
+            "pg_dump",
+            conn,
+            "--format=custom",
+            "--no-owner",
+            "--no-privileges",
+            "--snapshot",
+            snapshot,
+            "--file",
+            str(path),
+        )
         return signatures(conn)
 
 
 def _attachment_entry(item: tarfile.TarInfo) -> tarfile.TarInfo:
     """本地附件归档只接受 private 下的普通文件和目录。"""
     path = Path(item.name)
-    if not path.parts or path.parts[0] != "private" or ".." in path.parts or not (item.isdir() or item.isfile()):
+    if (
+        not path.parts
+        or path.parts[0] != "private"
+        or ".." in path.parts
+        or not (item.isdir() or item.isfile())
+    ):
         raise RuntimeError("备份附件路径或文件类型无效")
     return item
 
@@ -154,8 +181,17 @@ def _create_backup(cfg: Config, conn: psycopg.Connection) -> Path:
         _archive_files(cfg.private_dir, archive)
         archive.chmod(0o600)
         manifest = folder / "manifest.json"
-        manifest.write_text(json.dumps({"mode": cfg.mode, "database_sha256": _digest(dump),
-                                        "attachment_sha256": _digest(archive), "tables": tables}), encoding="utf-8")
+        manifest.write_text(
+            json.dumps(
+                {
+                    "mode": cfg.mode,
+                    "database_sha256": _digest(dump),
+                    "attachment_sha256": _digest(archive),
+                    "tables": tables,
+                }
+            ),
+            encoding="utf-8",
+        )
         manifest.chmod(0o600)
         folder.rename(destination)
     return destination / dump.name
@@ -171,7 +207,10 @@ def create_database_backup() -> Path:
 def _verify_artifacts(dump: Path, archive: Path) -> dict[str, str]:
     """在开始恢复前校验备份文件，并返回导出快照的表签名。"""
     manifest = json.loads((dump.parent / "manifest.json").read_text(encoding="utf-8"))
-    if _digest(dump) != manifest["database_sha256"] or _digest(archive) != manifest["attachment_sha256"]:
+    if (
+        _digest(dump) != manifest["database_sha256"]
+        or _digest(archive) != manifest["attachment_sha256"]
+    ):
         raise RuntimeError("备份文件校验值不一致")
     return manifest["tables"]
 
@@ -190,9 +229,18 @@ def verify_restore() -> None:
         maintenance_repo.create_database(admin, target, owner)
         try:
             maintenance_repo.revoke_public_connect(admin, target)
-            with psycopg.connect(make_conninfo(cfg.dsn, dbname=target), autocommit=True) as restored:
+            with psycopg.connect(
+                make_conninfo(cfg.dsn, dbname=target), autocommit=True
+            ) as restored:
                 maintenance_repo.ensure_vector_extension(restored)
-                _run_client("pg_restore", restored, "--no-owner", "--no-privileges", "--exit-on-error", str(dump))
+                _run_client(
+                    "pg_restore",
+                    restored,
+                    "--no-owner",
+                    "--no-privileges",
+                    "--exit-on-error",
+                    str(dump),
+                )
                 with restored.transaction():
                     if signatures(restored) != expected:
                         raise RuntimeError("恢复数据库与备份快照的表签名不一致")

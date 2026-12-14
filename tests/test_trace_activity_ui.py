@@ -1,4 +1,5 @@
 """以实际前端展示函数验证行动日志中执行者、结果与工具信息。"""
+
 import shutil
 import subprocess
 from pathlib import Path
@@ -77,6 +78,9 @@ assert.equal(labels.get(other.actor.span_id), other.actor.span_id)
 """
     result = subprocess.run(
         [shutil.which("node") or "node", "--experimental-strip-types", "--input-type=module"],
-        input=script, cwd=root, capture_output=True, text=True,
+        input=script,
+        cwd=root,
+        capture_output=True,
+        text=True,
     )
     assert result.returncode == 0, result.stderr

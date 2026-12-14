@@ -1,9 +1,10 @@
 """工作流共用的 PostgreSQL 检查点连接和首次初始化。"""
+
 from __future__ import annotations
 
 import threading
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Iterator
 
 from langgraph.checkpoint.postgres import PostgresSaver
 

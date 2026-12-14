@@ -1,4 +1,5 @@
 """知识问答 v4 四节点工作流的阶段、转移与状态机契约。"""
+
 from types import SimpleNamespace
 
 from langgraph.checkpoint.memory import InMemorySaver
@@ -7,9 +8,9 @@ from taozhi.application.rag import planner, publication
 from taozhi.application.rag.phases import (
     NODE_PHASE,
     RAG_GRAPH_VERSION,
+    TRANSITIONS,
     RagNode,
     RagPhase,
-    TRANSITIONS,
     route_after_retrieve,
 )
 from taozhi.application.rag.workflow import build_rag_workflow
@@ -39,9 +40,20 @@ def test_transitions_form_a_single_terminal_dag():
 
 def test_routes_only_return_declared_targets():
     """条件路由函数在代表性门禁决策下只返回转移表声明的目标。"""
-    assert route_after_retrieve({"retrieval_decision": "generate_answer"}) == RagNode.GENERATE_ANSWER.value
-    for decision in ("sufficient_evidence", "no_authorized_evidence", "external_processing_blocked", "no_finance_evidence"):
-        assert route_after_retrieve({"retrieval_decision": decision}) == RagNode.VERIFY_AND_FINALIZE.value
+    assert (
+        route_after_retrieve({"retrieval_decision": "generate_answer"})
+        == RagNode.GENERATE_ANSWER.value
+    )
+    for decision in (
+        "sufficient_evidence",
+        "no_authorized_evidence",
+        "external_processing_blocked",
+        "no_finance_evidence",
+    ):
+        assert (
+            route_after_retrieve({"retrieval_decision": decision})
+            == RagNode.VERIFY_AND_FINALIZE.value
+        )
 
 
 def test_compiled_graph_contains_every_contract_node():
@@ -54,13 +66,17 @@ def test_plan_and_finalize_nodes_return_their_phase(monkeypatch):
     """规划与核验定稿节点均返回对应阶段值。"""
     job = {"question": "资料说明", "input_level": 1, "payload": {}}
     monkeypatch.setattr(planner, "validate_task_execution", lambda *_: (None, job))
-    monkeypatch.setattr(planner.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False))
+    monkeypatch.setattr(
+        planner.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False)
+    )
     planned = planner.plan_query({})
     assert planned["phase"] == RagPhase.QUERY_PLANNED.value
     assert planned["query_plan"]["sub_queries"] == ["资料说明"]
 
     monkeypatch.setattr(publication, "validate_task_execution", lambda *_: (None, job))
-    monkeypatch.setattr(publication.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False))
+    monkeypatch.setattr(
+        publication.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False)
+    )
     answer = publication.verify_and_finalize(
         {
             "job_id": "job",

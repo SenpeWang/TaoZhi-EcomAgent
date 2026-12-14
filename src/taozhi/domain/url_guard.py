@@ -1,4 +1,5 @@
 """公网 URL 与 SSRF 安全边界校验纯领域规则（零网络 I/O 发包，仅做语法与解析地址判定）。"""
+
 from __future__ import annotations
 
 import ipaddress
@@ -79,7 +80,9 @@ def resolve_all_public_ips(url: str) -> tuple[str, tuple[str, ...]]:
     """要求目标域名解析出的全部 IP 均为严格公网地址（用于禁止混合记录走代理重绑定）。"""
     raw, resolved_ips = _resolve_ips(url)
     if not resolved_ips or any(not _is_public_ip(ip_s) for ip_s in resolved_ips):
-        raise Denied("目标链接被安全策略拦截：域名包含非公网解析记录，禁止经代理转发", "SSRF_BLOCKED", 403)
+        raise Denied(
+            "目标链接被安全策略拦截：域名包含非公网解析记录，禁止经代理转发", "SSRF_BLOCKED", 403
+        )
     resolved_ips.sort(key=lambda item: (":" in item, item))
     return raw, tuple(resolved_ips)
 

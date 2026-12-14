@@ -1,8 +1,8 @@
 """评测发布时的报告归属、未知状态和公开字段边界。"""
+
 import json
 
 import pytest
-
 from evals.agent_eval.cases import AGENT_BENCHMARK_CASES
 from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION, expectation_notes
 from evals.agent_eval.publish import project_report
@@ -15,17 +15,51 @@ def record():
     version = datasets.current_version("agent_research")
     definition = datasets.suite_definition(version, "agent_research")
     return {
-        "schema_version": REPORT_SCHEMA_VERSION, "run_id": "report_01", "timestamp": "20261120_131244_000001", "mode": "live",
-        "dataset_sha256": definition["content_sha256"], "judges_sha256": "b" * 64,
-        "dataset": {"version": version, "suite": "agent_research", "content_sha256": definition["content_sha256"]},
-        "gate": {"passed": False}, "metrics": {**group_metrics([]), "selected": 1, "failed": 1}, "case_results": [{
-            "expectation_notes": [], "expected_tools": [], "forbidden_tools": [], "expected_parameters": [], "steps": None, "steps_complete": None,
-            "case_id": "SYN-1", "case_sha256": "c" * 64, "suite": "regression", "status": "failed",
-            "score": 0, "hard_failure": True, "verdicts": [{
-                "judge": "ToolBoundaryJudge", "dimension": "governance", "status": "failed", "failure_type": "tool_forbidden",
-                "reason": "private-answer", "issues": [{"failure_type": "tool_forbidden", "tool_name": "search_amazon", "step": 2}],
-            }],
-        }],
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "run_id": "report_01",
+        "timestamp": "20261120_131244_000001",
+        "mode": "live",
+        "dataset_sha256": definition["content_sha256"],
+        "judges_sha256": "b" * 64,
+        "dataset": {
+            "version": version,
+            "suite": "agent_research",
+            "content_sha256": definition["content_sha256"],
+        },
+        "gate": {"passed": False},
+        "metrics": {**group_metrics([]), "selected": 1, "failed": 1},
+        "case_results": [
+            {
+                "expectation_notes": [],
+                "expected_tools": [],
+                "forbidden_tools": [],
+                "expected_parameters": [],
+                "steps": None,
+                "steps_complete": None,
+                "case_id": "SYN-1",
+                "case_sha256": "c" * 64,
+                "suite": "regression",
+                "status": "failed",
+                "score": 0,
+                "hard_failure": True,
+                "verdicts": [
+                    {
+                        "judge": "ToolBoundaryJudge",
+                        "dimension": "governance",
+                        "status": "failed",
+                        "failure_type": "tool_forbidden",
+                        "reason": "private-answer",
+                        "issues": [
+                            {
+                                "failure_type": "tool_forbidden",
+                                "tool_name": "search_amazon",
+                                "step": 2,
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
     }
 
 
@@ -34,15 +68,31 @@ def test_publish_projection_only_accepts_public_fields():
     raw = record()
     raw.update(owner_id="private-owner", tenant_id="private-tenant")
     raw["case_results"][0].update(
-        name="private-name", category="private-category", expectation_notes=["private-note"], expected_tools=["search_web"], forbidden_tools=["search_amazon"],
+        name="private-name",
+        category="private-category",
+        expectation_notes=["private-note"],
+        expected_tools=["search_web"],
+        forbidden_tools=["search_amazon"],
         expected_parameters=[{"tool_name": "search_web", "keys": ["query", "private-key"]}],
-        steps_complete=True, steps=[{"tool_name": "search_amazon", "parameters": {"query": "private-query"},
-                                   "status": "ok", "step": 2, "parameter_keys": ["private-key", "query"]}],
+        steps_complete=True,
+        steps=[
+            {
+                "tool_name": "search_amazon",
+                "parameters": {"query": "private-query"},
+                "status": "ok",
+                "step": 2,
+                "parameter_keys": ["private-key", "query"],
+            }
+        ],
     )
     run, rows = project_report(raw)
     assert "private-" not in json.dumps([run, rows], default=str)
     assert run["failed_cases"] == 1 and run["metrics"]["parameter_accuracy"]["rate"] is None
-    assert rows[0]["expected"] == ["必须调用 search_web", "禁止派发 search_amazon", "search_web 需核对参数 query"]
+    assert rows[0]["expected"] == [
+        "必须调用 search_web",
+        "禁止派发 search_amazon",
+        "search_web 需核对参数 query",
+    ]
     assert rows[0]["observed"][0]["parameter_keys"] == ["query"]
     assert rows[0]["verdicts"][0]["issues"][0]["step"] == 2
     assert rows[0]["verdicts"][0]["issues"][0]["reason"] == "实际调用了禁用工具"
@@ -60,7 +110,13 @@ def test_batch_metrics_and_judge_summary_are_projected():
     assert run["pass_rate"] == 0 and run["mean_score"] == 0
     assert run["total_tokens"] is None and run["latency_p50_ms"] is None
     assert run["judges"] == [
-        {"judge": "ToolBoundaryJudge", "dimension": "governance", "passed": 0, "failed": 1, "unassessable": 0}
+        {
+            "judge": "ToolBoundaryJudge",
+            "dimension": "governance",
+            "passed": 0,
+            "failed": 1,
+            "unassessable": 0,
+        }
     ]
     assert rows[0]["status"] == "failed"
 
@@ -70,9 +126,14 @@ def test_verified_dataset_version_binds_registered_projection():
     version = datasets.current_version("agent_research")
     definition = datasets.suite_definition(version, "agent_research")
     raw = record()
-    raw.update(dataset_sha256=definition["content_sha256"],
-               dataset={"version": version, "suite": "agent_research",
-                        "content_sha256": definition["content_sha256"]})
+    raw.update(
+        dataset_sha256=definition["content_sha256"],
+        dataset={
+            "version": version,
+            "suite": "agent_research",
+            "content_sha256": definition["content_sha256"],
+        },
+    )
     run, _ = project_report(raw)
     assert run["dataset_id"] == f"agent_research-{version}"
     assert run["dataset_version"] == version and run["dataset_status"] == "frozen"
@@ -163,7 +224,17 @@ def test_report_counts_and_ids_are_validated():
         project_report(raw)
 
 
-@pytest.mark.parametrize("field", ["expectation_notes", "expected_tools", "forbidden_tools", "expected_parameters", "steps", "steps_complete"])
+@pytest.mark.parametrize(
+    "field",
+    [
+        "expectation_notes",
+        "expected_tools",
+        "forbidden_tools",
+        "expected_parameters",
+        "steps",
+        "steps_complete",
+    ],
+)
 def test_incomplete_report_is_rejected(field):
     """验证缺少必备字段的报告被拒绝。
 
@@ -214,7 +285,9 @@ def test_provenance_retains_only_validated_source_digests():
         project_report({**raw, "mode": "synthetic_trace_regrade"})
 
 
-@pytest.mark.parametrize("key", ["transcript_sha256", "counterexamples_sha256", "model_config_sha256"])
+@pytest.mark.parametrize(
+    "key", ["transcript_sha256", "counterexamples_sha256", "model_config_sha256"]
+)
 def test_invalid_source_digest_rejects_report(key):
     """验证非法来源摘要导致报告被拒绝。
 
@@ -261,7 +334,11 @@ def test_resolve_report_snapshot_locks_dataset_before_next_run_seq(monkeypatch):
         "taozhi.application.evaluation.dataset_snapshots.validate_report_cases",
         lambda *args, **kwargs: {},
     )
-    monkeypatch.setattr(publish, "get_evaluation_store", lambda: SimpleNamespace(evaluation_center=FakeCenterStore()))
+    monkeypatch.setattr(
+        publish,
+        "get_evaluation_store",
+        lambda: SimpleNamespace(evaluation_center=FakeCenterStore()),
+    )
     run = {
         "dataset_id": "ds-1",
         "dataset_version": "rag_v1_20261203",
@@ -271,14 +348,26 @@ def test_resolve_report_snapshot_locks_dataset_before_next_run_seq(monkeypatch):
         "dataset_sha256": "a" * 64,
     }
     res = publish._resolve_report_snapshot(
-        object(), "tenant-1", "owner-1", run, [], snapshot_id="snap-1", run_seq=None,
+        object(),
+        "tenant-1",
+        "owner-1",
+        run,
+        [],
+        snapshot_id="snap-1",
+        run_seq=None,
     )
     assert res == {"dataset_snapshot_id": "snap-1", "run_seq": 7}
     assert calls == [("dataset_row_lock", "ds-1"), ("next_run_seq", "ds-1")]
 
     calls.clear()
     res_preset = publish._resolve_report_snapshot(
-        object(), "tenant-1", "owner-1", run, [], snapshot_id="snap-1", run_seq=3,
+        object(),
+        "tenant-1",
+        "owner-1",
+        run,
+        [],
+        snapshot_id="snap-1",
+        run_seq=3,
     )
     assert res_preset == {"dataset_snapshot_id": "snap-1", "run_seq": 3}
     assert calls == []

@@ -1,8 +1,10 @@
 """Agent 运行时业务操作与 OpenInference 链路节点的对应关系。"""
+
 from typing import Literal
 
-
-SpanKind = Literal["CHAIN", "AGENT", "LLM", "TOOL", "RETRIEVER", "EMBEDDING", "RERANKER", "INTERNAL"]
+SpanKind = Literal[
+    "CHAIN", "AGENT", "LLM", "TOOL", "RETRIEVER", "EMBEDDING", "RERANKER", "INTERNAL"
+]
 ActivityCategory = SpanKind | Literal["CONTEXT", "GUARDRAIL"]
 
 CHAIN_OPERATIONS = {

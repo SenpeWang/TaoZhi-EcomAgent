@@ -1,20 +1,21 @@
 """运行调研评测或重评合成执行记录，生成分层报告和回归门禁结果。"""
+
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
-from statistics import mean
 import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from statistics import mean
 from uuid import uuid4
 
-from taozhi.domain.evaluation_comparison import pair_case_results
-
 from evals import runtime_snapshot
+
+from taozhi.domain.evaluation_comparison import pair_case_results
 
 from .cases import AGENT_BENCHMARK_CASES
 from .contracts import REPORT_SCHEMA_VERSION, validate_cases
@@ -30,7 +31,11 @@ def read_synthetic_replay(path: Path, known_ids: set[str]) -> tuple[dict, dict]:
     """拒绝未标记为合成、版本不匹配、重复或未知用例的执行记录。"""
     payload = path.read_bytes()
     envelope = json.loads(payload)
-    if not isinstance(envelope, dict) or type(envelope.get("schema_version")) is not int or envelope["schema_version"] != 1:
+    if (
+        not isinstance(envelope, dict)
+        or type(envelope.get("schema_version")) is not int
+        or envelope["schema_version"] != 1
+    ):
         raise ValueError("回放文件须使用 schema_version 1")
     if envelope.get("source") != "synthetic" or not isinstance(envelope.get("observations"), list):
         raise ValueError("回放文件须声明合成来源并包含 observations 列表")
@@ -47,12 +52,19 @@ def read_synthetic_replay(path: Path, known_ids: set[str]) -> tuple[dict, dict]:
     }
 
 
-def run_agent_evaluations(cases: list[dict], *,
-                          replay_file: Path | None = None, reports_dir: Path | None = None,
-                          catalog: list[dict] | None = None, compare_file: Path | None = None,
-                          counterexamples_file: Path | None = None, publish_to: tuple[str, str] | None = None,
-                          log_path: Path | None = None, trials: int = 1,
-                          dataset_version: str | None = None) -> dict:
+def run_agent_evaluations(
+    cases: list[dict],
+    *,
+    replay_file: Path | None = None,
+    reports_dir: Path | None = None,
+    catalog: list[dict] | None = None,
+    compare_file: Path | None = None,
+    counterexamples_file: Path | None = None,
+    publish_to: tuple[str, str] | None = None,
+    log_path: Path | None = None,
+    trials: int = 1,
+    dataset_version: str | None = None,
+) -> dict:
     """通过同一组判定器评估实际运行或已有记录，将来源写入独立报告。"""
     dataset = cases if catalog is None else catalog
     validate_cases(dataset)
@@ -65,18 +77,24 @@ def run_agent_evaluations(cases: list[dict], *,
     if replay_file is not None and publish_to is not None:
         raise ValueError("合成回放仅供离线校验")
     indices = {case["id"]: case for case in dataset}
-    if len({case["id"] for case in cases}) != len(cases) or any(indices.get(c["id"]) != c for c in cases):
+    if len({case["id"] for case in cases}) != len(cases) or any(
+        indices.get(c["id"]) != c for c in cases
+    ):
         raise ValueError("运行用例包含重复或未登记的定义")
     root = Path(reports_dir or REPORTS_DIR)
     mode = "live" if replay_file is None else "synthetic_trace_regrade"
     if counterexamples_file is not None and replay_file is None:
         raise ValueError("反例变更只能应用到合成回放")
-    if replay_file is None and any(case.get("execution_mode") == "synthetic_trace_regrade" for case in cases):
+    if replay_file is None and any(
+        case.get("execution_mode") == "synthetic_trace_regrade" for case in cases
+    ):
         raise ValueError("所选用例依赖固定合成证据，请指定 --replay")
-    judges_sha256 = fingerprint({
-        name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-        for name in ("contracts.py", "harness.py", "judges.py", "reporting.py")
-    })
+    judges_sha256 = fingerprint(
+        {
+            name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
+            for name in ("contracts.py", "harness.py", "judges.py", "reporting.py")
+        }
+    )
     baseline = None
     if compare_file is not None:
         baseline = json.loads(Path(compare_file).read_bytes())
@@ -92,9 +110,13 @@ def run_agent_evaluations(cases: list[dict], *,
 
             payload = Path(counterexamples_file).read_bytes()
             envelope = json.loads(payload)
-            if (not isinstance(envelope, dict) or envelope.get("source") != "synthetic"
-                    or type(envelope.get("schema_version")) is not int or envelope["schema_version"] != 1
-                    or not isinstance(envelope.get("counterexamples"), list)):
+            if (
+                not isinstance(envelope, dict)
+                or envelope.get("source") != "synthetic"
+                or type(envelope.get("schema_version")) is not int
+                or envelope["schema_version"] != 1
+                or not isinstance(envelope.get("counterexamples"), list)
+            ):
                 raise ValueError("反例文件格式无效")
             selected_ids = {case["id"] for case in cases}
             variants = set()
@@ -150,36 +172,59 @@ def run_agent_evaluations(cases: list[dict], *,
     report = {
         "schema_version": REPORT_SCHEMA_VERSION,
         "git_sha": resolved_sha if re.fullmatch(r"[a-f0-9]{7,64}", resolved_sha) else None,
-        "timestamp": timestamp, "run_id": run_id,
-        "mode": mode, "dataset_sha256": fingerprint(sorted(dataset, key=lambda c: c["id"])),
-        "judges_sha256": judges_sha256, "scope": "full",
+        "timestamp": timestamp,
+        "run_id": run_id,
+        "mode": mode,
+        "dataset_sha256": fingerprint(sorted(dataset, key=lambda c: c["id"])),
+        "judges_sha256": judges_sha256,
+        "scope": "full",
         "dataset": dataset_meta,
         "algorithm": runtime_snapshot.algorithm_snapshot(
-            judges_sha=judges_sha256, model_config_sha=source.get("model_config_sha256")),
-        **source, "mean_score": round(mean(scores), 4) if scores else None,
+            judges_sha=judges_sha256, model_config_sha=source.get("model_config_sha256")
+        ),
+        **source,
+        "mean_score": round(mean(scores), 4) if scores else None,
         "metrics": metrics,
-        "suites": {suite: group_metrics([r for r in records if r["suite"] == suite])
-                   for suite in sorted({r["suite"] for r in records})},
-        "capabilities": {capability: group_metrics([r for r in records
-                                                   if (indices.get(r["case_id"]) or {}).get("capability") == capability])
-                         for capability in sorted({(indices.get(r["case_id"]) or {}).get("capability")
-                                                   for r in records} - {None})},
+        "suites": {
+            suite: group_metrics([r for r in records if r["suite"] == suite])
+            for suite in sorted({r["suite"] for r in records})
+        },
+        "capabilities": {
+            capability: group_metrics(
+                [
+                    r
+                    for r in records
+                    if (indices.get(r["case_id"]) or {}).get("capability") == capability
+                ]
+            )
+            for capability in sorted(
+                {(indices.get(r["case_id"]) or {}).get("capability") for r in records} - {None}
+            )
+        },
         "trials": trials,
         "reliability": _reliability(trial_status, trials),
-        "gate": release_gate(records), "case_results": records,
+        "gate": release_gate(records),
+        "case_results": records,
     }
     if baseline is not None:
-        comparison = {"baseline_sha256": fingerprint(baseline), **pair_case_results(records, baseline["case_results"])}
+        comparison = {
+            "baseline_sha256": fingerprint(baseline),
+            **pair_case_results(records, baseline["case_results"]),
+        }
         report["comparison"] = comparison
         if not comparison["passed"]:
             report["gate"]["passed"] = False
             blockers = report["gate"]["blocking_case_ids"]
-            blockers.extend(cid for cid in comparison["changes"]["standard"]["regressed"] if cid not in blockers)
+            blockers.extend(
+                cid for cid in comparison["changes"]["standard"]["regressed"] if cid not in blockers
+            )
 
     root.mkdir(parents=True, exist_ok=True)
     report_path = root / f"agent_eval_report_{run_id}.json"
     temporary = report_path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    temporary.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     temporary.replace(report_path)
     print(f"门禁{'通过' if report['gate']['passed'] else '未通过'}，评测报告 {report_path}")
     if (reports_dir is None and replay_file is None) or log_path is not None:
@@ -213,10 +258,16 @@ def _reliability(trial_status: dict[str, list[bool]], trials: int) -> dict:
         "trials": trials,
         "cases": len(trial_status),
         "pass_at_1": round(sum(success_counts) / total, 4) if total else None,
-        "pass_at_k": (round(pass_at_k(success_counts, trial_counts, trials), 4)
-                      if trials > 1 and pass_at_k(success_counts, trial_counts, trials) is not None else None),
-        "pass_pow_k": (round(pass_pow_k_estimate(success_counts, trial_counts, trials), 4)
-                       if trials > 1 and pass_pow_k_estimate(success_counts, trial_counts, trials) is not None else None),
+        "pass_at_k": (
+            round(pass_at_k(success_counts, trial_counts, trials), 4)
+            if trials > 1 and pass_at_k(success_counts, trial_counts, trials) is not None
+            else None
+        ),
+        "pass_pow_k": (
+            round(pass_pow_k_estimate(success_counts, trial_counts, trials), 4)
+            if trials > 1 and pass_pow_k_estimate(success_counts, trial_counts, trials) is not None
+            else None
+        ),
         "cases_passed_once": passed_once,
         "cases_passed_all": passed_all,
     }
@@ -236,7 +287,11 @@ def _load_cases_file(path: Path) -> list[dict]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"用例文件不可读：{path}") from exc
     cases = payload.get("cases") if isinstance(payload, dict) else payload
-    if not isinstance(cases, list) or not cases or not all(isinstance(case, dict) for case in cases):
+    if (
+        not isinstance(cases, list)
+        or not cases
+        or not all(isinstance(case, dict) for case in cases)
+    ):
         raise ValueError(f"用例文件结构非法：{path}")
     return cases
 
@@ -245,19 +300,44 @@ def main(argv: list[str] | None = None) -> int:
     """缺少记录、硬失败和统计回归使用非零退出码。"""
     parser = argparse.ArgumentParser(description="调研 Agent 评测与合成轨迹重评")
     parser.add_argument("--case", help="只评估指定用例，缺少其录制会记为未判定")
-    parser.add_argument("--dataset", choices=["synthetic"], help="只运行固定合成证据用例，须同时提供 --replay")
-    parser.add_argument("--cases-file", type=Path, metavar="PATH",
-                        help="任务绑定的完整用例文件（JSON，含 cases 数组）")
+    parser.add_argument(
+        "--dataset", choices=["synthetic"], help="只运行固定合成证据用例，须同时提供 --replay"
+    )
+    parser.add_argument(
+        "--cases-file",
+        type=Path,
+        metavar="PATH",
+        help="任务绑定的完整用例文件（JSON，含 cases 数组）",
+    )
     parser.add_argument("--dataset-version", help="报告归属的数据集版本；任务执行必须显式指定")
-    parser.add_argument("--replay", type=Path, metavar="PATH", help="读取合成 JSON 执行记录进行重评")
-    parser.add_argument("--compare", type=Path, metavar="REPORT", help="与同来源、同裁判的已有 Agent 报告逐例比较")
-    parser.add_argument("--counterexamples", type=Path, metavar="PATH", help="在合成回放上重现指定反例，每次只改一项观测")
-    parser.add_argument("--publish", nargs=2, metavar=("TENANT_ID", "OWNER_ID"), help="在已配置的工作台数据库归档本次结果")
+    parser.add_argument(
+        "--replay", type=Path, metavar="PATH", help="读取合成 JSON 执行记录进行重评"
+    )
+    parser.add_argument(
+        "--compare", type=Path, metavar="REPORT", help="与同来源、同裁判的已有 Agent 报告逐例比较"
+    )
+    parser.add_argument(
+        "--counterexamples",
+        type=Path,
+        metavar="PATH",
+        help="在合成回放上重现指定反例，每次只改一项观测",
+    )
+    parser.add_argument(
+        "--publish",
+        nargs=2,
+        metavar=("TENANT_ID", "OWNER_ID"),
+        help="在已配置的工作台数据库归档本次结果",
+    )
     parser.add_argument("--output-dir", type=Path, help="报告目录，合成重评另存于其子目录")
     parser.add_argument("--progress-jsonl", type=Path, help="运行进度 JSONL，供评测任务面板轮询")
-    parser.add_argument("--trials", type=int, default=1, help="每个用例重复 trial 数（仅 live；用于 pass@k/pass^k）")
-    parser.add_argument("--include-heldout", action="store_true",
-                        help="纳入 heldout 留出集（仅发布前复核；也可用 ECOM_EVAL_INCLUDE_HELDOUT=1）")
+    parser.add_argument(
+        "--trials", type=int, default=1, help="每个用例重复 trial 数（仅 live；用于 pass@k/pass^k）"
+    )
+    parser.add_argument(
+        "--include-heldout",
+        action="store_true",
+        help="纳入 heldout 留出集（仅发布前复核；也可用 ECOM_EVAL_INCLUDE_HELDOUT=1）",
+    )
     args = parser.parse_args(argv)
     if args.dataset and args.replay is None:
         parser.error("合成数据集需要 --replay 执行记录")
@@ -275,9 +355,13 @@ def main(argv: list[str] | None = None) -> int:
     if args.case:
         selected = [case for case in selected if case["id"] == args.case]
     if args.dataset:
-        selected = [case for case in selected if case.get("execution_mode") == "synthetic_trace_regrade"]
+        selected = [
+            case for case in selected if case.get("execution_mode") == "synthetic_trace_regrade"
+        ]
     elif args.replay is None and args.case is None:
-        selected = [case for case in selected if case.get("execution_mode") != "synthetic_trace_regrade"]
+        selected = [
+            case for case in selected if case.get("execution_mode") != "synthetic_trace_regrade"
+        ]
     include_heldout = args.include_heldout or os.environ.get("ECOM_EVAL_INCLUDE_HELDOUT") == "1"
     selected = filter_heldout(selected, include_heldout)
     if not selected:
@@ -288,9 +372,12 @@ def main(argv: list[str] | None = None) -> int:
             args.progress_jsonl.write_text("", encoding="utf-8")
             os.environ["ECOM_EVAL_PROGRESS_FILE"] = str(args.progress_jsonl)
         report = run_agent_evaluations(
-            selected, replay_file=args.replay,
-            reports_dir=args.output_dir, catalog=catalog,
-            compare_file=args.compare, counterexamples_file=args.counterexamples,
+            selected,
+            replay_file=args.replay,
+            reports_dir=args.output_dir,
+            catalog=catalog,
+            compare_file=args.compare,
+            counterexamples_file=args.counterexamples,
             publish_to=tuple(args.publish) if args.publish else None,
             trials=args.trials,
             dataset_version=args.dataset_version,

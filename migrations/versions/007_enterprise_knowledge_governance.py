@@ -1,4 +1,5 @@
 """增加企业知识文档时效与渠道分类字段、问答反馈表及知识缺口治理表。"""
+
 from __future__ import annotations
 
 from alembic import op

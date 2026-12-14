@@ -3,16 +3,16 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 import pytest
-
 from evals import runtime_snapshot
 from evals.agent_eval.contracts import REPORT_SCHEMA_VERSION
 from evals.agent_eval.reporting import group_metrics
 from evals.center import datasets, publish, rag_projection
 from scripts.validate_eval_datasets import main as validator_main, refresh
+
 from taozhi.domain import evaluation_metrics
 
 DOCUMENTS = runtime_snapshot.DOCUMENT_MANIFEST.parent
@@ -71,7 +71,9 @@ def _write_synthetic_rag_version(
         "suites": {"rag_core": core_suite, "rag_adversarial": adv_suite},
     }
     if include_corpus_sha:
-        descriptor["source_corpus_sha256"] = runtime_snapshot.corpus_sha256(DOCUMENTS / "manifest.json")
+        descriptor["source_corpus_sha256"] = runtime_snapshot.corpus_sha256(
+            DOCUMENTS / "manifest.json"
+        )
     (target / "dataset.json").write_text(
         json.dumps(descriptor, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
@@ -82,8 +84,14 @@ def _write_synthetic_rag_version(
 def test_validator_supports_multiple_versions_and_generates_dataset_ids(tmp_path: Path) -> None:
     """验证器应支持多版本合成目录并自动写入与校验显式 dataset_id。"""
     rows = _sample_rag_rows(2)
-    v1_rows = [{**row, "case_id": f"V1-{idx}", "question": f"v1 {row['question']}"} for idx, row in enumerate(rows, 1)]
-    v2_rows = [{**row, "case_id": f"V2-{idx}", "question": f"v2 {row['question']}"} for idx, row in enumerate(rows, 1)]
+    v1_rows = [
+        {**row, "case_id": f"V1-{idx}", "question": f"v1 {row['question']}"}
+        for idx, row in enumerate(rows, 1)
+    ]
+    v2_rows = [
+        {**row, "case_id": f"V2-{idx}", "question": f"v2 {row['question']}"}
+        for idx, row in enumerate(rows, 1)
+    ]
 
     _write_synthetic_rag_version(tmp_path, "rag_v1", v1_rows, include_corpus_sha=False)
     _write_synthetic_rag_version(
@@ -167,7 +175,9 @@ def test_runtime_snapshot_and_datasets_expose_explicit_id_and_corpus_sha(
 
     custom_meta = runtime_snapshot.dataset_meta("rag_core", "rag_v2_20261210")
     assert custom_meta["dataset_id"] == "explicit-rag-v2-core"
-    assert custom_meta["source_corpus_sha256"] == runtime_snapshot.corpus_sha256(DOCUMENTS / "manifest.json")
+    assert custom_meta["source_corpus_sha256"] == runtime_snapshot.corpus_sha256(
+        DOCUMENTS / "manifest.json"
+    )
     assert datasets.dataset_id("rag_v2_20261210", "rag_core") == "explicit-rag-v2-core"
     with pytest.raises(ValueError):
         datasets.dataset_id("arbitrary_missing_ver", "rag_core")
@@ -176,32 +186,47 @@ def test_runtime_snapshot_and_datasets_expose_explicit_id_and_corpus_sha(
 def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
     """验证 RAG 与 Agent 入库投影包含 metric_schema_version、分面字段与数值指标得分。"""
     rag_ver = runtime_snapshot.current_dataset_version("rag")
-    rag_fields = {**datasets.dataset_fields(rag_ver, "rag_core"), "_verified": True, "_catalog_version": rag_ver}
+    rag_fields = {
+        **datasets.dataset_fields(rag_ver, "rag_core"),
+        "_verified": True,
+        "_catalog_version": rag_ver,
+    }
     sample_row = _sample_rag_rows(1)[0]
     rag_raw = {
         "at": "2026-12-10 08:00:00",
         "git": "abc1234",
         "schema_version": 1,
         "retrieval": {
-            "per_case": [{
-                "case_id": sample_row["case_id"],
-                "question": sample_row["question"],
-                "category": sample_row["category"],
-                "expected_document_ids": sample_row["expected_documents"],
-                "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 1.0, "ndcg@8": 0.9},
-                "retrieved": [],
-            }],
+            "per_case": [
+                {
+                    "case_id": sample_row["case_id"],
+                    "question": sample_row["question"],
+                    "category": sample_row["category"],
+                    "expected_document_ids": sample_row["expected_documents"],
+                    "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 1.0, "ndcg@8": 0.9},
+                    "retrieved": [],
+                }
+            ],
         },
         "behavior": {
             "pass_rate": 1.0,
-            "detail": [{
-                "id": sample_row["case_id"],
-                "pass": True,
-                "why": "ok",
-                "ragas": {"answer_relevance": 0.91, "context_relevance": 0.85, "faithfulness": 0.94},
-            }],
+            "detail": [
+                {
+                    "id": sample_row["case_id"],
+                    "pass": True,
+                    "why": "ok",
+                    "ragas": {
+                        "answer_relevance": 0.91,
+                        "context_relevance": 0.85,
+                        "faithfulness": 0.94,
+                    },
+                }
+            ],
         },
-        "six_metrics": {"latency_e2e_s": {"p50": 1.2, "p95": 2.4}, "token_cost": {"total_tokens": 300}},
+        "six_metrics": {
+            "latency_e2e_s": {"p50": 1.2, "p95": 2.4},
+            "token_cost": {"total_tokens": 300},
+        },
     }
     rag_run, rag_rows = rag_projection.project_rag_report(
         rag_raw,
@@ -245,21 +270,23 @@ def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
         },
         "gate": {"passed": False},
         "metrics": {**group_metrics([]), "selected": 1, "unassessable": 1},
-        "case_results": [{
-            "case_id": "SYN-UNASSESSABLE",
-            "case_sha256": "c" * 64,
-            "suite": "regression",
-            "status": "unassessable",
-            "score": None,
-            "hard_failure": False,
-            "expectation_notes": [],
-            "expected_tools": [],
-            "forbidden_tools": [],
-            "expected_parameters": [],
-            "steps": None,
-            "steps_complete": None,
-            "verdicts": [],
-        }],
+        "case_results": [
+            {
+                "case_id": "SYN-UNASSESSABLE",
+                "case_sha256": "c" * 64,
+                "suite": "regression",
+                "status": "unassessable",
+                "score": None,
+                "hard_failure": False,
+                "expectation_notes": [],
+                "expected_tools": [],
+                "forbidden_tools": [],
+                "expected_parameters": [],
+                "steps": None,
+                "steps_complete": None,
+                "verdicts": [],
+            }
+        ],
     }
     agent_run, agent_rows = publish._agent_report(agent_raw)
     assert agent_run["metric_schema_version"] == evaluation_metrics.SCHEMA_VERSION

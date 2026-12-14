@@ -1,4 +1,5 @@
 """知识问答查询规划节点：上下文指代消解、复合子查询拆解与快路径判断。"""
+
 from __future__ import annotations
 
 import json
@@ -23,8 +24,13 @@ from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
-from taozhi.domain.question_context import extract_explicit_titles, extract_metadata_filters, refers_to_previous_question
+from taozhi.domain.question_context import (
+    extract_explicit_titles,
+    extract_metadata_filters,
+    refers_to_previous_question,
+)
 from taozhi.domain.rag_verification import fact_subjects
+
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
@@ -34,7 +40,9 @@ _PROCEDURAL_RE = re.compile(r"步骤|流程|如何操作|怎么操作|故障排�
 _POLICY_RE = re.compile(r"退货|退款|保修|质保|制度|政策|违规|违禁|赔偿|条款")
 _DEFINITION_RE = re.compile(r"什么是|什么叫|的定义|的含义|是什么意思")
 _FINANCE_RE = re.compile(r"财务|毛利|利润|成本|底价|结算|对账|分摊|账期")
-_NON_FINANCE_RE = re.compile(r"切幅|尺寸|规格|参数|型号|兼容|适配|保修|质保|退货|退款|发货|交期|操作")
+_NON_FINANCE_RE = re.compile(
+    r"切幅|尺寸|规格|参数|型号|兼容|适配|保修|质保|退货|退款|发货|交期|操作"
+)
 
 
 class QueryPlanOutput(BaseModel):
@@ -97,9 +105,16 @@ def plan_query(state: State) -> dict:
 
     settings = taozhi_config.get_settings()
     cfg = taozhi_config.load_config()
-    external_allowed = bool((job.get("payload") or {}).get("allow_external", True)) and int(job.get("input_level", 1)) < 3
+    external_allowed = (
+        bool((job.get("payload") or {}).get("allow_external", True))
+        and int(job.get("input_level", 1)) < 3
+    )
 
-    if settings.has_llm and external_allowed and _needs_llm_plan(question, entities, needs_multi_hop):
+    if (
+        settings.has_llm
+        and external_allowed
+        and _needs_llm_plan(question, entities, needs_multi_hop)
+    ):
         tasks = get_rag_ports().tasks
         data = get_rag_ports().data
         prior_text = ""
@@ -115,7 +130,12 @@ def plan_query(state: State) -> dict:
                         (job["created_at"], job["id"]),
                         None,
                     )
-                    if prev and prev.get("question") and (prev.get("allow_external") is True) and int(prev.get("input_level", 1)) < 3:
+                    if (
+                        prev
+                        and prev.get("question")
+                        and (prev.get("allow_external") is True)
+                        and int(prev.get("input_level", 1)) < 3
+                    ):
                         prior_text = str(prev["question"])
                 if conversation_id:
                     digest = get_conversation_memory().load_digest(conn, principal, conversation_id)
@@ -123,7 +143,10 @@ def plan_query(state: State) -> dict:
                         profile = token_profile(settings)
                         digest_text = render_digest(
                             digest,
-                            max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
+                            max_chars=int(
+                                settings.context_conversation_digest_tokens
+                                / max(profile.cjk_weight, 0.01)
+                            ),
                         )
         except Exception as exc:
             telemetry.record_diagnostic("context.plan_query", "skipped", exc)
@@ -135,7 +158,9 @@ def plan_query(state: State) -> dict:
                 authorized_running_task(c, state, external=True)
                 current = tasks.lock_running_job(c, state["job_id"], state["run_version"])
                 if tasks.count_model_calls(c, state["job_id"]) < int(cfg.max_model_calls):
-                    call_id = tasks.insert_model_call(c, current["tenant_id"], state["job_id"], "rag.planner")
+                    call_id = tasks.insert_model_call(
+                        c, current["tenant_id"], state["job_id"], "rag.planner"
+                    )
                     can_call = True
         except Exception as exc:
             telemetry.record_diagnostic("rag.planner", "skipped", exc)
@@ -153,13 +178,22 @@ def plan_query(state: State) -> dict:
             with usage_scope() as planner_usage:
                 try:
                     raw = get_rag_ports().model.chat_json(
-                        [{"role": "user", "content": json.dumps(prompt_payload, ensure_ascii=False)}],
+                        [
+                            {
+                                "role": "user",
+                                "content": json.dumps(prompt_payload, ensure_ascii=False),
+                            }
+                        ],
                         schema=QueryPlanOutput,
                         tier="fast",
                         system=system or "",
                         max_tokens=512,
                     )
-                    parsed = raw.model_dump() if isinstance(raw, QueryPlanOutput) else QueryPlanOutput(**raw).model_dump()
+                    parsed = (
+                        raw.model_dump()
+                        if isinstance(raw, QueryPlanOutput)
+                        else QueryPlanOutput(**raw).model_dump()
+                    )
                     sub_queries = [q.strip() for q in parsed["sub_queries"] if q and q.strip()][:3]
                     if sub_queries:
                         plan.update(
@@ -176,27 +210,34 @@ def plan_query(state: State) -> dict:
             usage_totals = planner_usage.to_dict()
             model_calls = 1
             token_usage = merge_token_usage(token_usage, "rag.planner", usage_totals)
-            usage_records.append({"role": "rag.planner", "elapsed_ms": elapsed, "outcome": outcome, **usage_totals})
+            usage_records.append(
+                {"role": "rag.planner", "elapsed_ms": elapsed, "outcome": outcome, **usage_totals}
+            )
             if call_id:
                 try:
                     with tasks.connection() as c:
                         tasks.update_model_call(
-                            c, call_id, elapsed, usage_totals["prompt_tokens"], usage_totals["completion_tokens"], outcome,
+                            c,
+                            call_id,
+                            elapsed,
+                            usage_totals["prompt_tokens"],
+                            usage_totals["completion_tokens"],
+                            outcome,
                         )
                 except Exception as exc:
                     telemetry.record_diagnostic("storage.write", "skipped", exc)
 
-    return dict(
-        question=question,
-        conversation_id=conversation_id,
-        query_plan=plan,
-        model_calls=model_calls,
-        missing=[],
-        sources=[],
-        usage=usage_records,
-        input_level=job["input_level"],
-        timing={},
-        degraded={},
-        token_usage=token_usage,
-        phase=RagPhase.QUERY_PLANNED.value,
-    )
+    return {
+        "question": question,
+        "conversation_id": conversation_id,
+        "query_plan": plan,
+        "model_calls": model_calls,
+        "missing": [],
+        "sources": [],
+        "usage": usage_records,
+        "input_level": job["input_level"],
+        "timing": {},
+        "degraded": {},
+        "token_usage": token_usage,
+        "phase": RagPhase.QUERY_PLANNED.value,
+    }

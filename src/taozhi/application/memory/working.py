@@ -1,8 +1,10 @@
 """调研任务的工作记忆：目标、步骤进度、计划、决策、已完成任务与证据索引。"""
+
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 _STEP_STATUSES = ("pending", "in_progress", "completed")
 _STEP_MARKERS = {"completed": "[✓]", "in_progress": "[→]", "pending": "[○]"}
@@ -122,7 +124,7 @@ class WorkingMemory:
     evidence_index: list[dict] = field(default_factory=list)
 
     @classmethod
-    def from_dict(cls, raw: Mapping[str, Any] | None) -> "WorkingMemory":
+    def from_dict(cls, raw: Mapping[str, Any] | None) -> WorkingMemory:
         """从检查点字典恢复工作记忆；缺字段按空值处理。"""
         data = dict(raw or {})
         return cls(
@@ -133,7 +135,11 @@ class WorkingMemory:
             completed_tasks=[str(item) for item in (data.get("completed_tasks") or []) if item],
             open_questions=[str(item) for item in (data.get("open_questions") or []) if item],
             steering=[str(item) for item in (data.get("steering") or []) if item],
-            evidence_index=[dict(item) for item in (data.get("evidence_index") or []) if isinstance(item, Mapping)],
+            evidence_index=[
+                dict(item)
+                for item in (data.get("evidence_index") or [])
+                if isinstance(item, Mapping)
+            ],
         )
 
     def to_dict(self) -> dict:
@@ -190,12 +196,14 @@ class WorkingMemory:
             evidence_id = str(item.get("evidence_id") or "")
             if not evidence_id:
                 continue
-            index.append({
-                "evidence_id": evidence_id,
-                "role": str(item.get("role") or ""),
-                "channel": str(item.get("channel") or ""),
-                "status": str(item.get("status") or ""),
-            })
+            index.append(
+                {
+                    "evidence_id": evidence_id,
+                    "role": str(item.get("role") or ""),
+                    "channel": str(item.get("channel") or ""),
+                    "status": str(item.get("status") or ""),
+                }
+            )
         if index:
             self.evidence_index = index
 

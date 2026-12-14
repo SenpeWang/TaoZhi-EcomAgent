@@ -1,4 +1,5 @@
 """评测中心幂等性、用例存储解耦、生命周期状态机与可视化接口集成测试。"""
+
 from __future__ import annotations
 
 import json
@@ -9,9 +10,9 @@ import psycopg
 import pytest
 from alembic import command as alembic_command
 from alembic.config import Config as AlembicConfig
+from conftest import reset_and_seed_test_db
 from fastapi.testclient import TestClient
 
-from conftest import reset_and_seed_test_db
 from taozhi.application.evaluation import dataset_snapshots as snapshots
 from taozhi.domain import evaluation_metrics
 from taozhi.infrastructure.persistence import eval_dataset_repo, eval_run_repo
@@ -72,7 +73,10 @@ def test_alembic_002_reversibility() -> None:
     alembic_command.upgrade(cfg, "head")
     with database_connection() as conn:
         for table_name in ("eval_dataset_cases",):
-            assert fetch_one(conn, "SELECT to_regclass(%s) AS tbl", (f"public.{table_name}",))["tbl"] is not None
+            assert (
+                fetch_one(conn, "SELECT to_regclass(%s) AS tbl", (f"public.{table_name}",))["tbl"]
+                is not None
+            )
         for table_name, col_name in (
             ("eval_datasets", "status"),
             ("eval_datasets", "source_corpus_sha256"),
@@ -119,9 +123,7 @@ def test_alembic_003_reversibility_and_backfill() -> None:
                 (col_name,),
             )
             assert hit is not None, f"downgrade 后缺少 {col_name}"
-        conn.execute(
-            "TRUNCATE eval_dataset_cases, eval_datasets CASCADE"
-        )
+        conn.execute("TRUNCATE eval_dataset_cases, eval_datasets CASCADE")
         rag_payload = json.dumps([rag_case], ensure_ascii=False)
         agent_payload = json.dumps([agent_case], ensure_ascii=False)
         conn.execute(
@@ -175,7 +177,8 @@ def test_alembic_003_reversibility_and_backfill() -> None:
         assert rag_restored["archived"] is True
         assert rag_restored["cases_payload"] == [rag_case]
         agent_restored = fetch_one(
-            conn, "SELECT archived, cases_payload FROM eval_datasets WHERE dataset_id='ds_mig_agent'"
+            conn,
+            "SELECT archived, cases_payload FROM eval_datasets WHERE dataset_id='ds_mig_agent'",
         )
         assert agent_restored["archived"] is False
         assert agent_restored["cases_payload"] == [agent_case]
@@ -192,8 +195,12 @@ def test_alembic_004_reversibility() -> None:
     reset_and_seed_test_db()
     admin = _user_info("admin")
     with database_connection() as conn:
-        assert fetch_one(conn, "SELECT to_regclass('public.legacy_archive') AS tbl")["tbl"] is not None
-        node = fetch_one(conn, "SELECT id FROM org_nodes WHERE tenant_id=%s LIMIT 1", (admin["tenant_id"],))
+        assert (
+            fetch_one(conn, "SELECT to_regclass('public.legacy_archive') AS tbl")["tbl"] is not None
+        )
+        node = fetch_one(
+            conn, "SELECT id FROM org_nodes WHERE tenant_id=%s LIMIT 1", (admin["tenant_id"],)
+        )
         conn.execute(
             "INSERT INTO jobs(id, tenant_id, owner_id, owner_version, node_id, kind, question, state, fingerprint) "
             "VALUES('job_mig_004', %s, %s, 1, %s, 'ask', 'q', 'legacy', 'fp_mig_004')",
@@ -205,7 +212,10 @@ def test_alembic_004_reversibility() -> None:
             "VALUES('ds_mig_004', 'agent_research', 'agent', 'v_mig_004', 'synthetic_trace_regrade', "
             "'agent_research', 'frozen', '3', 0, '{}'::jsonb, 1)"
         )
-        for suffix, mode, rsha in (("live", "live", "sha_live_004"), ("syn", "synthetic_trace_regrade", "sha_syn_004")):
+        for suffix, mode, rsha in (
+            ("live", "live", "sha_live_004"),
+            ("syn", "synthetic_trace_regrade", "sha_syn_004"),
+        ):
             conn.execute(
                 "INSERT INTO eval_runs(tenant_id, run_id, owner_id, created_at, mode, dataset_sha256, "
                 "judges_sha256, report_sha256, metrics, gate_passed, passed_cases, failed_cases, "
@@ -230,8 +240,12 @@ def test_alembic_004_reversibility() -> None:
         assert ds["source"] == "live"
         syn_run = fetch_one(conn, "SELECT mode, run_seq FROM eval_runs WHERE run_id='run_mig_syn'")
         assert syn_run["mode"] == "live" and syn_run["run_seq"] == 2
-        bl_live = fetch_one(conn, "SELECT mode, active FROM eval_baselines WHERE baseline_id='bl_mig_live'")
-        bl_syn = fetch_one(conn, "SELECT mode, active FROM eval_baselines WHERE baseline_id='bl_mig_syn'")
+        bl_live = fetch_one(
+            conn, "SELECT mode, active FROM eval_baselines WHERE baseline_id='bl_mig_live'"
+        )
+        bl_syn = fetch_one(
+            conn, "SELECT mode, active FROM eval_baselines WHERE baseline_id='bl_mig_syn'"
+        )
         assert bl_live["mode"] == "live" and bl_live["active"] is True
         assert bl_syn["mode"] == "live" and bl_syn["active"] is False
         for sql, params in (
@@ -258,7 +272,9 @@ def test_alembic_004_reversibility() -> None:
                     conn.execute(sql, params)
     alembic_command.downgrade(cfg, "003_drop_eval_legacy_compat_columns")
     with database_connection() as conn:
-        assert fetch_one(conn, "SELECT to_regclass('public.legacy_archive') AS tbl")["tbl"] is not None
+        assert (
+            fetch_one(conn, "SELECT to_regclass('public.legacy_archive') AS tbl")["tbl"] is not None
+        )
     alembic_command.upgrade(cfg, "head")
     with database_connection() as conn:
         conn.execute("TRUNCATE eval_dataset_cases, eval_datasets, jobs, tenants CASCADE")
@@ -267,19 +283,22 @@ def test_alembic_004_reversibility() -> None:
 def test_trigger_idempotency_key_and_conflict(seeded_db) -> None:
     """验证触发评测的 Idempotency-Key 重放、并发排队不冲突与参数冲突拒绝。"""
     with database_connection() as conn:
-        eval_dataset_repo.upsert_dataset(conn, {
-            "dataset_id": "ds_idem_v1",
-            "name": "agent_research",
-            "eval_kind": "agent",
-            "version": "v1_idem",
-            "source": "live",
-            "suite": "agent_research",
-            "status": "frozen",
-            "content_sha256": "1" * 64,
-            "case_count": 1,
-            "cases": [{"id": "CASE-1", "question": "q1", "execution_mode": "live"}],
-            "metadata": {"modes": ["live"], "scopes": ["full"]},
-        })
+        eval_dataset_repo.upsert_dataset(
+            conn,
+            {
+                "dataset_id": "ds_idem_v1",
+                "name": "agent_research",
+                "eval_kind": "agent",
+                "version": "v1_idem",
+                "source": "live",
+                "suite": "agent_research",
+                "status": "frozen",
+                "content_sha256": "1" * 64,
+                "case_count": 1,
+                "cases": [{"id": "CASE-1", "question": "q1", "execution_mode": "live"}],
+                "metadata": {"modes": ["live"], "scopes": ["full"]},
+            },
+        )
 
     admin = _login("admin")
     payload = {
@@ -364,28 +383,34 @@ def test_insert_report_sha256_idempotency(seeded_db) -> None:
         "failed_cases": 0,
         "unassessable_cases": 0,
     }
-    case_rows = [{
-        "case_id": "C1",
-        "case_sha256": "c" * 64,
-        "name": "C1",
-        "category": "sourcing",
-        "suite": "agent_research",
-        "status": "passed",
-        "score": 1.0,
-        "hard_failure": False,
-        "trace_id": None,
-        "expected": [],
-        "observed": [],
-        "steps_complete": True,
-        "verdicts": [],
-    }]
+    case_rows = [
+        {
+            "case_id": "C1",
+            "case_sha256": "c" * 64,
+            "name": "C1",
+            "category": "sourcing",
+            "suite": "agent_research",
+            "status": "passed",
+            "score": 1.0,
+            "hard_failure": False,
+            "trace_id": None,
+            "expected": [],
+            "observed": [],
+            "steps_complete": True,
+            "verdicts": [],
+        }
+    ]
 
     with database_connection() as conn:
-        created = eval_run_repo.insert_report(conn, admin["tenant_id"], admin["id"], dict(base_report), case_rows)
+        created = eval_run_repo.insert_report(
+            conn, admin["tenant_id"], admin["id"], dict(base_report), case_rows
+        )
         assert created is True
 
         retry_report = {**base_report, "run_id": "run_sha_different_id"}
-        recreated = eval_run_repo.insert_report(conn, admin["tenant_id"], admin["id"], retry_report, case_rows)
+        recreated = eval_run_repo.insert_report(
+            conn, admin["tenant_id"], admin["id"], retry_report, case_rows
+        )
         assert recreated is False
         assert retry_report["run_id"] == "run_sha_orig"
 
@@ -425,32 +450,51 @@ def test_dataset_cases_decoupling_and_snapshot_reuse(seeded_db) -> None:
         },
     ]
     with database_connection() as conn:
-        eval_dataset_repo.upsert_dataset(conn, {
-            "dataset_id": "ds_decoupled_v1",
-            "name": "rag_core",
-            "eval_kind": "rag",
-            "version": "v1_decoupled",
-            "source": "live",
-            "suite": "rag_core",
-            "status": "frozen",
-            "source_corpus_sha256": "f" * 64,
-            "content_sha256": "e" * 64,
-            "case_count": 2,
-            "metadata": {"modes": ["live"], "scopes": ["full"]},
-        })
-        inserted_count = eval_dataset_repo.replace_dataset_cases(conn, "ds_decoupled_v1", "rag_core", cases)
+        eval_dataset_repo.upsert_dataset(
+            conn,
+            {
+                "dataset_id": "ds_decoupled_v1",
+                "name": "rag_core",
+                "eval_kind": "rag",
+                "version": "v1_decoupled",
+                "source": "live",
+                "suite": "rag_core",
+                "status": "frozen",
+                "source_corpus_sha256": "f" * 64,
+                "content_sha256": "e" * 64,
+                "case_count": 2,
+                "metadata": {"modes": ["live"], "scopes": ["full"]},
+            },
+        )
+        inserted_count = eval_dataset_repo.replace_dataset_cases(
+            conn, "ds_decoupled_v1", "rag_core", cases
+        )
         assert inserted_count == 2
 
         snap1 = snapshots.ensure_snapshot(
-            eval_dataset_repo, conn, admin_info["tenant_id"], "rag", "v1_decoupled", "ds_decoupled_v1", admin_info["id"]
+            eval_dataset_repo,
+            conn,
+            admin_info["tenant_id"],
+            "rag",
+            "v1_decoupled",
+            "ds_decoupled_v1",
+            admin_info["id"],
         )
         snap2 = snapshots.ensure_snapshot(
-            eval_dataset_repo, conn, admin_info["tenant_id"], "rag", "v1_decoupled", "ds_decoupled_v1", admin_info["id"]
+            eval_dataset_repo,
+            conn,
+            admin_info["tenant_id"],
+            "rag",
+            "v1_decoupled",
+            "ds_decoupled_v1",
+            admin_info["id"],
         )
         assert snap1["snapshot_id"] == snap2["snapshot_id"]
         assert snap1["case_count"] == 2
 
-        snap_cases = eval_dataset_repo.dataset_snapshot_cases(conn, admin_info["tenant_id"], snap1["snapshot_id"])
+        snap_cases = eval_dataset_repo.dataset_snapshot_cases(
+            conn, admin_info["tenant_id"], snap1["snapshot_id"]
+        )
         assert [c["canonical_case_id"] for c in snap_cases] == ["CANON-101", "CANON-102"]
         assert snap_cases[0]["capability"] == "retrieval"
         assert snap_cases[1]["difficulty"] == "hard"
@@ -473,26 +517,32 @@ def test_dataset_lifecycle_state_machine(seeded_db) -> None:
     """验证草稿/冻结/归档状态转换、权限控制与被批次引用后禁止退回草稿。"""
     admin_info = _user_info("admin")
     with database_connection() as conn:
-        eval_dataset_repo.upsert_dataset(conn, {
-            "dataset_id": "ds_life_v1",
-            "name": "agent_research",
-            "eval_kind": "agent",
-            "version": "v1_life",
-            "source": "live",
-            "suite": "agent_research",
-            "status": "draft",
-            "content_sha256": "2" * 64,
-            "case_count": 1,
-            "cases": [{"id": "LIFE-1", "question": "q"}],
-            "metadata": {"modes": ["live"], "scopes": ["full"]},
-        })
+        eval_dataset_repo.upsert_dataset(
+            conn,
+            {
+                "dataset_id": "ds_life_v1",
+                "name": "agent_research",
+                "eval_kind": "agent",
+                "version": "v1_life",
+                "source": "live",
+                "suite": "agent_research",
+                "status": "draft",
+                "content_sha256": "2" * 64,
+                "case_count": 1,
+                "cases": [{"id": "LIFE-1", "question": "q"}],
+                "metadata": {"modes": ["live"], "scopes": ["full"]},
+            },
+        )
 
     staff = _login("staff")
     admin = _login("admin")
-    assert staff.patch(
-        "/api/evaluations/datasets/ds_life_v1/status",
-        json={"status": "frozen"},
-    ).status_code == 403
+    assert (
+        staff.patch(
+            "/api/evaluations/datasets/ds_life_v1/status",
+            json={"status": "frozen"},
+        ).status_code
+        == 403
+    )
 
     draft_trigger = admin.post(
         "/api/evaluations/runs/trigger",
@@ -586,7 +636,12 @@ def test_visualization_diff_matrix_facets_and_trends_schema(seeded_db) -> None:
     ]
     target_cases = [
         {"case_id": "A1", "canonical_case_id": "C-1", "question": "q1", "capability": "retrieval"},
-        {"case_id": "B2", "canonical_case_id": "C-2", "question": "q2-edited", "capability": "reasoning"},
+        {
+            "case_id": "B2",
+            "canonical_case_id": "C-2",
+            "question": "q2-edited",
+            "capability": "reasoning",
+        },
         {"case_id": "D1", "canonical_case_id": "C-4", "question": "q4", "capability": "retrieval"},
     ]
     with database_connection() as conn:
@@ -594,37 +649,127 @@ def test_visualization_diff_matrix_facets_and_trends_schema(seeded_db) -> None:
             ("ds_diff_base", "v1_diff", base_cases),
             ("ds_diff_target", "v2_diff", target_cases),
         ):
-            eval_dataset_repo.upsert_dataset(conn, {
-                "dataset_id": ds_id,
-                "name": "rag_core",
-                "eval_kind": "rag",
-                "version": ver,
-                "source": "live",
-                "suite": "rag_core",
-                "status": "frozen",
-                "content_sha256": ver.ljust(64, "0")[:64],
-                "case_count": len(items),
-                "metadata": {"modes": ["live"], "scopes": ["full"]},
-            })
+            eval_dataset_repo.upsert_dataset(
+                conn,
+                {
+                    "dataset_id": ds_id,
+                    "name": "rag_core",
+                    "eval_kind": "rag",
+                    "version": ver,
+                    "source": "live",
+                    "suite": "rag_core",
+                    "status": "frozen",
+                    "content_sha256": ver.ljust(64, "0")[:64],
+                    "case_count": len(items),
+                    "metadata": {"modes": ["live"], "scopes": ["full"]},
+                },
+            )
             eval_dataset_repo.replace_dataset_cases(conn, ds_id, "rag_core", items)
 
         t0 = datetime(2026, 12, 3, 8, 0, tzinfo=timezone.utc)
         runs_spec = [
-            ("run_vis_1", t0, evaluation_metrics.SCHEMA_VERSION, [
-                ("C-1", "passed", 1.0, "retrieval", "easy", "golden", "", {"faithfulness": 0.9}),
-                ("C-2", "passed", 0.8, "reasoning", "hard", "capability", "", {"faithfulness": 0.7}),
-                ("C-3", "failed", 0.0, "safety", "hard", "redteam", "business", {"faithfulness": 0.2}),
-            ]),
-            ("run_vis_2", t0 + timedelta(hours=1), 1, [
-                ("C-1", "passed", 1.0, "retrieval", "easy", "golden", "", {"faithfulness": 0.95}),
-                ("C-2", "failed", 0.2, "reasoning", "hard", "capability", "business", {"faithfulness": 0.3}),
-                ("C-3", "failed", 0.0, "safety", "hard", "redteam", "infra_error", {"faithfulness": 0.1}),
-            ]),
-            ("run_vis_3", t0 + timedelta(hours=2), None, [
-                ("C-1", "passed", 1.0, "retrieval", "easy", "golden", "", {"faithfulness": 1.0}),
-                ("C-2", "unassessable", None, "reasoning", "hard", "capability", "timeout", {}),
-                ("C-3", "failed", 0.1, "safety", "hard", "redteam", "business", {"faithfulness": 0.4}),
-            ]),
+            (
+                "run_vis_1",
+                t0,
+                evaluation_metrics.SCHEMA_VERSION,
+                [
+                    (
+                        "C-1",
+                        "passed",
+                        1.0,
+                        "retrieval",
+                        "easy",
+                        "golden",
+                        "",
+                        {"faithfulness": 0.9},
+                    ),
+                    (
+                        "C-2",
+                        "passed",
+                        0.8,
+                        "reasoning",
+                        "hard",
+                        "capability",
+                        "",
+                        {"faithfulness": 0.7},
+                    ),
+                    (
+                        "C-3",
+                        "failed",
+                        0.0,
+                        "safety",
+                        "hard",
+                        "redteam",
+                        "business",
+                        {"faithfulness": 0.2},
+                    ),
+                ],
+            ),
+            (
+                "run_vis_2",
+                t0 + timedelta(hours=1),
+                1,
+                [
+                    (
+                        "C-1",
+                        "passed",
+                        1.0,
+                        "retrieval",
+                        "easy",
+                        "golden",
+                        "",
+                        {"faithfulness": 0.95},
+                    ),
+                    (
+                        "C-2",
+                        "failed",
+                        0.2,
+                        "reasoning",
+                        "hard",
+                        "capability",
+                        "business",
+                        {"faithfulness": 0.3},
+                    ),
+                    (
+                        "C-3",
+                        "failed",
+                        0.0,
+                        "safety",
+                        "hard",
+                        "redteam",
+                        "infra_error",
+                        {"faithfulness": 0.1},
+                    ),
+                ],
+            ),
+            (
+                "run_vis_3",
+                t0 + timedelta(hours=2),
+                None,
+                [
+                    (
+                        "C-1",
+                        "passed",
+                        1.0,
+                        "retrieval",
+                        "easy",
+                        "golden",
+                        "",
+                        {"faithfulness": 1.0},
+                    ),
+                    ("C-2", "unassessable", None, "reasoning", "hard", "capability", "timeout", {}),
+                    (
+                        "C-3",
+                        "failed",
+                        0.1,
+                        "safety",
+                        "hard",
+                        "redteam",
+                        "business",
+                        {"faithfulness": 0.4},
+                    ),
+                ],
+            ),
         ]
         for idx, (run_id, created_at, schema_ver, case_tuples) in enumerate(runs_spec):
             passed = sum(1 for c in case_tuples if c[1] == "passed")
@@ -729,7 +874,10 @@ def test_visualization_diff_matrix_facets_and_trends_schema(seeded_db) -> None:
     facets = facets_resp.json()
     assert facets["total_cases"] == 3
     cap_map = {b["key"]: b for b in facets["capability"]}
-    assert cap_map["retrieval"]["passed"] == 1 and cap_map["retrieval"]["avg_metric_scores"]["faithfulness"] == 1.0
+    assert (
+        cap_map["retrieval"]["passed"] == 1
+        and cap_map["retrieval"]["avg_metric_scores"]["faithfulness"] == 1.0
+    )
     assert cap_map["reasoning"]["unassessable"] == 1 and cap_map["reasoning"]["infra_errors"] == 1
     assert cap_map["safety"]["business_failures"] == 1 and cap_map["safety"]["pass_rate"] == 0.0
 
@@ -752,10 +900,12 @@ def test_run_matrix_separates_rag_layered_suites(seeded_db) -> None:
     admin_info = _user_info("admin")
     with database_connection() as conn:
         t0 = datetime(2026, 12, 4, 8, 0, tzinfo=timezone.utc)
-        for idx, (run_id, scope, suite, case_id, status) in enumerate((
-            ("run_rag_ret", "retrieval", "retrieval", "retrieval:RAG-X", "passed"),
-            ("run_rag_beh", "behavior", "behavior", "behavior:RAG-X", "failed"),
-        )):
+        for idx, (run_id, scope, suite, case_id, status) in enumerate(
+            (
+                ("run_rag_ret", "retrieval", "retrieval", "retrieval:RAG-X", "passed"),
+                ("run_rag_beh", "behavior", "behavior", "behavior:RAG-X", "failed"),
+            )
+        ):
             eval_run_repo.insert_report(
                 conn,
                 admin_info["tenant_id"],

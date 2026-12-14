@@ -1,4 +1,5 @@
 """验证知识问答在无内库依据时的通用能力补充与企业专有事项硬拦截。"""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -36,7 +37,13 @@ def _base_state(question: str, *, allow_external: bool = True) -> dict:
     }
 
 
-def _patch_runtime(monkeypatch, *, allow_general_knowledge: bool, allow_external: bool = True, llm_reply: str = "今天是测试日期。"):
+def _patch_runtime(
+    monkeypatch,
+    *,
+    allow_general_knowledge: bool,
+    allow_external: bool = True,
+    llm_reply: str = "今天是测试日期。",
+):
     """替换定稿阶段的配置、模型与追踪依赖并返回模型提示词列表。"""
     calls: list = []
 
@@ -57,7 +64,9 @@ def _patch_runtime(monkeypatch, *, allow_general_knowledge: bool, allow_external
             },
         ),
     )
-    monkeypatch.setattr(publication.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=True))
+    monkeypatch.setattr(
+        publication.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=True)
+    )
 
     class FakeLLM:
         """记录提示词并返回预置回复的模型桩。"""
@@ -77,7 +86,12 @@ def _patch_runtime(monkeypatch, *, allow_general_knowledge: bool, allow_external
 
 def test_finalize_uses_general_knowledge_only_when_allowed_and_non_enterprise(monkeypatch) -> None:
     """验证仅在允许且非企业问题时用通用知识作答，并标注与企业资料无关。"""
-    calls = _patch_runtime(monkeypatch, allow_general_knowledge=True, allow_external=True, llm_reply="今天是 2026 年 11 月 23 日。")
+    calls = _patch_runtime(
+        monkeypatch,
+        allow_general_knowledge=True,
+        allow_external=True,
+        llm_reply="今天是 2026 年 11 月 23 日。",
+    )
     out = publication.verify_and_finalize(_base_state("今天是什么日期？"))
 
     assert len(calls) == 1
@@ -99,7 +113,9 @@ def test_finalize_uses_general_knowledge_only_when_allowed_and_non_enterprise(mo
     assert built["specialists"] == []
 
 
-def test_finalize_still_refuses_enterprise_question_even_with_general_knowledge(monkeypatch) -> None:
+def test_finalize_still_refuses_enterprise_question_even_with_general_knowledge(
+    monkeypatch,
+) -> None:
     """验证企业问题即使开启通用知识也硬阻断且不调用模型。"""
     calls = _patch_runtime(monkeypatch, allow_general_knowledge=True, allow_external=True)
     out = publication.verify_and_finalize(_base_state("本店退货运费怎么算？"))

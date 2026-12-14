@@ -1,4 +1,5 @@
 """Worker 运行期接口：任务守护进程只依赖该最小契约。"""
+
 from __future__ import annotations
 
 from typing import Any, Protocol

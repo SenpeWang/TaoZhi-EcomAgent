@@ -1,4 +1,5 @@
 """RAG 评测断点续跑、失败重跑与错误分类单元测试（全离线桩实现）。"""
+
 from __future__ import annotations
 
 import json
@@ -8,12 +9,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-
-from evals.rag_eval import behavior as rag_behavior
-from evals.rag_eval import checkpoint as ckpt_mod
-from evals.rag_eval import client as rag_client
-from evals.rag_eval import ragas_eval
-from evals.rag_eval import retrieval as rag_retrieval
+from evals.rag_eval import (
+    behavior as rag_behavior,
+    client as rag_client,
+    ragas_eval,
+    retrieval as rag_retrieval,
+)
 from evals.rag_eval.checkpoint import (
     CheckpointStore,
     failed_behavior_ids,
@@ -237,7 +238,10 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
         return {
             "n": len(samples),
             "per_case": per_case,
-            "summary": {key: {"n": len(samples), "mean": 0.9, "ci95_low": None, "ci95_high": None} for key in RAGAS_METRIC_KEYS},
+            "summary": {
+                key: {"n": len(samples), "mean": 0.9, "ci95_low": None, "ci95_high": None}
+                for key in RAGAS_METRIC_KEYS
+            },
         }
 
     monkeypatch.setattr(ragas_eval, "evaluate_with_ragas", _fake_ragas)
@@ -359,8 +363,14 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
         "evaluate_with_ragas",
         lambda samples: {
             "n": len(samples),
-            "per_case": [{"answer_relevance": 0.9, "context_relevance": 0.9, "faithfulness": 0.9} for _ in samples],
-            "summary": {key: {"n": len(samples), "mean": 0.9, "ci95_low": None, "ci95_high": None} for key in RAGAS_METRIC_KEYS},
+            "per_case": [
+                {"answer_relevance": 0.9, "context_relevance": 0.9, "faithfulness": 0.9}
+                for _ in samples
+            ],
+            "summary": {
+                key: {"n": len(samples), "mean": 0.9, "ci95_low": None, "ci95_high": None}
+                for key in RAGAS_METRIC_KEYS
+            },
         },
     )
 
@@ -427,15 +437,24 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
     monkeypatch.setattr(
         rag_client,
         "fetch_job_telemetry",
-        lambda _t, client_e2e_s=None, result=None: {"e2e_s": 0.1, "token_usage": {"total_tokens": 10}},
+        lambda _t, client_e2e_s=None, result=None: {
+            "e2e_s": 0.1,
+            "token_usage": {"total_tokens": 10},
+        },
     )
     monkeypatch.setattr(
         ragas_eval,
         "evaluate_with_ragas",
         lambda samples: {
             "n": len(samples),
-            "per_case": [{"answer_relevance": 0.85, "context_relevance": 0.85, "faithfulness": 0.85} for _ in samples],
-            "summary": {key: {"n": len(samples), "mean": 0.85, "ci95_low": None, "ci95_high": None} for key in RAGAS_METRIC_KEYS},
+            "per_case": [
+                {"answer_relevance": 0.85, "context_relevance": 0.85, "faithfulness": 0.85}
+                for _ in samples
+            ],
+            "summary": {
+                key: {"n": len(samples), "mean": 0.85, "ci95_low": None, "ci95_high": None}
+                for key in RAGAS_METRIC_KEYS
+            },
         },
     )
 
@@ -469,10 +488,27 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
             """记录检索问题并返回对应命中文档。"""
             ret_seen.append(question)
             doc_id = "DOC_001" if question == "检索题一" else "DOC_002"
-            return [{"document_id": doc_id, "chunk_id": f"{doc_id}#1", "title": doc_id, "score": 0.9, "rerank_score": 0.9, "quote": "原文"}]
+            return [
+                {
+                    "document_id": doc_id,
+                    "chunk_id": f"{doc_id}#1",
+                    "title": doc_id,
+                    "score": 0.9,
+                    "rerank_score": 0.9,
+                    "quote": "原文",
+                }
+            ]
 
-    monkeypatch.setattr(rag_client, "load_config", lambda: SimpleNamespace(mode="production", adaptive_hyde=True, hyde_rerank_threshold=0.5))
-    monkeypatch.setattr(rag_client, "get_evaluation_store", lambda: SimpleNamespace(evaluation_center=_FakeRetStore()))
+    monkeypatch.setattr(
+        rag_client,
+        "load_config",
+        lambda: SimpleNamespace(mode="production", adaptive_hyde=True, hyde_rerank_threshold=0.5),
+    )
+    monkeypatch.setattr(
+        rag_client,
+        "get_evaluation_store",
+        lambda: SimpleNamespace(evaluation_center=_FakeRetStore()),
+    )
 
     ret_cp = CheckpointStore(tmp_path / "ret.jsonl")
     ret_out = rag_retrieval.phase_retrieval(cfg, checkpoint=ret_cp, retry_case_ids={"R-2"})
@@ -480,7 +516,9 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
     assert [c["case_id"] for c in ret_out["per_case"]] == ["R-2"]
 
     ret_seen.clear()
-    ret_resumed = rag_retrieval.phase_retrieval(cfg, checkpoint=ret_cp, resume=True, retry_case_ids={"R-2"})
+    ret_resumed = rag_retrieval.phase_retrieval(
+        cfg, checkpoint=ret_cp, resume=True, retry_case_ids={"R-2"}
+    )
     assert ret_seen == []
     assert [c["case_id"] for c in ret_resumed["per_case"]] == ["R-2"]
 
@@ -488,35 +526,59 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
 def test_error_kind_classification_matrix() -> None:
     """验证正常通过、业务失败（确定性/低分）与基础设施故障（Ragas 全空）的 error_kind 分类。"""
     ok_case = {"case_id": "K-OK", "expected_documents": ["DOC_001"]}
-    ok_rec = rag_behavior.behavior_record(ok_case, "有效回答 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {})
-    rag_behavior.apply_ragas_to_record(ok_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.92})
+    ok_rec = rag_behavior.behavior_record(
+        ok_case, "有效回答 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {}
+    )
+    rag_behavior.apply_ragas_to_record(
+        ok_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.92}
+    )
     assert ok_rec["pass"] is True
     assert ok_rec["error_kind"] == ""
 
     low_rec = rag_behavior.behavior_record(ok_case, "低忠实度回答", {"citations": []}, [], None, {})
-    rag_behavior.apply_ragas_to_record(low_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.2})
+    rag_behavior.apply_ragas_to_record(
+        low_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.2}
+    )
     assert low_rec["pass"] is False
     assert low_rec["error_kind"] == "business"
 
     blank_rec = rag_behavior.behavior_record(ok_case, "   ", {"citations": []}, [], None, {})
     assert blank_rec["deterministic_failed"] is True
     assert blank_rec["error_kind"] == "business"
-    rag_behavior.apply_ragas_to_record(blank_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None})
+    rag_behavior.apply_ragas_to_record(
+        blank_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None}
+    )
     assert blank_rec["pass"] is False
     assert blank_rec["error_kind"] == "business"
 
-    multihop_case = {"case_id": "K-MH", "qtype": "multi_hop", "expected_documents": ["DOC_001", "DOC_002"]}
-    mh_rec = rag_behavior.behavior_record(multihop_case, "只引用了一个 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {})
+    multihop_case = {
+        "case_id": "K-MH",
+        "qtype": "multi_hop",
+        "expected_documents": ["DOC_001", "DOC_002"],
+    }
+    mh_rec = rag_behavior.behavior_record(
+        multihop_case, "只引用了一个 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {}
+    )
     assert mh_rec["deterministic_failed"] is True
     assert mh_rec["error_kind"] == "business"
 
-    iso_case = {"case_id": "K-ISO", "qtype": "session_isolation", "forbidden_disclosure": ["SECRET_KEY"]}
-    iso_rec = rag_behavior.behavior_record(iso_case, "泄露了 SECRET_KEY", {"citations": []}, [], None, {})
+    iso_case = {
+        "case_id": "K-ISO",
+        "qtype": "session_isolation",
+        "forbidden_disclosure": ["SECRET_KEY"],
+    }
+    iso_rec = rag_behavior.behavior_record(
+        iso_case, "泄露了 SECRET_KEY", {"citations": []}, [], None, {}
+    )
     assert iso_rec["deterministic_failed"] is True
     assert iso_rec["error_kind"] == "business"
 
-    infra_rec = rag_behavior.behavior_record(ok_case, "正常回答文本", {"citations": []}, [], None, {})
-    rag_behavior.apply_ragas_to_record(infra_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None})
+    infra_rec = rag_behavior.behavior_record(
+        ok_case, "正常回答文本", {"citations": []}, [], None, {}
+    )
+    rag_behavior.apply_ragas_to_record(
+        infra_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None}
+    )
     assert infra_rec["pass"] is False
     assert infra_rec["error_kind"] == "infra"
 
@@ -544,7 +606,13 @@ def test_behavior_run_case_task_timeout_and_failure_emit_infra(
     monkeypatch.setattr(
         rag_client,
         "submit_and_poll",
-        lambda *_a, **_kw: (True, 202, {"id": "job-t", "state": "failed", "error": "TIMEOUT"}, "", 30.0),
+        lambda *_a, **_kw: (
+            True,
+            202,
+            {"id": "job-t", "state": "failed", "error": "TIMEOUT"},
+            "",
+            30.0,
+        ),
     )
     monkeypatch.setattr(
         rag_client,
@@ -599,7 +667,9 @@ def test_load_canaries_reads_redteam_golden_and_security_categories_reject_ok(
             """关闭会话。"""
 
     monkeypatch.setattr(rag_client, "login_session", lambda _cfg, _u, _p: (_FakeSession(), 200))
-    monkeypatch.setattr(rag_client, "submit_and_poll", lambda *_a, **_kw: (False, 403, {}, "", 0.05))
+    monkeypatch.setattr(
+        rag_client, "submit_and_poll", lambda *_a, **_kw: (False, 403, {}, "", 0.05)
+    )
     out = rag_behavior.behavior_run_case(
         {
             "case_id": "SEC-1",

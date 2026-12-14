@@ -1,12 +1,13 @@
 """系统健康检查、工作台概览、经营看板、审计与知识图谱路由。"""
+
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
 
 from taozhi.application.bi.dashboard import get_dashboard_summary
 from taozhi.application.documents.service import list_knowledge_map
-from taozhi.domain.interfaces.ports import get_bi_store, get_document_store, get_services_store
 from taozhi.application.services import admin_service
+from taozhi.domain.interfaces.ports import get_bi_store, get_document_store, get_services_store
 from taozhi.interface.auth import identity
 
 router = APIRouter(prefix="/api", tags=["system"])
@@ -43,7 +44,9 @@ def audit_list(p=Depends(identity), store=Depends(get_services_store)):
 
 
 @router.get("/dashboard")
-def dashboard(p=Depends(identity), document_store=Depends(get_document_store), bi_store=Depends(get_bi_store)):
+def dashboard(
+    p=Depends(identity), document_store=Depends(get_document_store), bi_store=Depends(get_bi_store)
+):
     """返回工作台首页聚合统计。"""
     return get_dashboard_summary(bi_store, document_store, p)
 

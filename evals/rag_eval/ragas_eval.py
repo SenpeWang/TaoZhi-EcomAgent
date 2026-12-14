@@ -3,13 +3,17 @@
 输入标准四元组（question、contexts、answer、ground_truth），通过 ``ragas.evaluate``
 计算三项生成指标：``answer_relevance``、``context_relevance``、``faithfulness``。
 """
+
 from __future__ import annotations
 
 import math
 import threading
-from typing import Any, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any
 
 from datasets import Dataset
+from evals import metrics
+from evals.runtime_snapshot import llm_endpoints
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.embeddings import Embeddings
 from langchain_core.outputs import LLMResult
@@ -21,8 +25,6 @@ from ragas.metrics._answer_relevance import ResponseRelevancy
 from ragas.metrics._faithfulness import Faithfulness
 from ragas.metrics._nv_metrics import ContextRelevance
 
-from evals import metrics
-from evals.runtime_snapshot import llm_endpoints
 from taozhi.config import load_config
 from taozhi.domain import observability as obs_metrics
 from taozhi.infrastructure.knowledge.embedding import encode_passages, encode_query
@@ -177,7 +179,9 @@ def _extract_token_counts(response: Any) -> tuple[int, int]:
             usage_meta = getattr(msg, "usage_metadata", None)
             if isinstance(usage_meta, Mapping):
                 pt = int(usage_meta.get("input_tokens") or usage_meta.get("prompt_tokens") or 0)
-                ct = int(usage_meta.get("output_tokens") or usage_meta.get("completion_tokens") or 0)
+                ct = int(
+                    usage_meta.get("output_tokens") or usage_meta.get("completion_tokens") or 0
+                )
                 if pt > 0 or ct > 0:
                     prompt_total += max(0, pt)
                     completion_total += max(0, ct)
@@ -186,8 +190,12 @@ def _extract_token_counts(response: Any) -> tuple[int, int]:
             if isinstance(resp_meta, Mapping):
                 usage = resp_meta.get("token_usage") or resp_meta.get("usage")
                 if isinstance(usage, Mapping):
-                    prompt_total += max(0, int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0))
-                    completion_total += max(0, int(usage.get("completion_tokens") or usage.get("output_tokens") or 0))
+                    prompt_total += max(
+                        0, int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0)
+                    )
+                    completion_total += max(
+                        0, int(usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+                    )
     return prompt_total, completion_total
 
 
@@ -258,7 +266,7 @@ def _extract_rows(result: Any) -> list[dict[str, float | None]]:
 
     parsed: list[dict[str, float | None]] = []
     for row in raw_rows:
-        item: dict[str, float | None] = {key: None for key in RAGAS_METRIC_KEYS}
+        item: dict[str, float | None] = dict.fromkeys(RAGAS_METRIC_KEYS)
         if isinstance(row, Mapping):
             for col, raw_val in row.items():
                 canonical = _RAGAS_OUTPUT_MAP.get(str(col))
@@ -300,7 +308,9 @@ def evaluate_with_ragas(
         }
     dataset = build_ragas_dataset(samples)
     chosen_metrics = list(metrics_list) if metrics_list is not None else build_ragas_metrics()
-    token_handler = _RagasTokenCallbackHandler(tier="fast", record_observability=(evaluate_fn is None))
+    token_handler = _RagasTokenCallbackHandler(
+        tier="fast", record_observability=(evaluate_fn is None)
+    )
     eval_fn = evaluate_fn or ragas_evaluate
     if evaluate_fn is None:
         eval_llm = llm or build_ragas_llm()
@@ -323,8 +333,8 @@ def evaluate_with_ragas(
 
     per_case = _extract_rows(raw_result)
     while len(per_case) < len(samples):
-        per_case.append({key: None for key in RAGAS_METRIC_KEYS})
-    per_case = per_case[:len(samples)]
+        per_case.append(dict.fromkeys(RAGAS_METRIC_KEYS))
+    per_case = per_case[: len(samples)]
 
     summary: dict[str, dict[str, Any]] = {}
     for key in RAGAS_METRIC_KEYS:

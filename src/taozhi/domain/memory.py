@@ -1,9 +1,11 @@
 """长期记忆排序与会话摘要合并：纯函数，不读配置、不做 IO。"""
+
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any
 
 _TERM_SPLIT = re.compile(r"[\s,，。;；、/|:：()（）\[\]【】\-_]+")
 _SUBJECT_WEIGHT = 3.0
@@ -108,7 +110,9 @@ def rank_facts(
 def _digest_size(established: Sequence[Mapping[str, Any]], documents: Sequence[str]) -> int:
     """估算会话摘要的字符占用量，用于执行预算裁剪。"""
     total = _DIGEST_BASE_OVERHEAD + sum(len(str(item)) for item in documents)
-    return total + sum(len(str(item.get("text") or "")) + _DIGEST_ITEM_OVERHEAD for item in established)
+    return total + sum(
+        len(str(item.get("text") or "")) + _DIGEST_ITEM_OVERHEAD for item in established
+    )
 
 
 def merge_digest(
@@ -130,7 +134,9 @@ def merge_digest(
         合并后的新摘要字典，不修改入参。
     """
     base = dict(digest or {})
-    established = [dict(item) for item in (base.get("established") or []) if isinstance(item, Mapping)]
+    established = [
+        dict(item) for item in (base.get("established") or []) if isinstance(item, Mapping)
+    ]
     seen = {str(item.get("text") or "").strip() for item in established}
     for raw in new_claims:
         text = str(raw.get("text") or "").strip()

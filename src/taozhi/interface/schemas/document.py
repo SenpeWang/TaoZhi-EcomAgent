@@ -1,4 +1,5 @@
 """企业文档管理、版本修订、密级策略与单文档授权请求模型。"""
+
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -24,7 +25,7 @@ class Doc(Input):
     category: str = Field(default="", max_length=64)
 
     @model_validator(mode="after")
-    def validate_dates(self) -> "Doc":
+    def validate_dates(self) -> Doc:
         """校验生效期与失效期的先后顺序。"""
         if self.effective_from and self.expires_at and self.expires_at < self.effective_from:
             raise ValueError("失效日期不能早于生效日期")
@@ -54,7 +55,7 @@ class DocPolicy(Input):
     category: str | None = Field(default=None, max_length=64)
 
     @model_validator(mode="after")
-    def validate_dates(self) -> "DocPolicy":
+    def validate_dates(self) -> DocPolicy:
         """校验同时传入的生效期与失效期顺序。"""
         if self.effective_from and self.expires_at and self.expires_at < self.effective_from:
             raise ValueError("失效日期不能早于生效日期")

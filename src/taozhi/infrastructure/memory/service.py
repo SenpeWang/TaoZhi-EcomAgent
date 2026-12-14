@@ -7,16 +7,17 @@ from __future__ import annotations
 
 import threading
 from datetime import datetime
-from typing import Any, Dict, List, Tuple
+from typing import Any
 
-from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
-from taozhi.infrastructure.persistence.access_repo import sources_valid
 from taozhi.domain.privacy import redact
 from taozhi.domain.question_context import recalls_previous_evidence
+from taozhi.infrastructure.persistence.access_repo import sources_valid
+from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
+
 from .store import LongTermMemoryStore
 
 _STORES_LOCK = threading.Lock()
-_stores: Dict[str, LongTermMemoryStore] = {}
+_stores: dict[str, LongTermMemoryStore] = {}
 
 
 def get_memory_store(tenant_id: str = "default") -> LongTermMemoryStore:
@@ -49,7 +50,7 @@ def get_followup_context(
     conversation_id: str = "",
     *,
     before: tuple[datetime, str] | None = None,
-) -> Tuple[List[Dict[str, Any]], List[Any]]:
+) -> tuple[list[dict[str, Any]], list[Any]]:
     """同一会话内直接继承上文证据；无会话标识时退回关键词启发式（历史行为）。
 
     Args:
@@ -73,14 +74,25 @@ def get_followup_context(
     if before is not None:
         filters.append("(created_at,id)<(%s,%s)")
         params.extend(before)
-    rows = fetch_all(conn, "SELECT result,sources,input_level FROM jobs WHERE " + " AND ".join(filters)
-                     + " ORDER BY created_at DESC,id DESC LIMIT 3", tuple(params))
+    rows = fetch_all(
+        conn,
+        "SELECT result,sources,input_level FROM jobs WHERE "
+        + " AND ".join(filters)
+        + " ORDER BY created_at DESC,id DESC LIMIT 3",
+        tuple(params),
+    )
 
     for past in rows:
-        if not past["result"] or past["input_level"] > input_level or not sources_valid(conn, p, past["sources"]):
+        if (
+            not past["result"]
+            or past["input_level"] > input_level
+            or not sources_valid(conn, p, past["sources"])
+        ):
             continue
         evidence = []
-        citations = [item for item in past["result"].get("citations", []) if item.get("cited") is True]
+        citations = [
+            item for item in past["result"].get("citations", []) if item.get("cited") is True
+        ]
         for citation in citations[:5]:
             chunk = fetch_one(
                 conn,
@@ -90,21 +102,21 @@ def get_followup_context(
             if not chunk:
                 continue
             evidence.append(
-                dict(
-                    document_id=chunk["document_id"],
-                    version=chunk["version"],
-                    acl_version=chunk["acl_version"],
-                    chunk_id=chunk["id"],
-                    title=chunk["title"],
-                    quote=chunk["text"] if p.superuser else redact(chunk["text"]),
-                    page=chunk["page"],
-                    level=chunk["level"],
-                    node_id=chunk["node_id"],
-                    tenant_id=p.tenant_id,
-                    ai_allowed=chunk["ai_allowed"],
-                    score=1.0,
-                    kind="document",
-                )
+                {
+                    "document_id": chunk["document_id"],
+                    "version": chunk["version"],
+                    "acl_version": chunk["acl_version"],
+                    "chunk_id": chunk["id"],
+                    "title": chunk["title"],
+                    "quote": chunk["text"] if p.superuser else redact(chunk["text"]),
+                    "page": chunk["page"],
+                    "level": chunk["level"],
+                    "node_id": chunk["node_id"],
+                    "tenant_id": p.tenant_id,
+                    "ai_allowed": chunk["ai_allowed"],
+                    "score": 1.0,
+                    "kind": "document",
+                }
             )
         if evidence:
             return evidence, past["sources"]

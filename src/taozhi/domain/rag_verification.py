@@ -1,4 +1,5 @@
 """知识库问答领域核验规则：专家角色定义、逐字/省略号引文匹配与可溯源算式验证。"""
+
 from __future__ import annotations
 
 import ast
@@ -7,7 +8,7 @@ import re
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
 from decimal import Decimal
-from typing import Dict, Literal, Tuple
+from typing import Literal
 
 from taozhi.domain.entity_extraction import extract_entities
 
@@ -27,7 +28,10 @@ _RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)")
 _VOLT_AMP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[Vv]\s*(\d+(?:\.\d+)?)\s*[Aa]")
 _ARITH_UNIT_RE = re.compile(r"(?:个工作日|工作日|小时|元|块|折|成|天|台|件|%|W|w|g)")
 _FINANCE_TERMS = re.compile("财务|经营|成本|毛利|利润|收入|结算|分摊|账期|补贴|对账|底价")
-_PHONE_MODEL = re.compile(r"(?:iphone|ipad|galaxy\s*[as]?|pixel|mate|pura|redmi|小米)\s*\d+(?:\s*(?:pro\s*max|pro\+?|plus|ultra|max|mini|se))?(?![a-z0-9])", re.I)
+_PHONE_MODEL = re.compile(
+    r"(?:iphone|ipad|galaxy\s*[as]?|pixel|mate|pura|redmi|小米)\s*\d+(?:\s*(?:pro\s*max|pro\+?|plus|ultra|max|mini|se))?(?![a-z0-9])",
+    re.I,
+)
 _FACT_SUBJECTS = {
     "退换与退款": r"退货|退款|换货|换新|退换|应退|无理由",
     "保修条件": r"保修|质保|保固",
@@ -39,16 +43,26 @@ _FACT_SUBJECTS = {
     "产品尺寸": r"切幅|幅宽|尺寸|长宽|厚度",
     "财务依据": r"成本|利润|毛利|分摊|账期|结算",
 }
-_QUESTION_FILLER = re.compile(r"请注明出处|请提供来源|请问|请告诉我|我们(?:公司|店铺)?|本(?:公司|店)|关于|多少|什么|怎么|是否|能否|可以|这个|这款|资料|依据|来源|出处")
+_QUESTION_FILLER = re.compile(
+    r"请注明出处|请提供来源|请问|请告诉我|我们(?:公司|店铺)?|本(?:公司|店)|关于|多少|什么|怎么|是否|能否|可以|这个|这款|资料|依据|来源|出处"
+)
 _FORMULA = re.compile(r"([\d.()+*/×÷\s-]+)[＝=]\s*(\d+(?:\.\d+)?)\s*(%?)")
 _CLAUSE_BOUNDARY = "。！？!?；;\n"
 _CONDITION = re.compile(r"不|未|须|需|仅|限|但|若|除|如|条件|情况下|前提")
-_SCOPE_NOTE = re.compile(r"^[（(【*\s]*(?:仅|只限|限于|限[定为]|例外|但|除外|除非|不含|不包括|适用范围|前提|附加条件)")
+_SCOPE_NOTE = re.compile(
+    r"^[（(【*\s]*(?:仅|只限|限于|限[定为]|例外|但|除外|除非|不含|不包括|适用范围|前提|附加条件)"
+)
 _CHANNELS = ((r"线上|网店|网上", r"线下|实体店|门店"), (r"直营|自营", r"第三方|经销商|代理商"))
-_PERIOD = re.compile(r"(?<!\d)(?:19|20)\d{2}(?=\s*[年版])|(?<![a-z0-9])v\d+(?:\.\d+)*(?![a-z0-9.])", re.I)
+_PERIOD = re.compile(
+    r"(?<!\d)(?:19|20)\d{2}(?=\s*[年版])|(?<![a-z0-9])v\d+(?:\.\d+)*(?![a-z0-9.])", re.I
+)
 _OUR_POLICY = re.compile(r"本店|我店|我们店|我司|本公司|我们公司|我们是否|我们承诺")
-_OTHER_POLICY = re.compile(r"友商|竞品|其他(?:店|公司|品牌)|另一家公司|对方(?:公司|品牌)|第三方|品牌方|[\u4e00-\u9fffA-Za-z]{2,}品牌|原厂|制造商|供应商")
-_SOURCE_ONLY = re.compile(r"(?:请(?:注明|提供|说明)|请问)?(?:出处|来源|引用|依据)(?:是什么|在哪里|在哪)?[？！?。]*")
+_OTHER_POLICY = re.compile(
+    r"友商|竞品|其他(?:店|公司|品牌)|另一家公司|对方(?:公司|品牌)|第三方|品牌方|[\u4e00-\u9fffA-Za-z]{2,}品牌|原厂|制造商|供应商"
+)
+_SOURCE_ONLY = re.compile(
+    r"(?:请(?:注明|提供|说明)|请问)?(?:出处|来源|引用|依据)(?:是什么|在哪里|在哪)?[？！?。]*"
+)
 _NUMBER = r"(?P<number>\d{1,8}(?:\.\d{1,4})?)"
 _DURATION = _NUMBER + r"(?P<unit>个月|月|年|天)"
 _WARRANTY = r"(?:保修|质保|保固)(?:期限|期|时长)?"
@@ -57,15 +71,34 @@ _RETURN_DECISION = r"(?P<decision>不支持|不接受|不允许|不提供|支持
 _COMPARABLE_RULES = (
     ("保修期限", re.compile(r"(?:提供|享受)?" + _WARRANTY + r"(?:为|是|[：:])?" + _DURATION)),
     ("保修期限", re.compile(r"(?:提供|享受)?" + _DURATION + r"的?" + _WARRANTY)),
-    ("切幅", re.compile(r"(?:切幅|裁切幅宽)(?:为|是|[：:])?" + _NUMBER + r"(?P<unit>毫米|厘米|mm|cm)", re.I)),
+    (
+        "切幅",
+        re.compile(
+            r"(?:切幅|裁切幅宽)(?:为|是|[：:])?" + _NUMBER + r"(?P<unit>毫米|厘米|mm|cm)", re.I
+        ),
+    ),
     ("无理由退货", re.compile(_RETURN_DECISION + _RETURN_POLICY)),
     ("无理由退货", re.compile(_RETURN_POLICY + r"[：:]?" + _RETURN_DECISION)),
 )
-_UNITS = {"月": ("月", 1), "个月": ("月", 1), "年": ("月", 12), "天": ("天", 1),
-          "cm": ("毫米", 10), "厘米": ("毫米", 10), "mm": ("毫米", 1), "毫米": ("毫米", 1)}
-_DOCUMENT_LABEL = re.compile(r"产品手册|商品手册|售后手册|产品规格|商品规格|规格[书表]|技术手册|售后政策|保修政策|退货政策|政策|说明书|产品说明|说明|手册|条款|资料")
-_NON_EXCLUSIVE = re.compile(r"不少于|不超过|不低于|至少|至多|最多|最长|大约|约为|左右|以上|以下|任选|可选|分别|或者|[~～]|\d+(?:毫米|mm|月|天)?[至到～]\d+")
-_QUALIFIER = re.compile(r"渠道|订单|批次|适用|拆封|会员|范围|系列|版本|凭证|发票|线上|线下|门店|经销|直营")
+_UNITS = {
+    "月": ("月", 1),
+    "个月": ("月", 1),
+    "年": ("月", 12),
+    "天": ("天", 1),
+    "cm": ("毫米", 10),
+    "厘米": ("毫米", 10),
+    "mm": ("毫米", 1),
+    "毫米": ("毫米", 1),
+}
+_DOCUMENT_LABEL = re.compile(
+    r"产品手册|商品手册|售后手册|产品规格|商品规格|规格[书表]|技术手册|售后政策|保修政策|退货政策|政策|说明书|产品说明|说明|手册|条款|资料"
+)
+_NON_EXCLUSIVE = re.compile(
+    r"不少于|不超过|不低于|至少|至多|最多|最长|大约|约为|左右|以上|以下|任选|可选|分别|或者|[~～]|\d+(?:毫米|mm|月|天)?[至到～]\d+"
+)
+_QUALIFIER = re.compile(
+    r"渠道|订单|批次|适用|拆封|会员|范围|系列|版本|凭证|发票|线上|线下|门店|经销|直营"
+)
 
 
 def _models(text: str) -> set[str]:
@@ -117,7 +150,11 @@ def _matches_scope(question: str, quote: str, document: str, title: str) -> bool
     Returns:
         True 表示引文适用范围覆盖问题限定。
     """
-    if _OUR_POLICY.search(question) and _OTHER_POLICY.search(quote + title) and not _OUR_POLICY.search(quote + title):
+    if (
+        _OUR_POLICY.search(question)
+        and _OTHER_POLICY.search(quote + title)
+        and not _OUR_POLICY.search(quote + title)
+    ):
         return False
     for dimension in _CHANNELS:
         wanted = {pattern for pattern in dimension if re.search(pattern, question)}
@@ -157,7 +194,9 @@ def _relevant_quote(question: str, quote: str, document: str, title: str) -> boo
     subjects = fact_subjects(question)
     if subjects:
         quote_subjects = fact_subjects(quote)
-        if "价格" in subjects and re.search(r"(?:[¥￥]\s*\d+|\d+(?:\.\d+)?\s*(?:元|美元|USD))", quote, re.I):
+        if "价格" in subjects and re.search(
+            r"(?:[¥￥]\s*\d+|\d+(?:\.\d+)?\s*(?:元|美元|USD))", quote, re.I
+        ):
             quote_subjects = quote_subjects | {"价格"}
         return bool(subjects & quote_subjects)
     words = _QUESTION_FILLER.sub(" ", question.casefold())
@@ -166,25 +205,44 @@ def _relevant_quote(question: str, quote: str, document: str, title: str) -> boo
         words = words.replace(code.casefold(), " ")
     context = (title + " " + quote).casefold()
     identifiers = re.findall(r"[a-z][a-z\d]*(?:[-+][a-z\d]+)*", words)
-    if re.search(r"什么是|是什么意思|的定义|的含义", question) or (identifiers and "是什么" in question):
+    if re.search(r"什么是|是什么意思|的定义|的含义", question) or (
+        identifiers and "是什么" in question
+    ):
         definition = r"(?:是(?:指|一[种项类个])|指的是|全称|简称|定义为)"
         if not re.search(definition, quote):
             return False
-        definition_tail = r"\s*(?:接口|协议|连接器)?\s*(?:[（(][^）)]{1,40}[）)])?\s*的?" + definition
-        if identifiers and not any(re.search(re.escape(term) + definition_tail, quote.casefold()) for term in identifiers):
+        definition_tail = (
+            r"\s*(?:接口|协议|连接器)?\s*(?:[（(][^）)]{1,40}[）)])?\s*的?" + definition
+        )
+        if identifiers and not any(
+            re.search(re.escape(term) + definition_tail, quote.casefold()) for term in identifiers
+        ):
             return False
     if identifiers:
-        return any(re.search(r"(?<![a-z\d-])" + re.escape(identifier) + r"(?![a-z\d-])", context) for identifier in identifiers)
-    terms = {word[i:i + 2] for word in re.findall(r"[\u4e00-\u9fff]+", words) for i in range(len(word) - 1)}
+        return any(
+            re.search(r"(?<![a-z\d-])" + re.escape(identifier) + r"(?![a-z\d-])", context)
+            for identifier in identifiers
+        )
+    terms = {
+        word[i : i + 2]
+        for word in re.findall(r"[\u4e00-\u9fff]+", words)
+        for i in range(len(word) - 1)
+    }
     if not terms:
-        return bool(_SOURCE_ONLY.fullmatch(question.strip()) or (models and re.search(r"规格|参数|介绍|资料", question)))
+        return bool(
+            _SOURCE_ONLY.fullmatch(question.strip())
+            or (models and re.search(r"规格|参数|介绍|资料", question))
+        )
     return sum(term in context for term in terms) >= (2 if len(terms) >= 5 else 1)
 
 
 def document_addresses_question(question: str, document: str, title: str) -> bool:
     """人工核验的候选须至少有一处同时匹配主题和适用范围，避免跨行拼接机型和条款。"""
-    return any(_relevant_quote(question, passage, document, title)
-               for passage in re.split(r"[。！？；;\n]", document) if passage.strip())
+    return any(
+        _relevant_quote(question, passage, document, title)
+        for passage in re.split(r"[。！？；;\n]", document)
+        if passage.strip()
+    )
 
 
 def missing_models(question: str, evidence: list[dict], findings: list[dict]) -> list[str]:
@@ -194,7 +252,9 @@ def missing_models(question: str, evidence: list[dict], findings: list[dict]) ->
         return []
     for finding in findings:
         source = evidence[finding["evidence_index"]]
-        requested.difference_update(_applicable_models(finding["claim"], source["quote"], source["title"]))
+        requested.difference_update(
+            _applicable_models(finding["claim"], source["quote"], source["title"])
+        )
     return sorted(requested)
 
 
@@ -219,25 +279,48 @@ def _comparable_facts(document: str, title: str, document_id: str):
     sentences = [norm_text(part) for part in re.split(r"[。！？；;\n]", document) if part.strip()]
     heading = ""
     for position, sentence in enumerate(sentences):
-        matches = [(label, match) for label, pattern in _COMPARABLE_RULES if (match := pattern.search(sentence))]
+        matches = [
+            (label, match)
+            for label, pattern in _COMPARABLE_RULES
+            if (match := pattern.search(sentence))
+        ]
         if not matches:
             heading = sentence
             continue
         models = _models(sentence) or _models(heading) or _models(title) or _models(document)
         if len(models) > 1 or _NON_EXCLUSIVE.search(sentence):
             continue
-        owner = next(iter(models), "") or ("企业政策" if _OUR_POLICY.search(title + heading + sentence) else title_scope or document_id)
+        owner = next(iter(models), "") or (
+            "企业政策"
+            if _OUR_POLICY.search(title + heading + sentence)
+            else title_scope or document_id
+        )
         if not owner:
             continue
         following = sentences[position + 1] if position + 1 < len(sentences) else ""
-        condition = following if _SCOPE_NOTE.match(following) or _QUALIFIER.search(following) else ""
+        condition = (
+            following if _SCOPE_NOTE.match(following) or _QUALIFIER.search(following) else ""
+        )
         for label, match in matches:
-            if sentence[match.end():].startswith(("起", "或", "至", "到", "-", "/", "／")):
+            if sentence[match.end() :].startswith(("起", "或", "至", "到", "-", "/", "／")):
                 continue
-            if label != "无理由退货" and sentence[:match.start()].endswith(("不", "无", "不再", "不能", "无法", "并非")):
+            if label != "无理由退货" and sentence[: match.start()].endswith(
+                ("不", "无", "不再", "不能", "无法", "并非")
+            ):
                 continue
-            scope = tuple(sorted(filter(None, {title_scope, _scope_text(heading), _scope_text(condition),
-                                               _scope_text(sentence[:match.start()] + sentence[match.end():])})))
+            scope = tuple(
+                sorted(
+                    filter(
+                        None,
+                        {
+                            title_scope,
+                            _scope_text(heading),
+                            _scope_text(condition),
+                            _scope_text(sentence[: match.start()] + sentence[match.end() :]),
+                        },
+                    )
+                )
+            )
             if label == "无理由退货":
                 unit = (match["window"] or "").replace("七天", "7天").replace("十五天", "15天")
                 value = not match["decision"].startswith("不")
@@ -247,13 +330,17 @@ def _comparable_facts(document: str, title: str, document_id: str):
             yield (owner, label, unit, scope), value, sentence
 
 
-def conflicting_findings(evidence: Iterable[tuple[int, dict]], findings: list[dict]) -> tuple[list[dict], list[str]]:
+def conflicting_findings(
+    evidence: Iterable[tuple[int, dict]], findings: list[dict]
+) -> tuple[list[dict], list[str]]:
     """对照全部授权原文，移除存在同范围反例的结论，指出供人工复核的原资料编号。"""
     if not findings:
         return [], []
     sources = defaultdict(lambda: defaultdict(list))
     for index, item in evidence:
-        for key, value, sentence in _comparable_facts(item["quote"], item["title"], item.get("document_id", "")):
+        for key, value, sentence in _comparable_facts(
+            item["quote"], item["title"], item.get("document_id", "")
+        ):
             sources[key][value].append((index, sentence))
     blocked = set()
     issues = []
@@ -264,12 +351,17 @@ def conflicting_findings(evidence: Iterable[tuple[int, dict]], findings: list[di
         affected = []
         for position, finding in enumerate(findings):
             claim = norm_text(finding["claim"]).strip("。！？；;")
-            if any(i == finding["evidence_index"] and (sentence in claim or claim in sentence) for i, sentence in passages):
+            if any(
+                i == finding["evidence_index"] and (sentence in claim or claim in sentence)
+                for i, sentence in passages
+            ):
                 affected.append(position)
         if affected:
             blocked.update(affected)
             refs = "、".join(f"[{i + 1}]" for i in sorted({i for i, _ in passages}))
-            issues.append(f"资料 {refs} 对同一适用范围的{label}记载不一致，请人工核对生效版本和适用条款。")
+            issues.append(
+                f"资料 {refs} 对同一适用范围的{label}记载不一致，请人工核对生效版本和适用条款。"
+            )
     return [finding for i, finding in enumerate(findings) if i not in blocked], issues
 
 
@@ -280,7 +372,10 @@ def _whole_excerpt(excerpt: str, source: str) -> bool:
     needle = re.sub(r"[^\S\n]+", "", excerpt).strip().rstrip(_CLAUSE_BOUNDARY + "，,")
     if not needle:
         return False
-    match = re.search(r"(?:^|(?<=[" + boundaries + r"]))" + re.escape(needle) + r"(?=$|[" + boundaries + "])", compact)
+    match = re.search(
+        r"(?:^|(?<=[" + boundaries + r"]))" + re.escape(needle) + r"(?=$|[" + boundaries + "])",
+        compact,
+    )
     if not match:
         return False
     line_start = compact.rfind("\n", 0, match.start()) + 1
@@ -296,16 +391,22 @@ def _whole_excerpt(excerpt: str, source: str) -> bool:
         idx = compact.find(sep, match.end(), end_pos)
         if idx >= 0 and idx < sent_end:
             sent_end = idx
-    same_sentence_rest = compact[sent_start:match.start()] + compact[match.end():sent_end]
+    same_sentence_rest = compact[sent_start : match.start()] + compact[match.end() : sent_end]
     before_same_line = compact[line_start:sent_start].lstrip(_CLAUSE_BOUNDARY + " \t")
     after_same_line = compact[sent_end:end_pos].lstrip(_CLAUSE_BOUNDARY + " \t")
     previous_line = compact[:line_start].rstrip().split("\n")[-1]
     next_line = compact[line_end:].lstrip().split("\n", 1)[0] if line_end >= 0 else ""
     if _CONDITION.search(same_sentence_rest):
         return False
-    if _SCOPE_NOTE.match(previous_line) or _SCOPE_NOTE.match(next_line) or _SCOPE_NOTE.match(after_same_line):
+    if (
+        _SCOPE_NOTE.match(previous_line)
+        or _SCOPE_NOTE.match(next_line)
+        or _SCOPE_NOTE.match(after_same_line)
+    ):
         return False
-    if before_same_line and (_SCOPE_NOTE.match(before_same_line) or before_same_line.endswith((":", "："))):
+    if before_same_line and (
+        _SCOPE_NOTE.match(before_same_line) or before_same_line.endswith((":", "："))
+    ):
         return False
     return True
 
@@ -320,7 +421,9 @@ def norm_text(s: object) -> str:
     return "".join(str(s).split())
 
 
-def cited_paragraphs(question: str, evidence: list[dict], findings: Iterable[dict]) -> Iterator[str]:
+def cited_paragraphs(
+    question: str, evidence: list[dict], findings: Iterable[dict]
+) -> Iterator[str]:
     """将已经核验并去重的结论渲染为带引文正文。"""
     include_title = bool(re.search(r"来源|出处|哪份|文档|条款|引用|依据", question))
     for position, finding in enumerate(findings):
@@ -328,7 +431,11 @@ def cited_paragraphs(question: str, evidence: list[dict], findings: Iterable[dic
         separator = "\n\n" if position else ""
         index = finding["evidence_index"]
         title = str(evidence[index].get("title") or "").strip()
-        citation = f"（来源：《{title}》）[{index + 1}]" if include_title and title and title not in claim else f" [{index + 1}]"
+        citation = (
+            f"（来源：《{title}》）[{index + 1}]"
+            if include_title and title and title not in claim
+            else f" [{index + 1}]"
+        )
         yield separator + claim + citation
 
 
@@ -358,7 +465,11 @@ def _eval_arith_ast(node: ast.AST, grounded_vals: set[float]) -> float | None:
     """安全求值四则运算 AST：仅当所有字面量操作数均在已核验集合中时返回结果。"""
     if isinstance(node, ast.Expression):
         return _eval_arith_ast(node.body, grounded_vals)
-    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+    if (
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, (int, float))
+        and not isinstance(node.value, bool)
+    ):
         val = float(node.value)
         return val if any(abs(val - gv) < 1e-6 for gv in grounded_vals) else None
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
@@ -396,7 +507,15 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
         total = a_val + b_val
         if total > 0:
             grounded_vals.update(
-                {total, a_val / total, b_val / total, 10.0 * a_val / total, 10.0 * b_val / total, 100.0 * a_val / total, 100.0 * b_val / total}
+                {
+                    total,
+                    a_val / total,
+                    b_val / total,
+                    10.0 * a_val / total,
+                    10.0 * b_val / total,
+                    100.0 * a_val / total,
+                    100.0 * b_val / total,
+                }
             )
     pure_formula = _FORMULA.fullmatch(claim) is not None
     eq_parts = re.split(r"[=＝]", claim)
@@ -421,11 +540,13 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
         operands = {float(tok) for tok in _NUM_RE.findall(expr)}
         if not operands.intersection(grounded_vals):
             return False
-        val = _eval_arith_ast(tree, grounded_vals | {float(tok) for tok in _NUM_RE.findall(question)})
+        val = _eval_arith_ast(
+            tree, grounded_vals | {float(tok) for tok in _NUM_RE.findall(question)}
+        )
         if val is None:
             return False
         rhs_val = float(m_rhs.group(1))
-        if eq_parts[idx + 1][m_rhs.end():].lstrip().startswith("%"):
+        if eq_parts[idx + 1][m_rhs.end() :].lstrip().startswith("%"):
             val *= 100.0
         if not math.isfinite(val) or not math.isfinite(rhs_val) or abs(val - rhs_val) >= 1e-6:
             return False
@@ -440,11 +561,17 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
     return True
 
 
-def supported_finding_text(question: str, claim: str, quote: str, document: str, title: str) -> str | None:
+def supported_finding_text(
+    question: str, claim: str, quote: str, document: str, title: str
+) -> str | None:
     """返回可发布的原文事实或带依据的明确验算，拒绝无法确定语义的模型改写。"""
     if not quote_supported(quote, document):
         return None
-    if norm_text(claim).rstrip("。；;") in norm_text(quote) and _whole_excerpt(claim, document) and _relevant_quote(question, claim, document, title):
+    if (
+        norm_text(claim).rstrip("。；;") in norm_text(quote)
+        and _whole_excerpt(claim, document)
+        and _relevant_quote(question, claim, document, title)
+    ):
         return claim
     formula = claim.rstrip("。").strip()
     if len(formula) > 100 or not _FORMULA.fullmatch(formula) or not re.search(r"[+*/×÷-]", formula):
@@ -513,15 +640,18 @@ def verify_grounded_answer(question: str, answer: str, evidence: list[dict]) -> 
         )
     else:
         allowed_text = "\n".join(
-            f"{item.get('title', '')}\n{item.get('quote', '')}"
-            for item in evidence
+            f"{item.get('title', '')}\n{item.get('quote', '')}" for item in evidence
         )
     prose_for_numbers = _CITATION_MARKER_RE.sub(" ", cleaned)
     if not numbers_supported(prose_for_numbers, allowed_text, question=question):
         issues.append("答复中存在未由已引用原文支撑的数字或算式")
 
     synthetic = [
-        {"evidence_index": idx, "claim": evidence[idx].get("quote", ""), "quote": evidence[idx].get("quote", "")}
+        {
+            "evidence_index": idx,
+            "claim": evidence[idx].get("quote", ""),
+            "quote": evidence[idx].get("quote", ""),
+        }
         for idx in used_indices
     ]
     kept, conflicts = conflicting_findings(enumerate(evidence), synthetic)
@@ -530,15 +660,19 @@ def verify_grounded_answer(question: str, answer: str, evidence: list[dict]) -> 
 
     missing: list[str] = list(conflicts)
     kept_findings = [
-        {"evidence_index": idx, "claim": evidence[idx].get("quote", "")}
-        for idx in safe_indices
+        {"evidence_index": idx, "claim": evidence[idx].get("quote", "")} for idx in safe_indices
     ]
     if kept_findings:
         subjects = fact_subjects(question)
         if len(subjects) > 1:
-            covered = fact_subjects(cleaned + "\n" + "\n".join(item["claim"] for item in kept_findings))
+            covered = fact_subjects(
+                cleaned + "\n" + "\n".join(item["claim"] for item in kept_findings)
+            )
             missing.extend(f"缺少可核验的{label}资料。" for label in sorted(subjects - covered))
-        missing.extend(f"缺少机型 {model} 的对应依据。" for model in missing_models(question, evidence, kept_findings))
+        missing.extend(
+            f"缺少机型 {model} 的对应依据。"
+            for model in missing_models(question, evidence, kept_findings)
+        )
 
     return {
         "ok": not issues,

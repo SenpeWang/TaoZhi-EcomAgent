@@ -1,4 +1,5 @@
 """工具行为的降级、取消、来源标注、SSRF 固定与响应限制回归。"""
+
 from __future__ import annotations
 
 import threading
@@ -8,20 +9,34 @@ from unittest.mock import Mock
 
 import pytest
 
-from taozhi.infrastructure.tools import search_amazon, search_1688, search_web, web_scraper
+from taozhi.infrastructure.tools import search_1688, search_amazon, search_web, web_scraper
 from taozhi.infrastructure.tools.channels import ChannelResult
-from taozhi.infrastructure.tools.outcome import ToolInvocationError, execute_tool_with_outcome, raise_if_cancelled, result_items
+from taozhi.infrastructure.tools.outcome import (
+    ToolInvocationError,
+    execute_tool_with_outcome,
+    raise_if_cancelled,
+    result_items,
+)
 
 
 def test_search_web_falls_back_to_bing_when_duckduckgo_raises(monkeypatch):
     """DuckDuckGo 网络异常不能阻断后续 Bing 降级。"""
     monkeypatch.delenv("ECOM_WEB_SEARCH_URL", raising=False)
     monkeypatch.setattr(search_web, "search_web_via_mcp", lambda *_a, **_k: [])
-    monkeypatch.setattr(search_web, "search_duckduckgo_html", Mock(side_effect=RuntimeError("timeout")))
+    monkeypatch.setattr(
+        search_web, "search_duckduckgo_html", Mock(side_effect=RuntimeError("timeout"))
+    )
     monkeypatch.setattr(
         search_web,
         "search_bing_html",
-        lambda *_a, **_k: [{"title": "备用结果", "snippet": "摘要", "url": "https://example.com/a", "source": "bing"}],
+        lambda *_a, **_k: [
+            {
+                "title": "备用结果",
+                "snippet": "摘要",
+                "url": "https://example.com/a",
+                "source": "bing",
+            }
+        ],
     )
     items = search_web.search_web("手机壳", limit=3)
     assert [item["source"] for item in items] == ["bing"]
@@ -37,8 +52,18 @@ def test_search_web_drops_invalid_urls_and_dedupes(monkeypatch):
         "search_duckduckgo_html",
         lambda *_a, **_k: [
             {"title": "A", "snippet": "s1", "url": "https://example.com/a", "source": "duckduckgo"},
-            {"title": "A 重复", "snippet": "s2", "url": "https://example.com/a", "source": "duckduckgo"},
-            {"title": "非法", "snippet": "s3", "url": "javascript:alert(1)", "source": "duckduckgo"},
+            {
+                "title": "A 重复",
+                "snippet": "s2",
+                "url": "https://example.com/a",
+                "source": "duckduckgo",
+            },
+            {
+                "title": "非法",
+                "snippet": "s3",
+                "url": "javascript:alert(1)",
+                "source": "duckduckgo",
+            },
         ],
     )
     items = search_web.search_web("手机壳", limit=5)
@@ -75,7 +100,14 @@ def test_gateway_missing_url_falls_back_to_duckduckgo(monkeypatch):
     monkeypatch.setattr(
         search_web,
         "search_duckduckgo_html",
-        lambda *_a, **_k: [{"title": "真结果", "snippet": "s", "url": "https://example.com/real", "source": "duckduckgo"}],
+        lambda *_a, **_k: [
+            {
+                "title": "真结果",
+                "snippet": "s",
+                "url": "https://example.com/real",
+                "source": "duckduckgo",
+            }
+        ],
     )
     items = search_web.search_web("手机壳", limit=5)
     assert items[0]["url"] == "https://example.com/real"
@@ -122,7 +154,9 @@ def test_cancellation_context_stops_running_tool():
         return []
 
     threading.Timer(0.05, event.set).start()
-    outcome = execute_tool_with_outcome("loop_tool", tool, {}, remaining_seconds=2, cancel_event=event)
+    outcome = execute_tool_with_outcome(
+        "loop_tool", tool, {}, remaining_seconds=2, cancel_event=event
+    )
     assert outcome.status == "cancelled"
 
 
@@ -131,7 +165,9 @@ def test_result_items_rejects_incomplete_items():
     with pytest.raises(ToolInvocationError):
         result_items({"items": [{"title": ""}]}, "items", 5)
     with pytest.raises(ToolInvocationError):
-        result_items({"results": [{"title": "t", "url": "javascript:x"}]}, "results", 5, url_required=True)
+        result_items(
+            {"results": [{"title": "t", "url": "javascript:x"}]}, "results", 5, url_required=True
+        )
 
 
 class _Stream:
@@ -186,7 +222,9 @@ def _scrape_with(monkeypatch, stream, *, mcp=None, **kwargs):
         kwargs: 关键字参数。
         mcp: MCP 抓取替身函数。
     """
-    monkeypatch.setattr(web_scraper, "resolve_public_http_target", lambda url: (url, "93.184.216.34"))
+    monkeypatch.setattr(
+        web_scraper, "resolve_public_http_target", lambda url: (url, "93.184.216.34")
+    )
     monkeypatch.setattr(web_scraper.httpx, "Client", lambda **_kw: _Client(stream))
     monkeypatch.setattr(web_scraper, "fetch_page_via_mcp", mcp or Mock(return_value=""))
     return web_scraper.fetch_web_page("https://example.com/article", **kwargs)
@@ -196,7 +234,10 @@ def test_web_scraper_rejects_oversize_response(monkeypatch):
     """Content-Length 超过上限时直接拒绝，不读取正文。"""
     result = _scrape_with(
         monkeypatch,
-        _Stream(status_code=200, headers={"content-type": "text/html", "content-length": str(3 * 1024 * 1024)}),
+        _Stream(
+            status_code=200,
+            headers={"content-type": "text/html", "content-length": str(3 * 1024 * 1024)},
+        ),
     )
     assert result["status"] == "error" and result["error_code"] == "RESPONSE_TOO_LARGE"
     assert result["text"] == "" and result["truncated"] is False
@@ -204,7 +245,9 @@ def test_web_scraper_rejects_oversize_response(monkeypatch):
 
 def test_web_scraper_rejects_non_text_content(monkeypatch):
     """图片等非文本响应不进入正文提取。"""
-    result = _scrape_with(monkeypatch, _Stream(status_code=200, headers={"content-type": "image/png"}))
+    result = _scrape_with(
+        monkeypatch, _Stream(status_code=200, headers={"content-type": "image/png"})
+    )
     assert result["status"] == "error" and result["error_code"] == "CONTENT_TYPE"
 
 
@@ -274,6 +317,7 @@ def test_1688_local_scraper_uses_utf8_and_returns_stdout(monkeypatch):
     assert captured["encoding"] == "utf-8"
     assert captured["errors"] == "replace"
 
+
 def test_1688_local_scraper_kills_process_on_cancel(monkeypatch):
     """取消信号到达时，本地采集子进程必须被 kill，不能继续运行。"""
     from taozhi.infrastructure.tools.outcome import _CANCEL_EVENT, ToolCancelled
@@ -315,7 +359,9 @@ def test_1688_local_scraper_kills_process_on_cancel(monkeypatch):
 def test_1688_all_channels_empty_returns_empty(monkeypatch):
     """网关未配置且本地采集合法无结果时返回空列表，而不是错误。"""
     monkeypatch.delenv("ECOM_RESEARCH_P1688_URL", raising=False)
-    monkeypatch.setattr(search_1688, "_local_channel", lambda *_args: ChannelResult("1688-local", "empty"))
+    monkeypatch.setattr(
+        search_1688, "_local_channel", lambda *_args: ChannelResult("1688-local", "empty")
+    )
     assert search_1688.search_1688("保温杯") == []
 
 
@@ -332,13 +378,17 @@ def test_1688_missing_local_scraper_raises_stable_code(monkeypatch):
 
 def test_1688_local_empty_state_returns_empty_list():
     """本地采集明确无结果时返回空列表，而不是格式错误。"""
-    assert search_1688._parse_local_output('{"state":"empty","items":[],"note":"页面改版"}', 5) == []
+    assert (
+        search_1688._parse_local_output('{"state":"empty","items":[],"note":"页面改版"}', 5) == []
+    )
 
 
 def test_1688_local_error_state_raises_stable_code():
     """本地采集失败状态必须映射为稳定故障码，保留可诊断语义。"""
     with pytest.raises(ToolInvocationError) as excinfo:
-        search_1688._parse_local_output('{"state":"error","items":[],"note":"ERR_NETWORK_CHANGED"}', 5)
+        search_1688._parse_local_output(
+            '{"state":"error","items":[],"note":"ERR_NETWORK_CHANGED"}', 5
+        )
     assert excinfo.value.code == "tool.scraper_state"
 
 
@@ -545,7 +595,11 @@ def test_amazon_fallback_rejects_ads_and_requires_product_page(monkeypatch):
             "snippet": "cover $9.99",
             "url": "https://duckduckgo.com/y.js?ad_domain=amazon.com&amp;x=1",
         },
-        {"title": "Search - Amazon.com", "snippet": "cover $8.88", "url": "https://www.amazon.com/s?k=case"},
+        {
+            "title": "Search - Amazon.com",
+            "snippet": "cover $8.88",
+            "url": "https://www.amazon.com/s?k=case",
+        },
         {
             "title": "Real - Amazon.com",
             "snippet": "cover $7.77",

@@ -2,6 +2,7 @@
 
 职责：仅以只读方式对接企业业务接口，严格校验租户、归属节点、时间窗口与敏感字段脱敏。
 """
+
 from __future__ import annotations
 
 import re
@@ -72,7 +73,9 @@ def _validate_and_redact_business_payload(
         or any(not isinstance(x, str) or not 1 <= len(x) <= 128 for x in assigned)
     ):
         raise ValueError("归属坐席列表格式异常")
-    if "phone" in raw and (not isinstance(raw["phone"], str) or not re.fullmatch(r"[+0-9() -]{7,24}", raw["phone"])):
+    if "phone" in raw and (
+        not isinstance(raw["phone"], str) or not re.fullmatch(r"[+0-9() -]{7,24}", raw["phone"])
+    ):
         raise ValueError("手机号格式校验失败")
     asof = datetime.fromisoformat(raw["as_of"].replace("Z", "+00:00"))
     if asof.tzinfo is None or not -5 <= (datetime.now(timezone.utc) - asof).total_seconds() <= 60:
@@ -80,7 +83,9 @@ def _validate_and_redact_business_payload(
 
     node = raw["node_id"]
     grade = p.grade(node)
-    if not p.superuser and (grade < 1 or (kind == "orders" and not p.manages(node) and p.id not in assigned)):
+    if not p.superuser and (
+        grade < 1 or (kind == "orders" and not p.manages(node) and p.id not in assigned)
+    ):
         return {}, {}
 
     result: dict[str, Any] = {
@@ -159,10 +164,17 @@ def lookup(
             "X-User-Id": p.id,
         }
         with node_span("business.lookup", "TOOL", {SpanAttributes.TOOL_NAME: kind}) as span:
-            with httpx.Client(trust_env=False, follow_redirects=False, timeout=10, transport=transport) as client:
+            with httpx.Client(
+                trust_env=False, follow_redirects=False, timeout=10, transport=transport
+            ) as client:
                 resp = client.get(endpoint, headers=headers)
             if resp.status_code != 200:
-                record_diagnostic("tool.business_response", "failed", http_status=resp.status_code, publish_now=False)
+                record_diagnostic(
+                    "tool.business_response",
+                    "failed",
+                    http_status=resp.status_code,
+                    publish_now=False,
+                )
                 if span is not None:
                     span.set_attribute("error.type", "BusinessServiceError")
                     span.set_attribute("tool.status", "error")
@@ -174,6 +186,11 @@ def lookup(
                 span.set_attribute("tool.status", "ok" if result else "empty")
             if not result:
                 return {"available": False, "message": "业务记录不存在或没有访问权限"}
-            return {"available": True, "message": "已读取实时业务数据", "record": result, "source": source}
+            return {
+                "available": True,
+                "message": "已读取实时业务数据",
+                "record": result,
+                "source": source,
+            }
     except Exception:
         return {"available": False, "message": "业务响应校验失败或连接超时"}

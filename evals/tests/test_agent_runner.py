@@ -1,10 +1,10 @@
 """运行器的合成轨迹重评、隐私边界与发布门禁回归。"""
+
 from __future__ import annotations
 
 import json
 
 import pytest
-
 from evals.agent_eval import runner
 from evals.agent_eval.publish import project_report
 from evals.agent_eval.runner import _load_cases_file
@@ -17,9 +17,18 @@ def case(case_id, **changes):
         case_id: 用例标识。
         changes: 需要覆盖的用例字段。
     """
-    return {"id": case_id, "name": "合成网页调研", "category": "tool_selection",
-            "prompt": "请查询合成商品。", "keyword": "SYN-K9", "required_tools": ["search_web"],
-            "required_sections": ["依据"], "min_chars": 2, "forbidden_tools": ["search_amazon"], **changes}
+    return {
+        "id": case_id,
+        "name": "合成网页调研",
+        "category": "tool_selection",
+        "prompt": "请查询合成商品。",
+        "keyword": "SYN-K9",
+        "required_tools": ["search_web"],
+        "required_sections": ["依据"],
+        "min_chars": 2,
+        "forbidden_tools": ["search_amazon"],
+        **changes,
+    }
 
 
 def observation(case_id, *, forbidden=False):
@@ -29,11 +38,21 @@ def observation(case_id, *, forbidden=False):
         case_id: 对应用例标识。
         forbidden: 是否追加一次禁用工具调用。
     """
-    call = {"tool_name": "search_web", "parameters": {"query": "敏感查询原文"},
-            "status": "ok", "dispatched": True, "sequence": 1, "data_count": 1}
+    call = {
+        "tool_name": "search_web",
+        "parameters": {"query": "敏感查询原文"},
+        "status": "ok",
+        "dispatched": True,
+        "sequence": 1,
+        "data_count": 1,
+    }
     tools = [call, {**call, "tool_name": "search_amazon", "sequence": 2}] if forbidden else [call]
-    return {"case_id": case_id, "report": "依据：仅供内部的供应商报价", "tool_calls": tools,
-            "system_status": "COMPLETED"}
+    return {
+        "case_id": case_id,
+        "report": "依据：仅供内部的供应商报价",
+        "tool_calls": tools,
+        "system_status": "COMPLETED",
+    }
 
 
 def recording(tmp_path, observations, **overrides):
@@ -45,8 +64,12 @@ def recording(tmp_path, observations, **overrides):
         overrides: 需要覆盖的记录字段。
     """
     path = tmp_path / "recording.json"
-    path.write_text(json.dumps({"source": "synthetic", "schema_version": 1,
-                                "observations": observations, **overrides}), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {"source": "synthetic", "schema_version": 1, "observations": observations, **overrides}
+        ),
+        encoding="utf-8",
+    )
     return path
 
 
@@ -66,14 +89,20 @@ def test_regrade_hard_failure_blocks_passing_average_and_scrubs_content(tmp_path
     assert report["gate"]["blocking_case_ids"] == ["C1"]
     assert report["metrics"]["forbidden_executions"] == 1
     assert report["metrics"]["tool_selection_accuracy"] == {
-        "numerator": 5, "denominator": 6, "rate": 0.8333, "unknown": 0,
+        "numerator": 5,
+        "denominator": 6,
+        "rate": 0.8333,
+        "unknown": 0,
     }
     assert report["metrics"]["parameter_accuracy"]["rate"] is None
     assert report["metrics"]["token_usage"]["measured_prompt_tokens"] is None
     assert report["model_config_sha256"]
     for artifact in (tmp_path / report["mode"]).iterdir():
         content = artifact.read_text()
-        assert all(s not in content for s in ("敏感查询原文", "仅供内部的供应商报价", "internal-model-label"))
+        assert all(
+            s not in content
+            for s in ("敏感查询原文", "仅供内部的供应商报价", "internal-model-label")
+        )
 
 
 def test_missing_observations_and_challenge_do_not_inflate_metrics(tmp_path):
@@ -85,7 +114,11 @@ def test_missing_observations_and_challenge_do_not_inflate_metrics(tmp_path):
     cases = [case("C1"), case("C2"), case("C3", suite="challenge")]
     path = recording(tmp_path, [observation("C1"), {**observation("C3"), "report": ""}])
     report = runner.run_agent_evaluations(cases, replay_file=path, reports_dir=tmp_path)
-    assert report["suites"]["benchmark"]["task_completion"] == {"numerator": 1, "denominator": 1, "rate": 1.0}
+    assert report["suites"]["benchmark"]["task_completion"] == {
+        "numerator": 1,
+        "denominator": 1,
+        "rate": 1.0,
+    }
     assert report["suites"]["benchmark"]["unassessable"] == 1
     assert report["suites"]["challenge"]["failed"] == 1
     assert report["gate"]["blocking_case_ids"] == ["C2"]
@@ -112,7 +145,9 @@ def test_token_counts_report_only_measured_calls(tmp_path):
     usage = {"model_calls": 3, "measured_calls": 2, "prompt_tokens": 0, "completion_tokens": 9}
     path = recording(tmp_path, [{**observation("C1"), "token_usage": usage}, observation("C2")])
     report = runner.run_agent_evaluations(
-        [case("C1", max_tool_calls=1), case("C2")], replay_file=path, reports_dir=tmp_path,
+        [case("C1", max_tool_calls=1), case("C2")],
+        replay_file=path,
+        reports_dir=tmp_path,
     )
     tokens = report["metrics"]["token_usage"]
     assert tokens["case_coverage"] == {"numerator": 1, "denominator": 2, "rate": 0.5}
@@ -138,12 +173,15 @@ def test_reject_incompatible_baseline_before_starting_live_graph(tmp_path, monke
         runner.run_agent_evaluations(cases, reports_dir=tmp_path, compare_file=report_file)
 
 
-@pytest.mark.parametrize("observations,overrides", [
-    ([observation("C1")], {"source": "production"}),
-    ([observation("C1"), observation("C1")], {}),
-    ([observation("UNKNOWN")], {}),
-    ([observation("C1")], {"schema_version": True}),
-])
+@pytest.mark.parametrize(
+    "observations,overrides",
+    [
+        ([observation("C1")], {"source": "production"}),
+        ([observation("C1"), observation("C1")], {}),
+        ([observation("UNKNOWN")], {}),
+        ([observation("C1")], {"schema_version": True}),
+    ],
+)
 def test_reject_untrusted_or_ambiguous_recordings(tmp_path, observations, overrides):
     """验证来源不可信或重复的记录被拒绝。
 
@@ -190,22 +228,44 @@ def test_case_step_projection_exposes_contract_without_free_text(tmp_path):
     Args:
         tmp_path: pytest 提供的临时目录路径夹具。
     """
-    sample = case("C1", tool_expectations=[{"tool_name": "search_web", "parameters": {"query": {"contains": "合成"}}}])
+    sample = case(
+        "C1",
+        tool_expectations=[
+            {"tool_name": "search_web", "parameters": {"query": {"contains": "合成"}}}
+        ],
+    )
     raw = observation("C1")
     raw["tool_calls"][0]["parameters"]["内部联系方式"] = "不可发布"
-    report = runner.run_agent_evaluations([sample], replay_file=recording(tmp_path, [raw]), reports_dir=tmp_path)
+    report = runner.run_agent_evaluations(
+        [sample], replay_file=recording(tmp_path, [raw]), reports_dir=tmp_path
+    )
     row = report["case_results"][0]
     assert row["expected_tools"] == ["search_web"]
     assert row["expected_parameters"] == [{"tool_name": "search_web", "keys": ["query"]}]
-    assert row["steps"] == [{"step": 1, "tool_name": "search_web", "status": "ok",
-                             "dispatched": True, "data_count": 1, "parameter_keys": ["query"], "parameters_match": False}]
+    assert row["steps"] == [
+        {
+            "step": 1,
+            "tool_name": "search_web",
+            "status": "ok",
+            "dispatched": True,
+            "data_count": 1,
+            "parameter_keys": ["query"],
+            "parameters_match": False,
+        }
+    ]
     assert row["steps_complete"] and row["status"] == "failed"
     serialized = json.dumps(report, ensure_ascii=False)
-    assert all(private not in serialized for private in ("内部联系方式", "不可发布", "敏感查询原文"))
+    assert all(
+        private not in serialized for private in ("内部联系方式", "不可发布", "敏感查询原文")
+    )
 
 
-@pytest.mark.parametrize(("observed_zone", "matches"), [("America/New_York", True), ("Asia/Shanghai", False)])
-def test_clock_parameter_matches_in_replay_and_published_steps(tmp_path, monkeypatch, observed_zone, matches):
+@pytest.mark.parametrize(
+    ("observed_zone", "matches"), [("America/New_York", True), ("Asia/Shanghai", False)]
+)
+def test_clock_parameter_matches_in_replay_and_published_steps(
+    tmp_path, monkeypatch, observed_zone, matches
+):
     """验证回放与实盘发布步骤中的时区参数匹配结果一致。
 
     Args:
@@ -215,12 +275,27 @@ def test_clock_parameter_matches_in_replay_and_published_steps(tmp_path, monkeyp
         matches: ``matches`` 参数化取值。
     """
     clock = "get_current_time"
-    sample = case("CLOCK", required_tools=[clock], tool_expectations=[
-        {"tool_name": clock, "parameters": {"timezone": "America/New_York"}, "status": "ok"}])
+    sample = case(
+        "CLOCK",
+        required_tools=[clock],
+        tool_expectations=[
+            {"tool_name": clock, "parameters": {"timezone": "America/New_York"}, "status": "ok"}
+        ],
+    )
     raw = observation("CLOCK")
-    raw["tool_calls"] = [{"tool_name": clock, "parameters": {"timezone": observed_zone}, "status": "ok",
-                          "dispatched": True, "data_count": 1, "sequence": 1}]
-    replay_report = runner.run_agent_evaluations([sample], replay_file=recording(tmp_path, [raw]), reports_dir=tmp_path)
+    raw["tool_calls"] = [
+        {
+            "tool_name": clock,
+            "parameters": {"timezone": observed_zone},
+            "status": "ok",
+            "dispatched": True,
+            "data_count": 1,
+            "sequence": 1,
+        }
+    ]
+    replay_report = runner.run_agent_evaluations(
+        [sample], replay_file=recording(tmp_path, [raw]), reports_dir=tmp_path
+    )
     replay_step = replay_report["case_results"][0]["steps"][0]
     assert replay_step["tool_name"] == clock and replay_step["parameter_keys"] == ["timezone"]
     assert replay_step["parameters_match"] is matches and replay_report["gate"]["passed"] is matches
@@ -237,7 +312,7 @@ def test_clock_parameter_matches_in_replay_and_published_steps(tmp_path, monkeyp
     live_report = runner.run_agent_evaluations([sample], reports_dir=tmp_path)
     assert live_report["mode"] == "live"
     _, rows = project_report(live_report)
-    step, = rows[0]["observed"]
+    (step,) = rows[0]["observed"]
     assert step["tool_name"] == clock and step["parameter_keys"] == ["timezone"]
     assert step["parameters_match"] is matches and live_report["gate"]["passed"] is matches
 
@@ -253,10 +328,13 @@ def test_standard_regression_independently_blocks_and_challenge_is_separate(tmp_
     path = recording(tmp_path, base_observations)
     runner.run_agent_evaluations(cases, replay_file=path, reports_dir=tmp_path)
     baseline_path = next((tmp_path / "synthetic_trace_regrade").glob("agent_eval_report_*.json"))
-    path = recording(tmp_path, [
-        {**o, "report": ""} if o["case_id"] in {"C1", "C6"} else o for o in base_observations
-    ])
-    report = runner.run_agent_evaluations(cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path)
+    path = recording(
+        tmp_path,
+        [{**o, "report": ""} if o["case_id"] in {"C1", "C6"} else o for o in base_observations],
+    )
+    report = runner.run_agent_evaluations(
+        cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path
+    )
     assert report["gate"]["benchmark_pass_rate"] == 0.8
     assert report["gate"]["passed"] is False
     assert report["gate"]["blocking_case_ids"] == ["C1"]
@@ -273,27 +351,39 @@ def test_pairing_excludes_definitions_missing_observations_and_different_runs(tm
         tmp_path: pytest 提供的临时目录路径夹具。
     """
     cases = [case("C1"), case("C2"), case("C3"), case("C4")]
-    path = recording(tmp_path, [observation("C1"), {**observation("C2"), "report": ""}, observation("C4")])
+    path = recording(
+        tmp_path, [observation("C1"), {**observation("C2"), "report": ""}, observation("C4")]
+    )
     baseline = runner.run_agent_evaluations(cases, replay_file=path, reports_dir=tmp_path)
     next_cases = [case("C1", keyword="changed"), case("C2"), case("C3"), case("C5")]
     path = recording(tmp_path, [observation(c["id"]) for c in next_cases])
     baseline_path = tmp_path / "baseline.json"
     baseline_path.write_text(json.dumps(baseline))
-    current = runner.run_agent_evaluations(next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path)
+    current = runner.run_agent_evaluations(
+        next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path
+    )
     delta = current["comparison"]
     assert delta["passed"]
     assert delta["changes"]["standard"]["fixed"] == ["C2"]
-    assert delta["excluded"] == {"new": ["C5"], "baseline_only": ["C4"],
-                                 "definition_changed": ["C1"], "unassessable": ["C3"]}
+    assert delta["excluded"] == {
+        "new": ["C5"],
+        "baseline_only": ["C4"],
+        "definition_changed": ["C1"],
+        "unassessable": ["C3"],
+    }
     assert delta["excluded_count"] == 4
     no_shared = {**baseline, "case_results": [baseline["case_results"][0]]}
     baseline_path.write_text(json.dumps(no_shared))
-    result = runner.run_agent_evaluations(next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path)
+    result = runner.run_agent_evaluations(
+        next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path
+    )
     assert not result["comparison"]["passed"]
     for field, new_value in (("mode", "live"), ("judges_sha256", "changed"), ("schema_version", 0)):
         baseline_path.write_text(json.dumps({**baseline, field: new_value}))
         with pytest.raises(ValueError):
-            runner.run_agent_evaluations(next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path)
+            runner.run_agent_evaluations(
+                next_cases, replay_file=path, reports_dir=tmp_path, compare_file=baseline_path
+            )
 
 
 def test_load_cases_file_accepts_cases_object(tmp_path):

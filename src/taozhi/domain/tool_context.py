@@ -1,20 +1,26 @@
 """工具执行上下文绑定与 Mission 单飞去重缓存（Domain Layer，纯标准库实现）。"""
+
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
 import hashlib
 import json
-from pathlib import Path
 import threading
 import time
-from typing import Any, Dict, Iterator
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from pathlib import Path
+from typing import Any
 
 from taozhi.domain.tool_result import ToolOutcome
 
 _TOOL_PRINCIPAL: ContextVar[Any] = ContextVar("taozhi_tool_principal", default=None)
-_ACTIVE_WORKSPACE_ROOT: ContextVar[Path | None] = ContextVar("taozhi_active_workspace_root", default=None)
-_ACTIVE_TOOL_CACHE: ContextVar["MissionToolCache | None"] = ContextVar("taozhi_mission_tool_cache", default=None)
+_ACTIVE_WORKSPACE_ROOT: ContextVar[Path | None] = ContextVar(
+    "taozhi_active_workspace_root", default=None
+)
+_ACTIVE_TOOL_CACHE: ContextVar[MissionToolCache | None] = ContextVar(
+    "taozhi_mission_tool_cache", default=None
+)
 
 
 @contextmanager
@@ -53,11 +59,11 @@ class MissionToolCache:
     def __init__(self) -> None:
         """初始化互斥锁、缓存条目表与单飞等待事件映射。"""
         self._lock = threading.Lock()
-        self._entries: Dict[str, tuple[float, ToolOutcome]] = {}
-        self._inflight: Dict[str, threading.Event] = {}
+        self._entries: dict[str, tuple[float, ToolOutcome]] = {}
+        self._inflight: dict[str, threading.Event] = {}
 
     @staticmethod
-    def build_key(tenant_id: str, user_id: str, tool_name: str, arguments: Dict[str, Any]) -> str:
+    def build_key(tenant_id: str, user_id: str, tool_name: str, arguments: dict[str, Any]) -> str:
         """按租户、用户、工具名与规范化参数生成缓存键。"""
         canonical = json.dumps(arguments, ensure_ascii=False, sort_keys=True, default=str)
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()

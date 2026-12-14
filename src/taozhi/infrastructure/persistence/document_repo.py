@@ -1,4 +1,5 @@
 """文档、版本、切片、授权与实体提及数据库仓储。"""
+
 from __future__ import annotations
 
 import hashlib
@@ -9,7 +10,6 @@ from taozhi.domain.access import evaluate_read_permission
 from taozhi.domain.entities import Principal
 from taozhi.domain.entity_extraction import extract_entities
 from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetch_one
-
 
 _DOCUMENTS_WITH_USER_GRANT = (
     "SELECT d.*,v.mime_type AS mime_type,to_jsonb(g) AS user_grant FROM documents d "
@@ -29,7 +29,9 @@ def list_active_documents(conn: Any, p: Principal, title_query: str) -> list[dic
     return fetch_all(conn, query + " ORDER BY d.updated_at DESC, d.id LIMIT 2000", params)
 
 
-def readable_published_documents(conn: Any, p: Principal, doc_id_prefix: str | None = None) -> dict[str, dict]:
+def readable_published_documents(
+    conn: Any, p: Principal, doc_id_prefix: str | None = None
+) -> dict[str, dict]:
     """一次查询载入已发布资料及有效授权，按原样匹配编号前缀并仅返回可读资料。"""
     query = _DOCUMENTS_WITH_USER_GRANT + " AND d.state='published'"
     params = (p.id, p.tenant_id)
@@ -54,7 +56,9 @@ def get_published_document(conn: Any, tenant_id: str, doc_id: str) -> dict | Non
 
 def find_document_any(conn: Any, tenant_id: str, doc_id: str) -> dict | None:
     """按编号读取任意状态文档（用于审批列表展示标题）。"""
-    return fetch_one(conn, "SELECT * FROM documents WHERE tenant_id=%s AND id=%s", (tenant_id, doc_id))
+    return fetch_one(
+        conn, "SELECT * FROM documents WHERE tenant_id=%s AND id=%s", (tenant_id, doc_id)
+    )
 
 
 def lock_document(conn: Any, doc_id: str) -> dict | None:
@@ -133,7 +137,7 @@ def insert_document_draft(
             blob,
             mime,
             creator_id,
-            as_jsonb(dict(node_id=node_id, scope=scope, level=level)),
+            as_jsonb({"node_id": node_id, "scope": scope, "level": level}),
         ),
     )
 
@@ -153,7 +157,16 @@ def insert_document_revision(
     conn.execute(
         "INSERT INTO document_versions(tenant_id,document_id,version,title,body,content_hash,created_by,policy) "
         "VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-        (tenant_id, doc_id, version, title, body, hashlib.sha256(body.encode()).hexdigest(), actor_id, as_jsonb(policy)),
+        (
+            tenant_id,
+            doc_id,
+            version,
+            title,
+            body,
+            hashlib.sha256(body.encode()).hexdigest(),
+            actor_id,
+            as_jsonb(policy),
+        ),
     )
     conn.execute(
         "UPDATE documents SET title=%s,current_version=%s,state='ingesting',acl_version=acl_version+1,updated_at=now() WHERE id=%s",
@@ -163,7 +176,10 @@ def insert_document_revision(
 
 def mark_document_deleted(conn: Any, doc_id: str) -> None:
     """逻辑删除文档并递增权限版本号。"""
-    conn.execute("UPDATE documents SET state='deleted',acl_version=acl_version+1,updated_at=now() WHERE id=%s", (doc_id,))
+    conn.execute(
+        "UPDATE documents SET state='deleted',acl_version=acl_version+1,updated_at=now() WHERE id=%s",
+        (doc_id,),
+    )
 
 
 def mark_document_review(conn: Any, doc_id: str) -> None:
@@ -244,8 +260,12 @@ def update_document_policy_fields(conn: Any, doc_id: str, fields: dict[str, Any]
     )
     for field in allowed_fields:
         if field in fields:
-            conn.execute("UPDATE documents SET " + field + "=%s WHERE id=%s", (fields[field], doc_id))
-    conn.execute("UPDATE documents SET acl_version=acl_version+1,updated_at=now() WHERE id=%s", (doc_id,))
+            conn.execute(
+                "UPDATE documents SET " + field + "=%s WHERE id=%s", (fields[field], doc_id)
+            )
+    conn.execute(
+        "UPDATE documents SET acl_version=acl_version+1,updated_at=now() WHERE id=%s", (doc_id,)
+    )
 
 
 def bump_document_acl(conn: Any, doc_id: str) -> None:
@@ -274,7 +294,10 @@ def upsert_or_revoke_grant(
 ) -> None:
     """写入、更新或吊销单文档特例授权。"""
     if payload.get("revoke"):
-        conn.execute("DELETE FROM document_grants WHERE document_id=%s AND user_id=%s", (doc_id, target_user_id))
+        conn.execute(
+            "DELETE FROM document_grants WHERE document_id=%s AND user_id=%s",
+            (doc_id, target_user_id),
+        )
     else:
         conn.execute(
             "INSERT INTO document_grants(tenant_id,document_id,user_id,effect,can_read,can_download,can_write,expires_at,granted_by) "
@@ -297,7 +320,11 @@ def upsert_or_revoke_grant(
 
 def has_version_chunks(conn: Any, doc_id: str, version: int) -> bool:
     """判断文档当前版本是否已完成切片写入。"""
-    return bool(fetch_one(conn, "SELECT id FROM chunks WHERE document_id=%s AND version=%s", (doc_id, version)))
+    return bool(
+        fetch_one(
+            conn, "SELECT id FROM chunks WHERE document_id=%s AND version=%s", (doc_id, version)
+        )
+    )
 
 
 def list_version_chunks_for_index(conn: Any, doc_id: str, version: int) -> list[dict]:
@@ -358,19 +385,32 @@ def replace_version_chunks_and_mentions(
         "UPDATE document_versions SET body=%s,content_hash=%s WHERE document_id=%s AND version=%s",
         (body, hashlib.sha256(body.encode()).hexdigest(), doc_id, version),
     )
-    conn.execute("DELETE FROM knowledge_mentions WHERE document_id=%s AND version=%s", (doc_id, version))
+    conn.execute(
+        "DELETE FROM knowledge_mentions WHERE document_id=%s AND version=%s", (doc_id, version)
+    )
     conn.execute("DELETE FROM chunks WHERE document_id=%s AND version=%s", (doc_id, version))
     for i, ch in enumerate(chunks):
         conn.execute(
             "INSERT INTO chunks(id,tenant_id,document_id,version,ordinal,page,text,embedding) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",
-            (ch["id"], tenant_id, doc_id, version, ch["ordinal"], ch["page"], ch["text"], None if vectors is None else vectors[i]),
+            (
+                ch["id"],
+                tenant_id,
+                doc_id,
+                version,
+                ch["ordinal"],
+                ch["page"],
+                ch["text"],
+                None if vectors is None else vectors[i],
+            ),
         )
     index_mentions(conn, tenant_id, doc_id, version, chunks)
 
 
 def index_mentions(conn: Any, tenant: str, doc_id: str, version: int, chunks: list[dict]) -> None:
     """抽取文档切片中的实体提及并幂等写入 knowledge_mentions。"""
-    conn.execute("DELETE FROM knowledge_mentions WHERE document_id=%s AND version=%s", (doc_id, version))
+    conn.execute(
+        "DELETE FROM knowledge_mentions WHERE document_id=%s AND version=%s", (doc_id, version)
+    )
     for chunk in chunks:
         for name in extract_entities(chunk["text"]):
             fid = "fact_" + hashlib.sha256((chunk["id"] + ":" + name).encode()).hexdigest()[:24]
@@ -408,12 +448,12 @@ def list_visible_mentions(conn: Any, p: Any) -> list[dict]:
         (p.tenant_id, list(allowed)),
     )
     return [
-        dict(
-            entity=r["entity"],
-            relation="资料提及商品",
-            document_id=r["document_id"],
-            version=r["version"],
-            title=allowed[r["document_id"]]["title"],
-        )
+        {
+            "entity": r["entity"],
+            "relation": "资料提及商品",
+            "document_id": r["document_id"],
+            "version": r["version"],
+            "title": allowed[r["document_id"]]["title"],
+        }
         for r in rows
     ]

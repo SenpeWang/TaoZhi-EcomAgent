@@ -2,6 +2,7 @@
 
 运行：.venv/bin/python -m pytest evals/tests -q
 """
+
 from __future__ import annotations
 
 import json
@@ -168,14 +169,42 @@ def test_sut_token_slo_and_throughput_reports():
     """验证被测系统 token、缓存、SLO 与吞吐报告。"""
     recs = [
         {
-            "prompt_tokens": 200, "completion_tokens": 50, "total_tokens": 250, "cost_usd": 0.0001,
-            "llm_attempts": 2, "llm_errors": 0, "failovers": 1, "json_retries": 1, "cache_hit": False,
-            "by_role": {"hyde": {"prompt_tokens": 50, "completion_tokens": 10, "total_tokens": 60, "cost_usd": 0.000024, "llm_attempts": 1},
-                        "product": {"prompt_tokens": 150, "completion_tokens": 40, "total_tokens": 190, "cost_usd": 0.000076, "llm_attempts": 1}},
+            "prompt_tokens": 200,
+            "completion_tokens": 50,
+            "total_tokens": 250,
+            "cost_usd": 0.0001,
+            "llm_attempts": 2,
+            "llm_errors": 0,
+            "failovers": 1,
+            "json_retries": 1,
+            "cache_hit": False,
+            "by_role": {
+                "hyde": {
+                    "prompt_tokens": 50,
+                    "completion_tokens": 10,
+                    "total_tokens": 60,
+                    "cost_usd": 0.000024,
+                    "llm_attempts": 1,
+                },
+                "product": {
+                    "prompt_tokens": 150,
+                    "completion_tokens": 40,
+                    "total_tokens": 190,
+                    "cost_usd": 0.000076,
+                    "llm_attempts": 1,
+                },
+            },
         },
         {
-            "prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0,
-            "llm_attempts": 0, "llm_errors": 0, "failovers": 0, "json_retries": 0, "cache_hit": True,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "cost_usd": 0.0,
+            "llm_attempts": 0,
+            "llm_errors": 0,
+            "failovers": 0,
+            "json_retries": 0,
+            "cache_hit": True,
             "by_role": {},
         },
     ]
@@ -190,9 +219,15 @@ def test_sut_token_slo_and_throughput_reports():
 
     slo = latency_slo_report(
         [1.0, 15.0],
-        stage_records=[{"queue_wait_ms": 20, "rerank_ms": 100}, {"queue_wait_ms": 40, "rerank_ms": 300}],
+        stage_records=[
+            {"queue_wait_ms": 20, "rerank_ms": 100},
+            {"queue_wait_ms": 40, "rerank_ms": 300},
+        ],
         sla_pairs=[(1.0, 10.0), (15.0, 10.0)],
-        degraded_records=[{"es_fallback": True, "rerank_fallback": False}, {"es_fallback": False, "rerank_fallback": False}],
+        degraded_records=[
+            {"es_fallback": True, "rerank_fallback": False},
+            {"es_fallback": False, "rerank_fallback": False},
+        ],
     )
     assert slo["sla_breach_count"] == 1
     assert slo["sla_breach_rate"] == pytest.approx(0.5)

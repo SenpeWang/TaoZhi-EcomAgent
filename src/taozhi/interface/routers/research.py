@@ -1,4 +1,5 @@
 """调研 Host HTTP 路由：会话消息、Mission 卡、停止与事件流。"""
+
 from __future__ import annotations
 
 import asyncio
@@ -18,8 +19,9 @@ router = APIRouter(prefix="/api/research", tags=["research"])
 
 
 @router.post("/conversations", status_code=201)
-def create_conversation(payload: ResearchConversationInput, p=Depends(identity),
-                        store=Depends(get_research_store)):
+def create_conversation(
+    payload: ResearchConversationInput, p=Depends(identity), store=Depends(get_research_store)
+):
     """创建逻辑会话（真实落库在首条消息到达时完成）。"""
     return {"conversation_id": store.research_host.new_id("conv"), "title": payload.title}
 
@@ -37,13 +39,21 @@ def conversation(conversation_id: str, p=Depends(identity), store=Depends(get_re
 
 
 @router.post("/conversations/{conversation_id}/messages", status_code=202)
-def post_message(conversation_id: str, payload: ResearchMessageInput,
-                 idempotency_key: str | None = Header(default=None, max_length=128),
-                 p=Depends(identity), store=Depends(get_research_store)):
+def post_message(
+    conversation_id: str,
+    payload: ResearchMessageInput,
+    idempotency_key: str | None = Header(default=None, max_length=128),
+    p=Depends(identity),
+    store=Depends(get_research_store),
+):
     """提交用户新问题/追问/停止指令，交由 Router 派工。"""
     return service.submit_user_message(
-        store, p, conversation_id=conversation_id, content=payload.input,
-        request_id=(idempotency_key or payload.request_id or ""))
+        store,
+        p,
+        conversation_id=conversation_id,
+        content=payload.input,
+        request_id=(idempotency_key or payload.request_id or ""),
+    )
 
 
 @router.get("/missions/{mission_id}")
@@ -53,15 +63,23 @@ def mission(mission_id: str, p=Depends(identity), store=Depends(get_research_sto
 
 
 @router.post("/missions/{mission_id}/messages", status_code=202)
-def post_mission_message(mission_id: str, payload: ResearchMessageInput,
-                         idempotency_key: str | None = Header(default=None, max_length=128),
-                         p=Depends(identity), store=Depends(get_research_store)):
+def post_mission_message(
+    mission_id: str,
+    payload: ResearchMessageInput,
+    idempotency_key: str | None = Header(default=None, max_length=128),
+    p=Depends(identity),
+    store=Depends(get_research_store),
+):
     """向 Mission 所属会话追加消息（仍由 Router 决定去向）。"""
     view = service.get_mission(store, p, mission_id)
     conversation_id = view["mission"]["conversation_id"]
     return service.submit_user_message(
-        store, p, conversation_id=conversation_id, content=payload.input,
-        request_id=(idempotency_key or payload.request_id or ""))
+        store,
+        p,
+        conversation_id=conversation_id,
+        content=payload.input,
+        request_id=(idempotency_key or payload.request_id or ""),
+    )
 
 
 @router.post("/missions/{mission_id}/stop")
@@ -74,9 +92,14 @@ _TERMINAL_RUN_PHASES = frozenset({"succeeded", "error", "timeout", "cancelled", 
 
 
 @router.get("/threads/{thread_id}/events")
-async def thread_events(thread_id: str, request: Request, after: int = Query(0, ge=0),
-                        last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
-                        p=Depends(identity), store=Depends(get_research_store)):
+async def thread_events(
+    thread_id: str,
+    request: Request,
+    after: int = Query(0, ge=0),
+    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
+    p=Depends(identity),
+    store=Depends(get_research_store),
+):
     """按游标持续投递线程事件，支持 15s 心跳、自适应轮询与终态自动关闭。"""
     start = max(after, last_event_id or 0)
     await asyncio.to_thread(service.thread_events, store, p, thread_id, start)
@@ -98,10 +121,15 @@ async def thread_events(thread_id: str, request: Request, after: int = Query(0, 
                 cursor = max(cursor, int(row["id"]))
                 payload = dict(row["payload"] or {})
                 payload.setdefault("event_id", row["id"])
-                yield (f"event: {row['event_type']}\n"
-                       f"id: {row['id']}\n"
-                       f"data: {json.dumps(payload, ensure_ascii=False)}\n\n")
-                if row["event_type"] == "run_state" and str(payload.get("phase") or "") in _TERMINAL_RUN_PHASES:
+                yield (
+                    f"event: {row['event_type']}\n"
+                    f"id: {row['id']}\n"
+                    f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                )
+                if (
+                    row["event_type"] == "run_state"
+                    and str(payload.get("phase") or "") in _TERMINAL_RUN_PHASES
+                ):
                     terminal_reached = True
             if terminal_reached:
                 return
@@ -116,15 +144,24 @@ async def thread_events(thread_id: str, request: Request, after: int = Query(0, 
                 await asyncio.sleep(poll_sleep)
                 poll_sleep = min(0.5, poll_sleep * 1.5)
 
-    return StreamingResponse(generator(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return StreamingResponse(
+        generator(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/runs/{run_id}/events")
-async def run_events(run_id: str, request: Request, after: int = Query(0, ge=0),
-                     last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
-                     p=Depends(identity), store=Depends(get_research_store)):
+async def run_events(
+    run_id: str,
+    request: Request,
+    after: int = Query(0, ge=0),
+    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
+    p=Depends(identity),
+    store=Depends(get_research_store),
+):
     """按 Run 定位线程后持续投递事件，兼容前端按 Run 订阅。"""
     thread_id = await asyncio.to_thread(service.run_thread_id, store, p, run_id)
-    return await thread_events(thread_id, request, after=after, last_event_id=last_event_id,
-                               p=p, store=store)
+    return await thread_events(
+        thread_id, request, after=after, last_event_id=last_event_id, p=p, store=store
+    )

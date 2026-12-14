@@ -1,18 +1,31 @@
 """评测指标目录：按评测类型与口径定义唯一指标集合，并支持从批次指标提取标准摘要。"""
+
 from __future__ import annotations
 
 from taozhi.domain import evaluation_metrics as metrics
 
 AGENT_FULL_KEYS = [
-    "task_completion", "required_tool_coverage", "reference_fact_coverage",
-    "latency_p95_ms", "total_tokens",
+    "task_completion",
+    "required_tool_coverage",
+    "reference_fact_coverage",
+    "latency_p95_ms",
+    "total_tokens",
 ]
 
 RAG_FULL_KEYS = [
-    "retrieval.recall@8", "retrieval.precision@8", "retrieval.mrr", "retrieval.ndcg@8",
-    "generation.answer_relevance", "generation.context_relevance", "generation.faithfulness",
-    "safety.adversarial_pass_rate", "latency.p95", "cost.tokens",
+    "retrieval.recall@8",
+    "retrieval.precision@8",
+    "retrieval.mrr",
+    "retrieval.ndcg@8",
+    "generation.answer_relevance",
+    "generation.context_relevance",
+    "generation.faithfulness",
+    "safety.adversarial_pass_rate",
+    "latency.p95",
+    "cost.tokens",
 ]
+
+
 def _labels(schema: dict) -> dict[str, str]:
     """把指标目录投影为指标键到中文标签的映射。
 
@@ -29,7 +42,11 @@ def test_catalog_covers_every_kind_and_scope() -> None:
     assert set(catalog["kinds"]) == {"agent", "rag"}
     assert set(catalog["kinds"]["agent"]["scopes"]) == {"full"}
     assert set(catalog["kinds"]["rag"]["scopes"]) == {
-        "full", "quick", "adversarial", "retrieval", "behavior",
+        "full",
+        "quick",
+        "adversarial",
+        "retrieval",
+        "behavior",
     }
     for kind in catalog["kinds"].values():
         for schema in kind["scopes"].values():
@@ -38,7 +55,13 @@ def test_catalog_covers_every_kind_and_scope() -> None:
                 assert metric["key"] and metric["label"]
                 assert metric["group"]
                 assert metric["unit"] in {
-                    "ratio", "percent", "seconds", "milliseconds", "tokens", "count", "score",
+                    "ratio",
+                    "percent",
+                    "seconds",
+                    "milliseconds",
+                    "tokens",
+                    "count",
+                    "score",
                 }
                 assert metric["direction"] in {"higher", "lower", "neutral"}
 
@@ -85,10 +108,17 @@ def test_schema_undefined_scope_returns_none() -> None:
 def test_extract_agent_metrics_from_run_and_nested_paths() -> None:
     """Agent 摘要同时取批次主字段与报告指标路径，缺失项返回 None。"""
     summary = metrics.extract(
-        "agent", "full",
+        "agent",
+        "full",
         {"required_tool_coverage": {"rate": 0.75}, "parameter_accuracy": {"rate": 0.5}},
-        {"pass_rate": 0.9, "mean_score": 0.8, "latency_p50_ms": 120, "total_tokens": 500,
-         "failed_cases": 1, "unassessable_cases": 2},
+        {
+            "pass_rate": 0.9,
+            "mean_score": 0.8,
+            "latency_p50_ms": 120,
+            "total_tokens": 500,
+            "failed_cases": 1,
+            "unassessable_cases": 2,
+        },
     )
     assert list(summary) == AGENT_FULL_KEYS
     assert summary["task_completion"] == 0.9
@@ -127,6 +157,7 @@ def test_extract_rag_metrics_from_layered_report() -> None:
     assert summary["safety.adversarial_pass_rate"] == 0.5
     assert summary["latency.p95"] == 30.0
     assert summary["cost.tokens"] == 1234.0
+
 
 def test_extract_rejects_bool_and_missing_metrics() -> None:
     """布尔值不算指标数值，空报告返回全 None 摘要。"""

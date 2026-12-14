@@ -7,7 +7,9 @@
 - 确认 ES 可用且 es_enabled；--drop 时先删除整个索引再建；
 - 分批把当前版本全部切片（文本字段）写入 chunks。
 """
+
 from __future__ import annotations
+
 import argparse
 import sys
 
@@ -28,8 +30,9 @@ def main() -> int:
     args = parser.parse_args()
 
     from taozhi.config import load_config
+
     if not load_config().es_enabled:
-        print("ES 未启用：请设置 ECOM_ES_ENABLED=\"true\" 后重试")
+        print('ES 未启用：请设置 ECOM_ES_ENABLED="true" 后重试')
         return 1
     bootstrap_runtime()
     store = get_document_store()

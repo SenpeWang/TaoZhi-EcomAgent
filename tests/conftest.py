@@ -25,7 +25,9 @@ from taozhi.interface.container import bootstrap_runtime
 @lru_cache(maxsize=1)
 def load_manage_database() -> Any:
     """加载 scripts/manage_database.py 模块并缓存模块实例。"""
-    spec = importlib.util.spec_from_file_location("manage_database", ROOT / "scripts/manage_database.py")
+    spec = importlib.util.spec_from_file_location(
+        "manage_database", ROOT / "scripts/manage_database.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -84,8 +86,9 @@ def fake_model_runtime(mock_llm: Any) -> Any:
     from contextlib import nullcontext
     from types import SimpleNamespace
 
-    return SimpleNamespace(client=lambda **_: nullcontext(mock_llm),
-                           agent_client=lambda **_: nullcontext(mock_llm))
+    return SimpleNamespace(
+        client=lambda **_: nullcontext(mock_llm), agent_client=lambda **_: nullcontext(mock_llm)
+    )
 
 
 @pytest.fixture

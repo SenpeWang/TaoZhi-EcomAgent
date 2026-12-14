@@ -1,11 +1,12 @@
 """验证评测中心 AGENT/RAG 双体系、不可变技术栈与 Prompt 留痕及窄写宽读权限。"""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
+from conftest import reset_and_seed_test_db
 from fastapi.testclient import TestClient
 
-from conftest import reset_and_seed_test_db
 from taozhi.infrastructure.persistence.database import database_connection, fetch_all
 from taozhi.infrastructure.persistence.eval_run_repo import insert_report
 from taozhi.interface.api import app
@@ -55,8 +56,10 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
     profile_id = created.json()["profile_id"]
     again = admin.post("/api/evaluations/profiles", json=profile_payload)
     assert again.status_code == 201 and again.json()["profile_id"] == profile_id
-    conflict = admin.post("/api/evaluations/profiles",
-                          json={**profile_payload, "tech_stack": {"model": "another-model"}})
+    conflict = admin.post(
+        "/api/evaluations/profiles",
+        json={**profile_payload, "tech_stack": {"model": "another-model"}},
+    )
     assert conflict.status_code == 409
 
     with database_connection() as conn:
@@ -129,7 +132,14 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
     assert admin_profiles.json()["items"][0]["avg_pass_rate"] == 1.0
 
     assert admin.get("/api/evaluations/runs?eval_kind=rag").json()["items"] == []
-    assert len(admin.get("/api/evaluations/runs?eval_kind=agent&dataset_id=v1_20261123_agent").json()["items"]) == 1
+    assert (
+        len(
+            admin.get("/api/evaluations/runs?eval_kind=agent&dataset_id=v1_20261123_agent").json()[
+                "items"
+            ]
+        )
+        == 1
+    )
 
     trigger_body = {
         "eval_kind": "agent",

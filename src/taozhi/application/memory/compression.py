@@ -1,8 +1,10 @@
 """上下文压缩：确定性归并优先，超预算时可选模型摘要，原始数据只留引用。"""
+
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any
 
 from taozhi.domain.context_budget import TokenProfile, estimate_tokens
 
@@ -49,8 +51,13 @@ def _fit_summary(summary: str, *, budget_tokens: int, profile: TokenProfile) -> 
     return clipped + "\n…（摘要已按预算截断，原始结果见证据编号与 scratch 文件）"
 
 
-def _finish(result: CompactionResult, *, budget_tokens: int, profile: TokenProfile,
-            summarizer: Summarizer | None) -> CompactionResult:
+def _finish(
+    result: CompactionResult,
+    *,
+    budget_tokens: int,
+    profile: TokenProfile,
+    summarizer: Summarizer | None,
+) -> CompactionResult:
     """按需调用模型摘要，失败回退确定性结果。"""
     if summarizer is not None and result.tokens_after > budget_tokens and result.summary:
         try:
@@ -60,10 +67,16 @@ def _finish(result: CompactionResult, *, budget_tokens: int, profile: TokenProfi
         if summarized:
             result.summary = summarized
             result.used_model = True
-            kept_text = "\n".join(str(item.get("summary") or item.get("preview") or "") for item in result.kept)
-            result.tokens_after = _text_tokens(result.summary, profile) + _text_tokens(kept_text, profile)
+            kept_text = "\n".join(
+                str(item.get("summary") or item.get("preview") or "") for item in result.kept
+            )
+            result.tokens_after = _text_tokens(result.summary, profile) + _text_tokens(
+                kept_text, profile
+            )
     result.summary = _fit_summary(result.summary, budget_tokens=budget_tokens, profile=profile)
-    kept_text = "\n".join(str(item.get("summary") or item.get("preview") or "") for item in result.kept)
+    kept_text = "\n".join(
+        str(item.get("summary") or item.get("preview") or "") for item in result.kept
+    )
     result.tokens_after = _text_tokens(result.summary, profile) + _text_tokens(kept_text, profile)
     return result
 

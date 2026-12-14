@@ -1,4 +1,5 @@
 """环境文件契约：模板覆盖、唯一加载链与测试环境免密。"""
+
 from __future__ import annotations
 
 import subprocess
@@ -11,7 +12,15 @@ from taozhi.config import PROJECT_ROOT, Settings, load_env, resolve_env_file
 ROOT = PROJECT_ROOT
 EXAMPLE = ROOT / ".env.example"
 TEST_ENV = ROOT / "config" / "test.env"
-SECRET_SUFFIXES = ("_API_KEY", "_SECRET_KEY", "_TOKEN", "_PASSWORD", "_KEY", "PGPASSWORD", "JWT_SECRET")
+SECRET_SUFFIXES = (
+    "_API_KEY",
+    "_SECRET_KEY",
+    "_TOKEN",
+    "_PASSWORD",
+    "_KEY",
+    "PGPASSWORD",
+    "JWT_SECRET",
+)
 
 
 def _example_keys() -> set[str]:
@@ -32,8 +41,18 @@ def _tracked_texts() -> str:
         if name == ".env.example":
             continue
         path = ROOT / name
-        if path.suffix not in {".py", ".yml", ".yaml", ".ini", ".conf", ".sh", ".toml"} and path.name not in {
-            "Dockerfile", "Makefile", "docker-compose.yml",
+        if path.suffix not in {
+            ".py",
+            ".yml",
+            ".yaml",
+            ".ini",
+            ".conf",
+            ".sh",
+            ".toml",
+        } and path.name not in {
+            "Dockerfile",
+            "Makefile",
+            "docker-compose.yml",
         }:
             continue
         try:
@@ -52,10 +71,7 @@ def test_example_covers_every_settings_field():
 def test_example_has_no_dead_keys():
     """.env.example 不得声明仓库代码与配置都未使用的死键。"""
     blob = _tracked_texts()
-    dead = {
-        key for key in _example_keys()
-        if key not in _settings_env_keys() and key not in blob
-    }
+    dead = {key for key in _example_keys() if key not in _settings_env_keys() and key not in blob}
     assert not dead, sorted(dead)
 
 
@@ -63,8 +79,7 @@ def test_example_contains_no_secrets():
     """.env.example 的密钥类字段必须为空。"""
     values = dotenv_values(EXAMPLE)
     leaked = [
-        key for key, value in values.items()
-        if key and value and key.endswith(SECRET_SUFFIXES)
+        key for key, value in values.items() if key and value and key.endswith(SECRET_SUFFIXES)
     ]
     assert not leaked, leaked
 
@@ -83,7 +98,10 @@ def test_env_file_is_never_tracked():
     """私有 .env 不得进入版本库。"""
     result = subprocess.run(
         ["git", "ls-files", "--error-unmatch", ".env"],
-        cwd=ROOT, capture_output=True, text=True, check=False,
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
     )
     assert result.returncode != 0
 
@@ -92,17 +110,14 @@ def test_environment_precedence_process_over_file(monkeypatch, tmp_path):
     """进程环境优先于 ECOM_ENV_FILE 指定的文件。"""
     override = tmp_path / "override.env"
     override.write_text(
-        "ECOM_MODE=test\n"
-        "ECOM_TEST_DATABASE_URL=postgresql://file@127.0.0.1:15432/ecom_test\n",
+        "ECOM_MODE=test\nECOM_TEST_DATABASE_URL=postgresql://file@127.0.0.1:15432/ecom_test\n",
         encoding="utf-8",
     )
     monkeypatch.setenv("ECOM_ENV_FILE", str(override))
-    monkeypatch.setenv(
-        "ECOM_TEST_DATABASE_URL", "postgresql://process@127.0.0.1:15432/ecom_test")
+    monkeypatch.setenv("ECOM_TEST_DATABASE_URL", "postgresql://process@127.0.0.1:15432/ecom_test")
     assert resolve_env_file("test") == override
     merged = load_env("test")
-    assert merged["ECOM_TEST_DATABASE_URL"] == (
-        "postgresql://process@127.0.0.1:15432/ecom_test")
+    assert merged["ECOM_TEST_DATABASE_URL"] == ("postgresql://process@127.0.0.1:15432/ecom_test")
 
 
 def test_mode_selects_shared_test_environment(monkeypatch):

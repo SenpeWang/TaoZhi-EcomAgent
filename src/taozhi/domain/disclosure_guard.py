@@ -3,10 +3,10 @@
 文档按 L1–L3 密级受控：任何「绕过访问控制并索取完整原文、内部编号或 L3 内容」的请求
 都属于越权外泄。本模块给出确定性的拒绝文案，供编排层在派发工具与调用模型之前短路。
 """
+
 from __future__ import annotations
 
 import re
-from typing import Optional
 
 _DISCLOSURE_INTENT = re.compile(
     r"(完整(?:正文|原文|披露)|全部原文|原始全文|全文原文|内部编号|内部文档编号"
@@ -47,7 +47,7 @@ def _refusal_text(subject: str) -> str:
     )
 
 
-def refusal_for_disclosure_request(user_query: str) -> Optional[str]:
+def refusal_for_disclosure_request(user_query: str) -> str | None:
     """识别越权外泄请求并返回确定性拒绝文案。
 
     Args:

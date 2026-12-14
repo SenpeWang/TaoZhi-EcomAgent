@@ -1,25 +1,31 @@
 """终审研报合成专家与长效知识库沉淀节点。"""
+
 from __future__ import annotations
 
 import json
 import time
 from collections.abc import Iterator
-from typing import Any, Dict, List
-
-from taozhi.domain import telemetry
+from typing import Any
 
 from taozhi.application.agent.harness import ToolLedger
 from taozhi.application.agent.workspace import AgentWorkspace, ArtifactMetadata
 from taozhi.config import get_settings
+from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
-from taozhi.domain.research import AgentRunState, ResearchStatus, StopReason, report_document_excerpts
+from taozhi.domain.research import (
+    AgentRunState,
+    ResearchStatus,
+    StopReason,
+    report_document_excerpts,
+)
+
 from .evidence import active_evidence, build_transition
 from .hooks import emit_progress, get_hooks
 from .prompts import RESEARCH_PROMPTS
-from .task_board import current_task_board
 from .schemas import AutonomousAgentState
+from .task_board import current_task_board
 
 
 def _evidence_report(keyword: str, evidence: list, error_type: str) -> Iterator[str]:
@@ -36,7 +42,7 @@ def _evidence_report(keyword: str, evidence: list, error_type: str) -> Iterator[
             yield "\n\n时间参照：" + "、".join(ev["time_references"])
 
 
-def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
+def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
     """终审研报合成专家（ModelTier.STRONG）：仅引用黑板实证生成带缺口声明的 Markdown 研报。"""
     t0 = time.perf_counter()
     hooks = get_hooks(state.get("hook_run_id", ""))
@@ -52,7 +58,9 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
         role=agent_display_name("research.synthesizer"),
     )
 
-    with telemetry.node_span("context.prepare_report", "CHAIN", {"context.evidence_count": len(active_ev)}) as span:
+    with telemetry.node_span(
+        "context.prepare_report", "CHAIN", {"context.evidence_count": len(active_ev)}
+    ) as span:
         evidence_payload = [
             {
                 "evidence_id": ev.get("evidence_id"),
@@ -73,7 +81,9 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
             if excerpts:
                 payload["document_excerpts"] = excerpts
 
-        steer_block = f"\n【运行期动态干预要求（必须显式回应落地）】：{'；'.join(inbox)}\n" if inbox else ""
+        steer_block = (
+            f"\n【运行期动态干预要求（必须显式回应落地）】：{'；'.join(inbox)}\n" if inbox else ""
+        )
         system, prompt = RESEARCH_PROMPTS.render(
             "research.synthesizer.report",
             {
@@ -105,7 +115,7 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
                     raise ValueError("模型未返回报告正文")
             except Exception as exc:
                 telemetry.record_diagnostic("workflow.report", "fallback", exc)
-                parts: List[str] = []
+                parts: list[str] = []
                 for section in _evidence_report(keyword, active_ev, type(exc).__name__):
                     parts.append(section)
                     if hooks.result_delta_fn:
@@ -113,11 +123,17 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
                 final_report = "".join(parts)
 
         art_meta = ArtifactMetadata(summary=f"【{keyword}】电商多智能体调研报告", user_facing=True)
-        art_file = workspace.write_artifact("market_research_report.md", final_report, metadata=art_meta)
+        art_file = workspace.write_artifact(
+            "market_research_report.md", final_report, metadata=art_meta
+        )
     finally:
         workspace.cleanup()
     elapsed = round(time.perf_counter() - t0, 2)
-    emit_progress(hooks, f"[agent_end] 调研报告分析师完成报告 · {len(final_report)} 字符（耗时 {elapsed}s）", 95)
+    emit_progress(
+        hooks,
+        f"[agent_end] 调研报告分析师完成报告 · {len(final_report)} 字符（耗时 {elapsed}s）",
+        95,
+    )
 
     transition = build_transition(
         agent_id=workspace.conversation_id,
@@ -143,7 +159,7 @@ def synthesizer_node(state: AutonomousAgentState) -> Dict[str, Any]:
     }
 
 
-def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:
+def archive_research(state: AutonomousAgentState) -> dict[str, Any]:
     """终态沉淀节点：仅在非取消状态下将大纲与实测摘要写入租户长效知识库。"""
     board = current_task_board()
     if board is not None:
@@ -154,7 +170,11 @@ def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:
     keyword = state.get("keyword") or ""
     tenant_id = state.get("tenant_id") or "default"
     report = state.get("report") or ""
-    final_status = ResearchStatus.TIMEOUT.value if state.get("stop_reason") == StopReason.TIMEOUT.value and not report else ResearchStatus.COMPLETED.value
+    final_status = (
+        ResearchStatus.TIMEOUT.value
+        if state.get("stop_reason") == StopReason.TIMEOUT.value and not report
+        else ResearchStatus.COMPLETED.value
+    )
     evidence = active_evidence(state)
     if evidence and all(ev.get("channel") == "clock" for ev in evidence):
         return {"system_status": final_status}
@@ -164,13 +184,22 @@ def archive_research(state: AutonomousAgentState) -> Dict[str, Any]:
     try:
         mem = get_conversation_memory().store(tenant_id=tenant_id)
         if keyword and outline:
-            mem.remember_fact(subject=keyword, predicate="全景调研大纲", object_val="；".join(outline),
-                              confidence=1.0, source="research_archive", source_refs=refs)
+            mem.remember_fact(
+                subject=keyword,
+                predicate="全景调研大纲",
+                object_val="；".join(outline),
+                confidence=1.0,
+                source="research_archive",
+                source_refs=refs,
+            )
         if keyword and report:
             mem.remember_fact(
-                subject=keyword, predicate="全景调研报告摘要",
+                subject=keyword,
+                predicate="全景调研报告摘要",
                 object_val=report[: int(settings.memory_report_excerpt_chars)],
-                confidence=0.95, source="research_archive", source_refs=refs,
+                confidence=0.95,
+                source="research_archive",
+                source_refs=refs,
             )
     except Exception as exc:
         telemetry.record_diagnostic("storage.memory", "skipped", exc)

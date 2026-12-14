@@ -1,4 +1,5 @@
 """企业知识问答多子查询混合检索、自适应缺口补查（CRAG）与权限门禁节点。"""
+
 from __future__ import annotations
 
 from taozhi.application.common.task_guard import merge_token_usage, validate_task_execution
@@ -12,6 +13,7 @@ from taozhi.domain.question_context import extract_search_keyword, refers_to_pre
 from taozhi.domain.rag_verification import RetrievalDecision, is_finance_evidence
 from taozhi.domain.ranking import fuse_evidence_rounds
 from taozhi.domain.text_guard import detect_injection
+
 from .phases import RagPhase
 from .query_expansion import build_hyde_vector
 from .state import State
@@ -21,7 +23,10 @@ _EVIDENCE_LIMIT = 10
 
 def _hyde_allowed(job: dict) -> bool:
     """判断任务是否允许调用外部模型生成 HyDE。"""
-    return bool((job.get("payload") or {}).get("allow_external", True)) and int(job.get("input_level", 1)) < 3
+    return (
+        bool((job.get("payload") or {}).get("allow_external", True))
+        and int(job.get("input_level", 1)) < 3
+    )
 
 
 def _has_model_budget(conn, job_id: str, max_calls: int) -> bool:
@@ -29,7 +34,9 @@ def _has_model_budget(conn, job_id: str, max_calls: int) -> bool:
     return get_rag_ports().tasks.count_model_calls(conn, job_id) < int(max_calls)
 
 
-def _query_context(conn, p: Principal, job: dict, state: State, retry: bool) -> tuple[str, str | None, bool]:
+def _query_context(
+    conn, p: Principal, job: dict, state: State, retry: bool
+) -> tuple[str, str | None, bool]:
     """按外发授权检查是否需要用上一轮问题补全检索词，且不把前问写入检查点。"""
     plan = state.get("query_plan") or {}
     base_query = str(plan.get("standalone_query") or state["question"])
@@ -93,7 +100,9 @@ def _missing_entities(entities: list[str], evidence: list[dict]) -> list[str]:
     """检测多实体对比提问中在当前召回证据里零命中的实体。"""
     if len(entities) < 2 or not evidence:
         return []
-    haystack = "\n".join(f"{doc.get('title', '')}\n{doc.get('quote', '')}" for doc in evidence).upper()
+    haystack = "\n".join(
+        f"{doc.get('title', '')}\n{doc.get('quote', '')}" for doc in evidence
+    ).upper()
     return [ent for ent in entities if ent.upper() not in haystack]
 
 
@@ -106,7 +115,10 @@ def _document_sources(evidence: list[dict]) -> list[dict]:
 def _retrieval_metrics(state: State, search: dict, hyde: dict, retry: bool) -> dict:
     """累加检索耗时与降级标记，供图状态增量写回。"""
     timing = state.get("timing", {})
-    totals = {k: timing.get(k, 0) + search.get(k, 0) for k in ("embed_ms", "es_ms", "pg_ann_ms", "rerank_ms")}
+    totals = {
+        k: timing.get(k, 0) + search.get(k, 0)
+        for k in ("embed_ms", "es_ms", "pg_ann_ms", "rerank_ms")
+    }
     totals["pg_ann_ms"] += search.get("hyde_ann_ms", 0)
     totals["hyde_ms"] = timing.get("hyde_ms", 0) + hyde.get("elapsed_ms", 0)
     degraded = dict(state.get("degraded", {}))
@@ -140,12 +152,21 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
             digest: dict = {}
             if job.get("conversation_id"):
                 try:
-                    digest = get_conversation_memory().load_digest(conn, principal, str(job["conversation_id"])) or {}
+                    digest = (
+                        get_conversation_memory().load_digest(
+                            conn, principal, str(job["conversation_id"])
+                        )
+                        or {}
+                    )
                 except Exception as exc:
                     telemetry.record_diagnostic("storage.memory", "skipped", exc)
         if recalled:
             seen = {doc["chunk_id"] for doc in evidence}
-            extra = [doc for doc in recalled if doc["chunk_id"] not in seen and not detect_injection(doc["quote"])[0]]
+            extra = [
+                doc
+                for doc in recalled
+                if doc["chunk_id"] not in seen and not detect_injection(doc["quote"])[0]
+            ]
             evidence = (evidence + extra)[:_EVIDENCE_LIMIT]
 
         sources = _document_sources(evidence)
@@ -154,8 +175,16 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
         blocked = (
             not job["payload"].get("allow_external", True)
             or any(not doc["ai_allowed"] for doc in evidence)
-            or (job["input_level"] >= 3 and not (principal.superuser and job["payload"].get("allow_external", False)))
-            or (bool(prior_sources) and not get_rag_ports().data.sources_valid(conn, principal, prior_sources, external=True))
+            or (
+                job["input_level"] >= 3
+                and not (principal.superuser and job["payload"].get("allow_external", False))
+            )
+            or (
+                bool(prior_sources)
+                and not get_rag_ports().data.sources_valid(
+                    conn, principal, prior_sources, external=True
+                )
+            )
         )
 
     hard_block = not evidence
@@ -175,7 +204,10 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
         "retrieval_decision": decision,
         "has_recalled_context": bool(recalled or recalled_sources),
         "conversation_digest": digest,
-        "degraded": {**state["degraded"], "ann_blocked": not evidence and state["degraded"]["ann_blocked"]},
+        "degraded": {
+            **state["degraded"],
+            "ann_blocked": not evidence and state["degraded"]["ann_blocked"],
+        },
     }
     if hard_block or blocked:
         if decision == "no_finance_evidence":
@@ -184,7 +216,9 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
             message = "当前资料未获外部 AI 处理许可，无法自动核验。"
         else:
             message = "缺少可靠资料，无法给出事实结论。"
-        update.update(missing=[message], review=bool(job["payload"].get("require_review") and not hard_block))
+        update.update(
+            missing=[message], review=bool(job["payload"].get("require_review") and not hard_block)
+        )
     return update
 
 
@@ -207,7 +241,8 @@ def retrieve_evidence(state: State) -> dict:
             vector = build_hyde_vector(
                 query,
                 ports=get_rag_ports(),
-                allowed=_hyde_allowed(job) and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
+                allowed=_hyde_allowed(job)
+                and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
                 trace_out=hyde,
             )
         evidence = _collect_documents(
@@ -222,7 +257,10 @@ def retrieve_evidence(state: State) -> dict:
 
     sufficient = any(doc.get("score", 0) >= 0.05 or len(doc["quote"]) > 40 for doc in evidence)
     missing_ents = _missing_entities(entities, evidence)
-    top_score = max((doc["rerank_score"] for doc in evidence if doc.get("rerank_score") is not None), default=None)
+    top_score = max(
+        (doc["rerank_score"] for doc in evidence if doc.get("rerank_score") is not None),
+        default=None,
+    )
     gap_decision: RetrievalDecision = "sufficient_evidence"
     if not sufficient:
         gap_decision = "retry_weak_evidence"
@@ -242,20 +280,31 @@ def retrieve_evidence(state: State) -> dict:
         with telemetry.node_span("rag.retrieve.refine", "CHAIN"):
             with get_rag_ports().data.connection() as conn:
                 base_q, _, can_use_hyde = _query_context(
-                    conn, principal, job, {**state, "prior_question_id": prior_id}, retry=True,
+                    conn,
+                    principal,
+                    job,
+                    {**state, "prior_question_id": prior_id},
+                    retry=True,
                 )
-                target_q = f"{' '.join(missing_ents)} {extract_search_keyword(base_q)}".strip() if missing_ents else base_q
+                target_q = (
+                    f"{' '.join(missing_ents)} {extract_search_keyword(base_q)}".strip()
+                    if missing_ents
+                    else base_q
+                )
                 vector = None
                 if cfg.adaptive_hyde and can_use_hyde:
                     vector = build_hyde_vector(
                         target_q,
                         ports=get_rag_ports(),
-                        allowed=_hyde_allowed(job) and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
+                        allowed=_hyde_allowed(job)
+                        and _has_model_budget(conn, state["job_id"], cfg.max_model_calls),
                         trace_out=hyde,
                     )
                 candidate = target_q if missing_ents else extract_search_keyword(base_q)
                 rewrite = base_q
-                if candidate and not detect_rewrite_deadlock(candidate, [base_q, state["question"]]):
+                if candidate and not detect_rewrite_deadlock(
+                    candidate, [base_q, state["question"]]
+                ):
                     rewrite = candidate
                 if rewrite != base_q or vector is not None:
                     did_retry = True
@@ -270,7 +319,10 @@ def retrieve_evidence(state: State) -> dict:
                     )
                     search_count += 1
                     evidence = fuse_evidence_rounds(evidence, supplement, _EVIDENCE_LIMIT)
-        metrics = {**metrics, **_retrieval_metrics({**state, **metrics}, search, hyde, retry=did_retry)}
+        metrics = {
+            **metrics,
+            **_retrieval_metrics({**state, **metrics}, search, hyde, retry=did_retry),
+        }
 
     gate = _gate_context({**state, **metrics}, principal, job, evidence)
     return {

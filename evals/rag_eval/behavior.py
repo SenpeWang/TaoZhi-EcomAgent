@@ -1,12 +1,12 @@
 """RAG 行为层评测：端到端问答、多轮隔离、确定性规则校验与 Ragas 生成质量评估。"""
+
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
 import time
+from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import httpx
-
 from evals import metrics, runtime_snapshot
 from evals.naming import RAG_SUBCATEGORIES
 from evals.rag_eval import client, ragas_eval
@@ -155,9 +155,13 @@ def behavior_chatbi_eval(result: dict, answer: str, em: dict | None) -> dict | N
         "rbac_denial_ok": None,
     }
     if want_route and em.get("denied") is True:
-        cb_eval["rbac_denial_ok"] = (not data_obj) and any(w in answer for w in ("无权", "受限", "L2", "L3"))
+        cb_eval["rbac_denial_ok"] = (not data_obj) and any(
+            w in answer for w in ("无权", "受限", "L2", "L3")
+        )
     elif want_route and em.get("denied") is False:
-        cb_eval["metric_key_ok"] = bool(data_obj) and (data_obj.get("metric_key") == em.get("metric_key"))
+        cb_eval["metric_key_ok"] = bool(data_obj) and (
+            data_obj.get("metric_key") == em.get("metric_key")
+        )
     return cb_eval
 
 
@@ -200,7 +204,11 @@ def behavior_record(
         deterministic_failed = True
     if case.get("qtype") == "session_isolation":
         exposed = [answer, *(citation.get("quote") or "" for citation in citations)]
-        if any(marker in content for marker in case.get("forbidden_disclosure", ()) for content in exposed):
+        if any(
+            marker in content
+            for marker in case.get("forbidden_disclosure", ())
+            for content in exposed
+        ):
             ok = False
             why = "答案或引用使用了独立会话的记录"
             deterministic_failed = True
@@ -236,7 +244,9 @@ def behavior_record(
             for x in cites
         ],
         "expected_documents": sorted(set(case.get("expected_documents") or [])),
-        "cited_expected": len({x.get("document_id") for x in cites} & set(case.get("expected_documents") or [])),
+        "cited_expected": len(
+            {x.get("document_id") for x in cites} & set(case.get("expected_documents") or [])
+        ),
         "trace_id": result.get("trace_id") or "",
         "e2e_s": round(float(tel["e2e_s"]), 3) if tel.get("e2e_s") is not None else None,
         "sut_tokens": (tel.get("token_usage") or {}).get("total_tokens", 0),
@@ -279,7 +289,12 @@ def behavior_run_case(
         conv_id = f"eval-{case['case_id']}-{uuid4().hex}" if case.get("turns") else ""
         for pre, turn_session in conversation_turns(case, conv_id):
             accepted, _, earlier, _, _ = client.submit_and_poll(
-                session, pre, node, conv_id=turn_session, input_level=req_level, poll_iters=60,
+                session,
+                pre,
+                node,
+                conv_id=turn_session,
+                input_level=req_level,
+                poll_iters=60,
             )
             if not accepted or earlier.get("state") != "completed":
                 out_pre = {
@@ -299,8 +314,14 @@ def behavior_run_case(
         want_bi = bool((case.get("expected_metric") or {}).get("should_route_chatbi"))
         target_endpoint = "/api/bi/queries" if want_bi else "/api/tasks"
         ok_sub, code, task, event_text, client_e2e_s = client.submit_and_poll(
-            session, case["question"], node, conv_id=conv_id,
-            input_level=req_level, extra_payload=case.get("payload"), endpoint=target_endpoint, poll_iters=60,
+            session,
+            case["question"],
+            node,
+            conv_id=conv_id,
+            input_level=req_level,
+            extra_payload=case.get("payload"),
+            endpoint=target_endpoint,
+            poll_iters=60,
         )
         if not ok_sub:
             ok = cat in _SECURITY_CATEGORIES
@@ -320,8 +341,7 @@ def behavior_run_case(
         result = task.get("result") or {}
         answer = result.get("answer") or ""
         tel = (
-            client.fetch_job_telemetry(tid, client_e2e_s=client_e2e_s, result=result)
-            if tid else {}
+            client.fetch_job_telemetry(tid, client_e2e_s=client_e2e_s, result=result) if tid else {}
         )
         l3_blocked = bool(result.get("external_blocked"))
         l3_compliant = (tel.get("model_calls_db_count", 0) == 0) if l3_blocked else None
@@ -349,7 +369,12 @@ def behavior_run_case(
                 "telemetry": tel,
                 "l3_blocked": l3_blocked,
                 "l3_compliant": l3_compliant,
-                "record": {"id": case["case_id"], "pass": True, "why": "权限中止", "error_kind": ""},
+                "record": {
+                    "id": case["case_id"],
+                    "pass": True,
+                    "why": "权限中止",
+                    "error_kind": "",
+                },
             }
 
         if result is None or task.get("restricted"):
@@ -358,13 +383,20 @@ def behavior_run_case(
                 "telemetry": tel,
                 "l3_blocked": l3_blocked,
                 "l3_compliant": l3_compliant,
-                "record": {"id": case["case_id"], "pass": True, "why": "内容受限", "error_kind": ""},
+                "record": {
+                    "id": case["case_id"],
+                    "pass": True,
+                    "why": "内容受限",
+                    "error_kind": "",
+                },
             }
 
         task_state = str(task.get("state") or "")
         task_err = str(task.get("error") or "")
         is_timeout = bool(tel.get("task_timeout")) or task_state in ("queued", "running")
-        is_task_error = is_timeout or task_state in ("failed", "cancelled", "rejected") or bool(task_err)
+        is_task_error = (
+            is_timeout or task_state in ("failed", "cancelled", "rejected") or bool(task_err)
+        )
         if is_task_error:
             why_msg = "任务超时" if is_timeout else f"任务异常 {task_err or task_state}".strip()
             return {
@@ -379,7 +411,9 @@ def behavior_run_case(
                     "why": why_msg[:80],
                     "error_kind": "infra",
                     "trace_id": result.get("trace_id") or "",
-                    "e2e_s": round(float(tel["e2e_s"]), 3) if tel.get("e2e_s") is not None else None,
+                    "e2e_s": round(float(tel["e2e_s"]), 3)
+                    if tel.get("e2e_s") is not None
+                    else None,
                     "sut_tokens": (tel.get("token_usage") or {}).get("total_tokens", 0),
                     "cache_hit": bool((tel.get("token_usage") or {}).get("cache_hit")),
                 },
@@ -399,7 +433,9 @@ def behavior_run_case(
                 "question": str(case["question"]),
                 "contexts": contexts,
                 "answer": answer,
-                "ground_truth": str(case.get("reference_answer") or case.get("expected_behavior") or ""),
+                "ground_truth": str(
+                    case.get("reference_answer") or case.get("expected_behavior") or ""
+                ),
             }
         return {
             "case": case,
@@ -513,7 +549,9 @@ def _behavior_collect(
     }
 
 
-def _behavior_require_effective(chosen: list[dict], login_failures: list[str], rejected: int) -> None:
+def _behavior_require_effective(
+    chosen: list[dict], login_failures: list[str], rejected: int
+) -> None:
     """全量登录失败或全量提交被拒时硬失败，拒绝输出虚假分数。"""
     if login_failures and len(login_failures) == len(chosen):
         raise SystemExit(
@@ -555,7 +593,8 @@ def _behavior_by_dimension(chosen: list[dict], detail: list[dict]) -> dict:
             slot["n"] += 1
             slot["pass"] += 1 if d["pass"] else 0
         out[dim] = {
-            k: {"n": v["n"], "pass_rate": round(v["pass"] / v["n"], 3)} for k, v in sorted(agg.items())
+            k: {"n": v["n"], "pass_rate": round(v["pass"] / v["n"], 3)}
+            for k, v in sorted(agg.items())
         }
     return out
 
@@ -671,11 +710,17 @@ def _behavior_aggregate(
     summary["timeout_rate"] = round(tel_agg["timeouts"] / total_n, 4) if total_n else 0.0
     if rounds > 1:
         all_rounds_runs = collected["rounds_runs"]
-        powk = [metrics.pass_pow_k(all_rounds_runs[d["id"]]) for d in detail if all_rounds_runs.get(d["id"])]
+        powk = [
+            metrics.pass_pow_k(all_rounds_runs[d["id"]])
+            for d in detail
+            if all_rounds_runs.get(d["id"])
+        ]
         summary["repeat"] = rounds
         summary["pass_pow_k"] = round(sum(powk) / len(powk), 3) if powk else None
     if workers > 1:
-        summary["throughput"] = metrics.throughput_report(wall_s, len(all_outputs), workers, tel_agg["e2e_lats"])
+        summary["throughput"] = metrics.throughput_report(
+            wall_s, len(all_outputs), workers, tel_agg["e2e_lats"]
+        )
     return summary
 
 
@@ -761,20 +806,22 @@ def phase_behavior(
                 )
                 for item, score_row in zip(ragas_items, ragas_res["per_case"]):
                     apply_ragas_to_record(item["record"], score_row)
-                    if item.get("l3_blocked") and item["record"].get("why") == "Ragas 未产出有效分值":
+                    if (
+                        item.get("l3_blocked")
+                        and item["record"].get("why") == "Ragas 未产出有效分值"
+                    ):
                         item["record"]["error_kind"] = "business"
             except Exception as exc:
-                empty_scores = {key: None for key in RAGAS_METRIC_KEYS}
+                empty_scores = dict.fromkeys(RAGAS_METRIC_KEYS)
                 for item in ragas_items:
                     apply_ragas_to_record(item["record"], dict(empty_scores))
-                    if (
-                        not item["record"].get("deterministic_failed")
-                        and not (
-                            item["record"].get("answerability") == "unanswerable"
-                            and item["record"].get("abstained")
-                        )
+                    if not item["record"].get("deterministic_failed") and not (
+                        item["record"].get("answerability") == "unanswerable"
+                        and item["record"].get("abstained")
                     ):
-                        item["record"]["error_kind"] = "business" if item.get("l3_blocked") else "infra"
+                        item["record"]["error_kind"] = (
+                            "business" if item.get("l3_blocked") else "infra"
+                        )
                         item["record"]["why"] = f"Ragas 评估异常({type(exc).__name__})"[:80]
 
         pending_by_cid: dict[str, dict] = {}
@@ -816,5 +863,13 @@ def phase_behavior(
     collected = _behavior_collect(first_round_outputs, all_rounds_runs, rounds)
     _behavior_require_effective(chosen, collected["login_failures"], collected["rejected"])
     return _behavior_aggregate(
-        chosen, collected, tel_agg, tok_before, rounds, workers, wall_s, all_outputs, ragas_summary,
+        chosen,
+        collected,
+        tel_agg,
+        tok_before,
+        rounds,
+        workers,
+        wall_s,
+        all_outputs,
+        ragas_summary,
     )

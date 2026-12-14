@@ -3,6 +3,7 @@
 Router 只决定「把输入派给哪个 Mission/Worker、停止或忽略」，不读取证据、
 不总结 Worker 回复、不回答业务问题。模型不可用时使用确定性规则保证系统可运行。
 """
+
 from __future__ import annotations
 
 import re
@@ -23,9 +24,14 @@ _ACK_PATTERN = re.compile(r"^\s*(好的|好|收到|谢谢|明白|了解|可以|o
 
 class RouterDecisionSchema(BaseModel):
     """Router 结构化决策：动作、目标 Mission 与路由问题。"""
-    action: Literal["assign_mission", "send_to_mission_worker", "stop_mission",
-                    "ignore_input", "ask_routing_question"] = Field(
-        description="对本次输入的处理动作")
+
+    action: Literal[
+        "assign_mission",
+        "send_to_mission_worker",
+        "stop_mission",
+        "ignore_input",
+        "ask_routing_question",
+    ] = Field(description="对本次输入的处理动作")
     mission_id: str = Field(default="", description="send/stop 时的目标 Mission 编号")
     title: str = Field(default="", description="assign_mission 时的 Mission 标题")
     scope: str = Field(default="", description="assign_mission 时写明的有界工作范围")
@@ -36,6 +42,7 @@ class RouterDecisionSchema(BaseModel):
 @dataclass(frozen=True)
 class RouterDecision:
     """Router 决策的领域投影。"""
+
     decision: InputDecision
     mission_id: str = ""
     title: str = ""
@@ -47,7 +54,11 @@ class RouterDecision:
     @property
     def purpose(self) -> MessagePurpose:
         """返回路由到 Worker 时使用的消息用途。"""
-        return MessagePurpose.USER_REQUEST if self.decision == InputDecision.ACCEPT else MessagePurpose.USER_FOLLOWUP
+        return (
+            MessagePurpose.USER_REQUEST
+            if self.decision == InputDecision.ACCEPT
+            else MessagePurpose.USER_FOLLOWUP
+        )
 
 
 def _fallback_decision(content: str, missions: list[dict]) -> RouterDecision:
@@ -56,25 +67,36 @@ def _fallback_decision(content: str, missions: list[dict]) -> RouterDecision:
     completed = [row for row in missions if row["status"] == MissionStatus.COMPLETED.value]
     if _STOP_PATTERN.match(content) and (active or completed):
         target = (active or completed)[0]
-        return RouterDecision(InputDecision.STOP, mission_id=target["id"], reason="用户要求停止调研")
+        return RouterDecision(
+            InputDecision.STOP, mission_id=target["id"], reason="用户要求停止调研"
+        )
     if active:
-        return RouterDecision(InputDecision.ACCEPT, mission_id=active[0]["id"],
-                              reason="同一会话存在进行中的 Mission，转交原 Worker")
+        return RouterDecision(
+            InputDecision.ACCEPT,
+            mission_id=active[0]["id"],
+            reason="同一会话存在进行中的 Mission，转交原 Worker",
+        )
     if completed and _QUESTION_PREFIX.match(content):
-        return RouterDecision(InputDecision.ACCEPT, mission_id=completed[0]["id"],
-                              reason="用户追问已有 Mission，重开并转交原 Worker")
+        return RouterDecision(
+            InputDecision.ACCEPT,
+            mission_id=completed[0]["id"],
+            reason="用户追问已有 Mission，重开并转交原 Worker",
+        )
     if _ACK_PATTERN.match(content):
         return RouterDecision(InputDecision.IGNORE, reason="纯确认语，无需派工")
     title = content.strip().replace("\n", " ")[:60] or "市场调研"
-    return RouterDecision(InputDecision.ACCEPT, title=title, scope=content.strip()[:500],
-                          reason="新调研请求，创建 Mission 并派工")
+    return RouterDecision(
+        InputDecision.ACCEPT,
+        title=title,
+        scope=content.strip()[:500],
+        reason="新调研请求，创建 Mission 并派工",
+    )
 
 
 def _model_decision(content: str, missions: list[dict]) -> RouterDecision | None:
     """调用 Router 模型获取结构化决策；失败返回 None 交给确定性兜底。"""
     mission_lines = [
-        f"- {row['id']} | {row['status']} | {row['title']}"
-        for row in missions[:20]
+        f"- {row['id']} | {row['status']} | {row['title']}" for row in missions[:20]
     ] or ["（当前会话暂无 Mission）"]
     system, user = RESEARCH_PROMPTS.render(
         "research.router.dispatch",
@@ -82,9 +104,18 @@ def _model_decision(content: str, missions: list[dict]) -> RouterDecision | None
     )
     try:
         with get_model_runtime().client() as llm:
-            raw = llm.chat_json(prompt=user or "", schema=RouterDecisionSchema,
-                                tier=ModelTier.FAST, system=system or "", retries=1)
-        decision = raw if isinstance(raw, RouterDecisionSchema) else RouterDecisionSchema.model_validate(raw)
+            raw = llm.chat_json(
+                prompt=user or "",
+                schema=RouterDecisionSchema,
+                tier=ModelTier.FAST,
+                system=system or "",
+                retries=1,
+            )
+        decision = (
+            raw
+            if isinstance(raw, RouterDecisionSchema)
+            else RouterDecisionSchema.model_validate(raw)
+        )
     except Exception:
         return None
     mapping = {
@@ -95,20 +126,30 @@ def _model_decision(content: str, missions: list[dict]) -> RouterDecision | None
         "ask_routing_question": InputDecision.IGNORE,
     }
     return RouterDecision(
-        mapping[decision.action], mission_id=decision.mission_id, title=decision.title,
-        scope=decision.scope, reason=decision.reason or decision.action,
-        question=decision.question, ask=decision.action == "ask_routing_question",
+        mapping[decision.action],
+        mission_id=decision.mission_id,
+        title=decision.title,
+        scope=decision.scope,
+        reason=decision.reason or decision.action,
+        question=decision.question,
+        ask=decision.action == "ask_routing_question",
     )
 
 
-def decide_router_action(content: str, missions: list[dict], *, use_model: bool = True) -> RouterDecision:
+def decide_router_action(
+    content: str, missions: list[dict], *, use_model: bool = True
+) -> RouterDecision:
     """决定一条用户输入的 Router 动作：优先模型，失败或禁用时确定性兜底。"""
     if use_model:
         decision = _model_decision(content, missions)
         if decision is not None:
             if decision.mission_id and all(row["id"] != decision.mission_id for row in missions):
-                decision = RouterDecision(decision.decision, title=decision.title,
-                                          scope=decision.scope, reason="目标 Mission 不属于本会话")
+                decision = RouterDecision(
+                    decision.decision,
+                    title=decision.title,
+                    scope=decision.scope,
+                    reason="目标 Mission 不属于本会话",
+                )
             return decision
     return _fallback_decision(content, missions)
 

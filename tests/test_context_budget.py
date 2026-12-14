@@ -1,4 +1,5 @@
 """上下文预算与 Token 估算纯函数契约。"""
+
 from __future__ import annotations
 
 import pytest

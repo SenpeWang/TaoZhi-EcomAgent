@@ -1,12 +1,12 @@
 """管理单次调研的子任务工作区、工具结果校验与事实存储。"""
-from __future__ import annotations
 
-from taozhi.domain import telemetry
+from __future__ import annotations
 
 from typing import Any
 
-from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.agent.protocol import WorkspaceMode
+from taozhi.application.agent.workspace import AgentWorkspace
+from taozhi.domain import telemetry
 from taozhi.domain.interfaces.memory import MemoryStore
 
 

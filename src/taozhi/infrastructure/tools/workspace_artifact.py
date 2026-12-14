@@ -1,8 +1,9 @@
 """智能体工作区溢出产物受控回读工具（严格路径边界锁定与行区间分页）。"""
+
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from taozhi.domain.errors import Denied
 from taozhi.domain.tool_context import current_workspace_root
@@ -14,7 +15,7 @@ def read_workspace_artifact(
     limit_lines: int = 80,
     keyword: str = "",
     max_chars: int = 4000,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """分页或按关键词回读智能体工作区中的溢出工具产物文件。"""
     root = current_workspace_root()
     if root is None:
@@ -50,7 +51,7 @@ def read_workspace_artifact(
     char_limit = max(200, min(int(max_chars), 16000))
     sliced = indexed[start : start + count]
 
-    rendered: List[str] = []
+    rendered: list[str] = []
     used = 0
     truncated = (start + count) < len(indexed)
     for line_no, text in sliced:

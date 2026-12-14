@@ -1,8 +1,10 @@
 """MCP 工具参数契约：按 JSON Schema 补齐默认值并校验调用参数。"""
+
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Mapping
+from collections.abc import Mapping
+from typing import Any
 
 _TYPE_CHECKS = {
     "string": lambda value: isinstance(value, str),
@@ -19,7 +21,9 @@ def required_names(schema: Mapping[str, Any]) -> set[str]:
     return set(schema.get("required") or ())
 
 
-def apply_defaults(schema: Mapping[str, Any], arguments: Mapping[str, Any] | None) -> Dict[str, Any]:
+def apply_defaults(
+    schema: Mapping[str, Any], arguments: Mapping[str, Any] | None
+) -> dict[str, Any]:
     """按 schema 的 ``default`` 补齐缺省参数，返回新字典。"""
     result = dict(arguments or {})
     for name, spec in (schema.get("properties") or {}).items():

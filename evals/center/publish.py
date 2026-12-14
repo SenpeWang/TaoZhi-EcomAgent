@@ -3,29 +3,31 @@
 Agent 报告沿用 `evals.agent_eval.publish` 的投影口径；RAG 报告按三层指标投影。
 所有写入在调用方事务内完成，重复入库只返回 created=false 且不产生副作用。
 """
+
 from __future__ import annotations
 
-from taozhi.config import DEFAULT_OWNER_USERNAME, DEFAULT_TENANT_CODE
-
-from hashlib import sha256
 import json
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 from evals.center import baselines, datasets, profiles
+
+from taozhi.application.evaluation import dataset_snapshots as snapshots
+from taozhi.config import DEFAULT_OWNER_USERNAME, DEFAULT_TENANT_CODE
 from taozhi.domain import evaluation_metrics
 from taozhi.domain.evaluation_metrics import to_number
 from taozhi.domain.evaluation_modes import REAL_EVAL_MODES
 from taozhi.domain.interfaces.ports import get_evaluation_store
-from taozhi.application.evaluation import dataset_snapshots as snapshots
 
 AGENT_DATASET = "agent_research"
 SCOPE_VALUES = ("full", "quick", "retrieval", "adversarial", "behavior")
 MODE_VALUES = ("live",)
 
 
-def resolve_owner(tenant_code: str = DEFAULT_TENANT_CODE,
-                  owner_username: str = DEFAULT_OWNER_USERNAME) -> tuple[str, str]:
+def resolve_owner(
+    tenant_code: str = DEFAULT_TENANT_CODE, owner_username: str = DEFAULT_OWNER_USERNAME
+) -> tuple[str, str]:
     """按租户编码与账号登录名解析入库归属。
 
     Args:
@@ -86,8 +88,16 @@ def judge_summary(rows: list[dict]) -> list[dict]:
     for row in rows:
         for verdict in row["verdicts"]:
             key = (verdict["judge"], verdict["dimension"])
-            bucket = buckets.setdefault(key, {"judge": verdict["judge"], "dimension": verdict["dimension"],
-                                              "passed": 0, "failed": 0, "unassessable": 0})
+            bucket = buckets.setdefault(
+                key,
+                {
+                    "judge": verdict["judge"],
+                    "dimension": verdict["dimension"],
+                    "passed": 0,
+                    "failed": 0,
+                    "unassessable": 0,
+                },
+            )
             bucket[verdict["status"]] += 1
     return [buckets[key] for key in sorted(buckets)]
 
@@ -123,22 +133,26 @@ def apply_dataset_fields(run: dict, fields: dict) -> None:
         fields: 数据集登记字段，需含 dataset_id、name、version，可含 description、
             suite、status、content_sha256、case_count、cases、metadata。
     """
-    run.update({
-        "dataset_id": fields["dataset_id"],
-        "dataset_name": fields["name"],
-        "dataset_version": fields["version"],
-        "dataset_description": fields.get("description") or "",
-        "dataset_suite": fields.get("suite") or "",
-        "dataset_status": fields.get("status") or "frozen",
-        "dataset_source_corpus_sha256": fields.get("source_corpus_sha256") or "",
-        "dataset_content_sha256": fields.get("content_sha256") or "",
-        "dataset_case_count": int(fields.get("case_count") or 0),
-        "cases": fields.get("cases") or [],
-        "dataset_metadata": fields.get("metadata") or {},
-    })
+    run.update(
+        {
+            "dataset_id": fields["dataset_id"],
+            "dataset_name": fields["name"],
+            "dataset_version": fields["version"],
+            "dataset_description": fields.get("description") or "",
+            "dataset_suite": fields.get("suite") or "",
+            "dataset_status": fields.get("status") or "frozen",
+            "dataset_source_corpus_sha256": fields.get("source_corpus_sha256") or "",
+            "dataset_content_sha256": fields.get("content_sha256") or "",
+            "dataset_case_count": int(fields.get("case_count") or 0),
+            "cases": fields.get("cases") or [],
+            "dataset_metadata": fields.get("metadata") or {},
+        }
+    )
 
 
-def _case_facets(definition: dict | None, item: dict | None, bare_case_id: str, *, status: str) -> dict:
+def _case_facets(
+    definition: dict | None, item: dict | None, bare_case_id: str, *, status: str
+) -> dict:
     """提取逐例判定的标准标识、分面与错误归因字段。"""
     defn = definition if isinstance(definition, dict) else {}
     src = item if isinstance(item, dict) else {}
@@ -167,8 +181,15 @@ def _numeric_scores(mapping: Any, keys: tuple[str, ...] | None = None) -> dict[s
     return scores
 
 
-def _apply_agent_overrides(tx: Any, run: dict, *, dataset_id: str | None, dataset_version: str | None,
-                           scope: str | None, mode: str | None) -> None:
+def _apply_agent_overrides(
+    tx: Any,
+    run: dict,
+    *,
+    dataset_id: str | None,
+    dataset_version: str | None,
+    scope: str | None,
+    mode: str | None,
+) -> None:
     """应用显式口径/方式与数据集覆盖，并校验与报告内嵌版本一致。"""
     report_mode = run["mode"]
     if mode is not None and mode != report_mode:
@@ -228,8 +249,9 @@ def _agent_report(raw: dict) -> tuple[dict, list[dict]]:
     return run, rows
 
 
-def _store_report_object(tx: Any, tenant_id: str, run_id: str, *, eval_kind: str,
-                         dataset_id: str | None, payload: bytes) -> bool:
+def _store_report_object(
+    tx: Any, tenant_id: str, run_id: str, *, eval_kind: str, dataset_id: str | None, payload: bytes
+) -> bool:
     """把原始报告字节写入对象存储。
 
     Args:
@@ -246,21 +268,28 @@ def _store_report_object(tx: Any, tenant_id: str, run_id: str, *, eval_kind: str
     from taozhi.application.services import evaluation_commands
 
     return evaluation_commands.store_report(
-        get_evaluation_store(), tx, tenant_id, run_id,
-        eval_kind=eval_kind, dataset_id=dataset_id, payload=payload,
+        get_evaluation_store(),
+        tx,
+        tenant_id,
+        run_id,
+        eval_kind=eval_kind,
+        dataset_id=dataset_id,
+        payload=payload,
     )
 
 
-def ensure_report_object(tx: Any, tenant_id: str, run_id: str, *, eval_kind: str,
-                         dataset_id: str | None, payload: bytes) -> bool:
+def ensure_report_object(
+    tx: Any, tenant_id: str, run_id: str, *, eval_kind: str, dataset_id: str | None, payload: bytes
+) -> bool:
     """幂等补写原始报告对象：已登记且摘要一致时跳过，不一致时拒绝。"""
     recorded = get_evaluation_store().evaluation_center.run_report(tx, tenant_id, run_id)
     if recorded is not None:
         if recorded["sha256"] != sha256(payload).hexdigest():
             raise ValueError(f"同一批次的原始报告内容不一致：{run_id}")
         return False
-    return _store_report_object(tx, tenant_id, run_id, eval_kind=eval_kind,
-                                dataset_id=dataset_id, payload=payload)
+    return _store_report_object(
+        tx, tenant_id, run_id, eval_kind=eval_kind, dataset_id=dataset_id, payload=payload
+    )
 
 
 def _snapshot_suite_metadata(snapshot: dict, dataset_id: str) -> dict:
@@ -277,8 +306,16 @@ def _snapshot_suite_metadata(snapshot: dict, dataset_id: str) -> dict:
     return next((item for item in suites if item.get("dataset_id") == dataset_id), {})
 
 
-def _resolve_report_snapshot(tx: Any, tenant_id: str, owner_id: str, run: dict, rows: list[dict],
-                             *, snapshot_id: str | None, run_seq: int | None) -> dict:
+def _resolve_report_snapshot(
+    tx: Any,
+    tenant_id: str,
+    owner_id: str,
+    run: dict,
+    rows: list[dict],
+    *,
+    snapshot_id: str | None,
+    run_seq: int | None,
+) -> dict:
     """解析并校验批次的数据集内容快照，无法关联快照时拒绝入库。
 
     触发阶段已固化快照则直接复用；否则按该版本已登记数据集即时创建。快照必须存在、
@@ -307,11 +344,18 @@ def _resolve_report_snapshot(tx: Any, tenant_id: str, owner_id: str, run: dict, 
     else:
         try:
             snapshot = snapshots.ensure_snapshot(
-                store, tx, tenant_id, run["eval_kind"], run["dataset_version"],
-                run["dataset_id"], owner_id)
+                store,
+                tx,
+                tenant_id,
+                run["eval_kind"],
+                run["dataset_version"],
+                run["dataset_id"],
+                owner_id,
+            )
         except ValueError as exc:
             raise ValueError(
-                f"数据集版本 {run['dataset_version']} 无法固化内容快照，拒绝入库：{exc}") from exc
+                f"数据集版本 {run['dataset_version']} 无法固化内容快照，拒绝入库：{exc}"
+            ) from exc
     if not snapshot or not snapshot.get("snapshot_id"):
         raise ValueError(f"数据集版本 {run['dataset_version']} 未能生成内容快照，拒绝入库")
     expected_sha = _snapshot_suite_metadata(snapshot, run["dataset_id"]).get("content_sha256")
@@ -320,22 +364,31 @@ def _resolve_report_snapshot(tx: Any, tenant_id: str, owner_id: str, run: dict, 
     if run.get("dataset_sha256") and run["dataset_sha256"] != expected_sha:
         raise ValueError("报告数据集摘要与快照不一致，可能使用了不同版本的数据集内容")
     snapshot_cases = store.dataset_snapshot_cases(tx, tenant_id, snapshot["snapshot_id"])
-    snapshots.validate_report_cases(rows, snapshot_cases, run["eval_kind"],
-                                    run["scope"], run["mode"])
+    snapshots.validate_report_cases(
+        rows, snapshot_cases, run["eval_kind"], run["scope"], run["mode"]
+    )
     resolved_seq = run_seq
     if resolved_seq is None:
         store.dataset_row_lock(tx, run["dataset_id"])
         resolved_seq = store.next_run_seq(
-            tx, tenant_id, run["dataset_id"], run["eval_kind"],
-            run["scope"], run["mode"])
+            tx, tenant_id, run["dataset_id"], run["eval_kind"], run["scope"], run["mode"]
+        )
     return {
         "dataset_snapshot_id": snapshot["snapshot_id"],
         "run_seq": resolved_seq,
     }
 
 
-def _ensure_run_profile(tx: Any, tenant_id: str, owner_id: str, run: dict, raw: dict, *,
-                        profile_id: str | None, notes: str) -> None:
+def _ensure_run_profile(
+    tx: Any,
+    tenant_id: str,
+    owner_id: str,
+    run: dict,
+    raw: dict,
+    *,
+    profile_id: str | None,
+    notes: str,
+) -> None:
     """登记批次的算法版本：显式编号优先，否则按报告内嵌算法信息登记。
 
     Args:
@@ -349,17 +402,38 @@ def _ensure_run_profile(tx: Any, tenant_id: str, owner_id: str, run: dict, raw: 
     """
     if profile_id:
         run["profile_id"] = profiles.ensure_profile(
-            tx, tenant_id, owner_id, run["eval_kind"], run["dataset_version"],
-            explicit_profile_id=profile_id, notes=notes)
+            tx,
+            tenant_id,
+            owner_id,
+            run["eval_kind"],
+            run["dataset_version"],
+            explicit_profile_id=profile_id,
+            notes=notes,
+        )
         return
     algorithm = raw.get("algorithm") if isinstance(raw.get("algorithm"), dict) else None
     run["profile_id"] = profiles.ensure_profile(
-        tx, tenant_id, owner_id, run["eval_kind"], run["dataset_version"], notes=notes,
-        algorithm=algorithm)
+        tx,
+        tenant_id,
+        owner_id,
+        run["eval_kind"],
+        run["dataset_version"],
+        notes=notes,
+        algorithm=algorithm,
+    )
 
 
-def _record_publish(tx: Any, tenant_id: str, owner_id: str, run: dict, rows: list[dict], *,
-                    payload: bytes, mark_baseline: bool, notes: str) -> bool:
+def _record_publish(
+    tx: Any,
+    tenant_id: str,
+    owner_id: str,
+    run: dict,
+    rows: list[dict],
+    *,
+    payload: bytes,
+    mark_baseline: bool,
+    notes: str,
+) -> bool:
     """原子写入批次、逐例判定、原始报告与审计，并按需锁定基线。
 
     Args:
@@ -379,10 +453,20 @@ def _record_publish(tx: Any, tenant_id: str, owner_id: str, run: dict, rows: lis
     created = store.insert_report(tx, tenant_id, owner_id, run, rows)
     if not created:
         return False
-    _store_report_object(tx, tenant_id, run["run_id"], eval_kind=run["eval_kind"],
-                         dataset_id=run["dataset_id"], payload=payload)
+    _store_report_object(
+        tx,
+        tenant_id,
+        run["run_id"],
+        eval_kind=run["eval_kind"],
+        dataset_id=run["dataset_id"],
+        payload=payload,
+    )
     store.insert_audit_log(
-        tx, tenant_id, owner_id, "publish_run", run["run_id"],
+        tx,
+        tenant_id,
+        owner_id,
+        "publish_run",
+        run["run_id"],
         {
             "eval_kind": run["eval_kind"],
             "dataset_id": run["dataset_id"],
@@ -394,17 +478,30 @@ def _record_publish(tx: Any, tenant_id: str, owner_id: str, run: dict, rows: lis
         },
     )
     if mark_baseline:
-        baselines.set_baseline(tx, tenant_id, owner_id, run["run_id"],
-                               notes or "报告入库时锁定基线")
+        baselines.set_baseline(
+            tx, tenant_id, owner_id, run["run_id"], notes or "报告入库时锁定基线"
+        )
     return True
 
 
-def publish_report(path: Path, *, tenant_id: str, owner_id: str, kind: str = "auto",
-                   profile_id: str | None = None, mark_baseline: bool = False,
-                   dataset_id: str | None = None, dataset_version: str | None = None,
-                   scope: str | None = None, mode: str | None = None,
-                   notes: str = "", snapshot_id: str | None = None, run_seq: int | None = None,
-                   parent_run_id: str | None = None, trigger_note: str | None = None) -> dict:
+def publish_report(
+    path: Path,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    kind: str = "auto",
+    profile_id: str | None = None,
+    mark_baseline: bool = False,
+    dataset_id: str | None = None,
+    dataset_version: str | None = None,
+    scope: str | None = None,
+    mode: str | None = None,
+    notes: str = "",
+    snapshot_id: str | None = None,
+    run_seq: int | None = None,
+    parent_run_id: str | None = None,
+    trigger_note: str | None = None,
+) -> dict:
     """校验报告并入库为评测批次，返回入库摘要。
 
     Args:
@@ -449,34 +546,59 @@ def publish_report(path: Path, *, tenant_id: str, owner_id: str, kind: str = "au
     with store.transaction() as tx:
         if resolved_kind == "agent":
             run, rows = _agent_report(raw)
-            _apply_agent_overrides(tx, run, dataset_id=dataset_id, dataset_version=dataset_version,
-                                   scope=scope, mode=mode)
+            _apply_agent_overrides(
+                tx,
+                run,
+                dataset_id=dataset_id,
+                dataset_version=dataset_version,
+                scope=scope,
+                mode=mode,
+            )
         else:
             from evals.center import rag_projection
 
-            resolved_scope = scope or (raw.get("scope") if raw.get("scope") in SCOPE_VALUES else None) \
+            resolved_scope = (
+                scope
+                or (raw.get("scope") if raw.get("scope") in SCOPE_VALUES else None)
                 or rag_projection.infer_scope(raw)
+            )
             resolved_mode = mode or "live"
             dataset = rag_projection.resolve_rag_dataset(
-                tx, raw, dataset_id=dataset_id,
-                dataset_version=dataset_version, scope=resolved_scope,
+                tx,
+                raw,
+                dataset_id=dataset_id,
+                dataset_version=dataset_version,
+                scope=resolved_scope,
                 mode=resolved_mode,
             )
             run, rows = rag_projection.project_rag_report(
-                raw, payload_sha, dataset, scope=resolved_scope,
-                mode=resolved_mode, path=path,
+                raw,
+                payload_sha,
+                dataset,
+                scope=resolved_scope,
+                mode=resolved_mode,
+                path=path,
             )
         if run.get("mode") not in REAL_EVAL_MODES:
             raise ValueError("评测中心只接收真实执行（live）报告，合成/回放结果不进入评测中心")
-        run.update(_resolve_report_snapshot(
-            tx, tenant_id, owner_id, run, rows,
-            snapshot_id=snapshot_id, run_seq=run_seq))
+        run.update(
+            _resolve_report_snapshot(
+                tx, tenant_id, owner_id, run, rows, snapshot_id=snapshot_id, run_seq=run_seq
+            )
+        )
         run["parent_run_id"] = parent_run_id or None
         run["trigger_note"] = trigger_note or None
-        _ensure_run_profile(tx, tenant_id, owner_id, run, raw,
-                            profile_id=profile_id, notes=notes)
-        created = _record_publish(tx, tenant_id, owner_id, run, rows, payload=payload,
-                                  mark_baseline=mark_baseline, notes=notes)
+        _ensure_run_profile(tx, tenant_id, owner_id, run, raw, profile_id=profile_id, notes=notes)
+        created = _record_publish(
+            tx,
+            tenant_id,
+            owner_id,
+            run,
+            rows,
+            payload=payload,
+            mark_baseline=mark_baseline,
+            notes=notes,
+        )
     return {
         "run_id": run["run_id"],
         "created": bool(created),

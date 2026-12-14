@@ -1,13 +1,14 @@
 """账号、组织架构、审批工作流、系统状态与审计应用服务。"""
-from __future__ import annotations
 
-from taozhi.domain.roles import is_system_admin
-from taozhi import __version__ as APP_VERSION
+from __future__ import annotations
 
 import json
 import logging
 import re
 from typing import Any
+
+from taozhi import __version__ as APP_VERSION
+from taozhi.domain.roles import is_system_admin
 
 _LOG = logging.getLogger(__name__)
 
@@ -19,19 +20,32 @@ from taozhi.domain.passwords import hash_password, verify_password
 
 def public_user(row: dict) -> dict[str, Any]:
     """裁剪用户行中的敏感字段，仅保留对外安全视图。"""
-    return {k: row[k] for k in ("id", "username", "display_name", "system_admin", "active", "must_change", "version")}
+    return {
+        k: row[k]
+        for k in (
+            "id",
+            "username",
+            "display_name",
+            "system_admin",
+            "active",
+            "must_change",
+            "version",
+        )
+    }
 
 
-def get_portal_info(store: Any, ) -> dict[str, Any]:
+def get_portal_info(
+    store: Any,
+) -> dict[str, Any]:
     """查询工作台基本信息及（若开启）内网快捷登录账号列表。"""
     cfg = load_config()
     with store.connection() as c:
         t = store.admin_repo.find_tenant_by_code(c, cfg.tenant_code)
-        data: dict[str, Any] = dict(
-            name=t["name"] if t else "企业智能协作工作台",
-            mode=cfg.mode,
-            tenant_code=cfg.tenant_code,
-        )
+        data: dict[str, Any] = {
+            "name": t["name"] if t else "企业智能协作工作台",
+            "mode": cfg.mode,
+            "tenant_code": cfg.tenant_code,
+        }
         if cfg.quick_login and t:
             rows = store.admin_repo.list_quick_login_rows(c, t["id"])
             default = cfg.quick_login_password if cfg.quick_login_passwords else ""
@@ -45,11 +59,11 @@ def get_portal_info(store: Any, ) -> dict[str, Any]:
                     creds = {}
             result = []
             for r in rows:
-                item: dict[str, Any] = dict(
-                    username=r["username"],
-                    display_name=r["display_name"],
-                    role="admin" if r["system_admin"] else (r["roles"] or "-"),
-                )
+                item: dict[str, Any] = {
+                    "username": r["username"],
+                    "display_name": r["display_name"],
+                    "role": "admin" if r["system_admin"] else (r["roles"] or "-"),
+                }
                 if default:
                     item["password"] = default
                 elif creds:
@@ -67,7 +81,9 @@ def revoke_user_session(store: Any, p: Principal, session_hash: str) -> dict[str
     return {"message": "已退出登录"}
 
 
-def change_own_password(store: Any, p: Principal, current_password: str, new_password: str) -> dict[str, str]:
+def change_own_password(
+    store: Any, p: Principal, current_password: str, new_password: str
+) -> dict[str, str]:
     """校验原口令并修改当前用户自身口令，同时清理引导口令缓存。"""
     cfg = load_config()
     with store.connection() as c:
@@ -76,7 +92,9 @@ def change_own_password(store: Any, p: Principal, current_password: str, new_pas
             raise Denied("原密码不正确", "INVALID_PASSWORD", 400)
         if verify_password(new_password, row["password_hash"]):
             raise Denied("新密码不能与原密码相同", "INVALID_PASSWORD", 400)
-        store.admin_repo.update_user_password(c, p.id, hash_password(new_password, cfg.mode), must_change=False)
+        store.admin_repo.update_user_password(
+            c, p.id, hash_password(new_password, cfg.mode), must_change=False
+        )
         store.admin_repo.invalidate_authorization(c, p.tenant_id, p.id)
         store.access.audit(c, p, "修改本人密码", p.id, system=True)
     for private in cfg.runtime_dir.glob("bootstrap-*.json"):
@@ -105,7 +123,9 @@ def create_organization(store: Any, p: Principal, *, name: str, kind: str, paren
     return row
 
 
-def request_organization_change(store: Any, p: Principal, node_id: str, changes: dict[str, Any]) -> dict:
+def request_organization_change(
+    store: Any, p: Principal, node_id: str, changes: dict[str, Any]
+) -> dict:
     """发起非公司根节点的组织调整审批申请。"""
     store.access.require_system(p)
     n = p.nodes.get(node_id)
@@ -131,12 +151,18 @@ def list_visible_users(store: Any, p: Principal) -> list[dict[str, Any]]:
         visible = []
         for u in rows:
             membership = store.admin_repo.list_user_memberships(c, p.tenant_id, u["id"])
-            if is_system_admin(p.role_level) or p.superuser or any(p.manages(m["node_id"]) for m in membership):
+            if (
+                is_system_admin(p.role_level)
+                or p.superuser
+                or any(p.manages(m["node_id"]) for m in membership)
+            ):
                 visible.append(dict(**public_user(u), memberships=membership))
         return visible
 
 
-def create_user(store: Any, p: Principal, *, username: str, password: str, display_name: str) -> dict[str, Any]:
+def create_user(
+    store: Any, p: Principal, *, username: str, password: str, display_name: str
+) -> dict[str, Any]:
     """创建待分配组织权限的企业新账号。"""
     store.access.require_system(p)
     norm_username = username.strip().casefold()
@@ -158,7 +184,9 @@ def create_user(store: Any, p: Principal, *, username: str, password: str, displ
     return public_user(row)
 
 
-def request_user_change(store: Any, p: Principal, target_user_id: str, payload: dict[str, Any]) -> dict:
+def request_user_change(
+    store: Any, p: Principal, target_user_id: str, payload: dict[str, Any]
+) -> dict:
     """发起账号信息、启停状态或重置口令审批申请。"""
     store.access.require_system(p)
     cfg = load_config()
@@ -167,7 +195,9 @@ def request_user_change(store: Any, p: Principal, target_user_id: str, payload: 
         if not u:
             raise Denied("账号不存在", "NOT_FOUND", 404)
         clean: dict[str, Any] = {
-            k: v for k, v in payload.items() if k in ("active", "display_name", "system_admin") and v is not None
+            k: v
+            for k, v in payload.items()
+            if k in ("active", "display_name", "system_admin") and v is not None
         }
         if payload.get("new_password"):
             clean["password_hash"] = hash_password(payload["new_password"], cfg.mode)
@@ -175,7 +205,8 @@ def request_user_change(store: Any, p: Principal, target_user_id: str, payload: 
         return store.admin_repo.create_approval(c, p, "user", target_user_id, clean, p.root, "boss")
 
 
-def request_membership_change(store: Any,
+def request_membership_change(
+    store: Any,
     p: Principal,
     target_user_id: str,
     *,
@@ -192,19 +223,24 @@ def request_membership_change(store: Any,
             raise Denied("人员或组织无效", "INVALID", 400)
         if role == "boss" and n["kind"] != "company":
             raise Denied("老板身份只能绑定公司", "INVALID", 400)
-        required = "boss" if role != "employee" or target_user_id == p.id or n["kind"] == "company" else "leader"
+        required = (
+            "boss"
+            if role != "employee" or target_user_id == p.id or n["kind"] == "company"
+            else "leader"
+        )
         return store.admin_repo.create_approval(
             c,
             p,
             "membership",
             target_user_id,
-            dict(node_id=node_id, role=role, remove=remove, expected_version=u["version"]),
+            {"node_id": node_id, "role": role, "remove": remove, "expected_version": u["version"]},
             node_id,
             required,
         )
 
 
-def _ensure_last_governance_holder(store: Any,
+def _ensure_last_governance_holder(
+    store: Any,
     conn: Any,
     tenant_id: str,
     user_id: str,
@@ -238,7 +274,9 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
         result = []
         for a in store.admin_repo.list_approvals(c, p.tenant_id):
             responsible = p.superuser or (
-                a["required_role"] == "leader" and p.manages(a["node_id"]) and p.id != a["requested_by"]
+                a["required_role"] == "leader"
+                and p.manages(a["node_id"])
+                and p.id != a["requested_by"]
             )
             if not (
                 responsible
@@ -255,7 +293,16 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
                 dict(
                     **{
                         k: a[k]
-                        for k in ("id", "kind", "target_id", "requested_by", "required_role", "state", "created_at", "comment")
+                        for k in (
+                            "id",
+                            "kind",
+                            "target_id",
+                            "requested_by",
+                            "required_role",
+                            "state",
+                            "created_at",
+                            "comment",
+                        )
                     },
                     label=kind_labels.get(a["kind"], "业务申请"),
                     title=title,
@@ -266,7 +313,9 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
         return result
 
 
-def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, comment: str) -> dict[str, str]:
+def decide_approval(
+    store: Any, p: Principal, aid: str, *, approve: bool, comment: str
+) -> dict[str, str]:
     """在单事务中校验并发乐观锁并执行审批通过或拒绝落库。"""
     is_prod = load_config().mode == "production"
     with store.connection() as c:
@@ -275,7 +324,9 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
             raise Denied("申请不存在", "NOT_FOUND", 404)
         if a["state"] != "pending":
             raise Denied("申请已经处理", "CONFLICT", 409)
-        if not p.superuser and (a["required_role"] == "boss" or not p.manages(a["node_id"]) or p.id == a["requested_by"]):
+        if not p.superuser and (
+            a["required_role"] == "boss" or not p.manages(a["node_id"]) or p.id == a["requested_by"]
+        ):
             raise Denied("此申请需要对应业务负责人审批")
         v = a["payload"]
         kind = a["kind"]
@@ -288,37 +339,51 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                     if v["role"] != "employee" and not p.superuser:
                         raise Denied()
                     if v["remove"]:
-                        _ensure_last_governance_holder(store, c, p.tenant_id, u["id"], remove_role=v["role"])
+                        _ensure_last_governance_holder(
+                            store, c, p.tenant_id, u["id"], remove_role=v["role"]
+                        )
                     store.admin_repo.upsert_or_delete_membership(
                         c, p.tenant_id, u["id"], v["node_id"], v["role"], remove=bool(v["remove"])
                     )
                 else:
-                    _ensure_last_governance_holder(store,
+                    _ensure_last_governance_holder(
+                        store,
                         c,
                         p.tenant_id,
                         u["id"],
                         disable=v.get("active") is False,
                         remove_admin=v.get("system_admin") is False,
                     )
-                    store.admin_repo.update_user_fields(c, p.tenant_id, u["id"], v, is_production=is_prod)
+                    store.admin_repo.update_user_fields(
+                        c, p.tenant_id, u["id"], v, is_production=is_prod
+                    )
                 store.admin_repo.invalidate_authorization(c, p.tenant_id, u["id"])
             elif kind in ("document_policy", "grant", "publish"):
                 d = store.access.get_document(c, p, a["target_id"])
                 store.document_repo.lock_document(c, d["id"])
                 d = store.access.get_document(c, p, d["id"])
-                if d["acl_version"] != v["expected_acl"] or d["current_version"] != v["expected_version"]:
+                if (
+                    d["acl_version"] != v["expected_acl"]
+                    or d["current_version"] != v["expected_version"]
+                ):
                     raise Denied("资料版本或权限已变化，请重新申请", "STALE", 409)
                 if kind == "publish":
-                    if not store.access.can_write(c, p, d) or (not p.superuser and (d["level"] > 2 or a["requested_by"] == p.id)):
+                    if not store.access.can_write(c, p, d) or (
+                        not p.superuser and (d["level"] > 2 or a["requested_by"] == p.id)
+                    ):
                         raise Denied("需要另一位负责人审核发布")
-                    if d["state"] != "review" or not store.document_repo.has_version_chunks(c, d["id"], d["current_version"]):
+                    if d["state"] != "review" or not store.document_repo.has_version_chunks(
+                        c, d["id"], d["current_version"]
+                    ):
                         raise Denied("资料尚未完成解析", "NOT_READY", 409)
                     store.document_repo.publish_document_state(c, d["id"])
                     enqueue_fn = getattr(store.document_repo, "enqueue_es_outbox", None)
                     es_ok = False
                     try:
                         if store.es_index.available():
-                            rows = store.document_repo.list_version_chunks_for_index(c, d["id"], d["current_version"])
+                            rows = store.document_repo.list_version_chunks_for_index(
+                                c, d["id"], d["current_version"]
+                            )
                             store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
                             store.es_index.index_chunks(rows)
                             es_ok = True
@@ -329,7 +394,9 @@ def decide_approval(store: Any, p: Principal, aid: str, *, approve: bool, commen
                 elif kind == "grant":
                     if not p.superuser:
                         raise Denied()
-                    target = store.admin_repo.get_user(c, p.tenant_id, v["user_id"], active_only=True)
+                    target = store.admin_repo.get_user(
+                        c, p.tenant_id, v["user_id"], active_only=True
+                    )
                     if not target:
                         raise Denied("授权人员已失效", "STALE", 409)
                     store.document_repo.upsert_or_revoke_grant(
@@ -393,23 +460,25 @@ def get_system_status(store: Any, p: Principal) -> dict[str, Any]:
         counts = store.job_repo.count_jobs_by_state(c, p.tenant_id)
         workers = store.job_repo.count_active_workers(c)
     s = get_settings()
-    return dict(
-        database=True,
-        worker_available=workers > 0,
-        counts=counts,
-        model_configured=s.has_llm,
-        business_configured=bool(s.business_api_url and s.business_api_token),
-        semantic_retrieval=store.embedding.available(),
-        mode=load_config().mode,
-    )
+    return {
+        "database": True,
+        "worker_available": workers > 0,
+        "counts": counts,
+        "model_configured": s.has_llm,
+        "business_configured": bool(s.business_api_url and s.business_api_token),
+        "semantic_retrieval": store.embedding.available(),
+        "mode": load_config().mode,
+    }
 
 
-def get_health_status(store: Any, ) -> dict[str, str]:
+def get_health_status(
+    store: Any,
+) -> dict[str, str]:
     """检查数据库连通性与运行中任务状态。"""
     with store.connection() as c:
         store.admin_repo.find_tenant_by_code(c, load_config().tenant_code)
         store.job_repo.count_running_workers(c)
-    return dict(status="ok", version=APP_VERSION, message="服务正常")
+    return {"status": "ok", "version": APP_VERSION, "message": "服务正常"}
 
 
 def list_audit_events_for_principal(store: Any, p: Principal) -> list[dict[str, Any]]:

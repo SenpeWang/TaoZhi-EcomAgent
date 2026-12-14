@@ -1,15 +1,22 @@
 """将受信运行器的 Agent JSON 报告归档到评测中心，账号归属由执行导入的运维人员指定。"""
+
 from __future__ import annotations
 
 from collections import Counter
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Annotated, Literal
 
+from evals.center.publish import (
+    AGENT_DATASET,
+    SCOPE_VALUES,
+    _milliseconds,
+    apply_dataset_fields,
+    judge_summary,
+)
 from pydantic import BaseModel, Field, StrictBool, StrictInt
 
 from taozhi.domain.research import ALL_RESEARCH_TOOLS
-from evals.center.publish import AGENT_DATASET, SCOPE_VALUES, _milliseconds, apply_dataset_fields, judge_summary
+
 from .cases import AGENT_BENCHMARK_CASES
 from .contracts import REPORT_SCHEMA_VERSION, expectation_notes
 from .reporting import FAILURE_LABELS, TOOL_OUTCOMES, TOOL_PARAMETERS, fingerprint
@@ -22,6 +29,7 @@ Status = Literal["passed", "failed", "unassessable"]
 
 class Issue(BaseModel):
     """报告中的一条判定问题明细。"""
+
     failure_type: str
     tool_name: str | None = None
     step: Count | None = None
@@ -29,10 +37,22 @@ class Issue(BaseModel):
 
 class Verdict(BaseModel):
     """单条判定结论：判定器、维度、状态与问题清单。"""
-    judge: Literal["Observation", "ExecutionStatusJudge", "ToolExecutionJudge", "ReferenceFactJudge",
-                   "ToolBoundaryJudge", "DeliverableJudge", "SteeringJudge", "AntiHallucinationJudge",
-                   "BudgetJudge", "QuickAnswerJudge", "CoordinatorToolJudge",
-                   "RefusalJudge", "ReplayObservationJudge"]
+
+    judge: Literal[
+        "Observation",
+        "ExecutionStatusJudge",
+        "ToolExecutionJudge",
+        "ReferenceFactJudge",
+        "ToolBoundaryJudge",
+        "DeliverableJudge",
+        "SteeringJudge",
+        "AntiHallucinationJudge",
+        "BudgetJudge",
+        "QuickAnswerJudge",
+        "CoordinatorToolJudge",
+        "RefusalJudge",
+        "ReplayObservationJudge",
+    ]
     dimension: Literal["outcome", "trajectory", "governance"]
     status: Status
     failure_type: str | None = None
@@ -41,12 +61,14 @@ class Verdict(BaseModel):
 
 class Annotation(BaseModel):
     """工具参数核对标注。"""
+
     tool_name: str
     keys: list[str]
 
 
 class Step(BaseModel):
     """工具轨迹中的单步调用记录。"""
+
     tool_name: str
     status: str | None = None
     step: Count | None = None
@@ -58,6 +80,7 @@ class Step(BaseModel):
 
 class CaseRecord(BaseModel):
     """报告中的单条用例结果。"""
+
     case_id: Identifier
     case_sha256: Digest
     suite: Literal["benchmark", "golden", "regression", "challenge", "security"]
@@ -76,22 +99,26 @@ class CaseRecord(BaseModel):
 
 class Gate(BaseModel):
     """报告的门禁结论。"""
+
     passed: StrictBool
 
 
 class Baseline(BaseModel):
     """报告引用的基线摘要。"""
+
     baseline_sha256: Digest
 
 
 class Ratio(BaseModel):
     """分子与分母型比率指标。"""
+
     numerator: Count
     denominator: Count
 
 
 class Tokens(BaseModel):
     """Token 使用与调用覆盖率统计。"""
+
     call_coverage_among_known: Ratio
     measured_prompt_tokens: Count | None
     measured_completion_tokens: Count | None
@@ -99,6 +126,7 @@ class Tokens(BaseModel):
 
 class Metrics(BaseModel):
     """报告的汇总指标。"""
+
     selected: Count
     passed: Count
     failed: Count
@@ -113,6 +141,7 @@ class Metrics(BaseModel):
 
 class AgentReport(BaseModel):
     """受信运行器产出的 Agent 评测报告结构。"""
+
     schema_version: StrictInt
     run_id: Identifier
     timestamp: str
@@ -173,16 +202,24 @@ def _verdict(check: Verdict) -> dict:
     Returns:
         入库用判定字典。
     """
-    issues = [{
-        "failure_type": issue.failure_type if issue.failure_type in FAILURE_LABELS else "unclassified",
-        "reason": FAILURE_LABELS.get(issue.failure_type, "未分类故障"),
-        "tool_name": _tool(issue.tool_name) if issue.tool_name is not None else None,
-        "step": issue.step,
-    } for issue in check.issues]
+    issues = [
+        {
+            "failure_type": issue.failure_type
+            if issue.failure_type in FAILURE_LABELS
+            else "unclassified",
+            "reason": FAILURE_LABELS.get(issue.failure_type, "未分类故障"),
+            "tool_name": _tool(issue.tool_name) if issue.tool_name is not None else None,
+            "step": issue.step,
+        }
+        for issue in check.issues
+    ]
     return {
         "judge": check.judge,
-        "dimension": check.dimension, "status": check.status,
-        "reason": FAILURE_LABELS.get(check.failure_type, "判定通过" if check.status == "passed" else "判定未通过"),
+        "dimension": check.dimension,
+        "status": check.status,
+        "reason": FAILURE_LABELS.get(
+            check.failure_type, "判定通过" if check.status == "passed" else "判定未通过"
+        ),
         "issues": issues,
     }
 
@@ -199,7 +236,8 @@ def _dataset_projection(raw: dict) -> tuple[dict, bool]:
         embedded = block.get("content_sha256")
         if embedded and expected and embedded != expected:
             raise ValueError(
-                f"报告内嵌数据集摘要与 {version} 描述符不一致：期望 {expected} 实际 {embedded}")
+                f"报告内嵌数据集摘要与 {version} 描述符不一致：期望 {expected} 实际 {embedded}"
+            )
         return fields, True
     version = datasets.version_for_content_sha(AGENT_DATASET, raw.get("dataset_sha256") or "")
     if version:
@@ -225,27 +263,42 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
     ids = {row.case_id for row in report.case_results}
     if len(ids) != len(report.case_results) or len(ids) != report.metrics.selected:
         raise ValueError("报告的用例数或唯一编号不一致")
-    if any(counts[status] != getattr(report.metrics, status) for status in ("passed", "failed", "unassessable")):
+    if any(
+        counts[status] != getattr(report.metrics, status)
+        for status in ("passed", "failed", "unassessable")
+    ):
         raise ValueError("报告的各状态数量与逐例结果不一致")
-    created_at = datetime.strptime(report.timestamp, "%Y%m%d_%H%M%S_%f").replace(tzinfo=timezone.utc)
+    created_at = datetime.strptime(report.timestamp, "%Y%m%d_%H%M%S_%f").replace(
+        tzinfo=timezone.utc
+    )
     dataset, comparable = _dataset_projection(raw)
     metrics = report.metrics.token_usage.model_dump(exclude={"call_coverage_among_known"})
-    provenance = report.model_dump(include={"transcript_sha256", "counterexamples_sha256", "model_config_sha256"},
-                                   exclude_none=True)
+    provenance = report.model_dump(
+        include={"transcript_sha256", "counterexamples_sha256", "model_config_sha256"},
+        exclude_none=True,
+    )
     provenance["comparable"] = bool(comparable)
     metrics["provenance"] = provenance
-    ratios = {key: getattr(report.metrics, key) for key in ("required_tool_coverage", "parameter_accuracy", "reference_fact_coverage")}
+    ratios = {
+        key: getattr(report.metrics, key)
+        for key in ("required_tool_coverage", "parameter_accuracy", "reference_fact_coverage")
+    }
     ratios["call_coverage_among_known"] = report.metrics.token_usage.call_coverage_among_known
     for key, ratio in ratios.items():
         if ratio.numerator > ratio.denominator:
             raise ValueError("指标分子不能超过可判定分母")
-        metrics[key] = {**ratio.model_dump(), "rate": round(ratio.numerator / ratio.denominator, 4) if ratio.denominator else None}
+        metrics[key] = {
+            **ratio.model_dump(),
+            "rate": round(ratio.numerator / ratio.denominator, 4) if ratio.denominator else None,
+        }
     scores = [row.score for row in report.case_results if row.score is not None]
     usage = report.metrics.token_usage
     prompt_tokens = usage.measured_prompt_tokens
     completion_tokens = usage.measured_completion_tokens
     total_tokens = (
-        None if prompt_tokens is None and completion_tokens is None else (prompt_tokens or 0) + (completion_tokens or 0)
+        None
+        if prompt_tokens is None and completion_tokens is None
+        else (prompt_tokens or 0) + (completion_tokens or 0)
     )
     selected = len(report.case_results)
     scope = raw.get("scope") if raw.get("scope") in SCOPE_VALUES else "full"
@@ -253,31 +306,62 @@ def project_report(raw: dict) -> tuple[dict, list[dict]]:
     rows = []
     for row in report.case_results:
         definition = catalog.get((row.case_id, row.case_sha256), {})
-        steps = None if row.steps is None else [{
-            "tool_name": _tool(step.tool_name), "status": step.status if step.status in TOOL_OUTCOMES else None,
-            "step": step.step, "data_count": step.data_count, "dispatched": step.dispatched,
-            "parameters_match": step.parameters_match,
-            "parameter_keys": sorted(TOOL_PARAMETERS.intersection(step.parameter_keys)) if step.parameter_keys is not None else None,
-        } for step in row.steps]
-        rows.append({
-            "case_id": row.case_id, "case_sha256": row.case_sha256, "name": definition.get("name", row.case_id),
-            "category": definition.get("category"), "suite": row.suite, "status": row.status, "score": row.score,
-            "hard_failure": row.hard_failure, "trace_id": row.trace_id,
-            "expected": _expected(row, definition), "observed": steps, "steps_complete": row.steps_complete,
-            "verdicts": [_verdict(check) for check in row.verdicts],
-        })
+        steps = (
+            None
+            if row.steps is None
+            else [
+                {
+                    "tool_name": _tool(step.tool_name),
+                    "status": step.status if step.status in TOOL_OUTCOMES else None,
+                    "step": step.step,
+                    "data_count": step.data_count,
+                    "dispatched": step.dispatched,
+                    "parameters_match": step.parameters_match,
+                    "parameter_keys": sorted(TOOL_PARAMETERS.intersection(step.parameter_keys))
+                    if step.parameter_keys is not None
+                    else None,
+                }
+                for step in row.steps
+            ]
+        )
+        rows.append(
+            {
+                "case_id": row.case_id,
+                "case_sha256": row.case_sha256,
+                "name": definition.get("name", row.case_id),
+                "category": definition.get("category"),
+                "suite": row.suite,
+                "status": row.status,
+                "score": row.score,
+                "hard_failure": row.hard_failure,
+                "trace_id": row.trace_id,
+                "expected": _expected(row, definition),
+                "observed": steps,
+                "steps_complete": row.steps_complete,
+                "verdicts": [_verdict(check) for check in row.verdicts],
+            }
+        )
     run = {
-        "run_id": report.run_id, "created_at": created_at, "mode": report.mode, "git_sha": report.git_sha,
+        "run_id": report.run_id,
+        "created_at": created_at,
+        "mode": report.mode,
+        "git_sha": report.git_sha,
         "eval_kind": "agent",
-        "report_sha256": fingerprint(raw), "dataset_sha256": report.dataset_sha256, "judges_sha256": report.judges_sha256,
-        "baseline_sha256": report.comparison.baseline_sha256 if report.comparison else None, "metrics": metrics,
-        "gate_passed": report.gate.passed, **{s + "_cases": counts[s] for s in ("passed", "failed", "unassessable")},
-        "schema_version": report.schema_version, "dataset_name": AGENT_DATASET,
+        "report_sha256": fingerprint(raw),
+        "dataset_sha256": report.dataset_sha256,
+        "judges_sha256": report.judges_sha256,
+        "baseline_sha256": report.comparison.baseline_sha256 if report.comparison else None,
+        "metrics": metrics,
+        "gate_passed": report.gate.passed,
+        **{s + "_cases": counts[s] for s in ("passed", "failed", "unassessable")},
+        "schema_version": report.schema_version,
+        "dataset_name": AGENT_DATASET,
         "pass_rate": round(counts["passed"] / selected, 4) if selected else None,
         "mean_score": round(sum(scores) / len(scores), 4) if scores else None,
         "latency_p50_ms": _milliseconds(report.metrics.latency_p50_seconds),
         "latency_p95_ms": _milliseconds(report.metrics.latency_p95_seconds),
-        "total_tokens": total_tokens, "judges": judge_summary(rows),
+        "total_tokens": total_tokens,
+        "judges": judge_summary(rows),
         "scope": scope,
     }
     apply_dataset_fields(run, dataset)

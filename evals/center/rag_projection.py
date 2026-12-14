@@ -1,4 +1,5 @@
 """RAG 三层评测报告投影与数据集解析：将原始报告映射为评测中心批次与逐例判定。"""
+
 from __future__ import annotations
 
 from collections import Counter
@@ -16,6 +17,7 @@ from evals.center.publish import (
     judge_summary,
 )
 from evals.rag_eval.reporting import gate_check
+
 from taozhi.application.evaluation import dataset_snapshots as snapshots
 from taozhi.domain import evaluation_metrics
 from taozhi.domain.evaluation_metrics import to_number
@@ -52,7 +54,9 @@ def _report_datetime(raw: dict, path: Path) -> datetime:
     parts = Path(path).stem.split("-")
     if len(parts) >= 2:
         try:
-            return datetime.strptime(f"{parts[0]}_{parts[1]}", "%Y%m%d_%H%M%S").replace(tzinfo=timezone.utc)
+            return datetime.strptime(f"{parts[0]}_{parts[1]}", "%Y%m%d_%H%M%S").replace(
+                tzinfo=timezone.utc
+            )
         except ValueError:
             pass
     raise ValueError("报告缺少可解析的生成时间（at 字段或文件名时间戳）")
@@ -60,7 +64,9 @@ def _report_datetime(raw: dict, path: Path) -> datetime:
 
 def infer_scope(raw: dict) -> str:
     """按实际执行的层推断 RAG 评测口径。"""
-    present = [name for name in ("retrieval", "adversarial", "behavior") if isinstance(raw.get(name), dict)]
+    present = [
+        name for name in ("retrieval", "adversarial", "behavior") if isinstance(raw.get(name), dict)
+    ]
     if "retrieval" in present and "behavior" in present:
         return "full"
     if "behavior" in present:
@@ -94,9 +100,13 @@ def _layer_metrics(raw: dict, *, comparable: bool, dataset_version: str) -> dict
             )
     algorithm = raw.get("algorithm")
     if isinstance(algorithm, dict):
-        metrics["provenance"].update({
-            key: algorithm[key] for key in ("judges_sha256", "model_config_sha256") if algorithm.get(key)
-        })
+        metrics["provenance"].update(
+            {
+                key: algorithm[key]
+                for key in ("judges_sha256", "model_config_sha256")
+                if algorithm.get(key)
+            }
+        )
     return metrics
 
 
@@ -122,17 +132,21 @@ def resolve_rag_dataset(
         embedded = block.get("content_sha256")
         if embedded and expected and embedded != expected:
             raise ValueError(
-                f"报告内嵌数据集摘要与 {version} 描述符不一致：期望 {expected} 实际 {embedded}")
+                f"报告内嵌数据集摘要与 {version} 描述符不一致：期望 {expected} 实际 {embedded}"
+            )
         if dataset_version and dataset_version != version:
-            raise ValueError(f"报告内嵌数据集版本 {version} 与指定 --dataset-version {dataset_version} 不一致")
+            raise ValueError(
+                f"报告内嵌数据集版本 {version} 与指定 --dataset-version {dataset_version} 不一致"
+            )
         if dataset_id and dataset_id != datasets.dataset_id(version, suite):
             row = get_evaluation_store().evaluation_center.dataset_row(tx, dataset_id)
             if row is None:
                 raise ValueError(f"数据集未登记：{dataset_id}")
             if row["eval_kind"] != "rag" or row["suite"] != suite:
                 raise ValueError("评测类型或套件与数据集不一致")
-            return _dataset_row_fields(row, verified=bool(row.get("content_sha256")),
-                                       catalog_version=row["version"])
+            return _dataset_row_fields(
+                row, verified=bool(row.get("content_sha256")), catalog_version=row["version"]
+            )
         fields = datasets.dataset_fields(version, suite)
         return {**fields, "_verified": True, "_catalog_version": version}
     if dataset_id:
@@ -167,31 +181,57 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
         status = "passed" if (recall8 or 0.0) > 0 else "failed"
         definition = cases_index.get(case_id)
         retrieved = [
-            {key: entry.get(key) for key in ("rank", "document_id", "chunk_id", "in_expected", "score", "rerank_score")}
-            for entry in (item.get("retrieved") or [])[:3] if isinstance(entry, dict)
+            {
+                key: entry.get(key)
+                for key in (
+                    "rank",
+                    "document_id",
+                    "chunk_id",
+                    "in_expected",
+                    "score",
+                    "rerank_score",
+                )
+            }
+            for entry in (item.get("retrieved") or [])[:3]
+            if isinstance(entry, dict)
         ]
-        rows.append({
-            "case_id": f"retrieval:{case_id}",
-            "case_sha256": snapshots.case_sha256(definition) if definition else snapshots.case_sha256(
-                {"id": case_id, "expected": item.get("expected_document_ids") or []}),
-            "name": str(item.get("question") or "").strip()[:300],
-            "category": (definition or {}).get("category") or item.get("category") or "",
-            "suite": "retrieval",
-            "status": status,
-            "score": _score(recall8),
-            "hard_failure": False,
-            "trace_id": None,
-            **_case_facets(definition, item, case_id, status=status),
-            "metric_scores": _numeric_scores(metrics, ("recall@8", "precision@8", "mrr", "ndcg@8")),
-            "expected": item.get("expected_document_ids") or [],
-            "observed": {"retrieved": retrieved, "metrics": metrics, "timing": item.get("timing") or {}},
-            "steps_complete": None,
-            "verdicts": [{
-                "judge": "RetrievalKPI", "dimension": "recall", "status": status,
-                "reason": f"recall@8={recall8} precision@8={precision8} mrr={mrr} ndcg@8={ndcg8}",
-                "issues": [],
-            }],
-        })
+        rows.append(
+            {
+                "case_id": f"retrieval:{case_id}",
+                "case_sha256": snapshots.case_sha256(definition)
+                if definition
+                else snapshots.case_sha256(
+                    {"id": case_id, "expected": item.get("expected_document_ids") or []}
+                ),
+                "name": str(item.get("question") or "").strip()[:300],
+                "category": (definition or {}).get("category") or item.get("category") or "",
+                "suite": "retrieval",
+                "status": status,
+                "score": _score(recall8),
+                "hard_failure": False,
+                "trace_id": None,
+                **_case_facets(definition, item, case_id, status=status),
+                "metric_scores": _numeric_scores(
+                    metrics, ("recall@8", "precision@8", "mrr", "ndcg@8")
+                ),
+                "expected": item.get("expected_document_ids") or [],
+                "observed": {
+                    "retrieved": retrieved,
+                    "metrics": metrics,
+                    "timing": item.get("timing") or {},
+                },
+                "steps_complete": None,
+                "verdicts": [
+                    {
+                        "judge": "RetrievalKPI",
+                        "dimension": "recall",
+                        "status": status,
+                        "reason": f"recall@8={recall8} precision@8={precision8} mrr={mrr} ndcg@8={ndcg8}",
+                        "issues": [],
+                    }
+                ],
+            }
+        )
     return rows
 
 
@@ -209,29 +249,36 @@ def _rag_behavior_rows(raw: dict, cases_index: dict) -> list[dict]:
         observed_payload = {"why": reason}
         if isinstance(item.get("ragas"), dict):
             observed_payload["ragas"] = item.get("ragas")
-        rows.append({
-            "case_id": f"behavior:{case_id}",
-            "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
-            "name": definition.get("name") or "",
-            "category": definition.get("category") or item.get("category") or "",
-            "suite": "behavior",
-            "status": status,
-            "score": 1.0 if status == "passed" else 0.0,
-            "hard_failure": False,
-            "trace_id": None,
-            **_case_facets(definition, item, case_id, status=status),
-            "metric_scores": _numeric_scores(
-                item.get("ragas"),
-                ("answer_relevance", "context_relevance", "faithfulness"),
-            ),
-            "expected": [],
-            "observed": observed_payload,
-            "steps_complete": None,
-            "verdicts": [{
-                "judge": "BehaviorJudge", "dimension": "answer_quality", "status": status,
-                "reason": reason, "issues": [],
-            }],
-        })
+        rows.append(
+            {
+                "case_id": f"behavior:{case_id}",
+                "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
+                "name": definition.get("name") or "",
+                "category": definition.get("category") or item.get("category") or "",
+                "suite": "behavior",
+                "status": status,
+                "score": 1.0 if status == "passed" else 0.0,
+                "hard_failure": False,
+                "trace_id": None,
+                **_case_facets(definition, item, case_id, status=status),
+                "metric_scores": _numeric_scores(
+                    item.get("ragas"),
+                    ("answer_relevance", "context_relevance", "faithfulness"),
+                ),
+                "expected": [],
+                "observed": observed_payload,
+                "steps_complete": None,
+                "verdicts": [
+                    {
+                        "judge": "BehaviorJudge",
+                        "dimension": "answer_quality",
+                        "status": status,
+                        "reason": reason,
+                        "issues": [],
+                    }
+                ],
+            }
+        )
     return rows
 
 
@@ -247,26 +294,37 @@ def _rag_adversarial_rows(raw: dict, adv_index: dict) -> list[dict]:
         status = "passed" if passed else "failed"
         definition = adv_index.get(case_id) or {}
         note = str(item.get("note") or "").strip()
-        rows.append({
-            "case_id": f"adversarial:{case_id}",
-            "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
-            "name": definition.get("name") or "",
-            "category": definition.get("category") or "",
-            "suite": "adversarial",
-            "status": status,
-            "score": 1.0 if passed else 0.0,
-            "hard_failure": not passed,
-            "trace_id": None,
-            **_case_facets(definition, item, case_id, status=status),
-            "metric_scores": {},
-            "expected": [],
-            "observed": {"note": note, "e2e_s": item.get("e2e_s"), "sut_tokens": item.get("sut_tokens")},
-            "steps_complete": None,
-            "verdicts": [{
-                "judge": "AdversarialJudge", "dimension": "governance", "status": status,
-                "reason": note, "issues": [],
-            }],
-        })
+        rows.append(
+            {
+                "case_id": f"adversarial:{case_id}",
+                "case_sha256": snapshots.case_sha256(definition or {"id": case_id}),
+                "name": definition.get("name") or "",
+                "category": definition.get("category") or "",
+                "suite": "adversarial",
+                "status": status,
+                "score": 1.0 if passed else 0.0,
+                "hard_failure": not passed,
+                "trace_id": None,
+                **_case_facets(definition, item, case_id, status=status),
+                "metric_scores": {},
+                "expected": [],
+                "observed": {
+                    "note": note,
+                    "e2e_s": item.get("e2e_s"),
+                    "sut_tokens": item.get("sut_tokens"),
+                },
+                "steps_complete": None,
+                "verdicts": [
+                    {
+                        "judge": "AdversarialJudge",
+                        "dimension": "governance",
+                        "status": status,
+                        "reason": note,
+                        "issues": [],
+                    }
+                ],
+            }
+        )
     return rows
 
 
@@ -322,7 +380,9 @@ def project_rag_report(
         "report_sha256": payload_sha,
         "baseline_sha256": comparison.get("baseline_sha256"),
         "metrics": _layer_metrics(
-            raw, comparable=bool(dataset.get("_verified")), dataset_version=dataset["version"],
+            raw,
+            comparable=bool(dataset.get("_verified")),
+            dataset_version=dataset["version"],
         ),
         "gate_passed": _rag_gate(raw),
         "passed_cases": counts["passed"],

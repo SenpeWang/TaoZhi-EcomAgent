@@ -1,10 +1,11 @@
 """模型注册表：Provider 注册、模型查询、stream 与 complete。"""
+
 from __future__ import annotations
 
-from typing import Iterator
+from collections.abc import Iterator
 
-from taozhi.domain.ai.types import AssistantMessage, Context, Model, StreamEvent, Usage
 from taozhi.domain.ai.provider import Provider
+from taozhi.domain.ai.types import AssistantMessage, Context, Model, StreamEvent, Usage
 
 
 class ModelNotFound(LookupError):

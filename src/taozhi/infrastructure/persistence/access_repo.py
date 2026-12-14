@@ -1,6 +1,6 @@
 """持久化访问控制与来源实时核验仓储：承接基于数据库连接的权限、来源有效性与审计落库。"""
+
 from __future__ import annotations
-from taozhi.domain.roles import is_system_admin
 
 from datetime import datetime, timezone
 from typing import Any
@@ -13,7 +13,7 @@ from taozhi.domain.access import (
 )
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
-from taozhi.domain.roles import derive_role_level
+from taozhi.domain.roles import derive_role_level, is_system_admin
 from taozhi.infrastructure.persistence.database import as_jsonb, fetch_all, fetch_one
 
 
@@ -36,10 +36,19 @@ def load_principal(conn: Any, user_id: str) -> Principal:
     Raises:
         Denied: 当账号不存在、已停用或租户被禁用时抛出 401。
     """
-    u = fetch_one(conn, "SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=%s AND u.active AND t.enabled", (user_id,))
+    u = fetch_one(
+        conn,
+        "SELECT u.* FROM users u JOIN tenants t ON t.id=u.tenant_id WHERE u.id=%s AND u.active AND t.enabled",
+        (user_id,),
+    )
     if not u:
         raise Denied("账号已停用或不存在", "SESSION_INVALID", 401)
-    nodes = {n["id"]: n for n in fetch_all(conn, "SELECT * FROM org_nodes WHERE tenant_id=%s AND active", (u["tenant_id"],))}
+    nodes = {
+        n["id"]: n
+        for n in fetch_all(
+            conn, "SELECT * FROM org_nodes WHERE tenant_id=%s AND active", (u["tenant_id"],)
+        )
+    }
     memberships = fetch_all(
         conn,
         "SELECT m.node_id, m.role FROM memberships m JOIN org_nodes n ON n.id=m.node_id "
@@ -76,7 +85,11 @@ def get_document(conn: Any, p: Principal, doc_id: str) -> dict[str, Any]:
     Returns:
         文档行字典。
     """
-    d = fetch_one(conn, "SELECT * FROM documents WHERE tenant_id=%s AND id=%s AND state<>'deleted'", (p.tenant_id, doc_id))
+    d = fetch_one(
+        conn,
+        "SELECT * FROM documents WHERE tenant_id=%s AND id=%s AND state<>'deleted'",
+        (p.tenant_id, doc_id),
+    )
     if not d:
         raise Denied("资料不存在或没有访问权限", "NOT_FOUND", 404)
     return d
@@ -190,7 +203,11 @@ def source_valid(conn: Any, p: Principal, source: dict[str, Any], external: bool
 
         fresh = lookup(p, source.get("resource"), source.get("identifier"))
         return bool(fresh.get("available"))
-    d = fetch_one(conn, "SELECT * FROM documents WHERE tenant_id=%s AND id=%s", (p.tenant_id, source.get("document_id")))
+    d = fetch_one(
+        conn,
+        "SELECT * FROM documents WHERE tenant_id=%s AND id=%s",
+        (p.tenant_id, source.get("document_id")),
+    )
     return bool(
         d
         and d["state"] == "published"
@@ -201,7 +218,9 @@ def source_valid(conn: Any, p: Principal, source: dict[str, Any], external: bool
     )
 
 
-def sources_valid(conn: Any, p: Principal, sources: list[dict[str, Any]], external: bool = False) -> bool:
+def sources_valid(
+    conn: Any, p: Principal, sources: list[dict[str, Any]], external: bool = False
+) -> bool:
     """批量实时核验任务依赖的全部引用来源是否仍有效。"""
     return all(source_valid(conn, p, s, external) for s in sources)
 
@@ -254,7 +273,9 @@ def batch_sources_validity(
             readable_by_id[did] = evaluate_read_permission(p, d, grants_by_doc.get(did))
 
     metric_ids = {
-        s["metric_id"] for job in jobs for s in (job.get("sources") or [])
+        s["metric_id"]
+        for job in jobs
+        for s in (job.get("sources") or [])
         if s.get("kind") == "metric" and s.get("tenant_id") == p.tenant_id and s.get("metric_id")
     }
     readable_metrics = set() if external else _readable_metric_ids(conn, p, metric_ids)
@@ -313,7 +334,18 @@ def audit(
     allowed = {
         k: v
         for k, v in (detail or {}).items()
-        if k in ("role", "state", "version", "decision", "reset_password", "scope", "level", "count", "kind")
+        if k
+        in (
+            "role",
+            "state",
+            "version",
+            "decision",
+            "reset_password",
+            "scope",
+            "level",
+            "count",
+            "kind",
+        )
     }
     conn.execute(
         "INSERT INTO audit_events(tenant_id,actor_id,action,target_id,node_id,level,system,detail) VALUES(%s,%s,%s,%s,%s,%s,%s,%s)",

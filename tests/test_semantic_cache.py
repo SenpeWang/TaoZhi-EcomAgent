@@ -3,6 +3,7 @@
 缓存按问题相似度命中，命中者未必是当初提问的那个人，所以"密级"之外还
 要单独判"脱敏"。这批用例锁的就是这条边界——它不是可选优化项。
 """
+
 from __future__ import annotations
 
 import sys
@@ -31,9 +32,15 @@ def cache(monkeypatch):
 
 def test_staff_hitting_boss_entry_gets_redacted(cache):
     """boss 的未脱敏原文，被 staff 的相似问题命中后必须已脱敏。"""
-    cache.put("t1", "退货怎么走", RAW_ANSWER,
-              [{"title": "退货政策", "quote": RAW_QUOTE}], [{"kind": "document", "document_id": "d1"}],
-              input_level=1, redacted=False)
+    cache.put(
+        "t1",
+        "退货怎么走",
+        RAW_ANSWER,
+        [{"title": "退货政策", "quote": RAW_QUOTE}],
+        [{"kind": "document", "document_id": "d1"}],
+        input_level=1,
+        redacted=False,
+    )
 
     hit = cache.get("t1", "退货流程是什么", input_level=1, boss=False)
 
@@ -43,11 +50,14 @@ def test_staff_hitting_boss_entry_gets_redacted(cache):
     assert "上海市浦东新区" not in hit["citations"][0]["quote"]
 
 
-@pytest.mark.parametrize("sources", [
-    [],
-    [{"kind": "metric", "metric_id": "m1"}],
-    [{"kind": "document", "document_id": "d1"}, {"kind": "business", "identifier": "order1"}],
-])
+@pytest.mark.parametrize(
+    "sources",
+    [
+        [],
+        [{"kind": "metric", "metric_id": "m1"}],
+        [{"kind": "document", "document_id": "d1"}, {"kind": "business", "identifier": "order1"}],
+    ],
+)
 def test_shared_cache_accepts_only_document_evidence(cache, sources):
     """任何实时数据依赖都使整份答案无法成为跨问题的共享候选。"""
     assert not cache.put("t1", "当前状态", "只对当前请求有效", [], sources)
@@ -66,9 +76,15 @@ def test_embedding_dimension_change_replaces_incompatible_entries(cache, monkeyp
 
 def test_boss_gets_own_entry_untouched(cache):
     """boss 命中自己那批内容，不该被多余地脱敏一次。"""
-    cache.put("t1", "退货怎么走", RAW_ANSWER,
-              [{"title": "退货政策", "quote": RAW_QUOTE}], [{"kind": "document", "document_id": "d1"}],
-              input_level=1, redacted=False)
+    cache.put(
+        "t1",
+        "退货怎么走",
+        RAW_ANSWER,
+        [{"title": "退货政策", "quote": RAW_QUOTE}],
+        [{"kind": "document", "document_id": "d1"}],
+        input_level=1,
+        redacted=False,
+    )
 
     hit = cache.get("t1", "退货流程是什么", input_level=1, boss=True)
 
@@ -78,17 +94,30 @@ def test_boss_gets_own_entry_untouched(cache):
 
 def test_boss_skips_redacted_entry(cache):
     """boss 命中 staff 的已脱敏条目会拿到残缺内容，宁可算未命中走完整链路。"""
-    cache.put("t1", "退货怎么走", "客户联系电话 138****5678。",
-              [{"title": "退货政策", "quote": "已脱敏"}], [{"kind": "document", "document_id": "d1"}],
-              input_level=1, redacted=True)
+    cache.put(
+        "t1",
+        "退货怎么走",
+        "客户联系电话 138****5678。",
+        [{"title": "退货政策", "quote": "已脱敏"}],
+        [{"kind": "document", "document_id": "d1"}],
+        input_level=1,
+        redacted=True,
+    )
 
     assert cache.get("t1", "退货流程是什么", input_level=1, boss=True) is None
 
 
 def test_entry_without_quote_is_left_alone(cache):
     """没有 quote 的引用不能凭空长出字段。"""
-    cache.put("t1", "退货怎么走", RAW_ANSWER, [{"title": "退货政策"}],
-              [{"kind": "document", "document_id": "d1"}], input_level=1, redacted=False)
+    cache.put(
+        "t1",
+        "退货怎么走",
+        RAW_ANSWER,
+        [{"title": "退货政策"}],
+        [{"kind": "document", "document_id": "d1"}],
+        input_level=1,
+        redacted=False,
+    )
 
     hit = cache.get("t1", "退货流程是什么", input_level=1, boss=False)
 
@@ -97,8 +126,15 @@ def test_entry_without_quote_is_left_alone(cache):
 
 def test_level_gate_still_blocks_upward(cache):
     """脱敏对齐不能把原来的密级闸门顶掉：L2 条目对 input_level=1 仍不可见。"""
-    cache.put("t1", "毛利多少", "毛利 30%", [{"title": "经营", "quote": "毛利"}],
-              [{"kind": "document", "document_id": "d2"}], input_level=2, redacted=False)
+    cache.put(
+        "t1",
+        "毛利多少",
+        "毛利 30%",
+        [{"title": "经营", "quote": "毛利"}],
+        [{"kind": "document", "document_id": "d2"}],
+        input_level=2,
+        redacted=False,
+    )
 
     assert cache.get("t1", "毛利率", input_level=1, boss=False) is None
 
@@ -115,10 +151,24 @@ def test_boss_skips_redacted_without_occluding_boss_entry(monkeypatch):
     monkeypatch.setattr(sc, "encode_query", lambda q: next(seq))
 
     cache_inst = SemanticCache(similarity_threshold=0.8)
-    cache_inst.put("t1", "客户电话多少", "138****5678", [{"title": "资料", "quote": "138****5678"}],
-                   [{"kind": "document", "document_id": "d1"}], input_level=1, redacted=True)
-    cache_inst.put("t1", "客户电话是什么", RAW_ANSWER, [{"title": "资料", "quote": RAW_QUOTE}],
-                   [{"kind": "document", "document_id": "d1"}], input_level=1, redacted=False)
+    cache_inst.put(
+        "t1",
+        "客户电话多少",
+        "138****5678",
+        [{"title": "资料", "quote": "138****5678"}],
+        [{"kind": "document", "document_id": "d1"}],
+        input_level=1,
+        redacted=True,
+    )
+    cache_inst.put(
+        "t1",
+        "客户电话是什么",
+        RAW_ANSWER,
+        [{"title": "资料", "quote": RAW_QUOTE}],
+        [{"kind": "document", "document_id": "d1"}],
+        input_level=1,
+        redacted=False,
+    )
 
     hit = cache_inst.get("t1", "客户电话多少", input_level=1, boss=True)
     assert hit is not None
@@ -127,8 +177,20 @@ def test_boss_skips_redacted_without_occluding_boss_entry(monkeypatch):
 
 def test_invalidate_by_document_and_entry_id(cache):
     """按文档 ID 或条目 ID 精准驱逐后，其余文档缓存仍保留。"""
-    cache.put("t1", "问题A", "答案A", [{"title": "D1", "quote": "q1"}], [{"kind": "document", "document_id": "d1"}])
-    cache.put("t1", "问题B", "答案B", [{"title": "D2", "quote": "q2"}], [{"kind": "document", "document_id": "d2"}])
+    cache.put(
+        "t1",
+        "问题A",
+        "答案A",
+        [{"title": "D1", "quote": "q1"}],
+        [{"kind": "document", "document_id": "d1"}],
+    )
+    cache.put(
+        "t1",
+        "问题B",
+        "答案B",
+        [{"title": "D2", "quote": "q2"}],
+        [{"kind": "document", "document_id": "d2"}],
+    )
 
     removed = cache.invalidate("t1", document_id="d1")
     assert removed == 1
@@ -163,7 +225,9 @@ def test_cross_entity_query_does_not_collide(cache):
         boss=False,
     )
     assert unspecified_wattage is None
-    same = cache.get("t1", "用 LX-20 65W 氮化镓充电器搭配 iPhone 15 兼容性结论是什么?", input_level=1, boss=False)
+    same = cache.get(
+        "t1", "用 LX-20 65W 氮化镓充电器搭配 iPhone 15 兼容性结论是什么?", input_level=1, boss=False
+    )
     assert same is not None and "65W" in same["answer"]
 
 
@@ -183,6 +247,7 @@ def test_policy_cache_preserves_channel_and_time_conditions(cache):
 def test_pg_sync_filters_epoch_skips_occluding_redacted_and_backfills_l1(monkeypatch):
     """PG 共享语义缓存按 tenant_epoch 过滤、跳过更高相似度的已脱敏候选、回填 L1 并累计 hits。"""
     from contextlib import contextmanager
+
     import taozhi.infrastructure.persistence.database as db_mod
 
     monkeypatch.setattr(sc, "embedding_available", lambda: True)
@@ -245,10 +310,14 @@ def test_pg_sync_filters_epoch_skips_occluding_redacted_and_backfills_l1(monkeyp
     ]
 
     monkeypatch.setattr(db_mod, "database_connection", fake_conn)
-    monkeypatch.setattr(db_mod, "fetch_all", lambda conn, sql, params: (executed.append((sql, params)) or pg_rows))
+    monkeypatch.setattr(
+        db_mod, "fetch_all", lambda conn, sql, params: executed.append((sql, params)) or pg_rows
+    )
 
     cache = SemanticCache(similarity_threshold=0.8, pg_sync=True)
-    hit = cache.get("t1", "退货周期几天", input_level=1, boss=True, epoch=2, acl_scope_hash="s1", model_tag="m1")
+    hit = cache.get(
+        "t1", "退货周期几天", input_level=1, boss=True, epoch=2, acl_scope_hash="s1", model_tag="m1"
+    )
     assert hit is not None
     assert hit["entry_id"] == "sc_raw"
     assert hit["answer"] == "原文版本"
@@ -258,5 +327,20 @@ def test_pg_sync_filters_epoch_skips_occluding_redacted_and_backfills_l1(monkeyp
     assert any("UPDATE semantic_cache_entries SET hits = hits + 1" in sql for sql, _ in executed)
 
     monkeypatch.setattr(db_mod, "fetch_all", lambda conn, sql, params: [])
-    assert cache.get("t1", "退货周期几天", input_level=1, boss=True, epoch=3, acl_scope_hash="s1", model_tag="m1") is None
-    assert any("DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND tenant_epoch < %s" in sql and params == ("t1", 3) for sql, params in executed)
+    assert (
+        cache.get(
+            "t1",
+            "退货周期几天",
+            input_level=1,
+            boss=True,
+            epoch=3,
+            acl_scope_hash="s1",
+            model_tag="m1",
+        )
+        is None
+    )
+    assert any(
+        "DELETE FROM semantic_cache_entries WHERE tenant_id=%s AND tenant_epoch < %s" in sql
+        and params == ("t1", 3)
+        for sql, params in executed
+    )

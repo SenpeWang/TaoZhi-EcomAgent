@@ -1,4 +1,5 @@
 """速答 Worker：原生工具调用，一次问答与研究路径回归。"""
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
@@ -53,10 +54,19 @@ def test_quick_answer_can_use_one_web_tool(research_llm):
         research_llm(mock),
         patch(
             "taozhi.infrastructure.tools.search_web.search_web",
-            return_value=[{"title": "价格行情", "snippet": "39.9 元", "url": "https://example.com/a", "source": "test"}],
+            return_value=[
+                {
+                    "title": "价格行情",
+                    "snippet": "39.9 元",
+                    "url": "https://example.com/a",
+                    "source": "test",
+                }
+            ],
         ),
     ):
-        result = execute_autonomous_agents(keyword="手机壳", user_query="手机壳目前主流价格是多少？")
+        result = execute_autonomous_agents(
+            keyword="手机壳", user_query="手机壳目前主流价格是多少？"
+        )
 
     tools = result["subagents"][0]["tools"]
     assert [tool["name"] for tool in tools] == ["search_web"]

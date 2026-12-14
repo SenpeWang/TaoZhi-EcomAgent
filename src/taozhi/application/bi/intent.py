@@ -1,9 +1,9 @@
 """ChatBI 自然语言指标意图识别与语义层维度解析。"""
+
 from __future__ import annotations
 
-
-from datetime import date
 import re
+from datetime import date
 from typing import Any
 
 from taozhi.domain.ranking import tokenize_zh
@@ -104,7 +104,17 @@ def detect_data_intent(store: Any, conn: Any, p: Any, q: str) -> dict | None:
     terms = set(tokenize_zh(q))
     scored = []
     for m in visible:
-        toks = set(tokenize_zh(m["metric_key"] + " " + m["name"] + " " + " ".join(m["aliases"]) + " " + m["description"]))
+        toks = set(
+            tokenize_zh(
+                m["metric_key"]
+                + " "
+                + m["name"]
+                + " "
+                + " ".join(m["aliases"])
+                + " "
+                + m["description"]
+            )
+        )
         score = len(terms & toks) / max(1, len(terms))
         if score >= 0.4:
             scored.append((score, m))

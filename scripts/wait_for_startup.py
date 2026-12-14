@@ -14,17 +14,18 @@ restart: unless-stopped 策略拉起，彼此没有顺序保证：数据库还�
 配置：ECOM_STARTUP_WAIT_SECONDS（整体超时，默认 600 秒）、
       ECOM_STARTUP_PROBE_INTERVAL（探测间隔，默认 2 秒）。
 """
+
 from __future__ import annotations
 
 import os
 import sys
 import time
-from typing import Callable, List, Tuple
+from collections.abc import Callable
 
 from taozhi.config import load_config
 
 Probe = Callable[[], None]
-Dependency = Tuple[str, Probe]
+Dependency = tuple[str, Probe]
 
 
 class NotReady(RuntimeError):
@@ -96,9 +97,9 @@ def _probe_embedding(cfg) -> None:
         raise NotReady("向量服务未就绪（健康接口未返回 ok）")
 
 
-def build_dependencies(cfg) -> List[Dependency]:
+def build_dependencies(cfg) -> list[Dependency]:
     """按配置开关组装依赖探测列表，顺序与 compose 的启动依赖一致。"""
-    dependencies: List[Dependency] = [("数据库", lambda: _probe_database(cfg))]
+    dependencies: list[Dependency] = [("数据库", lambda: _probe_database(cfg))]
     if cfg.minio_enabled:
         dependencies.append(("MinIO", lambda: _probe_minio(cfg)))
     if cfg.kafka_enabled:
@@ -110,7 +111,7 @@ def build_dependencies(cfg) -> List[Dependency]:
 
 
 def wait(
-    dependencies: List[Dependency],
+    dependencies: list[Dependency],
     *,
     timeout: float,
     interval: float,
@@ -136,7 +137,7 @@ def wait(
     pending = list(dependencies)
     reasons: dict[str, str] = {}
     while pending:
-        remaining: List[Dependency] = []
+        remaining: list[Dependency] = []
         for name, probe in pending:
             try:
                 probe()
@@ -159,15 +160,15 @@ def wait(
         sleep(min(interval, deadline - now))
 
 
-def parse_target(argv: List[str]) -> List[str] | None:
+def parse_target(argv: list[str]) -> list[str] | None:
     """解析分隔符之后的目标命令；缺少分隔符或命令为空时返回 None。"""
     if "--" not in argv:
         return None
-    target = argv[argv.index("--") + 1:]
+    target = argv[argv.index("--") + 1 :]
     return target or None
 
 
-def exec_target(target: List[str], log: Callable[[str], None]) -> int:
+def exec_target(target: list[str], log: Callable[[str], None]) -> int:
     """用目标进程替换当前进程（保留 PID 1 与信号语义），替换失败返回非零码。"""
     try:
         os.execvp(target[0], target)
@@ -177,7 +178,7 @@ def exec_target(target: List[str], log: Callable[[str], None]) -> int:
     return 0
 
 
-def main(argv: List[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     """等待依赖就绪后 exec 目标命令，参数非法或超时返回非零码。"""
     args = list(sys.argv[1:] if argv is None else argv)
     target = parse_target(args)
@@ -188,10 +189,16 @@ def main(argv: List[str] | None = None) -> int:
         timeout = float(os.environ.get("ECOM_STARTUP_WAIT_SECONDS", "600"))
         interval = float(os.environ.get("ECOM_STARTUP_PROBE_INTERVAL", "2"))
     except ValueError:
-        print("[启动闸门] ECOM_STARTUP_WAIT_SECONDS 与 ECOM_STARTUP_PROBE_INTERVAL 须为数字", file=sys.stderr)
+        print(
+            "[启动闸门] ECOM_STARTUP_WAIT_SECONDS 与 ECOM_STARTUP_PROBE_INTERVAL 须为数字",
+            file=sys.stderr,
+        )
         return 1
     if timeout <= 0 or interval <= 0:
-        print("[启动闸门] ECOM_STARTUP_WAIT_SECONDS 与 ECOM_STARTUP_PROBE_INTERVAL 须为正数", file=sys.stderr)
+        print(
+            "[启动闸门] ECOM_STARTUP_WAIT_SECONDS 与 ECOM_STARTUP_PROBE_INTERVAL 须为正数",
+            file=sys.stderr,
+        )
         return 1
 
     def log(message: str) -> None:
@@ -202,7 +209,9 @@ def main(argv: List[str] | None = None) -> int:
         cfg = load_config()
         dependencies = build_dependencies(cfg)
     except Exception as exc:
-        print(f"[启动闸门] 读取运行配置失败：{type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        print(
+            f"[启动闸门] 读取运行配置失败：{type(exc).__name__}: {exc}", file=sys.stderr, flush=True
+        )
         return 1
     names = "、".join(name for name, _ in dependencies)
     log(f"[启动闸门] 等待依赖就绪（最多 {timeout:.0f}s）：{names}")

@@ -1,4 +1,5 @@
 """基于编号授权证据的单次受控流式生成节点（Direct Grounded Streaming）。"""
+
 from __future__ import annotations
 
 import json
@@ -19,6 +20,7 @@ from taozhi.domain.context_budget import estimate_tokens
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
+
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
@@ -49,7 +51,9 @@ def format_evidence_blocks(
     return "\n\n".join(blocks), len(blocks), used_tokens
 
 
-def _merge_generation_usage(usage_list: list[dict], token_usage: dict, model_calls: int, record: dict, totals: dict) -> tuple[list[dict], dict, int]:
+def _merge_generation_usage(
+    usage_list: list[dict], token_usage: dict, model_calls: int, record: dict, totals: dict
+) -> tuple[list[dict], dict, int]:
     """合并生成阶段调用记录、累计 Token 账本与调用次数。"""
     next_usage = [*usage_list, record]
     next_tokens = merge_token_usage(token_usage, "rag.generator", totals)
@@ -115,8 +119,16 @@ def generate_answer(state: State) -> dict:
             span.set_attribute("context.output_chars", len(user_content))
 
     system, _ = RAG_PROMPTS.render("rag.answer.grounded", {})
-    tier = "strong" if plan.get("needs_multi_hop") and getattr(settings, "strong_model", "") else "fast"
-    can_stream = not (bool(job["payload"].get("require_review")) or state["hard_block"] or state["external_blocked"])
+    tier = (
+        "strong"
+        if plan.get("needs_multi_hop") and getattr(settings, "strong_model", "")
+        else "fast"
+    )
+    can_stream = not (
+        bool(job["payload"].get("require_review"))
+        or state["hard_block"]
+        or state["external_blocked"]
+    )
 
     with tasks.connection() as c:
         authorized_running_task(c, state, external=True)
@@ -162,7 +174,9 @@ def generate_answer(state: State) -> dict:
             outcome = "failed"
             telemetry.record_diagnostic("rag.generator", "fallback", exc)
             if streamed_any and can_stream:
-                publish_report_delta(get_rag_ports().services, state["job_id"], state["run_version"], None)
+                publish_report_delta(
+                    get_rag_ports().services, state["job_id"], state["run_version"], None
+                )
                 streamed_any = False
 
     elapsed = int((time.monotonic() - started) * 1000)
@@ -186,12 +200,21 @@ def generate_answer(state: State) -> dict:
         list(state.get("usage") or []),
         state.get("token_usage") or empty_token_usage(),
         int(state.get("model_calls") or 0),
-        {"role": "rag.generator", "elapsed_ms": elapsed, "ttft_ms": ttft_ms, "outcome": outcome, **usage_totals},
+        {
+            "role": "rag.generator",
+            "elapsed_ms": elapsed,
+            "ttft_ms": ttft_ms,
+            "outcome": outcome,
+            **usage_totals,
+        },
         usage_totals,
     )
     degraded = {
         **(state.get("degraded") or {}),
-        "llm_failover_used": bool((state.get("degraded") or {}).get("llm_failover_used") or merged_tokens.get("failovers", 0) > 0),
+        "llm_failover_used": bool(
+            (state.get("degraded") or {}).get("llm_failover_used")
+            or merged_tokens.get("failovers", 0) > 0
+        ),
         "generator_failed": outcome == "failed",
     }
     timing = {**(state.get("timing") or {}), "ttft_ms": ttft_ms}
@@ -207,8 +230,12 @@ def generate_answer(state: State) -> dict:
     }
     if outcome == "failed":
         out["verification_issue"] = "model_unavailable"
-        out["missing"] = list(dict.fromkeys([*(state.get("missing") or []), "问答生成模型暂时不可用。"]))
+        out["missing"] = list(
+            dict.fromkeys([*(state.get("missing") or []), "问答生成模型暂时不可用。"])
+        )
     elif not draft_text:
         out["verification_issue"] = "model_empty_output"
-        out["missing"] = list(dict.fromkeys([*(state.get("missing") or []), "模型未生成有效答复。"]))
+        out["missing"] = list(
+            dict.fromkeys([*(state.get("missing") or []), "模型未生成有效答复。"])
+        )
     return out

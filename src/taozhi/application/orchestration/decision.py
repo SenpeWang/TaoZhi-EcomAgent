@@ -12,19 +12,19 @@ import logging
 import threading
 import time
 from enum import Enum
-from typing import Dict, List, Optional, Tuple
 
 import numpy as np
 from pydantic import BaseModel, Field
 
-from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.ai.json_parse import parse_model_json
+from taozhi.domain.interfaces.rag import get_rag_ports
 
 logger = logging.getLogger("taozhi.application.orchestration.decision")
 
 
 class DecisionPath(str, Enum):
     """决策执行路径。"""
+
     FAST_SEMANTIC = "fast_semantic"
     FAST_LLM = "fast_llm"
     HEURISTIC_FALLBACK = "heuristic_fallback"
@@ -32,9 +32,10 @@ class DecisionPath(str, Enum):
 
 class ChoiceResult(BaseModel):
     """Choice 原语决策结果。"""
-    selected: List[str] = Field(description="选中的选项 key 列表")
+
+    selected: list[str] = Field(description="选中的选项 key 列表")
     confidence: float = Field(ge=0.0, le=1.0, description="决策综合置信度")
-    distribution: Dict[str, float] = Field(default_factory=dict, description="所有候选项的概率分布")
+    distribution: dict[str, float] = Field(default_factory=dict, description="所有候选项的概率分布")
     rationale: str = Field(description="决策理由或推导依据")
     path: DecisionPath = Field(description="实际执行路径")
     latency_ms: float = Field(description="决策耗时（毫秒）")
@@ -62,15 +63,15 @@ class DecisionEngine:
         self.semantic_threshold = semantic_threshold
         self.margin_threshold = margin_threshold
         self.temperature = temperature
-        self._vector_cache: Dict[str, Tuple[List[str], np.ndarray]] = {}
+        self._vector_cache: dict[str, tuple[list[str], np.ndarray]] = {}
         self._cache_lock = threading.Lock()
 
-    def _hash_options(self, options: Dict[str, str]) -> str:
+    def _hash_options(self, options: dict[str, str]) -> str:
         """计算选项集合的唯一哈希指纹。"""
         serialized = json.dumps(sorted(options.items()), ensure_ascii=False)
         return hashlib.sha256(serialized.encode("utf-8")).hexdigest()
 
-    def _get_option_vectors(self, options: Dict[str, str]) -> Tuple[List[str], np.ndarray]:
+    def _get_option_vectors(self, options: dict[str, str]) -> tuple[list[str], np.ndarray]:
         """获取并缓存候选项的语义向量矩阵。
 
         Args:
@@ -86,7 +87,9 @@ class DecisionEngine:
 
         keys = list(options.keys())
         descriptions = [f"{k}：{options[k]}" for k in keys]
-        vectors = np.asarray(get_rag_ports().embeddings.encode_passages(descriptions), dtype=np.float32)
+        vectors = np.asarray(
+            get_rag_ports().embeddings.encode_passages(descriptions), dtype=np.float32
+        )
 
         with self._cache_lock:
             self._vector_cache[opt_hash] = (keys, vectors)
@@ -95,7 +98,7 @@ class DecisionEngine:
     def choice(
         self,
         context: str,
-        options: Dict[str, str],
+        options: dict[str, str],
         multi_select: bool = False,
         top_k: int = 1,
         force_llm: bool = False,
@@ -159,7 +162,11 @@ class DecisionEngine:
                         latency_ms=round(elapsed, 2),
                     )
 
-                if not multi_select and top_prob >= self.semantic_threshold and margin >= self.margin_threshold:
+                if (
+                    not multi_select
+                    and top_prob >= self.semantic_threshold
+                    and margin >= self.margin_threshold
+                ):
                     elapsed = (time.monotonic() - start_time) * 1000
                     return ChoiceResult(
                         selected=[keys[top_idx]],
@@ -180,7 +187,7 @@ class DecisionEngine:
     def _heuristic_choice(
         self,
         context: str,
-        options: Dict[str, str],
+        options: dict[str, str],
         multi_select: bool,
         top_k: int,
         start_time: float,
@@ -192,7 +199,9 @@ class DecisionEngine:
         context_tokens = set(tokenize_zh(context))
         for k, desc in options.items():
             words = [k] + [w for w in tokenize_zh(desc) if len(w) >= 2]
-            if k in context or any(w in context_tokens or (len(w) >= 2 and w in context) for w in words):
+            if k in context or any(
+                w in context_tokens or (len(w) >= 2 and w in context) for w in words
+            ):
                 matched.append(k)
         if not matched:
             matched = [list(options.keys())[0]]
@@ -211,17 +220,20 @@ class DecisionEngine:
     def _llm_choice(
         self,
         context: str,
-        options: Dict[str, str],
+        options: dict[str, str],
         multi_select: bool,
         top_k: int,
         start_time: float,
     ) -> ChoiceResult:
         """调用结构化 Fast LLM 进行约束型离散决策。"""
         from taozhi.domain.observability import usage_scope
+
         from .prompts import ORCHESTRATION_PROMPTS
 
         options_desc = "\n".join([f"- {k}: {v}" for k, v in options.items()])
-        select_mode = f"选择 1 到 {top_k} 个最匹配的选项" if multi_select else "选择 1 个最匹配的选项"
+        select_mode = (
+            f"选择 1 到 {top_k} 个最匹配的选项" if multi_select else "选择 1 个最匹配的选项"
+        )
 
         system_prompt, user_prompt = ORCHESTRATION_PROMPTS.render(
             "orchestration.choice",
@@ -231,7 +243,9 @@ class DecisionEngine:
             with usage_scope() as llm_usage:
                 raw = get_rag_ports().model.chat(
                     [{"role": "user", "content": user_prompt or ""}],
-                    system=system_prompt or "", tier="fast", max_tokens=250,
+                    system=system_prompt or "",
+                    tier="fast",
+                    max_tokens=250,
                 )
                 llm_usage.add_json_attempt()
                 try:
@@ -279,7 +293,7 @@ class DecisionEngine:
         )
 
 
-_global_decision_engine: Optional[DecisionEngine] = None
+_global_decision_engine: DecisionEngine | None = None
 _engine_lock = threading.Lock()
 
 

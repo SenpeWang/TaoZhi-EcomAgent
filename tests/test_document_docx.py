@@ -1,4 +1,5 @@
 """验证 DOCX 原件转 HTML 的版式保留与文本转义。"""
+
 import io
 
 from docx import Document

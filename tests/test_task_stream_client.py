@@ -1,4 +1,5 @@
 """用浏览器订阅函数验证实时结果、断线重放与执行版本隔离。"""
+
 import subprocess
 from pathlib import Path
 
@@ -69,5 +70,8 @@ assert.deepEqual(done, ['completed'])
 assert.equal(stream.readyState, Source.CLOSED)
 close()
 """
-    subprocess.run(["node", "--experimental-strip-types", "--input-type=module", "-e", script],
-                   cwd=Path(__file__).resolve().parents[1], check=True)
+    subprocess.run(
+        ["node", "--experimental-strip-types", "--input-type=module", "-e", script],
+        cwd=Path(__file__).resolve().parents[1],
+        check=True,
+    )

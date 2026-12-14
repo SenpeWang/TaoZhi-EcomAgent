@@ -1,21 +1,19 @@
 """按当前成员或管理员选择的发起人查看提问及执行轨迹。"""
+
 from __future__ import annotations
-
-from typing import Any
-
-from taozhi.domain import telemetry
-
-from taozhi.domain.roles import is_system_admin
 
 import re
 from datetime import datetime, timedelta
+from typing import Any
 
 from taozhi.application.common.pagination import decode_time_cursor
+from taozhi.domain import telemetry
 from taozhi.domain.access import RESTRICTED_QUESTION, visible_owner_id
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.privacy import redact
+from taozhi.domain.roles import is_system_admin
 from taozhi.domain.trace_activity import CHAIN_CATEGORY_BY_NAME, CHAIN_OPERATIONS, activity_category
 
 _SPAN_FLUSH_GRACE = timedelta(seconds=10)
@@ -48,9 +46,17 @@ _TRACE_OPERATIONS = {
     **CHAIN_OPERATIONS["GUARDRAIL"],
 }
 _KEY_ACTIVITY_STEPS = (
-    "worker.semantic_cache_hit", "pipeline.plan_query", "pipeline.retrieve_evidence",
-    "pipeline.generate_answer", "pipeline.verify_and_finalize",
-    "bi.bi_intent", "bi.bi_publish", "research.archive_research", "research.quick_answer_worker", "research.coordinator_tool", *CHAIN_CATEGORY_BY_NAME,
+    "worker.semantic_cache_hit",
+    "pipeline.plan_query",
+    "pipeline.retrieve_evidence",
+    "pipeline.generate_answer",
+    "pipeline.verify_and_finalize",
+    "bi.bi_intent",
+    "bi.bi_publish",
+    "research.archive_research",
+    "research.quick_answer_worker",
+    "research.coordinator_tool",
+    *CHAIN_CATEGORY_BY_NAME,
 )
 _TOOL_OUTCOMES = {
     "timeout": "工具调用超时",
@@ -76,8 +82,13 @@ def list_owners(store: Any, p: Principal, *, query: str, cursor: str | None, lim
     if not is_system_admin(p.role_level):
         raise Denied("选择其他发起人需要系统管理员身份")
     with store.connection() as conn:
-        rows = store.trace_repo.list_owners(conn, p.tenant_id, query=query.strip(), after=cursor, limit=limit + 1)
-    return {"items": rows[:limit], "next_cursor": rows[limit - 1]["username"] if len(rows) > limit else None}
+        rows = store.trace_repo.list_owners(
+            conn, p.tenant_id, query=query.strip(), after=cursor, limit=limit + 1
+        )
+    return {
+        "items": rows[:limit],
+        "next_cursor": rows[limit - 1]["username"] if len(rows) > limit else None,
+    }
 
 
 def _display_stage(stage: str, status: str) -> str:
@@ -109,8 +120,15 @@ def _display_trace(row: dict, question_visible: bool) -> dict:
     return trace
 
 
-def list_traces(store: Any,
-    p: Principal, *, kind: str | None, state: str | None, query: str, cursor: str | None, limit: int,
+def list_traces(
+    store: Any,
+    p: Principal,
+    *,
+    kind: str | None,
+    state: str | None,
+    query: str,
+    cursor: str | None,
+    limit: int,
     owner_id: str | None = None,
 ) -> dict:
     """按可见发起人、检索条件及稳定游标读取提问。"""
@@ -122,11 +140,20 @@ def list_traces(store: Any,
     with store.connection() as conn:
         while len(rows) <= limit:
             batch = store.trace_repo.list_traces(
-                conn, p.tenant_id, owner_id=visible_owner, kind=kind, state=state, query=query,
-                before=before, limit=batch_size, include_sources=not is_system_admin(p.role_level),
+                conn,
+                p.tenant_id,
+                owner_id=visible_owner,
+                kind=kind,
+                state=state,
+                query=query,
+                before=before,
+                limit=batch_size,
+                include_sources=not is_system_admin(p.role_level),
             )
-            validity = {} if is_system_admin(p.role_level) else store.access.batch_sources_validity(
-                conn, p, batch
+            validity = (
+                {}
+                if is_system_admin(p.role_level)
+                else store.access.batch_sources_validity(conn, p, batch)
             )
             for row in batch:
                 question_visible = is_system_admin(p.role_level) or validity[row["id"]]
@@ -143,16 +170,25 @@ def list_traces(store: Any,
     return {"items": page, "next_cursor": next_cursor}
 
 
-def get_trace(store: Any,
-    p: Principal, task_id: str, *, after_event_id: int, event_limit: int,
+def get_trace(
+    store: Any,
+    p: Principal,
+    task_id: str,
+    *,
+    after_event_id: int,
+    event_limit: int,
 ) -> dict:
     """按任务读取状态事件，支持运行中增量拉取。"""
     with store.connection() as conn:
         row = store.trace_repo.get_trace(conn, p.tenant_id, task_id, owner_id=visible_owner_id(p))
         if row is None:
             raise Denied("轨迹不存在", "NOT_FOUND", 404)
-        question_visible = is_system_admin(p.role_level) or store.access.sources_valid(conn, p, row["sources"])
-        events = store.trace_repo.list_events(conn, p.tenant_id, task_id, after_event_id, event_limit + 1)
+        question_visible = is_system_admin(p.role_level) or store.access.sources_valid(
+            conn, p, row["sources"]
+        )
+        events = store.trace_repo.list_events(
+            conn, p.tenant_id, task_id, after_event_id, event_limit + 1
+        )
     return {
         "trace": _display_trace(row, question_visible),
         "events": [
@@ -177,7 +213,9 @@ def _span_status(recorded: str | None, job: dict, run_version: int) -> str:
     return "interrupted"
 
 
-def list_runs(store: Any, p: Principal, task_id: str, *, cursor: str | None, trace_id: str | None, limit: int) -> dict:
+def list_runs(
+    store: Any, p: Principal, task_id: str, *, cursor: str | None, trace_id: str | None, limit: int
+) -> dict:
     """列出每次执行的实际链路，使用执行版本与链路编号共同定位翻页边界。"""
     before = None
     if cursor is not None:
@@ -186,10 +224,14 @@ def list_runs(store: Any, p: Principal, task_id: str, *, cursor: str | None, tra
             raise Denied("链路分页游标无效", "INVALID_CURSOR", 422)
         before = int(match[1]), match[2]
     with store.connection() as conn:
-        job = store.trace_repo.get_span_job(conn, p.tenant_id, task_id, owner_id=visible_owner_id(p))
+        job = store.trace_repo.get_span_job(
+            conn, p.tenant_id, task_id, owner_id=visible_owner_id(p)
+        )
         if job is None:
             raise Denied("轨迹不存在", "NOT_FOUND", 404)
-        rows = store.trace_repo.list_span_runs(conn, p.tenant_id, task_id, before=before, trace_id=trace_id, limit=limit + 1)
+        rows = store.trace_repo.list_span_runs(
+            conn, p.tenant_id, task_id, before=before, trace_id=trace_id, limit=limit + 1
+        )
     page = [
         {**row, "status": _span_status(row["status"], job, row["run_version"])}
         for row in rows[:limit]
@@ -212,25 +254,52 @@ def _span_display_name(kind: str, operation: str, attributes: dict) -> str:
 def _display_span(row: dict, job: dict) -> dict:
     """为节点详情和活动记录提供一致的状态、名称与可展示属性。"""
     attributes = telemetry.safe_attributes(row["attributes"])
-    fields = ("trace_id", "span_id", "parent_span_id", "name", "kind", "started_at", "ended_at", "duration_ms", "error_type")
+    fields = (
+        "trace_id",
+        "span_id",
+        "parent_span_id",
+        "name",
+        "kind",
+        "started_at",
+        "ended_at",
+        "duration_ms",
+        "error_type",
+    )
     return {
         **{key: row[key] for key in fields},
         "status": _span_status(row["status"], job, job["span_version"]),
         "category": activity_category(row["kind"], row["name"]),
         "attributes": attributes,
-        "diagnostics": [safe for item in row["diagnostics"]
-                        if isinstance(item, dict) and (safe := telemetry.safe_diagnostic(item, item.get("timestamp"))) is not None],
+        "diagnostics": [
+            safe
+            for item in row["diagnostics"]
+            if isinstance(item, dict)
+            and (safe := telemetry.safe_diagnostic(item, item.get("timestamp"))) is not None
+        ],
         "display_name": _span_display_name(row["kind"], row["name"], attributes),
     }
 
 
-def list_spans(store: Any, p: Principal, task_id: str, trace_id: str, *, kind: str | None, after_id: int, limit: int) -> dict:
+def list_spans(
+    store: Any,
+    p: Principal,
+    task_id: str,
+    trace_id: str,
+    *,
+    kind: str | None,
+    after_id: int,
+    limit: int,
+) -> dict:
     """在任务归属范围内，按精确链路编号和节点类型读取采集记录。"""
     with store.connection() as conn:
-        job = store.trace_repo.get_span_job(conn, p.tenant_id, task_id, owner_id=visible_owner_id(p), trace_id=trace_id)
+        job = store.trace_repo.get_span_job(
+            conn, p.tenant_id, task_id, owner_id=visible_owner_id(p), trace_id=trace_id
+        )
         if job is None:
             raise Denied("执行轨迹不存在", "NOT_FOUND", 404)
-        rows = store.trace_repo.list_spans(conn, p.tenant_id, task_id, trace_id, kind=kind, after_id=after_id, limit=limit + 1)
+        rows = store.trace_repo.list_spans(
+            conn, p.tenant_id, task_id, trace_id, kind=kind, after_id=after_id, limit=limit + 1
+        )
     next_cursor = str(rows[limit - 1]["id"]) if len(rows) > limit else None
     return {
         "items": [_display_span(row, job) for row in rows[:limit]],
@@ -263,21 +332,41 @@ def _activity_actor(row: dict) -> dict | None:
     }
 
 
-def list_activities(store: Any,
-    p: Principal, task_id: str, trace_id: str, *, category: str | None, diagnostic: str | None = None, cursor: str | None, limit: int,
+def list_activities(
+    store: Any,
+    p: Principal,
+    task_id: str,
+    trace_id: str,
+    *,
+    category: str | None,
+    diagnostic: str | None = None,
+    cursor: str | None,
+    limit: int,
 ) -> dict:
     """按精确的链路与执行版本展示实际操作，并在筛选后保留跨页执行者。"""
     after = _activity_cursor(cursor)
     with store.connection() as conn:
-        job = store.trace_repo.get_span_job(conn, p.tenant_id, task_id, owner_id=visible_owner_id(p), trace_id=trace_id)
+        job = store.trace_repo.get_span_job(
+            conn, p.tenant_id, task_id, owner_id=visible_owner_id(p), trace_id=trace_id
+        )
         if job is None:
             raise Denied("执行轨迹不存在", "NOT_FOUND", 404)
         rows = store.trace_repo.list_activities(
-            conn, p.tenant_id, task_id, trace_id, job["span_version"], category=category, diagnostic=diagnostic,
-            key_steps=_KEY_ACTIVITY_STEPS, after=after, limit=limit + 1,
+            conn,
+            p.tenant_id,
+            task_id,
+            trace_id,
+            job["span_version"],
+            category=category,
+            diagnostic=diagnostic,
+            key_steps=_KEY_ACTIVITY_STEPS,
+            after=after,
+            limit=limit + 1,
         )
     page = rows[:limit]
-    next_cursor = f"{page[-1]['started_at'].isoformat()}|{page[-1]['id']}" if len(rows) > limit else None
+    next_cursor = (
+        f"{page[-1]['started_at'].isoformat()}|{page[-1]['id']}" if len(rows) > limit else None
+    )
     return {
         "items": [{**_display_span(row, job), "actor": _activity_actor(row)} for row in page],
         "next_cursor": next_cursor,

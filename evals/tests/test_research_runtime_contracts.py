@@ -1,9 +1,10 @@
 """调研运行时与测评中心的契约回归：能力边界、Prompt 快照与任务板协议。"""
+
 from __future__ import annotations
 
 import pytest
-
 from evals.runtime_snapshot import algorithm_snapshot
+
 from taozhi.domain.errors import Denied
 from taozhi.domain.research import (
     ResearchScope,
@@ -20,7 +21,9 @@ def _scope(allowed, forbidden=()):
         allowed: 允许使用的工具。
         forbidden: 禁止使用的工具。
     """
-    return ResearchScope(needs_sourcing=False, allowed_tools=tuple(allowed), forbidden_tools=tuple(forbidden))
+    return ResearchScope(
+        needs_sourcing=False, allowed_tools=tuple(allowed), forbidden_tools=tuple(forbidden)
+    )
 
 
 def test_tool_caller_capability_matrix():
@@ -64,6 +67,7 @@ def test_task_board_brief_contract_is_serializable():
     assert brief["task_id"] == "t1"
     assert brief["suggested_tools"] == ["search_web"]
     assert brief["write_scopes"] == []
+
 
 def test_quick_and_coordinator_judges_use_roles():
     """新路由判定器只依据真实角色/证据，不依赖虚构字段。"""

@@ -1,17 +1,18 @@
 """Prompt 目录契约：ID、版本、owner、渲染与冻结摘要。"""
+
 from __future__ import annotations
 
 import ast
 from pathlib import Path
 
 import pytest
-
 from evals.prompts import EVAL_PROMPTS
 from evals.runtime_snapshot import algorithm_snapshot
-from taozhi.domain.prompting import PromptCatalog, PromptSpec, PromptVariableError
+
+from taozhi.application.orchestration.prompts import ORCHESTRATION_PROMPTS
 from taozhi.application.rag.prompts import RAG_PROMPTS
 from taozhi.application.research.prompts import RESEARCH_PROMPTS
-from taozhi.application.orchestration.prompts import ORCHESTRATION_PROMPTS
+from taozhi.domain.prompting import PromptCatalog, PromptSpec, PromptVariableError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,16 +39,36 @@ def test_prompt_ids_are_unique_and_versioned():
 
 def test_prompt_catalog_checksums_are_frozen():
     """文本迁移必须保持冻结摘要；改 Prompt 需显式更新测试。"""
-    assert RESEARCH_PROMPTS.catalog_checksum() == "e3b1b35a13bebf062035afc29cde79b211a3a0f75a11eacf11274c3cf5adde54"
-    assert RAG_PROMPTS.catalog_checksum() == "d5265542f98dabaec5c0b7c8d50d5d0b27f65e09081d6ae68191b0186e27dc59"
-    assert ORCHESTRATION_PROMPTS.catalog_checksum() == "c9a555dc7ca299a2235dca797ff5083018567c40c985693f6192be699594b77b"
-    assert EVAL_PROMPTS.catalog_checksum() == "185061a70ed0c0728c066c43f1e8f61effb6a77b8679565f613aee9cfd01aa61"
+    assert (
+        RESEARCH_PROMPTS.catalog_checksum()
+        == "e3b1b35a13bebf062035afc29cde79b211a3a0f75a11eacf11274c3cf5adde54"
+    )
+    assert (
+        RAG_PROMPTS.catalog_checksum()
+        == "d5265542f98dabaec5c0b7c8d50d5d0b27f65e09081d6ae68191b0186e27dc59"
+    )
+    assert (
+        ORCHESTRATION_PROMPTS.catalog_checksum()
+        == "c9a555dc7ca299a2235dca797ff5083018567c40c985693f6192be699594b77b"
+    )
+    assert (
+        EVAL_PROMPTS.catalog_checksum()
+        == "185061a70ed0c0728c066c43f1e8f61effb6a77b8679565f613aee9cfd01aa61"
+    )
 
 
 def test_prompt_render_rejects_missing_variables():
     """模板缺变量必须显式失败，不能静默留下占位符。"""
     catalog = PromptCatalog(
-        [PromptSpec(id="test.foo", owner="runtime", version="v1", purpose="测试", user_template="你好 {{name}}")]
+        [
+            PromptSpec(
+                id="test.foo",
+                owner="runtime",
+                version="v1",
+                purpose="测试",
+                user_template="你好 {{name}}",
+            )
+        ]
     )
     assert catalog.render("test.foo", {"name": "调研员"}) == (None, "你好 调研员")
     with pytest.raises(PromptVariableError):

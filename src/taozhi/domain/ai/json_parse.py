@@ -1,4 +1,5 @@
 """模型文本中的 JSON 提取与 Pydantic Schema 校验工具（Domain Layer，纯标准库实现）。"""
+
 from __future__ import annotations
 
 import json

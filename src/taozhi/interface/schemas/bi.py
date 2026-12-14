@@ -1,4 +1,5 @@
 """指标智能问数请求契约。"""
+
 from __future__ import annotations
 
 from pydantic import Field

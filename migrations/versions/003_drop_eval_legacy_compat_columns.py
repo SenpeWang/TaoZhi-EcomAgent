@@ -1,11 +1,12 @@
 """移除评测数据集表的历史兼容列（cases_payload 与 archived），先回填用例与状态。"""
+
 from __future__ import annotations
 
-from hashlib import sha256
 import json
+from hashlib import sha256
 
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "003_drop_eval_legacy_compat_columns"
 down_revision = "002_eval_idempotency_and_visual_model"
@@ -78,19 +79,30 @@ def _legacy_case_id(elem: dict, suite: str) -> str | None:
 def upgrade() -> None:
     """用 Python 规范化摘要回填历史内联用例与归档状态，并删除兼容列。"""
     bind = op.get_bind()
-    has_cases_payload = bind.execute(sa.text("""
+    has_cases_payload = (
+        bind.execute(
+            sa.text("""
         SELECT 1 FROM information_schema.columns
         WHERE table_schema = 'public'
           AND table_name = 'eval_datasets'
           AND column_name = 'cases_payload'
-    """)).first() is not None
+    """)
+        ).first()
+        is not None
+    )
     if has_cases_payload:
-        rows = bind.execute(sa.text("""
+        rows = (
+            bind.execute(
+                sa.text("""
             SELECT dataset_id, suite, cases_payload
             FROM public.eval_datasets
             WHERE jsonb_typeof(cases_payload) = 'array'
               AND jsonb_array_length(cases_payload) > 0
-        """)).mappings().all()
+        """)
+            )
+            .mappings()
+            .all()
+        )
         insert_rows: list[dict] = []
         for row in rows:
             payload = row["cases_payload"]
@@ -105,22 +117,25 @@ def upgrade() -> None:
                 case_id = _legacy_case_id(elem, suite)
                 if not case_id:
                     continue
-                insert_rows.append({
-                    "dataset_id": row["dataset_id"],
-                    "suite": suite,
-                    "case_id": case_id,
-                    "canonical_case_id": str(elem.get("canonical_case_id") or case_id),
-                    "case_sha256": _canonical_case_sha256(elem),
-                    "ordinal": ordinal,
-                    "capability": str(elem.get("capability") or ""),
-                    "category": str(elem.get("category") or ""),
-                    "qtype": str(elem.get("qtype") or ""),
-                    "difficulty": str(elem.get("difficulty") or ""),
-                    "track": str(elem.get("track") or ""),
-                    "case_payload": json.dumps(elem, ensure_ascii=False, allow_nan=False),
-                })
+                insert_rows.append(
+                    {
+                        "dataset_id": row["dataset_id"],
+                        "suite": suite,
+                        "case_id": case_id,
+                        "canonical_case_id": str(elem.get("canonical_case_id") or case_id),
+                        "case_sha256": _canonical_case_sha256(elem),
+                        "ordinal": ordinal,
+                        "capability": str(elem.get("capability") or ""),
+                        "category": str(elem.get("category") or ""),
+                        "qtype": str(elem.get("qtype") or ""),
+                        "difficulty": str(elem.get("difficulty") or ""),
+                        "track": str(elem.get("track") or ""),
+                        "case_payload": json.dumps(elem, ensure_ascii=False, allow_nan=False),
+                    }
+                )
         if insert_rows:
-            bind.execute(sa.text("""
+            bind.execute(
+                sa.text("""
                 INSERT INTO public.eval_dataset_cases (
                     dataset_id, suite, case_id, canonical_case_id, case_sha256,
                     ordinal, capability, category, qtype, difficulty, track, case_payload
@@ -131,7 +146,9 @@ def upgrade() -> None:
                     CAST(:case_payload AS jsonb)
                 )
                 ON CONFLICT DO NOTHING
-            """), insert_rows)
+            """),
+                insert_rows,
+            )
     bind.exec_driver_sql(_UPGRADE_DROP_SQL)
 
 

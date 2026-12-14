@@ -16,6 +16,7 @@ import os
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
@@ -80,10 +81,16 @@ class Settings(BaseSettings):
     llm_call_budget_seconds: float = Field(default=150.0, gt=0.0, le=600.0)
 
     sensenova_cn_secondary_api_key: str = Field(default="", alias="SENSENOVA_CN_SECONDARY_API_KEY")
-    sensenova_overseas_base_url: str = Field(default="https://token.sensenova.ai/v1", alias="SENSENOVA_OVERSEAS_BASE_URL")
+    sensenova_overseas_base_url: str = Field(
+        default="https://token.sensenova.ai/v1", alias="SENSENOVA_OVERSEAS_BASE_URL"
+    )
     sensenova_overseas_api_key: str = Field(default="", alias="SENSENOVA_OVERSEAS_API_KEY")
-    sensenova_overseas_model: str = Field(default="sensenova-6.8-flash", alias="SENSENOVA_OVERSEAS_MODEL")
-    dots_base_url: str = Field(default="https://note3-prev-api.askdiandian.com/v1", alias="DOTS_BASE_URL")
+    sensenova_overseas_model: str = Field(
+        default="sensenova-6.8-flash", alias="SENSENOVA_OVERSEAS_MODEL"
+    )
+    dots_base_url: str = Field(
+        default="https://note3-prev-api.askdiandian.com/v1", alias="DOTS_BASE_URL"
+    )
     dots_api_key: str = Field(default="", alias="DOTS_API_KEY")
     dots_model: str = Field(default="dots3-note-prev", alias="DOTS_MODEL")
     bailian_base_url: str = Field(
@@ -188,6 +195,8 @@ settings: Settings = get_settings()
 
 DEFAULT_TENANT_CODE = "mofa"
 DEFAULT_OWNER_USERNAME = "owner"
+
+
 @dataclass(frozen=True)
 class Config:
     """企业服务端、知识检索、中间件与任务租约运行时配置快照。"""
@@ -297,7 +306,9 @@ def load_config() -> Config:
     dsn_key = "ECOM_TEST_DATABASE_URL" if mode == "test" else "ECOM_DATABASE_URL"
     dsn = values.get(dsn_key, "")
     if not dsn or mode not in ("production", "test"):
-        raise RuntimeError(f"企业数据库或运行环境未配置：缺少 {dsn_key}（仅支持 production / test）")
+        raise RuntimeError(
+            f"企业数据库或运行环境未配置：缺少 {dsn_key}（仅支持 production / test）"
+        )
     if mode == "test":
         if "/ecom_test" not in dsn:
             raise RuntimeError("测试模式必须连接独立的 ecom_test 数据库，拒绝使用生产库")

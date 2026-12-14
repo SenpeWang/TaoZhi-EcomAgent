@@ -1,4 +1,5 @@
 """调研 Agent 进度信标的统一文案与推进口径。"""
+
 from __future__ import annotations
 
 from .hooks import RuntimeHooks, bump_progress, emit_progress
@@ -37,7 +38,9 @@ def agent_finished(
         stage: 结束阶段文案。
         percent: 目标进度百分比，省略时沿用当前进度。
     """
-    emit_progress(hooks, f"[agent_end] 「{role}」{stage} · 状态：{status}（耗时 {elapsed}s）", percent)
+    emit_progress(
+        hooks, f"[agent_end] 「{role}」{stage} · 状态：{status}（耗时 {elapsed}s）", percent
+    )
 
 
 def tool_started(hooks: RuntimeHooks, role: str, tool: str) -> None:

@@ -1,13 +1,13 @@
 """全网网页实时搜索工具（MCP / 外部网关 / Bing / DuckDuckGo 多级降级）。"""
+
 from __future__ import annotations
 
-from html.parser import HTMLParser
 import base64
 import html
 import inspect
 import re
-import time
-from typing import Any, Dict, List
+from html.parser import HTMLParser
+from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 import httpx
@@ -15,15 +15,25 @@ import httpx
 from taozhi.config import resolve_setting
 from taozhi.infrastructure.mcp.remote_search import search_web_via_mcp
 from taozhi.infrastructure.observability.tracing import record_diagnostic
+
 from .channels import ChannelResult, ChannelSpec, degrade
-from .outcome import ToolCancelled, ToolInvocationError, dedupe_items, is_http_url, raise_if_cancelled, result_items
+from .outcome import (
+    ToolCancelled,
+    ToolInvocationError,
+    dedupe_items,
+    is_http_url,
+    raise_if_cancelled,
+    result_items,
+)
 
 _DDG_RESULT_BLOCK = re.compile(r'<div[^>]+class="[^"]*\bresult\b[^"]*"[^>]*>', re.IGNORECASE)
 _DDG_ANCHOR = re.compile(r"<a\b[^>]*>", re.IGNORECASE)
 
 _ANTI_BOT_STATUS = frozenset({202, 403, 429})
 _BING_BLOCK_PATTERN = re.compile(r'<li class="b_algo".*?</li>', re.DOTALL)
-_BING_LINK_PATTERN = re.compile(r'<h2[^>]*>\s*<a[^>]*href="(?P<url>[^"]+)"[^>]*>(?P<title>.*?)</a>', re.DOTALL)
+_BING_LINK_PATTERN = re.compile(
+    r'<h2[^>]*>\s*<a[^>]*href="(?P<url>[^"]+)"[^>]*>(?P<title>.*?)</a>', re.DOTALL
+)
 _BING_SNIPPET_PATTERN = re.compile(r"<p[^>]*>(?P<snippet>.*?)</p>", re.DOTALL)
 
 
@@ -40,7 +50,7 @@ class _FragmentTextParser(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self._parts: List[str] = []
+        self._parts: list[str] = []
         self._skip = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -79,7 +89,7 @@ def _anchor(block: str, css_class: str) -> tuple[str, str]:
         if re.search(rf'class="[^"]*\b{re.escape(css_class)}\b[^"]*"', tag, re.IGNORECASE):
             href = re.search(r'href="([^"]*)"', tag, re.IGNORECASE)
             close = block.find("</a>", match.end())
-            inner = block[match.end():close] if close != -1 else ""
+            inner = block[match.end() : close] if close != -1 else ""
             return (href.group(1) if href else ""), inner
     return "", ""
 
@@ -100,15 +110,19 @@ def _ddg_target(href: str) -> str:
 def _is_ad_block(opening: str, url: str) -> bool:
     """广告结果不进入证据池。"""
     lowered = url.lower()
-    return "result--ad" in opening.lower() or "duckduckgo.com/y.js" in lowered or "ad_domain=" in lowered
+    return (
+        "result--ad" in opening.lower()
+        or "duckduckgo.com/y.js" in lowered
+        or "ad_domain=" in lowered
+    )
 
 
 def _normalize_items(
-    items: List[Dict[str, Any]],
+    items: list[dict[str, Any]],
     limit: int,
     *,
     default_source: str = "web",
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """只保留带标题与公网链接的条目，统一字段并去重后截断。"""
     cleaned = []
     for item in items:
@@ -140,7 +154,7 @@ def search_duckduckgo_html(
     timeout: float = 12.0,
     source: str = "duckduckgo",
     raise_on_block: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """通过 DuckDuckGo HTML 端点执行免密钥全网检索并解析跳转链接。"""
     headers = {
         "User-Agent": (
@@ -149,7 +163,7 @@ def search_duckduckgo_html(
         ),
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     with httpx.Client(headers=headers, timeout=timeout, follow_redirects=True) as client:
         resp = client.post("https://html.duckduckgo.com/html/", data={"q": query})
         if resp.status_code in _ANTI_BOT_STATUS:
@@ -161,7 +175,7 @@ def search_duckduckgo_html(
         openings = list(_DDG_RESULT_BLOCK.finditer(resp.text))
         for index, opening in enumerate(openings):
             end = openings[index + 1].start() if index + 1 < len(openings) else len(resp.text)
-            block = resp.text[opening.end():end]
+            block = resp.text[opening.end() : end]
             href, title_html = _anchor(block, "result__a")
             actual_url = _ddg_target(href)
             clean_title = _clean_html(title_html)
@@ -193,7 +207,9 @@ def _resolve_bing_url(url: str) -> str:
     if encoded.startswith("a1"):
         encoded = encoded[2:]
     try:
-        decoded = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode("utf-8", "ignore")
+        decoded = base64.urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode(
+            "utf-8", "ignore"
+        )
     except Exception:
         return raw
     return decoded if decoded.startswith("http") else raw
@@ -206,7 +222,7 @@ def search_bing_html(
     timeout: float = 12.0,
     source: str = "bing",
     raise_on_block: bool = False,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """通过 Bing HTML 端点执行备用全网检索。"""
     headers = {
         "User-Agent": (
@@ -215,9 +231,11 @@ def search_bing_html(
         ),
         "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
     }
-    results: List[Dict[str, Any]] = []
+    results: list[dict[str, Any]] = []
     with httpx.Client(headers=headers, timeout=timeout, follow_redirects=True) as client:
-        resp = client.get("https://www.bing.com/search", params={"q": query, "count": max(limit, 10)})
+        resp = client.get(
+            "https://www.bing.com/search", params={"q": query, "count": max(limit, 10)}
+        )
         if resp.status_code in _ANTI_BOT_STATUS:
             record_diagnostic("tool.search_blocked", "fallback", None)
             if raise_on_block:
@@ -237,7 +255,14 @@ def search_bing_html(
             )
             if not title:
                 continue
-            results.append({"title": title, "snippet": snippet, "url": _resolve_bing_url(link.group("url")), "source": source})
+            results.append(
+                {
+                    "title": title,
+                    "snippet": snippet,
+                    "url": _resolve_bing_url(link.group("url")),
+                    "source": source,
+                }
+            )
             if len(results) >= limit:
                 break
     return results
@@ -291,7 +316,7 @@ def _gateway_channel(custom_url: str, query: str, limit: int, timeout: float) ->
     return ChannelResult("web-gateway", "ok" if items else "empty", items=items)
 
 
-def _invoke_serp(engine: Any, query: str, limit: int, timeout: float) -> List[Dict[str, Any]]:
+def _invoke_serp(engine: Any, query: str, limit: int, timeout: float) -> list[dict[str, Any]]:
     """调用直连搜索引擎函数并在支持时开启反爬阻塞异常透传。"""
     try:
         params = inspect.signature(engine).parameters
@@ -322,7 +347,7 @@ def search_web(
     query: str,
     limit: int = 10,
     timeout: float = 12.0,
-) -> List[Dict[str, Any]]:
+) -> list[dict[str, Any]]:
     """检索公开网页，依次尝试远端 MCP、外部网关、Bing、DuckDuckGo。"""
     raise_if_cancelled()
     clean_query = query.strip()
@@ -330,7 +355,7 @@ def search_web(
         return []
     safe_limit = max(1, min(int(limit), 20))
     total_budget = max(1.0, float(timeout))
-    specs: List[ChannelSpec] = [
+    specs: list[ChannelSpec] = [
         ChannelSpec(
             "exa-mcp",
             lambda remaining: _mcp_channel(clean_query, safe_limit, remaining),
@@ -347,18 +372,24 @@ def search_web(
                 timeout=total_budget,
             )
         )
-    specs.extend([
-        ChannelSpec(
-            "bing",
-            lambda remaining: _serp_channel("bing", search_bing_html, clean_query, safe_limit, remaining),
-            timeout=min(8.0, total_budget),
-        ),
-        ChannelSpec(
-            "duckduckgo",
-            lambda remaining: _serp_channel("duckduckgo", search_duckduckgo_html, clean_query, safe_limit, remaining),
-            timeout=min(8.0, total_budget),
-        ),
-    ])
+    specs.extend(
+        [
+            ChannelSpec(
+                "bing",
+                lambda remaining: _serp_channel(
+                    "bing", search_bing_html, clean_query, safe_limit, remaining
+                ),
+                timeout=min(8.0, total_budget),
+            ),
+            ChannelSpec(
+                "duckduckgo",
+                lambda remaining: _serp_channel(
+                    "duckduckgo", search_duckduckgo_html, clean_query, safe_limit, remaining
+                ),
+                timeout=min(8.0, total_budget),
+            ),
+        ]
+    )
     result = degrade("search_web", specs, limit=safe_limit, budget_seconds=total_budget)
     if result.status == "error":
         raise ToolInvocationError(result.error_code or "tool.channel_unavailable")

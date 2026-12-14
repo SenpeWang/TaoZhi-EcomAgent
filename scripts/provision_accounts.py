@@ -9,6 +9,7 @@
 用法：
     docker compose exec -T api python scripts/provision_accounts.py [--reset]
 """
+
 from __future__ import annotations
 
 import argparse
@@ -99,7 +100,9 @@ def main() -> int:
     print(f"\n凭据已写入 {out} (0600)：")
     for u, v in result.items():
         print(f"  {u:8s} {v['password']}  ({v['display_name']} / {v['role']})")
-    print("\n提示：生产环境请妥善保管；如需强制首次登录改密，可在创建后将该账号 must_change 置 true。")
+    print(
+        "\n提示：生产环境请妥善保管；如需强制首次登录改密，可在创建后将该账号 must_change 置 true。"
+    )
     return 0
 
 

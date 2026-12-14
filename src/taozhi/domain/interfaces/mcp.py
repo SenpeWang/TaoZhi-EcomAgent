@@ -1,14 +1,16 @@
 """MCP 客户端契约与注册表：领域端口定义，组合根注入，应用层读取。"""
+
 from __future__ import annotations
 
-from typing import Any, Optional, Protocol, Sequence, runtime_checkable
+from collections.abc import Sequence
+from typing import Any, Protocol, runtime_checkable
 
 
 @runtime_checkable
 class MCPClient(Protocol):
     """MCP 工具列表与调用端口。"""
 
-    def list_tool_specs(self, allowed_tools: Optional[Sequence[str]] = None) -> list[dict[str, Any]]:
+    def list_tool_specs(self, allowed_tools: Sequence[str] | None = None) -> list[dict[str, Any]]:
         """返回允许调用的工具规格。"""
         ...
 

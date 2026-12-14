@@ -1,12 +1,20 @@
 """执行诊断的封闭分类和中文说明，禁止写入请求或上游异常正文。"""
+
 from __future__ import annotations
 
 from typing import Literal
 
-DiagnosticCategory = Literal["model_api", "tool", "retrieval", "context", "permission", "storage", "workflow"]
+DiagnosticCategory = Literal[
+    "model_api", "tool", "retrieval", "context", "permission", "storage", "workflow"
+]
 DiagnosticOutcome = Literal["failed", "retry", "fallback", "skipped"]
 
-OUTCOMES = {"failed": "步骤失败", "retry": "准备重试", "fallback": "启用替代处理", "skipped": "跳过此项"}
+OUTCOMES = {
+    "failed": "步骤失败",
+    "retry": "准备重试",
+    "fallback": "启用替代处理",
+    "skipped": "跳过此项",
+}
 CATALOG: dict[str, tuple[DiagnosticCategory, str]] = {
     "model.auth_error": ("model_api", "模型 API 拒绝身份凭据或访问权限"),
     "model.model_not_found": ("model_api", "模型 API 未找到指定模型或端点"),

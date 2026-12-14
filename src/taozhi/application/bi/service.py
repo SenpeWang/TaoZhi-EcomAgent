@@ -1,4 +1,5 @@
 """ChatBI 受控问数任务提交、查询与异步执行编排服务。"""
+
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -31,7 +32,9 @@ def submit_bi_query(
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """提交智能问数任务（kind='bi'），由服务端强制判定输入密级上限。"""
-    node = node_id or next((m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root)
+    node = node_id or next(
+        (m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root
+    )
     input_level = 3 if p.superuser else (2 if p.leader else 1)
     with store.connection() as conn:
         job = store.job_repo.create_job(
@@ -44,7 +47,12 @@ def submit_bi_query(
             input_level,
             idempotency_key,
         )
-        return {"id": job["id"], "task_id": job["id"], "state": job["state"], "message": "问数任务已提交"}
+        return {
+            "id": job["id"],
+            "task_id": job["id"],
+            "state": job["state"],
+            "message": "问数任务已提交",
+        }
 
 
 def list_bi_queries(store: Any, p: Principal) -> list[dict[str, Any]]:
@@ -112,7 +120,9 @@ def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
         row = execution.lock_running_job(conn, job["id"], job["run_version"])
         principal = execution.load_principal(conn, row["owner_id"])
         sources = state["sources"]
-        if principal.version != row["owner_version"] or not execution.sources_valid(conn, principal, sources):
+        if principal.version != row["owner_version"] or not execution.sources_valid(
+            conn, principal, sources
+        ):
             raise Denied("人员或来源权限已变化", "SOURCE_CHANGED", 409)
         result = build_bi_result(state)
         requires_review = bool((row.get("payload") or {}).get("require_review"))

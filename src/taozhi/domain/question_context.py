@@ -1,11 +1,14 @@
 """判定问答对会话追问、历史证据与显式文档标题的依赖。"""
+
 from __future__ import annotations
 
 import re
 from typing import Any
 
 _QUOTED_TITLE = re.compile(r"《([^》]{2,100})》")
-_HISTORY_INTENT_RE = re.compile(r"旧版|历史|以前|废止|已废止|过期|已过期|原规定|早期|上一版|什么时候改|之前怎么规定")
+_HISTORY_INTENT_RE = re.compile(
+    r"旧版|历史|以前|废止|已废止|过期|已过期|原规定|早期|上一版|什么时候改|之前怎么规定"
+)
 _CHANNEL_ALIASES: tuple[tuple[str, str], ...] = (
     ("线上直营", "线上直营"),
     ("线下门店", "线下门店"),
@@ -26,12 +29,18 @@ def refers_to_previous_question(question: str) -> bool:
     stripped = question.strip()
     if len(stripped) <= 12 and re.search(r"^(?:那|它|这个|里面|该|此)", stripped):
         return True
-    return bool(re.search(r"那[它个这]?|它[的们]?|这个|上述|刚才|前面提到|继续|另外(?:这个|它|一款)", stripped))
+    return bool(
+        re.search(
+            r"那[它个这]?|它[的们]?|这个|上述|刚才|前面提到|继续|另外(?:这个|它|一款)", stripped
+        )
+    )
 
 
 def recalls_previous_evidence(question: str, conversation_id: str) -> bool:
     """显式会话和隐式追问都可能继承历史引用。"""
-    return bool(conversation_id or re.search(r"刚才|上面|这款|那个|它的|继续|价格呢|还有呢", question))
+    return bool(
+        conversation_id or re.search(r"刚才|上面|这款|那个|它的|继续|价格呢|还有呢", question)
+    )
 
 
 def extract_explicit_titles(question: str) -> list[str]:
@@ -55,12 +64,53 @@ def extract_search_keyword(user_query: str) -> str:
     """
     q = re.sub(r"[，。！？、；：\"'“”‘’()（）【】\[\]]+", " ", user_query)
     stop_phrases = [
-        "帮我", "请帮我", "调研一下", "调研", "分析一下", "分析", "市场趋势", "和", "与",
-        "竞争格局", "消费者痛点", "差评原因", "卖点", "怎么样", "如何", "我想了解",
-        "目前", "2026年", "2025年", "最新的", "行情", "情况", "数据", "搜一下",
-        "查一下", "查找", "检索", "市场", "电商", "行业", "怎么看", "值不值得",
-        "多少钱", "价格是多少", "是什么", "有哪些", "在", "上", "的", "怎么",
-        "适合", "能用吗", "可以用", "是不是", "推荐", "对比", "为什么",
+        "帮我",
+        "请帮我",
+        "调研一下",
+        "调研",
+        "分析一下",
+        "分析",
+        "市场趋势",
+        "和",
+        "与",
+        "竞争格局",
+        "消费者痛点",
+        "差评原因",
+        "卖点",
+        "怎么样",
+        "如何",
+        "我想了解",
+        "目前",
+        "2026年",
+        "2025年",
+        "最新的",
+        "行情",
+        "情况",
+        "数据",
+        "搜一下",
+        "查一下",
+        "查找",
+        "检索",
+        "市场",
+        "电商",
+        "行业",
+        "怎么看",
+        "值不值得",
+        "多少钱",
+        "价格是多少",
+        "是什么",
+        "有哪些",
+        "在",
+        "上",
+        "的",
+        "怎么",
+        "适合",
+        "能用吗",
+        "可以用",
+        "是不是",
+        "推荐",
+        "对比",
+        "为什么",
     ]
     for sp in stop_phrases:
         q = q.replace(sp, " ")

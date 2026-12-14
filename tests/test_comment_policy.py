@@ -1,4 +1,5 @@
 """注释策略守卫：仓库仅允许 docstring，并验证检查器能识别各类违规。"""
+
 from __future__ import annotations
 
 import subprocess
@@ -30,12 +31,14 @@ def test_checker_flags_every_comment_kind(tmp_path):
     )
     (tmp_path / "panel.vue").write_text(
         "<template>\n  <!-- 模板注释 -->\n  <div />\n</template>\n"
-        "<script setup lang=\"ts\">\n// 脚本注释\nconst value = 1;\n</script>\n",
+        '<script setup lang="ts">\n// 脚本注释\nconst value = 1;\n</script>\n',
         encoding="utf-8",
     )
     (tmp_path / "style.css").write_text("/* 样式注释 */\n:root { --x: 1; }\n", encoding="utf-8")
     (tmp_path / "service.yml").write_text("# 配置注释\nname: demo\n", encoding="utf-8")
-    (tmp_path / "schema.sql").write_text("-- 建表注释\nCREATE TABLE demo (id int);\n", encoding="utf-8")
+    (tmp_path / "schema.sql").write_text(
+        "-- 建表注释\nCREATE TABLE demo (id int);\n", encoding="utf-8"
+    )
     _init_repo(tmp_path)
     found = violations(tmp_path)
     kinds = {violation.file for violation in found}
@@ -48,6 +51,7 @@ def test_checker_allows_docstrings_and_executable_shebang(tmp_path):
     script.write_text('#!/usr/bin/env python3\n"""脚本 docstring。"""\n', encoding="utf-8")
     script.chmod(0o755)
     (tmp_path / "lib.ts").write_text(
-        "/** 导出的常量说明。 */\nexport const value = 1;\n", encoding="utf-8")
+        "/** 导出的常量说明。 */\nexport const value = 1;\n", encoding="utf-8"
+    )
     _init_repo(tmp_path)
     assert violations(tmp_path) == []

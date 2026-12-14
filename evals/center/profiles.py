@@ -1,9 +1,11 @@
 """评测中心算法版本：运行时快照与不可变版本登记（绝不写入任何密钥）。"""
+
 from __future__ import annotations
 
 from typing import Any
 
 from evals import runtime_snapshot
+
 from taozhi.domain.interfaces.ports import get_evaluation_store
 
 RETRIEVAL_FIELDS: tuple[str, ...] = (
@@ -135,9 +137,18 @@ def _merge_report_algorithm(snapshot: dict, algorithm: dict | None) -> tuple[str
     return git_sha, tech, prompts
 
 
-def ensure_profile(tx: Any, tenant_id: str, actor_id: str, eval_kind: str, dataset_version: str,
-                   explicit_profile_id: str | None = None, notes: str = "",
-                   *, algorithm: dict | None = None, version_tag: str = "") -> str:
+def ensure_profile(
+    tx: Any,
+    tenant_id: str,
+    actor_id: str,
+    eval_kind: str,
+    dataset_version: str,
+    explicit_profile_id: str | None = None,
+    notes: str = "",
+    *,
+    algorithm: dict | None = None,
+    version_tag: str = "",
+) -> str:
     """登记或复用算法版本，返回 profile_id。
 
     Args:

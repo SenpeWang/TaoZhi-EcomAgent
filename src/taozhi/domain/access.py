@@ -1,12 +1,10 @@
 """领域权限判定纯规则（无数据库连接，仅基于主体与文档元数据计算）。"""
-from __future__ import annotations
-from .roles import is_system_admin
 
-from typing import Optional
+from __future__ import annotations
 
 from .entities import Principal
 from .errors import Denied
-
+from .roles import is_system_admin
 
 RESTRICTED_QUESTION = "来源权限已变化，请重新查询"
 
@@ -57,7 +55,7 @@ def can_review(p: Principal, job: dict) -> bool:
 def evaluate_read_permission(
     p: Principal,
     doc: dict,
-    grant: Optional[dict] = None,
+    grant: dict | None = None,
     include_draft: bool = False,
 ) -> bool:
     """按文档范围、密级与个人特例授权判定阅读权限。
@@ -81,10 +79,12 @@ def evaluate_read_permission(
         return True
     if p.superuser:
         return True
-    return doc.get("scope") != "selected" and p.grade(doc.get("node_id"), doc.get("scope", "org")) >= doc.get("level", 1)
+    return doc.get("scope") != "selected" and p.grade(
+        doc.get("node_id"), doc.get("scope", "org")
+    ) >= doc.get("level", 1)
 
 
-def evaluate_write_permission(p: Principal, doc: dict, grant: Optional[dict] = None) -> bool:
+def evaluate_write_permission(p: Principal, doc: dict, grant: dict | None = None) -> bool:
     """判定主体是否可编辑、发布初审或逻辑删除文档。
 
     Args:
@@ -101,15 +101,23 @@ def evaluate_write_permission(p: Principal, doc: dict, grant: Optional[dict] = N
         return False
     return (
         p.superuser
-        or (p.manages(doc.get("node_id")) and doc.get("level", 1) <= 2 and doc.get("scope") != "company")
-        or (is_system_admin(p.role_level) and doc.get("scope") == "company" and doc.get("level") == 1)
+        or (
+            p.manages(doc.get("node_id"))
+            and doc.get("level", 1) <= 2
+            and doc.get("scope") != "company"
+        )
+        or (
+            is_system_admin(p.role_level)
+            and doc.get("scope") == "company"
+            and doc.get("level") == 1
+        )
     )
 
 
 def evaluate_download_permission(
     p: Principal,
     doc: dict,
-    grant: Optional[dict] = None,
+    grant: dict | None = None,
 ) -> bool:
     """判定主体是否有权下载文档内容或原始附件。
 
@@ -137,7 +145,7 @@ def evaluate_download_permission(
 def evaluate_metric_read_permission(
     p: Principal,
     metric: dict,
-    grant: Optional[dict] = None,
+    grant: dict | None = None,
 ) -> bool:
     """按指标租户、发布状态、密级与个人特例授权判定可见性（与文档权限同构）。
 
@@ -157,4 +165,6 @@ def evaluate_metric_read_permission(
         return True
     if p.superuser:
         return True
-    return metric.get("scope") != "selected" and p.grade(metric.get("node_id"), metric.get("scope", "org")) >= metric.get("level", 1)
+    return metric.get("scope") != "selected" and p.grade(
+        metric.get("node_id"), metric.get("scope", "org")
+    ) >= metric.get("level", 1)

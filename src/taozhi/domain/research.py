@@ -7,35 +7,37 @@
 3. 硬性停止与应急收敛判定（StopReason / evaluate_hard_stop）；
 4. 运行期纠偏影响范围识别（SteeringImpact / classify_steering_impact）。
 """
+
 from __future__ import annotations
 
 import difflib
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
-from typing import Any, Dict, List, Sequence, Tuple, TypedDict
+from typing import Any, TypedDict
 
 from .agent_catalog import agent_display_name
 from .errors import Denied
 from .ranking import tokenize_zh
 from .text_guard import detect_injection
 
-WEB_TOOLS: Tuple[str, ...] = ("search_web", "fetch_web_page")
-DOC_TOOLS: Tuple[str, ...] = ("search_documents", "list_documents", "read_document_section")
-INTERNAL_DATA_TOOLS: Tuple[str, ...] = (
+WEB_TOOLS: tuple[str, ...] = ("search_web", "fetch_web_page")
+DOC_TOOLS: tuple[str, ...] = ("search_documents", "list_documents", "read_document_section")
+INTERNAL_DATA_TOOLS: tuple[str, ...] = (
     "list_business_metrics",
     "query_business_metrics",
     "query_internal_inventory",
 )
-SOURCING_TOOLS: Tuple[str, ...] = (
+SOURCING_TOOLS: tuple[str, ...] = (
     "search_1688",
     "search_amazon",
     "fetch_1688_offer_detail",
     "fetch_amazon_listing",
 )
-SOURCE_TOOLS: Tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
+SOURCE_TOOLS: tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
 CLOCK_TOOL = "get_current_time"
-UTILITY_TOOLS: Tuple[str, ...] = (
+UTILITY_TOOLS: tuple[str, ...] = (
     CLOCK_TOOL,
     "calculate_unit_economics",
     "calculate_fba_landed_cost",
@@ -43,17 +45,13 @@ UTILITY_TOOLS: Tuple[str, ...] = (
     "analyze_dataset",
     "read_workspace_artifact",
 )
-ALL_RESEARCH_TOOLS: Tuple[str, ...] = (
-    SOURCE_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
-)
+ALL_RESEARCH_TOOLS: tuple[str, ...] = SOURCE_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
 
 _SOURCING_PATTERN = re.compile(
     r"工厂|出厂|批发|1688|货源|起订|供应商|供货|打样|工艺|亚马逊|amazon|跨境|比价|毛利|套利|全景|全面|底价",
     re.IGNORECASE,
 )
-_WEB_PATTERN = re.compile(
-    r"差评|好评|痛点|消费者|买家|卖点|竞品|热销|评价|全网|网页|趋势|口碑"
-)
+_WEB_PATTERN = re.compile(r"差评|好评|痛点|消费者|买家|卖点|竞品|热销|评价|全网|网页|趋势|口碑")
 _DOCUMENT_PATTERN = re.compile(r"《[^》]+》")
 
 
@@ -118,8 +116,8 @@ class ResearchScope:
     """调研业务边界与合法工具集。"""
 
     needs_sourcing: bool
-    allowed_tools: Tuple[str, ...]
-    forbidden_tools: Tuple[str, ...]
+    allowed_tools: tuple[str, ...]
+    forbidden_tools: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -145,8 +143,8 @@ class SubagentTaskSpec:
     task_id: str
     role: str
     goal: str
-    suggested_tools: Tuple[str, ...] = ()
-    seed_queries: Tuple[str, ...] = ()
+    suggested_tools: tuple[str, ...] = ()
+    seed_queries: tuple[str, ...] = ()
     channel_hint: str = "auto"
     output_format: str = DEFAULT_OUTPUT_FORMAT
     source_guidance: str = DEFAULT_SOURCE_GUIDANCE
@@ -159,8 +157,8 @@ class SubagentTaskSpec:
 class AuthorizedPlan:
     """经过领域边界与并发预算校验后的合法派工方案。"""
 
-    tasks: Tuple[SubagentTaskSpec, ...]
-    guard_rejections: Tuple[str, ...]
+    tasks: tuple[SubagentTaskSpec, ...]
+    guard_rejections: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -212,9 +210,9 @@ def classify_research_scope(
         forbidden = SOURCE_TOOLS
     elif needs_sourcing:
         allowed = ALL_RESEARCH_TOOLS
-        forbidden: Tuple[str, ...] = ()
+        forbidden: tuple[str, ...] = ()
     else:
-        base: List[str] = [*WEB_TOOLS, "search_documents", CLOCK_TOOL]
+        base: list[str] = [*WEB_TOOLS, "search_documents", CLOCK_TOOL]
         if needs_internal_docs:
             base.extend(DOC_TOOLS)
         if needs_internal_data:
@@ -230,7 +228,7 @@ def classify_research_scope(
     )
 
 
-def tools_for_caller(caller: ToolCaller, scope: ResearchScope) -> Tuple[str, ...]:
+def tools_for_caller(caller: ToolCaller, scope: ResearchScope) -> tuple[str, ...]:
     """返回调用者能力范围内的 MCP 工具；分析师不持有工具。"""
     if caller is ToolCaller.SYNTHESIZER:
         return ()
@@ -272,7 +270,10 @@ def _task_overlap(
             return True
     left_clean = re.sub(r"\s+", "", left_goal or "")
     right_clean = re.sub(r"\s+", "", right_goal or "")
-    return bool(left_clean and right_clean) and difflib.SequenceMatcher(None, left_clean, right_clean).ratio() >= 0.85
+    return (
+        bool(left_clean and right_clean)
+        and difflib.SequenceMatcher(None, left_clean, right_clean).ratio() >= 0.85
+    )
 
 
 def authorize_subagent_tasks(
@@ -283,8 +284,8 @@ def authorize_subagent_tasks(
     active_running: int = 0,
 ) -> AuthorizedPlan:
     """对派工简报做去重、全局在跑并发上限收敛并透传 model_tier。"""
-    authorized: List[SubagentTaskSpec] = []
-    rejections: List[str] = []
+    authorized: list[SubagentTaskSpec] = []
+    rejections: list[str] = []
     seen_ids: set[str] = set()
     max_parallel = max(1, int(budget.max_parallel_subagents))
     available_slots = max(0, max_parallel - max(0, int(active_running)))
@@ -301,20 +302,28 @@ def authorize_subagent_tasks(
         if any(_task_overlap(goal, queries, previous, ()) for previous in history) or any(
             _task_overlap(goal, queries, item.goal, item.seed_queries) for item in authorized
         ):
-            rejections.append(f"子任务 [{agent_display_name(task.role)}] 与已有任务目标重叠，已跳过")
+            rejections.append(
+                f"子任务 [{agent_display_name(task.role)}] 与已有任务目标重叠，已跳过"
+            )
             continue
 
         if len(authorized) >= available_slots:
-            rejections.append(f"子任务 [{agent_display_name(task.role)}] 超出单轮并发上限 {max_parallel}，本轮暂不派发")
+            rejections.append(
+                f"子任务 [{agent_display_name(task.role)}] 超出单轮并发上限 {max_parallel}，本轮暂不派发"
+            )
             continue
 
         suggested = tuple(tool for tool in task.suggested_tools if tool in scope.allowed_tools)
         ignored = [tool for tool in task.suggested_tools if tool not in scope.allowed_tools]
         if ignored:
-            rejections.append(f"子任务 [{agent_display_name(task.role)}] 的建议工具越界已忽略：{','.join(ignored)}")
+            rejections.append(
+                f"子任务 [{agent_display_name(task.role)}] 的建议工具越界已忽略：{','.join(ignored)}"
+            )
 
-        channel = task.channel_hint if task.channel_hint in {"web", "sourcing"} else (
-            "sourcing" if scope.needs_sourcing else "web"
+        channel = (
+            task.channel_hint
+            if task.channel_hint in {"web", "sourcing"}
+            else ("sourcing" if scope.needs_sourcing else "web")
         )
         tier = task.model_tier if task.model_tier in {"fast", "strong"} else "fast"
         authorized.append(
@@ -422,7 +431,7 @@ class ToolAuditRecord(TypedDict):
     """单次工具调用的客观审计记录。"""
 
     tool_name: str
-    parameters: Dict[str, Any]
+    parameters: dict[str, Any]
     dispatched: bool
     status: str
     result_summary: str
@@ -440,9 +449,9 @@ class AgentTransition(TypedDict):
     state_from: str
     state_to: str
     decision_reason: str
-    tools: List[ToolAuditRecord]
+    tools: list[ToolAuditRecord]
     elapsed: float
-    scratch_files: List[str]
+    scratch_files: list[str]
 
 
 class EvidenceRecord(TypedDict):
@@ -454,10 +463,10 @@ class EvidenceRecord(TypedDict):
     channel: str
     goal: str
     summary: str
-    key_metrics: List[str]
-    gaps_or_errors: List[str]
-    platform_items: Dict[str, List[Dict[str, Any]]]
-    time_references: List[str]
-    tool_counts: Dict[str, int]
+    key_metrics: list[str]
+    gaps_or_errors: list[str]
+    platform_items: dict[str, list[dict[str, Any]]]
+    time_references: list[str]
+    tool_counts: dict[str, int]
     status: str
     elapsed: float

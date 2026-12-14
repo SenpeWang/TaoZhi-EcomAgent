@@ -1,4 +1,5 @@
 """会话摘要：合并、结论映射与持久化适配契约。"""
+
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -36,8 +37,10 @@ class _Conn:
 
 def test_load_returns_none_when_absent_and_dict_when_present():
     """无记录返回 None，有记录返回摘要字典。"""
-    assert conversation_digest_repo.load(_Conn(), tenant_id="t", owner_id="u",
-                                         conversation_id="c") is None
+    assert (
+        conversation_digest_repo.load(_Conn(), tenant_id="t", owner_id="u", conversation_id="c")
+        is None
+    )
     conn = _Conn({"digest": {"established": [{"text": "结论"}]}})
     loaded = conversation_digest_repo.load(conn, tenant_id="t", owner_id="u", conversation_id="c")
     assert loaded["established"][0]["text"] == "结论"
@@ -46,8 +49,14 @@ def test_load_returns_none_when_absent_and_dict_when_present():
 def test_upsert_writes_jsonb_and_covered_job_ids():
     """写入语句携带 jsonb 摘要与已覆盖任务编号。"""
     conn = _Conn()
-    conversation_digest_repo.upsert(conn, tenant_id="t", owner_id="u", conversation_id="c",
-                                    digest={"established": []}, covered_job_ids=["job_1"])
+    conversation_digest_repo.upsert(
+        conn,
+        tenant_id="t",
+        owner_id="u",
+        conversation_id="c",
+        digest={"established": []},
+        covered_job_ids=["job_1"],
+    )
     sql, params = conn.calls[0]
     assert "conversation_digests" in sql and "ON CONFLICT" in sql
     assert isinstance(params[3], Jsonb)
@@ -79,8 +88,10 @@ def test_adapter_delegates_digest_calls(monkeypatch):
 
 def test_digest_claims_map_evidence_index_to_document_id():
     """专家结论按证据下标映射到文档编号。"""
-    findings = [{"claim": "价格 12 元", "evidence_index": 0},
-                {"claim": "MOQ 500 件", "evidence_index": 5}]
+    findings = [
+        {"claim": "价格 12 元", "evidence_index": 0},
+        {"claim": "MOQ 500 件", "evidence_index": 5},
+    ]
     evidence = [{"document_id": "DOC_1"}]
     claims = digest_claims(findings, evidence)
     assert claims[0] == {"text": "价格 12 元", "evidence": ["DOC_1"]}

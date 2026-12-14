@@ -4,6 +4,7 @@
 - runs：删除全部批次、基线、算法版本与原始报告对象（保留数据集登记，便于重新跑基线）；
 - all：在 runs 基础上删除数据集登记（跨租户资产，破坏性最强）。
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -21,8 +22,9 @@ def _target_scope(tx: Any, tenant_id: str, mode: str) -> tuple[list[str], list[s
     return runs, datasets
 
 
-def purge(*, tenant_id: str, actor_id: str, mode: str, include_audit: bool = False,
-          dry_run: bool = True) -> dict:
+def purge(
+    *, tenant_id: str, actor_id: str, mode: str, include_audit: bool = False, dry_run: bool = True
+) -> dict:
     """按口径清理评测中心数据；dry_run=True 时只统计不写入。"""
     if mode not in MODES:
         raise ValueError(f"清理口径仅支持 {'、'.join(MODES)}")
@@ -30,8 +32,16 @@ def purge(*, tenant_id: str, actor_id: str, mode: str, include_audit: bool = Fal
     with store.transaction() as tx:
         runs, datasets = _target_scope(tx, tenant_id, mode)
         stats: dict[str, Any] = {
-            "mode": mode, "dry_run": dry_run, "runs": len(runs), "datasets": len(datasets),
-            "cases": 0, "reports": 0, "baselines": 0, "profiles": 0, "audits": 0, "objects_removed": 0,
+            "mode": mode,
+            "dry_run": dry_run,
+            "runs": len(runs),
+            "datasets": len(datasets),
+            "cases": 0,
+            "reports": 0,
+            "baselines": 0,
+            "profiles": 0,
+            "audits": 0,
+            "objects_removed": 0,
         }
         if runs:
             stats["cases"] = store.case_result_count(tx, tenant_id, runs)
@@ -61,9 +71,21 @@ def purge(*, tenant_id: str, actor_id: str, mode: str, include_audit: bool = Fal
         if include_audit:
             store.delete_audit_logs(tx, tenant_id)
         store.insert_audit_log(
-            tx, tenant_id, actor_id, "purge_data", mode,
-            {"mode": mode, "runs": stats["runs"], "datasets": stats["datasets"], "cases": stats["cases"],
-             "reports": stats["reports"], "baselines": stats["baselines"], "profiles": stats["profiles"],
-             "audits": stats["audits"], "objects_removed": stats["objects_removed"]},
+            tx,
+            tenant_id,
+            actor_id,
+            "purge_data",
+            mode,
+            {
+                "mode": mode,
+                "runs": stats["runs"],
+                "datasets": stats["datasets"],
+                "cases": stats["cases"],
+                "reports": stats["reports"],
+                "baselines": stats["baselines"],
+                "profiles": stats["profiles"],
+                "audits": stats["audits"],
+                "objects_removed": stats["objects_removed"],
+            },
         )
     return stats

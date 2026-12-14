@@ -1,6 +1,6 @@
 """按任务租约解析授权原件、保存版本切片并提交发布审批。"""
-from __future__ import annotations
 
+from __future__ import annotations
 
 from typing import Any
 
@@ -37,13 +37,17 @@ def process_ingestion_job(store: Any, job: dict[str, Any]) -> None:
             raise Denied("资料版本或写权限已变化", "STALE", 409)
         v = store.document_repo.get_document_version(c, d["id"], d["current_version"])
     if v["blob_name"]:
-        body, pages = store.ingest.parse(store.blob_store.open_blob(p.tenant_id, v["blob_name"]), v["mime_type"])
+        body, pages = store.ingest.parse(
+            store.blob_store.open_blob(p.tenant_id, v["blob_name"]), v["mime_type"]
+        )
     else:
         body, pages = v["body"], [(0, v["body"])]
     context_header = _build_context_header(d)
     chunks = store.ingest.split(pages, d["id"], d["current_version"], context_header=context_header)
     with store.connection() as c:
-        vectors = store.index_cache.encode_index(c, p.tenant_id, [(d["title"], ch["text"]) for ch in chunks])
+        vectors = store.index_cache.encode_index(
+            c, p.tenant_id, [(d["title"], ch["text"]) for ch in chunks]
+        )
     validate_task_execution(state, "建立版本索引与发布申请", 75)
     with store.connection() as c:
         locked = store.job_repo.get_job_by_id(c, job["id"], for_update=True)
@@ -71,7 +75,7 @@ def process_ingestion_job(store: Any, job: dict[str, Any]) -> None:
             p,
             "publish",
             d["id"],
-            dict(expected_acl=d["acl_version"], expected_version=v["version"]),
+            {"expected_acl": d["acl_version"], "expected_version": v["version"]},
             d["node_id"],
             required,
         )

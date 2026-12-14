@@ -1,4 +1,5 @@
 """补充评测中心幂等性、用例存储解耦、生命周期状态与多维可视化字段。"""
+
 from __future__ import annotations
 
 from alembic import op

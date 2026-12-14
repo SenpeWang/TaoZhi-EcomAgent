@@ -1,8 +1,11 @@
 """编排层决策与意图路由引擎单元测试。"""
+
 import os
 from pathlib import Path
-from dotenv import dotenv_values
+
 import pytest
+from dotenv import dotenv_values
+
 from taozhi.application.orchestration.decision import (
     DecisionPath,
     get_decision_engine,
@@ -17,6 +20,7 @@ if not _is_test_env and _env_path.exists():
     if _cfg.get("BASE_URL"):
         os.environ["BASE_URL"] = _cfg["BASE_URL"]
     from taozhi.config import get_settings
+
     get_settings.cache_clear()
 
 SPECIALIST_OPTIONS = {
@@ -32,13 +36,16 @@ SPECIALIST_OPTIONS = {
 def test_decision_choice_semantic_fast_path():
     """测试快速语义向量近邻离散决策。"""
     from taozhi.infrastructure.knowledge.embedding import available as embedding_available
+
     if not embedding_available():
         pytest.skip("本地向量嵌入服务未运行，跳过语义快道测试")
     engine = get_decision_engine()
 
     engine.choice("预热初始化", SPECIALIST_OPTIONS, multi_select=False, allow_llm=False)
 
-    res = engine.choice("用了一周边缘起泡开胶了，给换新吗？", SPECIALIST_OPTIONS, multi_select=False)
+    res = engine.choice(
+        "用了一周边缘起泡开胶了，给换新吗？", SPECIALIST_OPTIONS, multi_select=False
+    )
     assert res.selected == ["after_sales"]
     assert res.confidence >= 0.4
     assert res.path == DecisionPath.FAST_SEMANTIC
@@ -50,6 +57,7 @@ def test_decision_choice_semantic_fast_path():
 def test_decision_choice_llm_multi_select():
     """测试多角色协同规划模型结构化决策。"""
     from taozhi.config import get_settings
+
     if not get_settings().has_llm:
         pytest.skip("未配置真实 LLM API 凭据，跳过 LLM 结构化多选决策测试")
     engine = get_decision_engine()

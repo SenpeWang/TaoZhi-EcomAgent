@@ -1,4 +1,5 @@
 """文档入库校验、统一文本抽取与结构感知切片。"""
+
 from __future__ import annotations
 
 import importlib.util
@@ -6,7 +7,7 @@ import io
 import re
 import threading
 import zipfile
-from typing import Any, List, Optional, Tuple
+from typing import Any
 
 from taozhi.config import resolve_setting
 from taozhi.domain.errors import Denied
@@ -28,7 +29,10 @@ def validate_upload(name: str, data: bytes) -> str:
                 if (
                     "word/document.xml" not in z.namelist()
                     or sum(x.file_size for x in z.infolist()) > 30 * 1024 * 1024
-                    or any(x.filename.startswith("/") or ".." in x.filename.split("/") for x in z.infolist())
+                    or any(
+                        x.filename.startswith("/") or ".." in x.filename.split("/")
+                        for x in z.infolist()
+                    )
                 ):
                     raise ValueError()
         except Exception:
@@ -71,7 +75,7 @@ def _get_ocr_engine() -> Any:
         return _OCR_ENGINE
 
 
-def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]]:
+def _ocr_pdf_pages(data: bytes, page_numbers: list[int]) -> list[tuple[int, str]]:
     """只对无文本层的指定页渲染并识别文字。
 
     Args:
@@ -84,7 +88,7 @@ def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]
     import pymupdf as fitz
 
     engine = _get_ocr_engine()
-    results: List[Tuple[int, str]] = []
+    results: list[tuple[int, str]] = []
     with fitz.open(stream=data, filetype="pdf") as pdf:
         for number in page_numbers:
             if number < 1 or number > len(pdf):
@@ -100,11 +104,11 @@ def _ocr_pdf_pages(data: bytes, page_numbers: List[int]) -> List[Tuple[int, str]
 _PDF_TERMINAL_RE = re.compile(r"[。！？!?；;：:\n\]\)）”\"'》]\s*$")
 
 
-def _stitch_cross_page_lines(pages: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+def _stitch_cross_page_lines(pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """把跨页硬折断的残缺末行拼合到前一页并保留原始页码，避免段落被翻页截断。"""
     if len(pages) < 2:
         return pages
-    stitched: List[Tuple[int, str]] = list(pages)
+    stitched: list[tuple[int, str]] = list(pages)
     for idx in range(len(stitched) - 1):
         p_num, curr = stitched[idx]
         next_num, nxt = stitched[idx + 1]
@@ -125,7 +129,9 @@ def _stitch_cross_page_lines(pages: List[Tuple[int, str]]) -> List[Tuple[int, st
 _CJK_OR_DIGIT_END_RE = re.compile(r"[\u4e00-\u9fff0-9]$")
 _CJK_START_RE = re.compile(r"^[\u4e00-\u9fff，。！？；：、）]")
 _STRUCT_PREV_END_RE = re.compile(r"[。！？!?；;：:）)”\"》】\]\}]$")
-_STRUCT_HEAD_RE = re.compile(r"^(?:#{1,6}\s|[-*•]\s|\d+[.、）)]\s*|（\d+）|表\s*\d+|图\s*\d+|第[一二三四五六七八九十百千0-9]+章|\|)")
+_STRUCT_HEAD_RE = re.compile(
+    r"^(?:#{1,6}\s|[-*•]\s|\d+[.、）)]\s*|（\d+）|表\s*\d+|图\s*\d+|第[一二三四五六七八九十百千0-9]+章|\|)"
+)
 _CHAPTER_RE = re.compile(r"第[一二三四五六七八九十百千0-9]+章")
 _DIGIT_RE = re.compile(r"\d+")
 _STANDALONE_PAGE_NUM_RE = re.compile(r"^(?:第\s*\d+\s*页|\d+(?:\s*/\s*\d+)?)$")
@@ -147,7 +153,10 @@ def _format_cleaned_table_markdown(cleaned_rows: list[list[str]]) -> str:
         return ""
     width = max(len(r) for r in cleaned_rows)
     padded = [r + [""] * (width - len(r)) for r in cleaned_rows]
-    lines = ["| " + " | ".join(padded[0]) + " |", "| " + " | ".join("---" for _ in range(width)) + " |"]
+    lines = [
+        "| " + " | ".join(padded[0]) + " |",
+        "| " + " | ".join("---" for _ in range(width)) + " |",
+    ]
     for data_row in padded[1:]:
         lines.append("| " + " | ".join(data_row) + " |")
     return "\n".join(lines)
@@ -182,7 +191,9 @@ def _is_valid_table(cleaned_rows: list[list[str]]) -> bool:
     non_empty = [cell for row in cleaned_rows for cell in row if cell]
     if len(non_empty) / (len(cleaned_rows) * width) < 0.35:
         return False
-    if all(len(cell) == 1 for cell in non_empty) and not any(ch.isdigit() for cell in non_empty for ch in cell):
+    if all(len(cell) == 1 for cell in non_empty) and not any(
+        ch.isdigit() for cell in non_empty for ch in cell
+    ):
         return False
     return True
 
@@ -351,11 +362,11 @@ def _parse_markdown_table_block(block: str) -> tuple[list[str], int] | None:
     return lines, cols
 
 
-def _stitch_cross_page_tables(pages: List[Tuple[int, str]]) -> List[Tuple[int, str]]:
+def _stitch_cross_page_tables(pages: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """为跨页续表补齐前一页表头，确保每页表格切片保留完整列名语境。"""
     if len(pages) < 2:
         return pages
-    stitched: List[Tuple[int, str]] = list(pages)
+    stitched: list[tuple[int, str]] = list(pages)
     for idx in range(len(stitched) - 1):
         _, curr_text = stitched[idx]
         next_num, next_text = stitched[idx + 1]
@@ -379,7 +390,7 @@ def _stitch_cross_page_tables(pages: List[Tuple[int, str]]) -> List[Tuple[int, s
     return stitched
 
 
-def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tuple[int, str]]:
+def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> list[tuple[int, str]]:
     """按页提取 PDF 版面文本与表格；文本层不足时回退到 OCR，并修补跨页续表与断句。
 
     Args:
@@ -395,13 +406,18 @@ def extract_pdf_pages_bytes(data: bytes, enforce_limits: bool = True) -> List[Tu
         if enforce_limits and (pdf.is_encrypted or len(pdf) > 200):
             raise Denied("暂不支持加密或超过 200 页的 PDF", "PARSE_LIMIT", 400)
         margin_noise = _detect_margin_noise(pdf)
-        pages = [(i + 1, _extract_pdf_page_layout(pdf[i], margin_noise=margin_noise)) for i in range(len(pdf))]
+        pages = [
+            (i + 1, _extract_pdf_page_layout(pdf[i], margin_noise=margin_noise))
+            for i in range(len(pdf))
+        ]
     empty_pages = [number for number, text in pages if len(text.strip()) < OCR_PAGE_MIN_CHARS]
     if not empty_pages or not _ocr_available():
         return _stitch_cross_page_lines(_stitch_cross_page_tables(pages))
-    ocr_pages = {number: text for number, text in _ocr_pdf_pages(data, empty_pages)}
-    merged = [(number, ocr_pages.get(number, text) if number in empty_pages else text)
-              for number, text in pages]
+    ocr_pages = dict(_ocr_pdf_pages(data, empty_pages))
+    merged = [
+        (number, ocr_pages.get(number, text) if number in empty_pages else text)
+        for number, text in pages
+    ]
     if not any(text.strip() for _, text in merged):
         return _stitch_cross_page_lines(_stitch_cross_page_tables(pages))
     return _stitch_cross_page_lines(_stitch_cross_page_tables(merged))
@@ -451,7 +467,7 @@ def extract_docx_text_bytes(data: bytes, table_sep: str = " | ") -> str:
     return "\n\n".join(x for x in parts if x.strip())
 
 
-def parse(data: bytes, mime: str) -> Tuple[str, List[Tuple[int, str]]]:
+def parse(data: bytes, mime: str) -> tuple[str, list[tuple[int, str]]]:
     """解析上传文档字节流为 (合并正文, 按页列表)。"""
     if mime == "application/pdf":
         pages = extract_pdf_pages_bytes(data, enforce_limits=True)
@@ -468,7 +484,7 @@ def parse(data: bytes, mime: str) -> Tuple[str, List[Tuple[int, str]]]:
     return body, pages
 
 
-def _chunk_limits() -> Tuple[int, int]:
+def _chunk_limits() -> tuple[int, int]:
     """从运行时配置读取切片 token 预算与重叠；无库环境回落 Config 默认值。"""
     from taozhi.config import Config, load_config
 
@@ -480,17 +496,19 @@ def _chunk_limits() -> Tuple[int, int]:
 
 
 def split(
-    pages: List[Tuple[int, str]],
+    pages: list[tuple[int, str]],
     doc_id: str,
     version: int,
-    max_tokens: Optional[int] = None,
-    overlap_tokens: Optional[int] = None,
+    max_tokens: int | None = None,
+    overlap_tokens: int | None = None,
     context_header: str = "",
-) -> List[dict]:
+) -> list[dict]:
     """读取切片配置并委托给基于 tiktoken 与文本切分框架的 StructureAwareChunker。"""
     default_tokens, default_overlap = _chunk_limits()
     limit = max(64, max_tokens if max_tokens is not None else default_tokens)
-    overlap_budget = max(0, min(limit // 2, overlap_tokens if overlap_tokens is not None else default_overlap))
+    overlap_budget = max(
+        0, min(limit // 2, overlap_tokens if overlap_tokens is not None else default_overlap)
+    )
     specs = StructureAwareChunker().split(
         pages,
         doc_id,
@@ -499,4 +517,7 @@ def split(
         overlap_tokens=overlap_budget,
         context_header=context_header,
     )
-    return [dict(id=spec.chunk_id, ordinal=spec.ordinal, page=spec.page, text=spec.text) for spec in specs]
+    return [
+        {"id": spec.chunk_id, "ordinal": spec.ordinal, "page": spec.page, "text": spec.text}
+        for spec in specs
+    ]

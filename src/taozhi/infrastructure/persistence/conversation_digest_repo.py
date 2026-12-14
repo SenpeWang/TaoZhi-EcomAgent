@@ -1,7 +1,9 @@
 """会话摘要持久化：按租户、用户与会话唯一。"""
+
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 
 from taozhi.infrastructure.persistence.database import as_jsonb, fetch_one
 
@@ -17,8 +19,15 @@ def load(conn: Any, *, tenant_id: str, owner_id: str, conversation_id: str) -> d
     return dict(row["digest"] or {}) if row else None
 
 
-def upsert(conn: Any, *, tenant_id: str, owner_id: str, conversation_id: str,
-           digest: dict, covered_job_ids: Sequence[str]) -> None:
+def upsert(
+    conn: Any,
+    *,
+    tenant_id: str,
+    owner_id: str,
+    conversation_id: str,
+    digest: dict,
+    covered_job_ids: Sequence[str],
+) -> None:
     """覆盖式写入会话摘要与已覆盖任务编号。"""
     conn.execute(
         "INSERT INTO conversation_digests(tenant_id,owner_id,conversation_id,digest,covered_job_ids) "

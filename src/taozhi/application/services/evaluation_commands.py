@@ -1,8 +1,9 @@
 """评测中心受控写入服务：数据集状态流转、算法版本、基线锁定、报告存储与任务触发/取消。"""
+
 from __future__ import annotations
 
-from hashlib import sha256
 import json
+from hashlib import sha256
 from typing import Any
 
 from taozhi.application.evaluation import dataset_snapshots as snapshots
@@ -19,7 +20,9 @@ from taozhi.domain.errors import Denied
 REPORT_MAX_BYTES = 20 * 1024 * 1024
 
 
-def update_dataset_status(store: Any, p: Principal, dataset_id: str, status: str, note: str = "") -> dict:
+def update_dataset_status(
+    store: Any, p: Principal, dataset_id: str, status: str, note: str = ""
+) -> dict:
     """更新数据集生命周期状态（draft/frozen/archived），受批次引用与归档单向性约束。"""
     require_eval_writer(p)
     with store.connection() as conn:
@@ -37,10 +40,16 @@ def update_dataset_status(store: Any, p: Principal, dataset_id: str, status: str
         if current_status != status:
             store.eval_dataset_repo.update_dataset_status(conn, dataset_id, status)
             store.eval_profile_repo.insert_audit_log(
-                conn, p.tenant_id, p.id, "update_dataset_status", dataset_id,
+                conn,
+                p.tenant_id,
+                p.id,
+                "update_dataset_status",
+                dataset_id,
                 {"from_status": current_status, "to_status": status, "note": note or ""},
             )
-        detail = store.eval_dataset_repo.dataset_detail(conn, p.tenant_id, visible_owner_id(p), dataset_id)
+        detail = store.eval_dataset_repo.dataset_detail(
+            conn, p.tenant_id, visible_owner_id(p), dataset_id
+        )
     detail["execution_modes"] = real_modes(detail.get("metadata"))
     return detail
 
@@ -65,8 +74,16 @@ def set_baseline(store: Any, p: Principal, run_id: str, note: str) -> dict:
         return store.eval_profile_repo.set_baseline(conn, p.tenant_id, p.id, run=run, note=note)
 
 
-def store_report(store: Any, conn: Any, tenant_id: str, run_id: str, *, eval_kind: str,
-                 dataset_id: str | None, payload: bytes) -> bool:
+def store_report(
+    store: Any,
+    conn: Any,
+    tenant_id: str,
+    run_id: str,
+    *,
+    eval_kind: str,
+    dataset_id: str | None,
+    payload: bytes,
+) -> bool:
     """把原始报告写入对象存储并登记校验摘要；重复写入内容不一致时拒绝。
 
     对象键按租户、评测类型、数据集与批次隔离，同一批次报告内容不可覆盖。
@@ -77,7 +94,12 @@ def store_report(store: Any, conn: Any, tenant_id: str, run_id: str, *, eval_kin
     digest = sha256(payload).hexdigest()
     store.blob_store.put_blob(tenant_id, key, payload)
     return store.eval_run_repo.insert_run_report(
-        conn, tenant_id, run_id, object_key=key, digest=digest, byte_size=len(payload),
+        conn,
+        tenant_id,
+        run_id,
+        object_key=key,
+        digest=digest,
+        byte_size=len(payload),
     )
 
 
@@ -95,12 +117,15 @@ def _trigger_fingerprint(payload: dict, dataset_version: str) -> str:
         "repeat": int(payload.get("repeat") or 1),
         "parent_run_id": payload.get("parent_run_id") or "",
     }
-    raw = json.dumps(semantic, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(semantic, sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode(
+        "utf-8"
+    )
     return sha256(raw).hexdigest()
 
 
-def _replay_trigger_if_exists(store: Any, conn: Any, p: Principal, resolved_key: str | None,
-                              fingerprint: str) -> dict | None:
+def _replay_trigger_if_exists(
+    store: Any, conn: Any, p: Principal, resolved_key: str | None, fingerprint: str
+) -> dict | None:
     """检查幂等键对应的历史触发任务；内容一致则重放回执，冲突则拒绝。"""
     if not resolved_key:
         return None
@@ -121,7 +146,9 @@ def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | N
         if dataset is None or dataset["status"] == "archived":
             raise Denied("所选评测数据集不存在或已归档", "NOT_FOUND", 404)
         if dataset["status"] != "frozen":
-            raise Denied("评测数据集尚未冻结，仅已冻结数据集可用于触发评测", "DATASET_NOT_FROZEN", 422)
+            raise Denied(
+                "评测数据集尚未冻结，仅已冻结数据集可用于触发评测", "DATASET_NOT_FROZEN", 422
+            )
         if dataset["eval_kind"] != payload["eval_kind"]:
             raise Denied("评测类型与数据集不一致", "INVALID_EVAL_KIND", 422)
         metadata = dataset.get("metadata") or {}
@@ -130,13 +157,22 @@ def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | N
             raise Denied(f"该数据集支持的口径为 {'、'.join(allowed_scopes)}", "INVALID_SCOPE", 422)
         allowed_modes = real_modes(metadata)
         if payload["mode"] not in allowed_modes:
-            raise Denied("评测中心只接收真实执行（live）结果，合成/回放结果不进入评测中心",
-                         "REAL_MODE_ONLY", 422)
+            raise Denied(
+                "评测中心只接收真实执行（live）结果，合成/回放结果不进入评测中心",
+                "REAL_MODE_ONLY",
+                422,
+            )
         if payload.get("profile_id"):
-            profile = store.eval_profile_repo.profile_by_id(conn, p.tenant_id, payload["profile_id"])
+            profile = store.eval_profile_repo.profile_by_id(
+                conn, p.tenant_id, payload["profile_id"]
+            )
             if profile is None or profile["eval_kind"] != payload["eval_kind"]:
                 raise Denied("所选算法版本不存在或类型不匹配", "NOT_FOUND", 404)
-        resolved_key = (idempotency_key or "").strip() or (payload.get("idempotency_key") or "").strip() or None
+        resolved_key = (
+            (idempotency_key or "").strip()
+            or (payload.get("idempotency_key") or "").strip()
+            or None
+        )
         fingerprint = _trigger_fingerprint(payload, dataset["version"])
         replayed = _replay_trigger_if_exists(store, conn, p, resolved_key, fingerprint)
         if replayed is not None:
@@ -149,33 +185,59 @@ def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | N
             raise Denied("已有评测任务在排队或执行，请稍后再发起", "CONFLICT", 409)
         snapshot = snapshots.ensure_snapshot(
             store.eval_dataset_repo,
-            conn, p.tenant_id, payload["eval_kind"], dataset["version"],
-            dataset["dataset_id"], p.id,
+            conn,
+            p.tenant_id,
+            payload["eval_kind"],
+            dataset["version"],
+            dataset["dataset_id"],
+            p.id,
         )
         run_seq = store.eval_run_repo.next_run_seq(
-            conn, p.tenant_id, dataset["dataset_id"], payload["eval_kind"],
-            payload["scope"], payload["mode"],
+            conn,
+            p.tenant_id,
+            dataset["dataset_id"],
+            payload["eval_kind"],
+            payload["scope"],
+            payload["mode"],
         )
         job_payload = {
-            "eval_kind": payload["eval_kind"], "dataset_id": dataset["dataset_id"],
-            "dataset_version": dataset["version"], "scope": payload["scope"], "mode": payload["mode"],
-            "profile_id": payload.get("profile_id") or "", "note": payload.get("note") or "",
+            "eval_kind": payload["eval_kind"],
+            "dataset_id": dataset["dataset_id"],
+            "dataset_version": dataset["version"],
+            "scope": payload["scope"],
+            "mode": payload["mode"],
+            "profile_id": payload.get("profile_id") or "",
+            "note": payload.get("note") or "",
             "mark_baseline": bool(payload.get("mark_baseline")),
             "repeat": int(payload.get("repeat") or 1),
-            "dataset_snapshot_id": snapshot["snapshot_id"], "run_seq": run_seq,
+            "dataset_snapshot_id": snapshot["snapshot_id"],
+            "run_seq": run_seq,
             "parent_run_id": payload.get("parent_run_id") or "",
             "trigger_note": payload.get("note") or "",
             "trigger_fingerprint": fingerprint,
         }
-        job = store.job_repo.create_job(conn, p, "evaluation", p.root, job_payload, question="", level=1, key=resolved_key)
+        job = store.job_repo.create_job(
+            conn, p, "evaluation", p.root, job_payload, question="", level=1, key=resolved_key
+        )
         audit_id = store.eval_profile_repo.insert_audit_log(
-            conn, p.tenant_id, p.id, "trigger_run", job["id"],
-            {"eval_kind": payload["eval_kind"], "dataset_id": dataset["dataset_id"],
-             "dataset_version": dataset["version"], "scope": payload["scope"], "mode": payload["mode"],
-             "profile_id": payload.get("profile_id") or "", "note": payload.get("note") or "",
-             "repeat": int(payload.get("repeat") or 1),
-             "dataset_snapshot_id": snapshot["snapshot_id"], "run_seq": run_seq,
-             "parent_run_id": payload.get("parent_run_id") or ""},
+            conn,
+            p.tenant_id,
+            p.id,
+            "trigger_run",
+            job["id"],
+            {
+                "eval_kind": payload["eval_kind"],
+                "dataset_id": dataset["dataset_id"],
+                "dataset_version": dataset["version"],
+                "scope": payload["scope"],
+                "mode": payload["mode"],
+                "profile_id": payload.get("profile_id") or "",
+                "note": payload.get("note") or "",
+                "repeat": int(payload.get("repeat") or 1),
+                "dataset_snapshot_id": snapshot["snapshot_id"],
+                "run_seq": run_seq,
+                "parent_run_id": payload.get("parent_run_id") or "",
+            },
         )
     return {"job_id": job["id"], "audit_id": audit_id, "status": job["state"], "replayed": False}
 

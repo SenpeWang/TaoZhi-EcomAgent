@@ -24,28 +24,36 @@ PG 主键 (tenant_id, model_tag, digest)：
 
 容量：键随"去重后的切片正文数 × 模型版本"增长，与语料规模同阶，不随查询量膨胀。
 """
+
 from __future__ import annotations
 
-from typing import Optional, Sequence, Tuple
+from collections.abc import Sequence
 
 import numpy as np
 
-from taozhi.infrastructure.persistence.database import fetch_all
-from taozhi.infrastructure.knowledge.embedding import digest, embedding_input, encode_passages, model_signature, to_vector
-
+from taozhi.infrastructure.knowledge.embedding import (
+    digest,
+    embedding_input,
+    encode_passages,
+    model_signature,
+    to_vector,
+)
 from taozhi.infrastructure.observability.tracing import record_diagnostic
+from taozhi.infrastructure.persistence.database import fetch_all
 
 
-def _lookup(conn, tenant_id: str, tag: str, digests: Sequence[str],
-            dim: int) -> dict:
+def _lookup(conn, tenant_id: str, tag: str, digests: Sequence[str], dim: int) -> dict:
     """按指纹批量取回已有向量；读失败按未命中处理，维度不符的一律丢弃。"""
     if not digests:
         return {}
     try:
         with conn.transaction():
-            rows = fetch_all(conn, "SELECT digest, embedding FROM embedding_cache "
-                                   "WHERE tenant_id=%s AND model_tag=%s AND digest=ANY(%s)",
-                             (tenant_id, tag, list(digests)))
+            rows = fetch_all(
+                conn,
+                "SELECT digest, embedding FROM embedding_cache "
+                "WHERE tenant_id=%s AND model_tag=%s AND digest=ANY(%s)",
+                (tenant_id, tag, list(digests)),
+            )
     except Exception as exc:
         record_diagnostic("storage.embedding_cache", "fallback", exc)
         return {}
@@ -74,8 +82,7 @@ def _store(conn, tenant_id: str, tag: str, dim: int, items) -> None:
         record_diagnostic("storage.write", "skipped", exc)
 
 
-def encode_index(conn, tenant_id: str,
-                 pairs: Sequence[Tuple[str, str]]) -> Optional[np.ndarray]:
+def encode_index(conn, tenant_id: str, pairs: Sequence[tuple[str, str]]) -> np.ndarray | None:
     """语料切片编码（带索引缓存），返回与 pairs 对齐的 (n, dim) float32 矩阵。
 
     pairs：[(文档标题, 切片正文), ...]。命中缓存的切片不消耗嵌入算力，

@@ -1,4 +1,5 @@
 """确定性事实/数字/引文/冲突护栏校验、纠错自愈与分层答复定稿节点。"""
+
 from __future__ import annotations
 
 import json
@@ -24,7 +25,12 @@ from taozhi.domain.knowledge_answer import (
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
-from taozhi.domain.rag_verification import cited_paragraphs, document_addresses_question, verify_grounded_answer
+from taozhi.domain.rag_verification import (
+    cited_paragraphs,
+    document_addresses_question,
+    verify_grounded_answer,
+)
+
 from .generator import format_evidence_blocks
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
@@ -55,12 +61,16 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
     prompt = f"当前系统时间：{current_shanghai_clock()}\n\n用户问题：{redact(question)}"
     with usage_scope() as usage:
         try:
-            reply = get_rag_ports().model.chat(
-                [{"role": "user", "content": prompt}],
-                tier="fast",
-                system=system or "",
-                max_tokens=1024,
-            ).strip()
+            reply = (
+                get_rag_ports()
+                .model.chat(
+                    [{"role": "user", "content": prompt}],
+                    tier="fast",
+                    system=system or "",
+                    max_tokens=1024,
+                )
+                .strip()
+            )
         except Exception as exc:
             telemetry.record_diagnostic("model.general_fallback", "skipped", exc)
             return None
@@ -94,7 +104,9 @@ def _repair_grounded_answer(
             current = tasks.lock_running_job(c, state["job_id"], state["run_version"])
             if tasks.count_model_calls(c, state["job_id"]) >= config.max_model_calls:
                 return None
-            call_id = tasks.insert_model_call(c, current["tenant_id"], state["job_id"], "rag.repair")
+            call_id = tasks.insert_model_call(
+                c, current["tenant_id"], state["job_id"], "rag.repair"
+            )
     except Exception as exc:
         telemetry.record_diagnostic("rag.repair", "skipped", exc)
         return None
@@ -120,12 +132,16 @@ def _repair_grounded_answer(
     repaired = ""
     with usage_scope() as repair_usage:
         try:
-            repaired = get_rag_ports().model.chat(
-                [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
-                tier="fast",
-                system=system or "",
-                max_tokens=1536,
-            ).strip()
+            repaired = (
+                get_rag_ports()
+                .model.chat(
+                    [{"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+                    tier="fast",
+                    system=system or "",
+                    max_tokens=1536,
+                )
+                .strip()
+            )
         except Exception as exc:
             outcome = "failed"
             telemetry.record_diagnostic("rag.repair", "fallback", exc)
@@ -135,7 +151,12 @@ def _repair_grounded_answer(
         try:
             with tasks.connection() as c:
                 tasks.update_model_call(
-                    c, call_id, elapsed, usage_totals["prompt_tokens"], usage_totals["completion_tokens"], outcome,
+                    c,
+                    call_id,
+                    elapsed,
+                    usage_totals["prompt_tokens"],
+                    usage_totals["completion_tokens"],
+                    outcome,
                 )
         except Exception as exc:
             telemetry.record_diagnostic("storage.write", "skipped", exc)
@@ -161,7 +182,11 @@ def verify_and_finalize(state: State) -> dict:
     missing = list(state.get("missing") or [])
     draft_answer = str(state.get("draft_answer") or "").strip()
     was_streamed = bool(state.get("draft_streamed"))
-    can_stream = not (bool(job["payload"].get("require_review")) or bool(state.get("hard_block")) or bool(state.get("external_blocked")))
+    can_stream = not (
+        bool(job["payload"].get("require_review"))
+        or bool(state.get("hard_block"))
+        or bool(state.get("external_blocked"))
+    )
 
     extra_calls = 0
     extra_usage: list[dict] = []
@@ -196,7 +221,9 @@ def verify_and_finalize(state: State) -> dict:
             else:
                 repair_issues = list(report["issues"]) + initial_conflicts
                 safe_limit = report["safe_indices"] if report["conflict_indices"] else None
-                repaired = _repair_grounded_answer(state, job, draft_answer, repair_issues, safe_limit)
+                repaired = _repair_grounded_answer(
+                    state, job, draft_answer, repair_issues, safe_limit
+                )
                 if repaired is not None:
                     repaired_text, u_totals, u_rec = repaired
                     extra_calls += 1
@@ -208,7 +235,11 @@ def verify_and_finalize(state: State) -> dict:
                         active_answer = repaired_text
                     elif safe_limit:
                         safe_findings = [
-                            {"evidence_index": idx, "claim": evidence[idx]["quote"], "quote": evidence[idx]["quote"]}
+                            {
+                                "evidence_index": idx,
+                                "claim": evidence[idx]["quote"],
+                                "quote": evidence[idx]["quote"],
+                            }
                             for idx in safe_limit
                         ]
                         active_answer = "".join(cited_paragraphs(question, evidence, safe_findings))
@@ -217,7 +248,11 @@ def verify_and_finalize(state: State) -> dict:
                         active_answer = ""
                 elif safe_limit:
                     safe_findings = [
-                        {"evidence_index": idx, "claim": evidence[idx]["quote"], "quote": evidence[idx]["quote"]}
+                        {
+                            "evidence_index": idx,
+                            "claim": evidence[idx]["quote"],
+                            "quote": evidence[idx]["quote"],
+                        }
                         for idx in safe_limit
                     ]
                     active_answer = "".join(cited_paragraphs(question, evidence, safe_findings))
@@ -234,7 +269,11 @@ def verify_and_finalize(state: State) -> dict:
             missing.extend(report["missing"])
             if not was_streamed and can_stream:
                 publish_answer_delta(
-                    get_rag_ports().services, state["job_id"], state["run_version"], answer, state.get("sources") or []
+                    get_rag_ports().services,
+                    state["job_id"],
+                    state["run_version"],
+                    answer,
+                    state.get("sources") or [],
                 )
                 was_streamed = True
             if missing:
@@ -246,17 +285,28 @@ def verify_and_finalize(state: State) -> dict:
             verification_issue = verification_issue or "model_empty_output"
 
     if basis != "internal_evidence" and not hard_block:
-        excerpt_state = {**state, "verification_issue": verification_issue, "hard_block": hard_block}
+        excerpt_state = {
+            **state,
+            "verification_issue": verification_issue,
+            "hard_block": hard_block,
+        }
         if _should_excerpt(excerpt_state):
             excerpt_indices = [
-                i for i, doc in enumerate(evidence)
+                i
+                for i, doc in enumerate(evidence)
                 if document_addresses_question(question, doc["quote"], doc["title"])
             ][:5]
         if excerpt_indices:
             basis = "source_excerpt"
-            lead = "当前资料未获外部 AI 处理许可。" if state.get("external_blocked") else "已找到与问题相关的资料，自动核验未完成。"
-            answer = lead + "以下为授权原文片段，请人工核验。\n\n" + "\n\n".join(
-                f"{evidence[i]['quote']} [{i + 1}]" for i in excerpt_indices
+            lead = (
+                "当前资料未获外部 AI 处理许可。"
+                if state.get("external_blocked")
+                else "已找到与问题相关的资料，自动核验未完成。"
+            )
+            answer = (
+                lead
+                + "以下为授权原文片段，请人工核验。\n\n"
+                + "\n\n".join(f"{evidence[i]['quote']} [{i + 1}]" for i in excerpt_indices)
             )
             guidance = "请打开对应版本的原文，核对适用商品、条件和生效时间。"
             if verification_issue and verification_issue in _VERIFICATION_ACTIONS:
@@ -291,7 +341,9 @@ def verify_and_finalize(state: State) -> dict:
             and not recalls_previous_evidence(question, str(state.get("conversation_id") or ""))
             and allows_general_knowledge_fallback(question)
         ):
-            general = _answer_with_general_knowledge(question, {**state, "token_usage": token_usage})
+            general = _answer_with_general_knowledge(
+                question, {**state, "token_usage": token_usage}
+            )
             if general is not None:
                 answer, token_usage = general
                 basis = "general_knowledge"
@@ -302,7 +354,9 @@ def verify_and_finalize(state: State) -> dict:
     missing = list(dict.fromkeys(missing))
     substantive = basis != "insufficient_evidence"
     levels = [int(job.get("input_level", 1)), *(int(item.get("level", 1)) for item in evidence)]
-    effective_hard_block = bool(hard_block and basis not in ("public_reference", "general_knowledge"))
+    effective_hard_block = bool(
+        hard_block and basis not in ("public_reference", "general_knowledge")
+    )
     out: dict = {
         "answer": answer,
         "input_level": max(levels),
@@ -313,7 +367,9 @@ def verify_and_finalize(state: State) -> dict:
         "used_indices": used_indices,
         "excerpt_indices": excerpt_indices,
         "hard_block": effective_hard_block,
-        "review": bool(job["payload"].get("require_review") and (substantive or not effective_hard_block)),
+        "review": bool(
+            job["payload"].get("require_review") and (substantive or not effective_hard_block)
+        ),
         "model_calls": int(state.get("model_calls") or 0) + extra_calls,
         "usage": [*(state.get("usage") or []), *extra_usage],
         "token_usage": token_usage,

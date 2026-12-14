@@ -1,11 +1,12 @@
 """确定性多维数据集统计与二维利润敏感性矩阵工具（杜绝大模型算术幻觉）。"""
+
 from __future__ import annotations
 
 import math
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 
-def _percentile(sorted_vals: List[float], pct: float) -> float:
+def _percentile(sorted_vals: list[float], pct: float) -> float:
     """对已排序非空浮点数列表按线性插值计算分位数。"""
     if len(sorted_vals) == 1:
         return sorted_vals[0]
@@ -18,10 +19,18 @@ def _percentile(sorted_vals: List[float], pct: float) -> float:
     return sorted_vals[low] * (1.0 - frac) + sorted_vals[high] * frac
 
 
-def _summarize_numbers(values: List[float]) -> Dict[str, Any]:
+def _summarize_numbers(values: list[float]) -> dict[str, Any]:
     """返回最小值、P25、中位数、均值、P75 与最大值。"""
     if not values:
-        return {"count": 0, "min": None, "p25": None, "median": None, "mean": None, "p75": None, "max": None}
+        return {
+            "count": 0,
+            "min": None,
+            "p25": None,
+            "median": None,
+            "mean": None,
+            "p75": None,
+            "max": None,
+        }
     s = sorted(values)
     return {
         "count": len(s),
@@ -46,22 +55,22 @@ def _to_float(val: Any) -> float | None:
 
 
 def analyze_dataset(
-    records: List[Dict[str, Any]],
+    records: list[dict[str, Any]],
     metric_field: str = "price_value",
     group_by: str = "",
-    selling_prices: Optional[List[float]] = None,
-    unit_costs: Optional[List[float]] = None,
+    selling_prices: list[float] | None = None,
+    unit_costs: list[float] | None = None,
     platform_fee_rate: float = 0.15,
     shipping_cost: float = 0.0,
     acos_rate: float = 0.12,
     return_rate: float = 0.03,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """对采集到的竞品/货源/经营指标记录执行确定性分位数统计与二维利润敏感性推演。"""
     if not isinstance(records, list):
         raise ValueError("records 必须是对象数组")
     field = str(metric_field or "price_value").strip()
-    all_vals: List[float] = []
-    groups: Dict[str, List[float]] = {}
+    all_vals: list[float] = []
+    groups: dict[str, list[float]] = {}
     group_col = str(group_by or "").strip()
 
     for item in records:
@@ -77,7 +86,7 @@ def analyze_dataset(
 
     group_stats = {key: _summarize_numbers(vals) for key, vals in sorted(groups.items())}
 
-    sensitivity_matrix: List[Dict[str, Any]] = []
+    sensitivity_matrix: list[dict[str, Any]] = []
     if selling_prices and unit_costs:
         for price in selling_prices[:10]:
             p = _to_float(price)

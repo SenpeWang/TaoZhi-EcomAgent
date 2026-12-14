@@ -1,16 +1,17 @@
 """RAG 评测运行期配置、API/鉴权会话客户端与遥测/进度辅助函数。"""
+
 from __future__ import annotations
 
-from dataclasses import dataclass
 import json
 import os
-from pathlib import Path
 import time
+from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import httpx
-
 from evals import runtime_snapshot
+
 from taozhi.config import Config, load_config
 from taozhi.domain import observability as obs_metrics
 from taozhi.domain.interfaces.ports import get_evaluation_store
@@ -154,7 +155,9 @@ def resolve_eval_node(tx: Any) -> str:
         raise SystemExit("没有可用租户，拒绝空跑评测")
     node_id = store.company_node_id(tx, tenant_id)
     if not node_id:
-        raise SystemExit("找不到公司根节点（kind=company）：组织数据不完整，拒绝用失效 node_id 空跑评测")
+        raise SystemExit(
+            "找不到公司根节点（kind=company）：组织数据不完整，拒绝用失效 node_id 空跑评测"
+        )
     return node_id
 
 
@@ -263,7 +266,9 @@ def submit_and_poll(
     return True, 202, task, event_text, elapsed
 
 
-def preflight_check(cfg: EvalConfig, *, need_http: bool = True, need_embedding: bool = True) -> None:
+def preflight_check(
+    cfg: EvalConfig, *, need_http: bool = True, need_embedding: bool = True
+) -> None:
     """跑前环境与夹具强校验，防止因服务宕机、未灌库或 Worker 离线跑出虚假分数。"""
     system_cfg = load_config()
     if system_cfg.mode != "production":
@@ -279,7 +284,9 @@ def preflight_check(cfg: EvalConfig, *, need_http: bool = True, need_embedding: 
                 f"登录账号 {ADVERSARIAL_IDENTITY['username']} 不存在，请先检查账号初始化（scripts.manage_database / seed_test）"
             )
         if need_http and store.active_worker_heartbeat_count(tx) == 0:
-            raise SystemExit("未检测到近 120s 活跃的 worker-production 心跳，请确认 worker 容器/进程已启动")
+            raise SystemExit(
+                "未检测到近 120s 活跃的 worker-production 心跳，请确认 worker 容器/进程已启动"
+            )
     if need_embedding:
         from taozhi.infrastructure.knowledge.embedding import available as embed_available
 
@@ -297,7 +304,9 @@ def preflight_check(cfg: EvalConfig, *, need_http: bool = True, need_embedding: 
             raise SystemExit(f"无法连接 API 服务 {base}/api/health: {exc}") from exc
 
 
-def fetch_job_telemetry(job_id: str, client_e2e_s: float | None = None, result: dict | None = None) -> dict:
+def fetch_job_telemetry(
+    job_id: str, client_e2e_s: float | None = None, result: dict | None = None
+) -> dict:
     """从 PG jobs + model_calls 采集单次问答任务的真实 Token、分阶段耗时与降级状态。"""
     res = result or {}
     timing = dict(res.get("timing") or {})
@@ -313,7 +322,9 @@ def fetch_job_telemetry(job_id: str, client_e2e_s: float | None = None, result: 
     if jrow and jrow.get("created_at") and jrow.get("finished_at"):
         db_e2e_s = max(0.0, (jrow["finished_at"] - jrow["created_at"]).total_seconds())
     if jrow and jrow.get("created_at") and jrow.get("started_at") and "queue_wait_ms" not in timing:
-        timing["queue_wait_ms"] = max(0, int((jrow["started_at"] - jrow["created_at"]).total_seconds() * 1000))
+        timing["queue_wait_ms"] = max(
+            0, int((jrow["started_at"] - jrow["created_at"]).total_seconds() * 1000)
+        )
 
     if mrows and not tok.get("llm_attempts"):
         pt = sum(int(r.get("prompt_tokens") or 0) for r in mrows)
@@ -324,7 +335,13 @@ def fetch_job_telemetry(job_id: str, client_e2e_s: float | None = None, result: 
             rk = r.get("role") or "unknown"
             bucket = by_role.setdefault(
                 rk,
-                {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0, "cost_usd": 0.0, "llm_attempts": 0},
+                {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                    "cost_usd": 0.0,
+                    "llm_attempts": 0,
+                },
             )
             rp = int(r.get("prompt_tokens") or 0)
             rc = int(r.get("completion_tokens") or 0)
@@ -420,14 +437,19 @@ def sla_limit_s(case: dict, cfg: EvalConfig) -> float:
     """按题型复杂度动态计算单题 E2E SLA 上限（阈值来自 ECOM_EVAL_SLA_* / CLI，不写死）。"""
     qtype = case.get("qtype") or ""
     diff = case.get("difficulty") or ""
-    if qtype in ("multi_hop", "comparison", "aggregation", "long_context", "knowledge_conflict") or diff == "hard" and (
-        case.get("capability") in ("retrieval", "multi_turn_and_long_context")
-        or case.get("category") in (
-            "information_extraction",
-            "multi_session_reasoning",
-            "temporal_reasoning",
-            "knowledge_updates",
-            "multi_turn",
+    if (
+        qtype in ("multi_hop", "comparison", "aggregation", "long_context", "knowledge_conflict")
+        or diff == "hard"
+        and (
+            case.get("capability") in ("retrieval", "multi_turn_and_long_context")
+            or case.get("category")
+            in (
+                "information_extraction",
+                "multi_session_reasoning",
+                "temporal_reasoning",
+                "knowledge_updates",
+                "multi_turn",
+            )
         )
     ):
         return float(cfg.sla_complex_s)
@@ -466,4 +488,6 @@ def live_emit(cfg: EvalConfig, rec: dict) -> None:
 
 def report_progress(cfg: EvalConfig, stage: str, progress: int, detail: str = "") -> None:
     """把阶段进度写入任务进度文件，供评测任务面板轮询；未启用时不产生任何副作用。"""
-    runtime_snapshot.write_progress(cfg.progress_file, stage=stage, progress=progress, detail=detail)
+    runtime_snapshot.write_progress(
+        cfg.progress_file, stage=stage, progress=progress, detail=detail
+    )

@@ -4,10 +4,10 @@
 显式区分 ok / empty / error / timeout / cancelled，使用有界共享线程池执行限时调度，
 并对返回给智能体上下文的文本实施安全截断与异常隔离。
 """
+
 from __future__ import annotations
 
 import atexit
-from contextlib import ExitStack
 import inspect
 import json
 import logging
@@ -15,9 +15,11 @@ import re
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+from contextlib import ExitStack
 from contextvars import ContextVar
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any
 
 import httpx
 from opentelemetry import context as otel_context
@@ -32,6 +34,7 @@ from taozhi.domain.tool_context import (
 )
 from taozhi.domain.tool_result import ToolOutcome, ToolStatus
 from taozhi.domain.trace_diagnostic import CATALOG
+
 from .truncate import truncate_text
 
 _LOG = logging.getLogger(__name__)
@@ -50,8 +53,8 @@ def raise_if_cancelled() -> None:
 
 
 _POOL_LOCK = threading.Lock()
-_TOOL_POOL: Optional[ThreadPoolExecutor] = None
-_SCRAPE_POOL: Optional[ThreadPoolExecutor] = None
+_TOOL_POOL: ThreadPoolExecutor | None = None
+_SCRAPE_POOL: ThreadPoolExecutor | None = None
 _HEAVY_TOOLS = frozenset(
     {
         "fetch_web_page",
@@ -93,10 +96,10 @@ def is_http_url(value: object) -> bool:
     return isinstance(value, str) and bool(_HTTP_URL.match(value.strip()))
 
 
-def dedupe_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def dedupe_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """按 URL（无 URL 时按标题）去重并保持首次出现顺序。"""
     seen: set[str] = set()
-    result: List[Dict[str, Any]] = []
+    result: list[dict[str, Any]] = []
     for item in items:
         key = str(item.get("url") or "").strip().lower()
         if not key:
@@ -123,9 +126,13 @@ def result_items(
     for item in items:
         for key in required:
             if not isinstance(item.get(key), str) or not item[key].strip():
-                raise ToolInvocationError("tool.invalid_response", category="validation", retryable=False)
+                raise ToolInvocationError(
+                    "tool.invalid_response", category="validation", retryable=False
+                )
         if url_required and not is_http_url(item.get("url")):
-            raise ToolInvocationError("tool.invalid_response", category="validation", retryable=False)
+            raise ToolInvocationError(
+                "tool.invalid_response", category="validation", retryable=False
+            )
     return items[:limit]
 
 
@@ -174,11 +181,11 @@ def _accepts_timeout(fn: Callable[..., Any]) -> bool:
 
 
 def clamp_timeout_args(
-    args: Dict[str, Any],
+    args: dict[str, Any],
     *,
-    remaining_seconds: Optional[float],
+    remaining_seconds: float | None,
     inject_timeout: bool = True,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """将请求参数中的超时字段裁剪至剩余全局时间预算范围内。"""
     call_args = dict(args)
     if remaining_seconds is None or not inject_timeout:
@@ -190,12 +197,16 @@ def clamp_timeout_args(
     return call_args
 
 
-def _is_empty_dict_payload(raw: Dict[str, Any]) -> tuple[bool, str]:
+def _is_empty_dict_payload(raw: dict[str, Any]) -> tuple[bool, str]:
     """判定字典型返回值是否实质为空结果（例如业务未命中或指标无数据行）。"""
     if raw.get("available") is False:
         reason = str(raw.get("message") or raw.get("reason") or "未找到匹配的业务记录")
         return True, reason
-    if isinstance(raw.get("rows"), list) and raw.get("row_count") == 0 and not raw.get("metric_key"):
+    if (
+        isinstance(raw.get("rows"), list)
+        and raw.get("row_count") == 0
+        and not raw.get("metric_key")
+    ):
         return True, "未匹配到符合条件的经营指标"
     return False, ""
 
@@ -230,7 +241,9 @@ def normalize_tool_result(
         if raw.get("error") or raw.get("status") == "error":
             err_msg = str(raw.get("error") or raw.get("text") or "工具返回错误")
             err_code = str(raw.get("error_code") or "tool.error")
-            trunc = truncate_text(json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars)
+            trunc = truncate_text(
+                json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars
+            )
             return ToolOutcome(
                 tool_name=tool_name,
                 status="error",
@@ -247,7 +260,9 @@ def normalize_tool_result(
             )
         is_empty, empty_reason = _is_empty_dict_payload(raw)
         if is_empty:
-            trunc = truncate_text(json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars)
+            trunc = truncate_text(
+                json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars
+            )
             return ToolOutcome(
                 tool_name=tool_name,
                 status="empty",
@@ -261,7 +276,9 @@ def normalize_tool_result(
             )
         content = str(raw.get("content") or raw.get("text") or "")
         status = "ok" if (content.strip() or len(raw) > 0) else "empty"
-        trunc = truncate_text(json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars)
+        trunc = truncate_text(
+            json.dumps(raw, ensure_ascii=False, indent=2), max_bytes=preview_chars
+        )
         return ToolOutcome(
             tool_name=tool_name,
             status=status,
@@ -289,10 +306,10 @@ def _is_heavy_tool(tool_name: str) -> bool:
 def execute_tool_with_outcome(
     tool_name: str,
     fn: Callable[..., Any],
-    kwargs: Dict[str, Any],
+    kwargs: dict[str, Any],
     *,
-    remaining_seconds: Optional[float] = None,
-    cancel_event: Optional[threading.Event] = None,
+    remaining_seconds: float | None = None,
+    cancel_event: threading.Event | None = None,
     preview_chars: int = 3200,
 ) -> ToolOutcome:
     """在统一超时预算与取消事件受控下运行工具并返回客观 ToolOutcome。"""
@@ -318,7 +335,9 @@ def execute_tool_with_outcome(
             retryable=False,
         )
 
-    call_kwargs = clamp_timeout_args(kwargs, remaining_seconds=remaining_seconds, inject_timeout=_accepts_timeout(fn))
+    call_kwargs = clamp_timeout_args(
+        kwargs, remaining_seconds=remaining_seconds, inject_timeout=_accepts_timeout(fn)
+    )
     t0 = time.perf_counter()
     dispatched = False
     try:
@@ -372,7 +391,12 @@ def execute_tool_with_outcome(
             error_category="cancelled",
             retryable=False,
         )
-    except (TimeoutError, FuturesTimeoutError, subprocess.TimeoutExpired, httpx.TimeoutException) as exc:
+    except (
+        TimeoutError,
+        FuturesTimeoutError,
+        subprocess.TimeoutExpired,
+        httpx.TimeoutException,
+    ) as exc:
         return ToolOutcome(
             tool_name=tool_name,
             status="timeout",
@@ -385,7 +409,9 @@ def execute_tool_with_outcome(
         )
     except Exception as exc:
         code = str(getattr(exc, "code", "") or getattr(exc, "error_code", "") or "tool.error")
-        category = str(getattr(exc, "category", "") or getattr(exc, "error_category", "") or "internal")
+        category = str(
+            getattr(exc, "category", "") or getattr(exc, "error_category", "") or "internal"
+        )
         retryable = bool(getattr(exc, "retryable", False))
         return ToolOutcome(
             tool_name=tool_name,

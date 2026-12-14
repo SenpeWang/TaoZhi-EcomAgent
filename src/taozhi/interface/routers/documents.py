@@ -1,4 +1,5 @@
 """企业资料查询、上传解析、版本修订、策略变更与授权下载路由。"""
+
 from __future__ import annotations
 
 from urllib.parse import quote
@@ -8,16 +9,20 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 from pydantic import ValidationError
 
 from taozhi.application.documents import service
-from taozhi.domain.interfaces.ports import get_document_store
 from taozhi.domain.errors import Denied
-from taozhi.interface.schemas.document import Doc, DocPolicy, EditDoc, Grant
+from taozhi.domain.interfaces.ports import get_document_store
 from taozhi.interface.auth import identity
+from taozhi.interface.schemas.document import Doc, DocPolicy, EditDoc, Grant
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
 
 @router.get("")
-def documents(p=Depends(identity), q: str = Query("", max_length=200, pattern=r"^[^\x00]*$"), store=Depends(get_document_store)):
+def documents(
+    p=Depends(identity),
+    q: str = Query("", max_length=200, pattern=r"^[^\x00]*$"),
+    store=Depends(get_document_store),
+):
     """按标题查询当前用户有权阅读的文档。"""
     return {"items": service.list_documents(store, p, title_query=q.strip())}
 
@@ -108,7 +113,9 @@ def remove(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
 
 
 @router.post("/{doc_id}/policy", status_code=202)
-def policy_change(doc_id: str, payload: DocPolicy, p=Depends(identity), store=Depends(get_document_store)):
+def policy_change(
+    doc_id: str, payload: DocPolicy, p=Depends(identity), store=Depends(get_document_store)
+):
     """提交文档密级、可见范围与 AI/下载策略调整申请。"""
     return service.request_policy_change(store, p, doc_id, payload.model_dump(exclude_none=True))
 
@@ -126,9 +133,12 @@ def grants(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
 
 
 @router.post("/{doc_id}/grants", status_code=202)
-def grant_change(doc_id: str, payload: Grant, p=Depends(identity), store=Depends(get_document_store)):
+def grant_change(
+    doc_id: str, payload: Grant, p=Depends(identity), store=Depends(get_document_store)
+):
     """发起单文档个人特例授权或撤销审批。"""
-    return service.request_grant_change(store,
+    return service.request_grant_change(
+        store,
         p,
         doc_id,
         user_id=payload.user_id,
@@ -171,7 +181,9 @@ def download(doc_id: str, p=Depends(identity), store=Depends(get_document_store)
         return Response(
             spec["data"],
             media_type=spec["media_type"],
-            headers={"Content-Disposition": "attachment; filename*=UTF-8''" + quote(spec["filename"])},
+            headers={
+                "Content-Disposition": "attachment; filename*=UTF-8''" + quote(spec["filename"])
+            },
         )
     if spec["kind"] == "file":
         return FileResponse(spec["path"], media_type=spec["media_type"], filename=spec["filename"])

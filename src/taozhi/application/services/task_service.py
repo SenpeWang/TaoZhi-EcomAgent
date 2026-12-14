@@ -1,16 +1,17 @@
 """任务提交、查询、取消、重试和人工审核。"""
-from __future__ import annotations
 
-from taozhi.domain.roles import is_system_admin
+from __future__ import annotations
 
 from typing import Any
 
 from taozhi.domain.access import can_review, can_task
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
+from taozhi.domain.roles import is_system_admin
 
 
-def submit_task(store: Any,
+def submit_task(
+    store: Any,
     p: Principal,
     *,
     question: str,
@@ -20,7 +21,9 @@ def submit_task(store: Any,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
     """提交智能问答任务，强制由服务端判定密级上限。"""
-    node = node_id or next((m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root)
+    node = node_id or next(
+        (m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root
+    )
     input_level = 3 if p.superuser else (2 if p.leader else 1)
     with store.connection() as c:
         job = store.job_repo.create_job(
@@ -34,7 +37,12 @@ def submit_task(store: Any,
             idempotency_key,
             conversation_id=conversation_id,
         )
-        return {"id": job["id"], "task_id": job["id"], "state": job["state"], "message": "任务已提交"}
+        return {
+            "id": job["id"],
+            "task_id": job["id"],
+            "state": job["state"],
+            "message": "任务已提交",
+        }
 
 
 def list_tasks(store: Any, p: Principal, kind: str = "") -> list[dict[str, Any]]:
@@ -50,7 +58,9 @@ def list_tasks(store: Any, p: Principal, kind: str = "") -> list[dict[str, Any]]
         ]
 
 
-def _attach_feedback_item(conn: Any, store: Any, p: Principal, item: dict[str, Any]) -> dict[str, Any]:
+def _attach_feedback_item(
+    conn: Any, store: Any, p: Principal, item: dict[str, Any]
+) -> dict[str, Any]:
     """在启用反馈仓储时为问答任务展示字典附加当前用户的反馈记录。"""
     ops_repo = getattr(store, "knowledge_ops_repo", None)
     if ops_repo is None or item.get("kind") != "ask":
@@ -75,7 +85,9 @@ def get_task_thread(store: Any, p: Principal, task_id: str) -> list[dict[str, An
         if not target or not can_task(p, target) or target["kind"] != "ask":
             raise Denied("任务不存在或没有访问权限", "NOT_FOUND", 404)
         root_id = str(target.get("conversation_id") or target["id"])
-        rows = store.job_repo.list_conversation_ask_jobs(c, p.tenant_id, target["owner_id"], root_id)
+        rows = store.job_repo.list_conversation_ask_jobs(
+            c, p.tenant_id, target["owner_id"], root_id
+        )
         if not rows:
             rows = [target]
         items: list[dict[str, Any]] = []
@@ -162,7 +174,9 @@ def retry_task(store: Any, p: Principal, task_id: str) -> dict[str, Any]:
     return {"message": "任务已重新排队执行", "task_id": task_id, "run_version": new_ver}
 
 
-def review_task(store: Any, p: Principal, task_id: str, *, approve: bool, comment: str) -> dict[str, str]:
+def review_task(
+    store: Any, p: Principal, task_id: str, *, approve: bool, comment: str
+) -> dict[str, str]:
     """审核待人工复核的业务答案并校验双方权限及来源时效。"""
     with store.connection() as c:
         r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
@@ -171,7 +185,9 @@ def review_task(store: Any, p: Principal, task_id: str, *, approve: bool, commen
         if not can_review(p, r) or (r["owner_id"] == p.id and not p.superuser):
             raise Denied("需要对应范围的另一位负责人审核")
         owner = store.access.load_principal(c, r["owner_id"])
-        if not store.access.sources_valid(c, p, r["sources"]) or not store.access.sources_valid(c, owner, r["sources"]):
+        if not store.access.sources_valid(c, p, r["sources"]) or not store.access.sources_valid(
+            c, owner, r["sources"]
+        ):
             raise Denied("来源或权限已变化，请重新查询", "STALE", 409)
         if approve and (r["result"] or {}).get("hard_block"):
             raise Denied("缺少可靠来源，不能审核为事实", "QUALITY_BLOCK", 409)

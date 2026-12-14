@@ -1,4 +1,5 @@
 """智能问答与工具调用请求模型。"""
+
 from __future__ import annotations
 
 from typing import Literal
@@ -46,7 +47,7 @@ class Tool(Input):
     identifier: str = Field(default="", max_length=64, pattern=r"^[A-Za-z0-9_-]*$")
 
     @model_validator(mode="after")
-    def require_operand(self) -> "Tool":
+    def require_operand(self) -> Tool:
         """按工具类型校验必填的操作数。"""
         if self.name == "search_knowledge" and not self.query.strip():
             raise ValueError("search_knowledge 需要非空 query")

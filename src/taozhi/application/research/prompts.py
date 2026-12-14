@@ -1,4 +1,5 @@
 """调研智能体运行期 Prompt 目录。"""
+
 from __future__ import annotations
 
 from taozhi.domain.prompting import PromptCatalog, PromptSpec
@@ -73,7 +74,9 @@ _QUICK_USER = """用户问题：{{query}}
 品类词：{{keyword}}
 请自主决定是否调用一次工具；结束后给出简洁、可核对的中文回答（先结论、再依据）。"""
 
-_SYNTHESIZER_SYSTEM = "你是资深调研报告分析师。输出客观、可核验的高质量 Markdown 研报，绝对禁止虚构数据。"
+_SYNTHESIZER_SYSTEM = (
+    "你是资深调研报告分析师。输出客观、可核验的高质量 Markdown 研报，绝对禁止虚构数据。"
+)
 
 _SYNTHESIZER_USER = """目标品类：【{{keyword}}】
 用户完整诉求：{{user_query}}

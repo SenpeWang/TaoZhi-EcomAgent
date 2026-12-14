@@ -1,16 +1,17 @@
 """工具治理、SSRF 防护、单飞缓存与新增 6 项生产级工具单元测试。"""
+
 from __future__ import annotations
 
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import time
 
 import pytest
 
 from taozhi.config import proxy_configured
 from taozhi.domain.errors import Denied
-from taozhi.domain.url_guard import resolve_public_http_target
 from taozhi.domain.tool_context import MissionToolCache, use_workspace_root
+from taozhi.domain.url_guard import resolve_public_http_target
 from taozhi.infrastructure.mcp.registry import BUILTIN_TOOLS, get_registered_tool
 from taozhi.infrastructure.tools.channels import _Circuit, _TokenBucket
 from taozhi.infrastructure.tools.dataset_analytics import analyze_dataset
@@ -80,7 +81,13 @@ def test_mission_tool_cache_single_flight_deduplication() -> None:
         try:
             executions["count"] += 1
             time.sleep(0.05)
-            fresh = ToolOutcome(tool_name="search_web", status="ok", dispatched=True, data_count=2, items=[{"title": "A"}])
+            fresh = ToolOutcome(
+                tool_name="search_web",
+                status="ok",
+                dispatched=True,
+                data_count=2,
+                items=[{"title": "A"}],
+            )
             cache.complete(key, fresh, ttl_seconds=60)
             return fresh, False
         except Exception:

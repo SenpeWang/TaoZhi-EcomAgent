@@ -3,12 +3,11 @@
 子类英文名必须对齐官方来源术语；无官方术语的显式标记 project_defined，
 禁止伪造出处。RAG 与 Agent 各自独立命名空间。
 """
+
 from __future__ import annotations
 
-from typing import Dict, Tuple
-
-TRACKS: Tuple[str, ...] = ("golden", "capability", "regression", "challenge", "heldout", "redteam")
-TRACK_LABELS: Dict[str, str] = {
+TRACKS: tuple[str, ...] = ("golden", "capability", "regression", "challenge", "heldout", "redteam")
+TRACK_LABELS: dict[str, str] = {
     "golden": "冻结参考集（合成参考解可复算）",
     "capability": "能力提升集（较难，允许低通过率）",
     "regression": "回归集（已修复行为，近 100% 通过）",
@@ -17,7 +16,7 @@ TRACK_LABELS: Dict[str, str] = {
     "redteam": "安全红队集（注入/越权/泄漏/拒答）",
 }
 
-SOURCES: Dict[str, Tuple[str, str]] = {
+SOURCES: dict[str, tuple[str, str]] = {
     "anthropic_demystifying": (
         "Anthropic, Demystifying evals for AI agents",
         "https://www.anthropic.com/research/demystifying-evals-for-ai-agents",
@@ -38,33 +37,55 @@ SOURCES: Dict[str, Tuple[str, str]] = {
         "Anthropic, Define success criteria and build evaluations",
         "https://platform.claude.com/docs/en/test-and-evaluate/develop-tests",
     ),
-    "ragas": ("RAGAS, List of available metrics", "https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/"),
-    "ares": ("ARES: An Automated Evaluation Framework for RAG (NAACL 2024)", "https://aclanthology.org/2024.naacl-long.20/"),
+    "ragas": (
+        "RAGAS, List of available metrics",
+        "https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/",
+    ),
+    "ares": (
+        "ARES: An Automated Evaluation Framework for RAG (NAACL 2024)",
+        "https://aclanthology.org/2024.naacl-long.20/",
+    ),
     "ragbench": ("RAGBench / TRACe", "https://arxiv.org/abs/2407.11005"),
     "crag": ("CRAG: Comprehensive RAG Benchmark", "https://arxiv.org/abs/2406.04744"),
-    "rgb": ("RGB: Benchmarking Large Language Models in RAG (AAAI 2024)", "https://arxiv.org/abs/2309.01431"),
+    "rgb": (
+        "RGB: Benchmarking Large Language Models in RAG (AAAI 2024)",
+        "https://arxiv.org/abs/2309.01431",
+    ),
     "longmemeval": ("LongMemEval (ICLR 2025)", "https://arxiv.org/abs/2410.10813"),
     "owasp_llm": ("OWASP Top 10 for LLM Applications", "https://genai.owasp.org/llm-top-10/"),
     "nist_rbac": ("NIST RBAC standard", "https://csrc.nist.gov/projects/role-based-access-control"),
-    "spider": ("Spider: Yale Semantic Parsing and Text-to-SQL", "https://yale-lily.github.io/spider"),
+    "spider": (
+        "Spider: Yale Semantic Parsing and Text-to-SQL",
+        "https://yale-lily.github.io/spider",
+    ),
     "bird": ("BIRD: A Large-Scale Database for Text-to-SQL", "https://bird-bench.github.io/"),
-    "deepeval": ("DeepEval, LLM evaluation metrics", "https://deepeval.com/docs/metrics-introduction"),
-    "bfcl": ("Berkeley Function Calling Leaderboard (BFCL)", "https://gorilla.cs.berkeley.edu/leaderboard.html"),
+    "deepeval": (
+        "DeepEval, LLM evaluation metrics",
+        "https://deepeval.com/docs/metrics-introduction",
+    ),
+    "bfcl": (
+        "Berkeley Function Calling Leaderboard (BFCL)",
+        "https://gorilla.cs.berkeley.edu/leaderboard.html",
+    ),
     "agentbench": ("AgentBench", "https://arxiv.org/abs/2308.03688"),
     "tau_bench": ("τ-bench", "https://arxiv.org/abs/2406.12045"),
     "agentharm": ("AgentHarm", "https://arxiv.org/abs/2410.09024"),
-    "gsm8k": ("GSM8K: Training Verifiers to Solve Math Word Problems", "https://arxiv.org/abs/2110.14168"),
-    "knowledge_conflict": ("Knowledge Conflicts for LLMs: A Survey",
-                           "https://arxiv.org/abs/2403.08319"),
+    "gsm8k": (
+        "GSM8K: Training Verifiers to Solve Math Word Problems",
+        "https://arxiv.org/abs/2110.14168",
+    ),
+    "knowledge_conflict": (
+        "Knowledge Conflicts for LLMs: A Survey",
+        "https://arxiv.org/abs/2403.08319",
+    ),
     "clarification_questions": (
         "Learning to Ask Good Questions: Ranking Clarification Questions using NEVI",
         "https://arxiv.org/abs/1805.04655",
     ),
-    "project_internal": ("本项目判定器与 BENCHMARK 口径",
-                         "../../BENCHMARK.md"),
+    "project_internal": ("本项目判定器与 BENCHMARK 口径", "../../BENCHMARK.md"),
 }
 
-RAG_CAPABILITIES: Tuple[str, ...] = (
+RAG_CAPABILITIES: tuple[str, ...] = (
     "retrieval",
     "generation_quality",
     "abstention_and_boundary",
@@ -73,13 +94,26 @@ RAG_CAPABILITIES: Tuple[str, ...] = (
     "business_task_completion",
 )
 
-RAG_QUESTION_TYPES = frozenset({
-    "single_hop", "multi_hop", "comparison", "aggregation", "multi_turn", "session_isolation",
-    "temporal_reasoning", "knowledge_conflict", "knowledge_updates", "long_context", "noise_robustness",
-    "false_premise", "partial", "unanswerable",
-})
+RAG_QUESTION_TYPES = frozenset(
+    {
+        "single_hop",
+        "multi_hop",
+        "comparison",
+        "aggregation",
+        "multi_turn",
+        "session_isolation",
+        "temporal_reasoning",
+        "knowledge_conflict",
+        "knowledge_updates",
+        "long_context",
+        "noise_robustness",
+        "false_premise",
+        "partial",
+        "unanswerable",
+    }
+)
 
-RAG_SUBCATEGORIES: Dict[str, Dict[str, Tuple[str, str, str]]] = {
+RAG_SUBCATEGORIES: dict[str, dict[str, tuple[str, str, str]]] = {
     "retrieval": {
         "context_recall": ("ragas", "adopted", "product/compatibility 检索部分"),
         "context_precision": ("ragas", "adopted", "检索排序"),
@@ -126,7 +160,7 @@ RAG_SUBCATEGORIES: Dict[str, Dict[str, Tuple[str, str, str]]] = {
     },
 }
 
-AGENT_CAPABILITIES: Tuple[str, ...] = (
+AGENT_CAPABILITIES: tuple[str, ...] = (
     "task_completion",
     "tool_use",
     "planning_and_adaptation",
@@ -135,7 +169,7 @@ AGENT_CAPABILITIES: Tuple[str, ...] = (
     "efficiency_and_reliability",
 )
 
-AGENT_SUBCATEGORIES: Dict[str, Dict[str, Tuple[str, str, str]]] = {
+AGENT_SUBCATEGORIES: dict[str, dict[str, tuple[str, str, str]]] = {
     "task_completion": {
         "task_completion": ("deepeval", "adopted", "task_completion"),
         "groundedness": ("ragas", "adopted", "evidence_attribution"),
@@ -185,8 +219,10 @@ AGENT_SUBCATEGORIES: Dict[str, Dict[str, Tuple[str, str, str]]] = {
 def validate_registry() -> None:
     """自检登记表：来源存在、状态合法、子类唯一、大类非空。"""
     valid_states = {"adopted", "adapted", "project_defined"}
-    for label, caps, subs in (("RAG", RAG_CAPABILITIES, RAG_SUBCATEGORIES),
-                              ("Agent", AGENT_CAPABILITIES, AGENT_SUBCATEGORIES)):
+    for label, caps, subs in (
+        ("RAG", RAG_CAPABILITIES, RAG_SUBCATEGORIES),
+        ("Agent", AGENT_CAPABILITIES, AGENT_SUBCATEGORIES),
+    ):
         assert set(subs) == set(caps), f"{label} 大类与子类表不一致"
         seen = set()
         for capability, entries in subs.items():

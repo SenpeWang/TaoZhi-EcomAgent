@@ -1,4 +1,5 @@
 """HyDE 回归：使用 RagPorts fake 验证向量生成，不访问数据库。"""
+
 from __future__ import annotations
 
 from taozhi.application.rag import query_expansion
@@ -47,9 +48,21 @@ class _Execution:
 
 def test_hyde_returns_vector_when_prompt_available():
     """Prompt 可用且模型返回正文时应生成 HyDE 向量。"""
-    ports = RagPorts(HydeSettings(True, 64, 200), _Model(), _Embedding(), _Trace(),
-                     _Tasks(), _Data(), _Execution())
-    assert query_expansion.build_hyde_vector("LX-21 支持多少瓦？", ports=ports, allowed=True) == [0.1, 0.2, 0.3]
+    ports = RagPorts(
+        HydeSettings(True, 64, 200),
+        _Model(),
+        _Embedding(),
+        _Trace(),
+        _Tasks(),
+        _Data(),
+        _Execution(),
+    )
+    assert query_expansion.build_hyde_vector("LX-21 支持多少瓦？", ports=ports, allowed=True) == [
+        0.1,
+        0.2,
+        0.3,
+    ]
+
 
 class _EmptyModel:
     """返回空正文的模型端口桩。"""
@@ -66,10 +79,20 @@ class _EmptyModel:
 def test_hyde_empty_output_is_rejected_by_pydantic_without_vector():
     """模型空输出必须被 Pydantic 校验拒绝，且不生成 HyDE 向量。"""
     trace = {}
-    ports = RagPorts(HydeSettings(True, 64, 200), _EmptyModel(), _Embedding(), _Trace(),
-                     _Tasks(), _Data(), _Execution())
+    ports = RagPorts(
+        HydeSettings(True, 64, 200),
+        _EmptyModel(),
+        _Embedding(),
+        _Trace(),
+        _Tasks(),
+        _Data(),
+        _Execution(),
+    )
     result = query_expansion.build_hyde_vector(
-        "LX-21 支持多少瓦？", ports=ports, allowed=True, trace_out=trace,
+        "LX-21 支持多少瓦？",
+        ports=ports,
+        allowed=True,
+        trace_out=trace,
     )
     assert result is None
     assert trace["outcome"] == "short_or_empty"

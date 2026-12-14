@@ -31,7 +31,10 @@ def _knowledge_state(monkeypatch) -> dict:
         "job_id": "test-job",
         "run_version": 1,
         "question": "A1 线下门店保修多久？",
-        "query_plan": {"standalone_query": "A1 线下门店保修多久？", "sub_queries": ["A1 线下门店保修多久？"]},
+        "query_plan": {
+            "standalone_query": "A1 线下门店保修多久？",
+            "sub_queries": ["A1 线下门店保修多久？"],
+        },
         "usage": [],
         "model_calls": 0,
         "hard_block": False,

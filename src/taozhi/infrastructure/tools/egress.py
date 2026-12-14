@@ -3,11 +3,13 @@
 连接固定到已校验 IP，URL 仍保留主机名以维持 TLS 校验；
 逐跳校验重定向与公网目标，流式读取并施加字节上限和取消检查。
 """
+
 from __future__ import annotations
 
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Mapping, Optional
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 import httpcore
@@ -38,8 +40,8 @@ class _PinnedBackend(httpcore.SyncBackend):
         self,
         host: str,
         port: int,
-        timeout: Optional[float] = None,
-        local_address: Optional[str] = None,
+        timeout: float | None = None,
+        local_address: str | None = None,
         socket_options: Any = None,
     ) -> httpcore.NetworkStream:
         """连接已固定的目标 IP，TLS SNI 与证书校验仍使用原主机名。"""
@@ -60,8 +62,7 @@ class _ResponseStream(httpx.SyncByteStream):
         self._stream = stream
 
     def __iter__(self):
-        for chunk in self._stream:
-            yield chunk
+        yield from self._stream
 
     def close(self) -> None:
         """关闭底层响应流；底层不支持关闭时忽略。"""
@@ -127,7 +128,7 @@ def safe_http_get(
     timeout: float = 10.0,
     max_bytes: int = 2 * 1024 * 1024,
     max_redirects: int = 3,
-    headers: Optional[Mapping[str, str]] = None,
+    headers: Mapping[str, str] | None = None,
     allowed_content_types: frozenset[str] = _DEFAULT_ACCEPT_TYPES,
     cancel_check: Any = None,
 ) -> SafeHttpResponse:
@@ -178,7 +179,9 @@ def safe_http_get(
                             error_message=f"HTTP {response.status_code}",
                         )
 
-                    if not _content_type_allowed(response.headers.get("content-type", ""), allowed_content_types):
+                    if not _content_type_allowed(
+                        response.headers.get("content-type", ""), allowed_content_types
+                    ):
                         return SafeHttpResponse(
                             url=current_url,
                             status_code=response.status_code,

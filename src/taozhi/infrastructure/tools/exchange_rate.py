@@ -1,16 +1,18 @@
 """实时汇率查询工具：按 ISO 4217 货币代码查询公开汇率并带 1 小时有界缓存。"""
+
 from __future__ import annotations
 
-from collections import OrderedDict
 import re
 import threading
 import time
-from typing import Any, Dict
+from collections import OrderedDict
+from typing import Any
 
 import httpx
 
 from taozhi.config import resolve_setting
 from taozhi.infrastructure.observability.tracing import record_diagnostic
+
 from .channels import ChannelResult, ChannelSpec, degrade
 from .outcome import ToolCancelled, ToolInvocationError, raise_if_cancelled
 
@@ -18,7 +20,7 @@ _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
 _CACHE_TTL_SECONDS = 3600.0
 _CACHE_MAX_ENTRIES = 256
 _CACHE_LOCK = threading.Lock()
-_RATE_CACHE: OrderedDict[tuple[str, str], tuple[float, Dict[str, Any]]] = OrderedDict()
+_RATE_CACHE: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
 
 
 def reset_exchange_rate_cache() -> None:
@@ -70,7 +72,9 @@ def _fetch_frankfurter(base: str, target: str, timeout: float) -> ChannelResult:
     """从欧洲央行数据源 Frankfurter API 获取汇率。"""
     try:
         with httpx.Client(timeout=timeout, follow_redirects=True) as client:
-            resp = client.get("https://api.frankfurter.app/latest", params={"from": base, "to": target})
+            resp = client.get(
+                "https://api.frankfurter.app/latest", params={"from": base, "to": target}
+            )
             resp.raise_for_status()
             payload = resp.json()
         rates = payload.get("rates") if isinstance(payload, dict) else None
@@ -99,7 +103,7 @@ def get_exchange_rate(
     base_currency: str = "USD",
     target_currency: str = "CNY",
     timeout: float = 8.0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """查询两种货币的真实参考汇率（不虚构兜底汇率）。"""
     raise_if_cancelled()
     base = _normalize_code(base_currency, "base_currency")
@@ -123,8 +127,12 @@ def get_exchange_rate(
 
     budget = max(1.0, min(float(timeout), 30.0))
     specs = [
-        ChannelSpec("open-er-api", lambda rem: _fetch_open_er_api(base, target, rem), timeout=budget),
-        ChannelSpec("frankfurter-ecb", lambda rem: _fetch_frankfurter(base, target, rem), timeout=budget),
+        ChannelSpec(
+            "open-er-api", lambda rem: _fetch_open_er_api(base, target, rem), timeout=budget
+        ),
+        ChannelSpec(
+            "frankfurter-ecb", lambda rem: _fetch_frankfurter(base, target, rem), timeout=budget
+        ),
     ]
     res = degrade("get_exchange_rate", specs, limit=1, budget_seconds=budget)
     if res.status == "ok" and res.items:

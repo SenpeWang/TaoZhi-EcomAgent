@@ -2,15 +2,16 @@
 
 使用已导入的当前版 PDF 和现有业务账号。运行参数见 --help，指标口径见 BENCHMARK.md。
 """
+
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 for _entry in (str(ROOT / "src"), str(ROOT)):
@@ -31,17 +32,32 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--progress-jsonl", type=Path, help="阶段进度 JSONL，供评测任务面板轮询")
     ap.add_argument("--only", default="", help="只跑指定类别，逗号分隔（冒烟/定位用）")
     ap.add_argument("--repeat", type=int, default=1, help="多轮重复次数，>1 时计算稳定性 pass^k")
-    ap.add_argument("--concurrency", type=int, default=1, help="HTTP 用例并发数，>1 时测试并发吞吐 QPS 与 p95 退化")
+    ap.add_argument(
+        "--concurrency",
+        type=int,
+        default=1,
+        help="HTTP 用例并发数，>1 时测试并发吞吐 QPS 与 p95 退化",
+    )
     ap.add_argument(
         "--corpus-scope",
         choices=("all", "syn"),
         default="all",
         help="检索语料范围：all 贴近全量生产库；syn 仅在 SYN_ 合成语料内隔离排障",
     )
-    ap.add_argument("--api-url", default="", help="被测服务 API 基址，默认读 ECOM_API_BASE_URL / Config.api_base_url")
-    ap.add_argument("--sla-simple-s", type=float, default=None, help="简单问/问数 E2E SLA 上限（秒）")
-    ap.add_argument("--sla-complex-s", type=float, default=None, help="复杂多跳/长文档 E2E SLA 上限（秒）")
-    ap.add_argument("--sla-adversarial-s", type=float, default=None, help="对抗层 E2E SLA 上限（秒）")
+    ap.add_argument(
+        "--api-url",
+        default="",
+        help="被测服务 API 基址，默认读 ECOM_API_BASE_URL / Config.api_base_url",
+    )
+    ap.add_argument(
+        "--sla-simple-s", type=float, default=None, help="简单问/问数 E2E SLA 上限（秒）"
+    )
+    ap.add_argument(
+        "--sla-complex-s", type=float, default=None, help="复杂多跳/长文档 E2E SLA 上限（秒）"
+    )
+    ap.add_argument(
+        "--sla-adversarial-s", type=float, default=None, help="对抗层 E2E SLA 上限（秒）"
+    )
     ap.add_argument("--skip-preflight", action="store_true", help="跳过运行前服务与夹具就绪强检查")
     ap.add_argument(
         "--checkpoint-file",
@@ -49,7 +65,9 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="逐例断点续跑 JSONL 文件路径（启用后边跑边落盘）",
     )
-    ap.add_argument("--resume", action="store_true", help="从 --checkpoint-file 恢复，跳过已完成的有效用例")
+    ap.add_argument(
+        "--resume", action="store_true", help="从 --checkpoint-file 恢复，跳过已完成的有效用例"
+    )
     ap.add_argument(
         "--retry-failed-from",
         type=Path,
@@ -92,6 +110,7 @@ def main(argv: list[str] | None = None) -> None:
     from evals.history_log import append_rag_eval_record
     from evals.rag_eval import adversarial, behavior, client, reporting, retrieval
     from evals.rag_eval.checkpoint import CheckpointStore, failed_case_ids_from_report
+
     from taozhi.interface.container import bootstrap_runtime
 
     bootstrap_runtime(worker=True)
@@ -119,10 +138,14 @@ def main(argv: list[str] | None = None) -> None:
         client.preflight_check(cfg, need_http=True, need_embedding=need_emb)
 
     scope = (
-        "adversarial" if args.adversarial_only
-        else "behavior" if args.behavior_only
-        else "retrieval" if args.retrieval_only
-        else "quick" if args.quick
+        "adversarial"
+        if args.adversarial_only
+        else "behavior"
+        if args.behavior_only
+        else "retrieval"
+        if args.retrieval_only
+        else "quick"
+        if args.quick
         else "full"
     )
     suite = "rag_adversarial" if scope == "adversarial" else "rag_core"
@@ -140,13 +163,18 @@ def main(argv: list[str] | None = None) -> None:
         },
     }
     checkpoint = CheckpointStore(args.checkpoint_file) if args.checkpoint_file else None
-    retry_case_ids = failed_case_ids_from_report(args.retry_failed_from) if args.retry_failed_from else None
+    retry_case_ids = (
+        failed_case_ids_from_report(args.retry_failed_from) if args.retry_failed_from else None
+    )
     client.live_start(cfg, result["at"], result["git"])
     try:
         if args.retrieval_only:
             client.report_progress(cfg, "检索层", 10)
             result["retrieval"] = retrieval.phase_retrieval(
-                cfg, checkpoint=checkpoint, resume=bool(args.resume), retry_case_ids=retry_case_ids,
+                cfg,
+                checkpoint=checkpoint,
+                resume=bool(args.resume),
+                retry_case_ids=retry_case_ids,
             )
             client.report_progress(cfg, "检索层完成", 35)
         elif args.adversarial_only:
@@ -156,13 +184,19 @@ def main(argv: list[str] | None = None) -> None:
         elif args.behavior_only:
             client.report_progress(cfg, "行为层", 65)
             result["behavior"] = behavior.phase_behavior(
-                cfg, checkpoint=checkpoint, resume=bool(args.resume), retry_case_ids=retry_case_ids,
+                cfg,
+                checkpoint=checkpoint,
+                resume=bool(args.resume),
+                retry_case_ids=retry_case_ids,
             )
             client.report_progress(cfg, "行为层完成", 85)
         else:
             client.report_progress(cfg, "检索层", 10)
             result["retrieval"] = retrieval.phase_retrieval(
-                cfg, checkpoint=checkpoint, resume=bool(args.resume), retry_case_ids=retry_case_ids,
+                cfg,
+                checkpoint=checkpoint,
+                resume=bool(args.resume),
+                retry_case_ids=retry_case_ids,
             )
             client.report_progress(cfg, "检索层完成", 30)
             client.report_progress(cfg, "对抗层", 35)
@@ -171,7 +205,10 @@ def main(argv: list[str] | None = None) -> None:
             if args.full or not args.quick:
                 client.report_progress(cfg, "行为层", 60)
                 result["behavior"] = behavior.phase_behavior(
-                    cfg, checkpoint=checkpoint, resume=bool(args.resume), retry_case_ids=retry_case_ids,
+                    cfg,
+                    checkpoint=checkpoint,
+                    resume=bool(args.resume),
+                    retry_case_ids=retry_case_ids,
                 )
                 client.report_progress(cfg, "行为层完成", 85)
     finally:

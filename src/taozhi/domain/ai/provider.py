@@ -1,7 +1,9 @@
 """AI 层公共契约：Provider、事件流与原生工具调用会话。"""
+
 from __future__ import annotations
 
-from typing import Iterator, Protocol, runtime_checkable
+from collections.abc import Iterator
+from typing import Protocol, runtime_checkable
 
 from taozhi.domain.ai.types import Context, Model, StreamEvent
 
