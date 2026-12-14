@@ -14,10 +14,13 @@ import hashlib
 import re
 import time
 
-from taozhi.config import load_config
 from taozhi.domain.errors import Denied
 from taozhi.infrastructure.persistence.access_repo import can_read_metric
-from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
+from taozhi.infrastructure.persistence.database import (
+    fetch_all,
+    fetch_one,
+    readonly_connection,
+)
 
 BUILTIN_BUSINESS_METRICS: tuple[tuple, ...] = (
     (
@@ -224,27 +227,6 @@ BUILTIN_BUSINESS_METRICS: tuple[tuple, ...] = (
 
 ALLOWED_METRIC_TABLES = frozenset(
     {
-        "tenants",
-        "users",
-        "memberships",
-        "org_nodes",
-        "sessions",
-        "login_attempts",
-        "documents",
-        "document_versions",
-        "chunks",
-        "knowledge_mentions",
-        "document_grants",
-        "jobs",
-        "task_events",
-        "task_reviews",
-        "task_outbox",
-        "approvals",
-        "model_calls",
-        "audit_events",
-        "worker_heartbeats",
-        "metrics",
-        "metric_grants",
         "products",
         "skus",
         "channels",
@@ -401,21 +383,18 @@ def execute_metric(p, m, intent, max_rows: int = MAX_ROWS):
     params["tenant_id"] = p.tenant_id
     tr = intent.get("time_range") or {}
     days = tr.get("days") if isinstance(tr, dict) else None
+    safe_days = max(1, min(int(days), 365)) if days is not None else 30
     if "%(since)s" in sql:
-        params["since"] = _iso(tr.get("since"), days or 30)
+        params["since"] = _iso(tr.get("since"), safe_days)
     if "%(until)s" in sql:
         params["until"] = _iso(tr.get("until"), None) or _now_iso()
-    sql = f"SELECT * FROM ({sql}) metric_result LIMIT {min(int(max_rows), MAX_ROWS)}"
+    safe_max_rows = max(1, min(int(max_rows), MAX_ROWS))
+    sql = f"SELECT * FROM ({sql}) metric_result LIMIT {safe_max_rows}"
     started = time.monotonic()
-    import psycopg
-
-    with psycopg.connect(load_config().dsn, connect_timeout=8) as ro:
-        with ro.transaction():
-            ro.execute("SET TRANSACTION READ ONLY")
-            ro.execute(f"SET LOCAL statement_timeout={STATEMENT_TIMEOUT_MS}")
-            cur = ro.execute(sql, params)
-            cols = [d.name for d in cur.description] if cur.description else []
-            rows = cur.fetchall()
+    with readonly_connection(statement_timeout_ms=STATEMENT_TIMEOUT_MS) as ro:
+        cur = ro.execute(sql, params)
+        cols = [d.name for d in cur.description] if cur.description else []
+        rows = cur.fetchall()
     meta = {
         "metric_key": m["metric_key"],
         "name": m["name"],

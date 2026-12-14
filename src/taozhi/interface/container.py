@@ -214,7 +214,12 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
                 row = job_repo.get_job_by_id(conn, job["id"], for_update=True)
                 if not row or row["state"] != "running" or row["run_version"] != job["run_version"]:
                     return
-                job_repo.mark_job_failed_or_cancelled(conn, job, status, message)
+                effective_status = (
+                    "cancelled"
+                    if (status == "cancelled" or row.get("cancel_requested"))
+                    else status
+                )
+                job_repo.mark_job_failed_or_cancelled(conn, job, effective_status, message)
                 if job["kind"] == "ingest":
                     document_repo.mark_document_ingest_failed(
                         conn, job["payload"]["document_id"], job["payload"]["version"], message
@@ -222,7 +227,6 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
 
         configure_worker_runtime(
             SimpleNamespace(
-                connection=database.database_connection,
                 renew_lease=_renew_lease,
                 heartbeat=_heartbeat,
                 fail_job=_fail_job,
@@ -231,7 +235,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
                 setup_tracing=setup_tracing,
                 job_trace=job_trace,
                 record_diagnostic=record_diagnostic,
-                flush_spans=flush_spans,
+                flush_spans=lambda: flush_spans(timeout=5.0),
                 close_pools=database.close_pools,
                 relay_loop=task_queue.relay_loop,
                 consume_forever=task_queue.consume_forever,

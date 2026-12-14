@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, Query, Response, UploadFile
@@ -49,7 +50,10 @@ async def upload(
     store=Depends(get_document_store),
 ):
     """接收 PDF/DOCX/TXT 附件上传并入队解析索引。"""
-    content = await file.read(20 * 1024 * 1024 + 1)
+    try:
+        content = await file.read(20 * 1024 * 1024 + 1)
+    finally:
+        await file.close()
     try:
         parsed = Doc(
             title=title,
@@ -65,7 +69,8 @@ async def upload(
         )
     except ValidationError:
         raise Denied("资料名称、范围、密级或有效期格式不正确", "INVALID_INPUT", 422) from None
-    return service.upload_document_blob(
+    return await asyncio.to_thread(
+        service.upload_document_blob,
         store,
         p,
         filename=file.filename or "",
@@ -168,7 +173,7 @@ def original(doc_id: str, p=Depends(identity), store=Depends(get_document_store)
 def docx_page(doc_id: str, p=Depends(identity), store=Depends(get_document_store)):
     """老板查看 DOCX 原件的 HTML 渲染结果；其他身份按统一错误返回。"""
     spec = service.render_document_docx(store, p, doc_id)
-    return HTMLResponse(spec["html"], headers={"Cache-Control": "private, max-age=300"})
+    return HTMLResponse(spec["html"])
 
 
 @router.get("/{doc_id}/download")

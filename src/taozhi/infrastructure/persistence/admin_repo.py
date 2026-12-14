@@ -77,7 +77,7 @@ def list_quick_login_rows(conn: Any, tenant_id: str) -> list[dict]:
         conn,
         "SELECT u.username,u.display_name,u.system_admin,"
         "coalesce(string_agg(m.role,','),'') AS roles "
-        "FROM users u LEFT JOIN memberships m ON m.user_id=u.id AND m.tenant_id=u.tenant_id "
+        "FROM users u LEFT JOIN memberships m ON m.user_id=u.id AND m.tenant_id=u.tenant_id AND m.active "
         "WHERE u.tenant_id=%s AND u.active AND u.username NOT LIKE %s ESCAPE '\\' "
         "GROUP BY u.id,u.username,u.display_name,u.system_admin ORDER BY u.username",
         (tenant_id, "syn\\_%"),
@@ -238,19 +238,24 @@ def clear_user_memberships(conn: Any, tenant_id: str, user_id: str) -> None:
 
 
 def list_active_company_bosses(conn: Any, tenant_id: str) -> list[dict]:
-    """查询公司节点下活跃老板账号，用于防止删除最后一个所有者。"""
+    """加锁查询公司节点下活跃老板账号，防止并发删除最后一个所有者。"""
     return fetch_all(
         conn,
-        "SELECT DISTINCT u.id FROM users u JOIN memberships m ON m.user_id=u.id JOIN org_nodes n ON n.id=m.node_id "
-        "WHERE u.tenant_id=%s AND u.active AND m.active AND m.role='boss' AND n.kind='company'",
+        "SELECT u.id FROM users u "
+        "WHERE u.tenant_id=%s AND u.active AND EXISTS ("
+        "SELECT 1 FROM memberships m JOIN org_nodes n ON n.id=m.node_id "
+        "WHERE m.user_id=u.id AND m.tenant_id=u.tenant_id AND m.active AND m.role='boss' AND n.kind='company'"
+        ") FOR UPDATE",
         (tenant_id,),
     )
 
 
 def list_active_system_admins(conn: Any, tenant_id: str) -> list[dict]:
-    """查询在职系统管理员账号，用于防止停用最后一位管理员。"""
+    """加锁查询在职系统管理员账号，防止并发停用最后一位管理员。"""
     return fetch_all(
-        conn, "SELECT id FROM users WHERE tenant_id=%s AND active AND system_admin", (tenant_id,)
+        conn,
+        "SELECT id FROM users WHERE tenant_id=%s AND active AND system_admin FOR UPDATE",
+        (tenant_id,),
     )
 
 

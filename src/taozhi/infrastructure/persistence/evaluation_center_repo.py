@@ -58,9 +58,14 @@ class EvaluationCenterRepository:
         )
         return row["id"] if row else None
 
-    def user_id_by_username(self, tx: Any, username: str) -> str | None:
-        """按登录名读取账号编号。"""
-        row = fetch_one(self._conn(tx), "SELECT id FROM users WHERE username=%s", (username,))
+    def user_id_by_username(
+        self, tx: Any, username: str, tenant_id: str | None = None
+    ) -> str | None:
+        """按租户与登录名读取账号编号（缺省时限定至首个启用租户，杜绝跨租户串查）。"""
+        tid = tenant_id or self.enabled_tenant_id(tx)
+        if not tid:
+            return None
+        row = self.find_user_by_username(tx, tid, username)
         return row["id"] if row else None
 
     def load_principal(self, tx: Any, user_id: str) -> Any:
@@ -126,10 +131,18 @@ class EvaluationCenterRepository:
             "datasets_active": fetch_one(
                 conn, "SELECT count(*) AS n FROM eval_datasets WHERE status <> 'archived'"
             )["n"],
-            "runs": fetch_one(conn, "SELECT count(*) AS n FROM eval_runs")["n"],
-            "cases": fetch_one(conn, "SELECT count(*) AS n FROM eval_case_results")["n"],
-            "reports": fetch_one(conn, "SELECT count(*) AS n FROM eval_run_reports")["n"],
-            "profiles": fetch_one(conn, "SELECT count(*) AS n FROM eval_profiles")["n"],
+            "runs": fetch_one(
+                conn, "SELECT count(*) AS n FROM eval_runs WHERE tenant_id=%s", (tenant_id,)
+            )["n"],
+            "cases": fetch_one(
+                conn, "SELECT count(*) AS n FROM eval_case_results WHERE tenant_id=%s", (tenant_id,)
+            )["n"],
+            "reports": fetch_one(
+                conn, "SELECT count(*) AS n FROM eval_run_reports WHERE tenant_id=%s", (tenant_id,)
+            )["n"],
+            "profiles": fetch_one(
+                conn, "SELECT count(*) AS n FROM eval_profiles WHERE tenant_id=%s", (tenant_id,)
+            )["n"],
             "active_baselines": fetch_one(
                 conn,
                 "SELECT count(*) AS n FROM eval_baselines WHERE tenant_id=%s AND active",

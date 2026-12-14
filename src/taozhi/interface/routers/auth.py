@@ -59,8 +59,21 @@ def logout(
     result = admin_service.revoke_user_session(
         store, p, hash_token(request.cookies.get(session_cookie, ""))
     )
-    response.delete_cookie(session_cookie)
-    response.delete_cookie(csrf_cookie_name())
+    cookie_secure = load_config().cookie_secure
+    response.delete_cookie(
+        session_cookie,
+        path="/",
+        httponly=True,
+        secure=cookie_secure,
+        samesite="strict",
+    )
+    response.delete_cookie(
+        csrf_cookie_name(),
+        path="/",
+        httponly=False,
+        secure=cookie_secure,
+        samesite="strict",
+    )
     return result
 
 

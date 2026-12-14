@@ -125,32 +125,42 @@ def process_next_job() -> bool:
 
 
 def _reconcile_es_outbox() -> None:
-    """对账并重试失败的 ES 发布/删除 Outbox 同步任务。"""
+    """对账并重试失败的 ES 发布/删除 Outbox 同步任务，不在网络 I/O 期间占用数据库连接。"""
     doc_store = get_document_store()
     if not doc_store.es_index.available():
         return
+    work_items: list[tuple[dict, list[dict] | None]] = []
     with doc_store.connection() as conn:
         pending = doc_store.document_repo.claim_es_outbox(conn, limit=20)
         for item in pending:
-            try:
-                if item["op"] == "delete":
-                    doc_store.es_index.delete_chunks(
-                        item["document_id"], tenant_id=item["tenant_id"]
-                    )
-                else:
-                    rows = doc_store.document_repo.list_version_chunks_for_index(
-                        conn, item["document_id"], item["version"]
-                    )
-                    doc_store.es_index.delete_chunks(
-                        item["document_id"], tenant_id=item["tenant_id"]
-                    )
-                    if rows:
-                        doc_store.es_index.index_chunks(rows)
-                doc_store.document_repo.mark_es_outbox_done(conn, item["id"])
-            except Exception as exc:
-                doc_store.document_repo.mark_es_outbox_retry(
-                    conn, item["id"], f"{type(exc).__name__}: {exc}"
+            rows = (
+                None
+                if item["op"] == "delete"
+                else doc_store.document_repo.list_version_chunks_for_index(
+                    conn, item["document_id"], item["version"]
                 )
+            )
+            work_items.append((item, rows))
+    if not work_items:
+        return
+    outcomes: list[tuple[str, str | None]] = []
+    for item, rows in work_items:
+        try:
+            if item["op"] == "delete":
+                doc_store.es_index.delete_chunks(item["document_id"], tenant_id=item["tenant_id"])
+            else:
+                doc_store.es_index.delete_chunks(item["document_id"], tenant_id=item["tenant_id"])
+                if rows:
+                    doc_store.es_index.index_chunks(rows)
+            outcomes.append((item["id"], None))
+        except Exception as exc:
+            outcomes.append((item["id"], f"{type(exc).__name__}: {exc}"))
+    with doc_store.connection() as conn:
+        for outbox_id, err in outcomes:
+            if err is None:
+                doc_store.document_repo.mark_es_outbox_done(conn, outbox_id)
+            else:
+                doc_store.document_repo.mark_es_outbox_retry(conn, outbox_id, err)
 
 
 def sweep() -> None:
@@ -159,13 +169,12 @@ def sweep() -> None:
     get_worker_runtime().expire_stale_reviews()
     try:
         _reconcile_es_outbox()
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.warning("ES Outbox 对账失败 (%s): %s", type(exc).__name__, exc)
     try:
         research_host_service.dispatch_pending_runs(get_research_store())
-    except Exception:
-        pass
-    process_next_job()
+    except Exception as exc:
+        _LOG.warning("调研 Run 调度对账失败 (%s): %s", type(exc).__name__, exc)
 
 
 def main() -> None:
@@ -203,7 +212,7 @@ def main() -> None:
         while not STOP.is_set():
             try:
                 heartbeat()
-                if not process_next_job():
+                if cfg.kafka_enabled or not process_next_job():
                     STOP.wait(idle)
             except Exception as exc:
                 _LOG.warning("任务进程正在重连（%s）", type(exc).__name__)
@@ -211,7 +220,7 @@ def main() -> None:
     finally:
         STOP.set()
         for t in bg_threads:
-            t.join(timeout=5)
+            t.join(timeout=15)
         runtime.flush_spans()
         runtime.close_pools()
 

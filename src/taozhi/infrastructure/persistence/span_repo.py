@@ -11,7 +11,7 @@ _UPSERT = """
     SELECT j.tenant_id, j.id, %(run_version)s, %(trace_id)s, %(span_id)s, %(parent_span_id)s,
            %(name)s, %(kind)s, %(status)s, %(started_at)s, %(ended_at)s, %(duration_ms)s,
            %(error_type)s, %(attributes)s, %(diagnostics)s
-    FROM jobs j WHERE j.tenant_id = %(tenant_id)s AND j.id = %(job_id)s AND j.kind IN ('ask','research')
+    FROM jobs j WHERE j.tenant_id = %(tenant_id)s AND j.id = %(job_id)s AND j.kind IN ('ask','bi','research')
     ON CONFLICT (trace_id, span_id) DO UPDATE
         SET kind=EXCLUDED.kind, status=EXCLUDED.status, ended_at=EXCLUDED.ended_at, duration_ms=EXCLUDED.duration_ms,
             error_type=EXCLUDED.error_type, attributes=EXCLUDED.attributes,

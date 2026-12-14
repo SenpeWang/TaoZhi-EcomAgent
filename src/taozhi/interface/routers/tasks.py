@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request
 from fastapi.responses import StreamingResponse
 
 from taozhi.application.services import task_output, task_service, tool_service
+from taozhi.config import load_config
 from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.ports import get_services_store
 from taozhi.interface.auth import identity
@@ -132,10 +133,11 @@ async def events(
         displayed = start > 0
         resuming = last_event_id is not None and start > 0
         previous_version = page.run_version
+        deadline = time.monotonic() + float(load_config().task_timeout or 600.0)
         checked_at = time.monotonic()
         last_heartbeat = time.monotonic()
         poll_sleep = 0.1
-        while True:
+        while time.monotonic() < deadline:
             if await request.is_disconnected():
                 return
             if displayed and (previous_version != page.run_version or not page.output_allowed):

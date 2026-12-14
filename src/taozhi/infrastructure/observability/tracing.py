@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import os
 import re
 import threading
 from collections import OrderedDict
@@ -20,6 +19,7 @@ from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.sampling import ALWAYS_ON
 from opentelemetry.trace import SpanKind, StatusCode
 
+from taozhi.config import load_config
 from taozhi.domain.trace_diagnostic import CATALOG, OUTCOMES, DiagnosticOutcome
 
 from .diagnostics import EVENT_NAME, diagnostic_events, failure_code, http_status_of
@@ -35,12 +35,12 @@ _provider: TracerProvider | None = None
 
 
 def _enabled() -> bool:
-    """判断执行链路采集是否启用（TAOZHI_TRACING 未关闭）。
+    """判断执行链路采集是否启用（经由 config.load_config 集中读取）。
 
     Returns:
         True 表示已启用。
     """
-    return os.environ.get("TAOZHI_TRACING", "1").strip().lower() not in {"", "0", "false"}
+    return bool(load_config().tracing_enabled)
 
 
 class _TaskSpanProcessor(SpanProcessor):

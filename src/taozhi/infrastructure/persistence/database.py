@@ -25,7 +25,7 @@ from taozhi.domain.text_guard import strip_invalid_text
 
 _LOG = logging.getLogger(__name__)
 _POOL_LOCK = threading.Lock()
-_POOLS: dict[tuple[str, bool], ConnectionPool] = {}
+_POOLS: dict[tuple[str, bool, bool], ConnectionPool] = {}
 _ACTIVE_CONN: contextvars.ContextVar[psycopg.Connection | None] = contextvars.ContextVar(
     "taozhi_active_conn", default=None
 )
@@ -41,21 +41,26 @@ def _configure_connection(conn: psycopg.Connection) -> None:
         _LOG.debug("pgvector 扩展注册跳过（退化为文本协议）: %s", exc)
 
 
-def _get_pool(dsn: str, *, autocommit: bool = False) -> ConnectionPool:
-    """按 (DSN, autocommit) 懒加载并复用线程安全连接池。"""
-    key = (dsn, autocommit)
+def _get_pool(dsn: str, *, autocommit: bool = False, dict_rows: bool = True) -> ConnectionPool:
+    """按 (DSN, autocommit, dict_rows) 懒加载并复用线程安全连接池。"""
+    key = (dsn, autocommit, dict_rows)
     with _POOL_LOCK:
         pool = _POOLS.get(key)
         if pool is None or pool.closed:
-            kwargs: dict[str, Any] = {"row_factory": dict_row, "connect_timeout": 8}
+            kwargs: dict[str, Any] = {"connect_timeout": 8}
+            if dict_rows:
+                kwargs["row_factory"] = dict_row
             if autocommit:
                 kwargs["autocommit"] = True
                 kwargs["prepare_threshold"] = 0
             pool = ConnectionPool(
                 dsn,
-                min_size=0 if autocommit else 1,
-                max_size=6 if autocommit else 12,
+                min_size=0 if (autocommit or not dict_rows) else 1,
+                max_size=6 if (autocommit or not dict_rows) else 12,
                 timeout=8.0,
+                max_idle=300.0,
+                max_lifetime=1800.0,
+                check=ConnectionPool.check_connection,
                 kwargs=kwargs,
                 configure=_configure_connection,
                 open=True,
@@ -107,6 +112,18 @@ def autocommit_connection(dsn: str | None = None) -> Iterator[psycopg.Connection
     pool = _get_pool(dsn or load_config().dsn, autocommit=True)
     with pool.connection() as conn:
         yield conn
+
+
+@contextmanager
+def readonly_connection(*, statement_timeout_ms: int = 5000) -> Iterator[psycopg.Connection]:
+    """从连接池借用强制只读且带语句超时的元组行连接（供受控语义层查询复用）。"""
+    pool = _get_pool(load_config().dsn, autocommit=False, dict_rows=False)
+    timeout_ms = max(100, int(statement_timeout_ms))
+    with pool.connection() as conn:
+        with conn.transaction():
+            conn.execute("SET TRANSACTION READ ONLY")
+            conn.execute(f"SET LOCAL statement_timeout={timeout_ms}")
+            yield conn
 
 
 def fetch_one(conn: Any, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:

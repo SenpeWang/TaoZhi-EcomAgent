@@ -1,6 +1,7 @@
 """评测中心接口：数据集版本、算法版本、基线、批次、指标、审计与评测任务。"""
 
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Response
 
@@ -162,7 +163,7 @@ def dataset_file(
         content=record["payload"],
         media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{record["filename"]}"',
+            "Content-Disposition": "attachment; filename*=UTF-8''" + quote(record["filename"]),
             "X-Content-Sha256": record["sha256"],
         },
     )

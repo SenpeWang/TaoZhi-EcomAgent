@@ -10,6 +10,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from taozhi.config import PROJECT_ROOT
 from taozhi.domain.errors import Denied
@@ -55,6 +56,7 @@ async def request_id(request: Request, call_next):
     response = await call_next(request)
     response.headers["X-Request-Id"] = request.state.request_id
     response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "same-origin"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
@@ -84,6 +86,21 @@ async def invalid(request: Request, exc: RequestValidationError):
             "request_id": getattr(request.state, "request_id", ""),
         },
         status_code=422,
+    )
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    """将 HTTPException 统一映射为含 request_id 的结构化 JSON 响应。"""
+    request_id = getattr(request.state, "request_id", "")
+    return JSONResponse(
+        {
+            "code": f"HTTP_{exc.status_code}",
+            "message": str(exc.detail or "请求处理失败"),
+            "request_id": request_id,
+        },
+        status_code=exc.status_code,
+        headers={"X-Request-Id": request_id},
     )
 
 

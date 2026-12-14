@@ -104,7 +104,7 @@ def submit_span(row: dict) -> None:
 
 def flush_spans(timeout: float = 2.0) -> bool:
     """在有界时间内等待此前已入队记录提交，供 Worker 优雅关闭使用。"""
-    if _thread is None:
+    if _thread is None or not _thread.is_alive():
         return True
     barrier = _Flush()
     deadline = time.monotonic() + timeout

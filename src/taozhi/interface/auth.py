@@ -17,6 +17,7 @@ from taozhi.domain.passwords import WEAK_PASSWORDS, hash_password, verify_passwo
 
 _DUMMY_LOCK = threading.Lock()
 _dummy: str | None = None
+_WEAK_PASSWORDS_FOLDED = frozenset(w.strip().casefold() for w in WEAK_PASSWORDS)
 
 
 def session_cookie_name() -> str:
@@ -62,13 +63,17 @@ def login(username: str, password: str, ip: str, tenant_code: str):
     with store.connection() as c:
         p = store.access.load_principal(c, row["id"])
         fresh = store.auth_repo.get_user_for_update(c, p.id)
-        if fresh["password_hash"] != row["password_hash"] or fresh["version"] != p.version:
+        if (
+            not fresh
+            or fresh["password_hash"] != row["password_hash"]
+            or fresh["version"] != p.version
+        ):
             raise Denied("账号状态已变化，请重试", "LOGIN_FAILED", 401)
         cfg = load_config()
         if (
             cfg.mode == "production"
             and not (cfg.quick_login and cfg.quick_login_password)
-            and any(verify_password(w, fresh["password_hash"]) for w in WEAK_PASSWORDS)
+            and password.strip().casefold() in _WEAK_PASSWORDS_FOLDED
         ):
             raise Denied(
                 "正式环境禁止演示口令，请通过管理员申请重置", "DEMO_PASSWORD_FORBIDDEN", 403

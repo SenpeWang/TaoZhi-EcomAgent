@@ -378,16 +378,19 @@ def complete_job(
 
 
 def mark_job_failed_or_cancelled(conn: Any, job: dict, status: str, message: str) -> None:
-    """将执行中失败或被取消的任务落库终态。"""
+    """将匹配执行版本的运行中任务落库为失败或取消终态，防止过期执行覆写新版本。"""
     stage_txt = "已取消" if status == "cancelled" else "处理失败"
-    conn.execute(
-        "UPDATE jobs SET state=%s,error=%s,stage=%s,progress=100,finished_at=now(),lease_until=NULL WHERE id=%s",
-        (status, strip_invalid_text(message), stage_txt, job["id"]),
+    updated = fetch_one(
+        conn,
+        "UPDATE jobs SET state=%s,error=%s,stage=%s,progress=100,finished_at=now(),lease_until=NULL "
+        "WHERE id=%s AND run_version=%s RETURNING id",
+        (status, strip_invalid_text(message), stage_txt, job["id"], job["run_version"]),
     )
-    conn.execute(
-        "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) VALUES(%s,%s,%s,%s,100,%s)",
-        (job["tenant_id"], job["id"], job["run_version"], message, status),
-    )
+    if updated:
+        conn.execute(
+            "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) VALUES(%s,%s,%s,%s,100,%s)",
+            (job["tenant_id"], job["id"], job["run_version"], message, status),
+        )
 
 
 def expire_stale_reviews(conn: Any = None) -> int:
@@ -655,8 +658,9 @@ def requeue_job(conn: Any, tenant_id: str, job_id: str, new_ver: int) -> None:
     """
     conn.execute(
         "UPDATE jobs SET state='queued',stage='工作流重新排队调度中...',progress=0,error='',cancel_requested=false,"
-        "run_version=%s,started_at=NULL,finished_at=NULL,lease_until=NULL,worker_id=NULL,result=NULL,sources='[]' WHERE id=%s",
-        (new_ver, job_id),
+        "attempts=0,run_version=%s,started_at=NULL,finished_at=NULL,lease_until=NULL,worker_id=NULL,result=NULL,sources='[]' "
+        "WHERE id=%s AND tenant_id=%s",
+        (new_ver, job_id, tenant_id),
     )
     conn.execute(
         "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) VALUES(%s,%s,%s,'工作流重新排队调度中...',0,'queued')",

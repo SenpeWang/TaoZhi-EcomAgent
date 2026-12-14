@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 
 from taozhi.application.research.host import service
 from taozhi.config import load_config
+from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.ports import get_research_store
 from taozhi.interface.auth import identity
 from taozhi.interface.schemas.research import ResearchConversationInput, ResearchMessageInput
@@ -95,12 +96,12 @@ _TERMINAL_RUN_PHASES = frozenset({"succeeded", "error", "timeout", "cancelled", 
 async def thread_events(
     thread_id: str,
     request: Request,
-    after: int = Query(0, ge=0),
-    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
+    after: int = Query(0, ge=0, le=2**63 - 1),
+    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0, le=2**63 - 1),
     p=Depends(identity),
     store=Depends(get_research_store),
 ):
-    """按游标持续投递线程事件，支持 15s 心跳、自适应轮询与终态自动关闭。"""
+    """按游标持续投递线程事件，支持 15s 心跳、周期复核会话权限与终态自动关闭。"""
     start = max(after, last_event_id or 0)
     await asyncio.to_thread(service.thread_events, store, p, thread_id, start)
     try:
@@ -109,13 +110,24 @@ async def thread_events(
         ttl = 600.0
 
     async def generator():
-        """轮询线程事件并以 SSE 帧输出，客户端断开或 Run 终态后结束。"""
+        """轮询线程事件并以 SSE 帧输出，客户端断开、会话失效或 Run 终态后结束。"""
         cursor = start
+        current_principal = p
+        checked_at = time.monotonic()
         deadline = time.monotonic() + ttl
         last_heartbeat = time.monotonic()
         poll_sleep = 0.1
         while time.monotonic() < deadline and not await request.is_disconnected():
-            rows = await asyncio.to_thread(service.thread_events, store, p, thread_id, cursor)
+            now = time.monotonic()
+            if now - checked_at >= 5.0:
+                try:
+                    current_principal = await asyncio.to_thread(identity, request)
+                except Denied:
+                    return
+                checked_at = now
+            rows = await asyncio.to_thread(
+                service.thread_events, store, current_principal, thread_id, cursor
+            )
             terminal_reached = False
             for row in rows:
                 cursor = max(cursor, int(row["id"]))
@@ -137,7 +149,6 @@ async def thread_events(
                 poll_sleep = 0.1
                 last_heartbeat = time.monotonic()
             else:
-                now = time.monotonic()
                 if now - last_heartbeat >= 15.0:
                     yield ": heartbeat\n\n"
                     last_heartbeat = now
@@ -155,8 +166,8 @@ async def thread_events(
 async def run_events(
     run_id: str,
     request: Request,
-    after: int = Query(0, ge=0),
-    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0),
+    after: int = Query(0, ge=0, le=2**63 - 1),
+    last_event_id: int | None = Header(None, alias="Last-Event-ID", ge=0, le=2**63 - 1),
     p=Depends(identity),
     store=Depends(get_research_store),
 ):
