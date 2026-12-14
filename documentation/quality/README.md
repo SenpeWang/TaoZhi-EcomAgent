@@ -131,8 +131,8 @@
 
 | 层 | 检查内容 | 触发时机 | 命令/接口 | 阻塞 | 产出举证 |
 | --- | --- | --- | --- | --- | --- |
-| L0 仓库与规范 | 敏感信息、目录登记、全目录 `README.md`/`AGENTS.md` 门禁、大文件、提交规范 | 每次推送 | `make check-repository`、`make check-commits` | 是 | CI 日志 |
-| L1 语法与前端构建 | Python 编译、ESLint/Prettier、TypeScript 与生产构建 | 每次推送 | `make check`、`make lint-web check-format build-web` | 是 | CI 日志、`web/dist` |
+| L0 仓库与规范 | 敏感信息、目录登记、全目录 `README.md`/`AGENTS.md` 门禁、零豁免文档同步、Compose 校验、大文件、提交规范 | 每次推送 | `make check-repository`、`make check-docs`、`make check-docs-diff`、`make check-compose`、`make check-commits` | 是 | CI 日志 |
+| L1 语法与前端构建 | Python 编译、Ruff 规范与格式、ESLint/Prettier、TypeScript 与生产构建 | 每次推送 | `make check`、`make lint-py`、`make lint-web check-format build-web` | 是 | CI 日志、`web/dist` |
 | L2 离线回归 | 权限、流程、开发门禁、评估单元测试 | 每次推送 | `make test` | 是 | 测试报告 |
 | L3 合成轨迹回放 | 数据集契约校验、Agent 判定与回放（离线合成） | 每次推送 | `make evals-agent-replay`（`validate_eval_datasets.py --check`） | 是 | 校验输出 / 评测报告 JSON |
 | L4 在线场景评测 | RAG 三层 / Agent 真实批次，与基线对比 | 发布前，受控触发 | `POST /api/evaluations/runs/trigger`（`Idempotency-Key`）、`make evals-center-publish` | 是（发布前） | 评测批次 + 原始报告对象（SHA-256） |

@@ -7,5 +7,5 @@
 - 首次使用或结构变更后先执行 `make migrate-test` 迁移测试库；集成测试会清空该库的租户与业务数据；
 - 用例自行构造事实，不读取 `data/` 下的企业资料；
 - `slow` 标记用例默认排除，由 `-m 'not slow'` 控制；
-- 分层与仓库守卫分别由 `test_layering.py`、`test_repository_guard.py` 约束；
+- 分层与仓库守卫分别由 `test_layering.py`、`test_repository_guard.py`、`test_docs_checks.py`（公开文档链接、路径与零豁免变更同步门禁）约束；
 - `test_test_environment.py` 约束测试环境免密、解析路径正确，以及远端工作流不得自行声明测试变量。

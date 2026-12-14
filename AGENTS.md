@@ -28,8 +28,8 @@
 ## 5. 门禁类型与推送纪律
 
 - **门禁分七类，本地只跑快的四类**：
-  1. 仓库边界：`make check-repository`（敏感信息、未登记目录、大文件与二进制）
-  2. 语法与规范：`make check`（Python 编译 + 注释策略检查）、`make lint-web check-format`（前端 ESLint/Prettier）
+  1. 仓库边界与文档：`make check-repository`（敏感信息、未登记目录、大文件与二进制）、`make check-docs`（公开文档死链、反引号路径与已删除层禁引）、`make check-docs-working-tree` / `make check-docs-diff`（改源码未同步目录 `README.md`/`AGENTS.md` 零豁免阻断）、`make check-compose`（Compose 配置校验）
+  2. 语法与规范：`make check`（Python 编译 + 注释策略 + 文档检查）、`make lint-py`（Ruff lint + format 检查）、`make lint-web check-format`（前端 ESLint/Prettier）
   3. 生产构建：`make build-web`（TypeScript 类型检查与产物构建）
   4. 配置契约：`make test` 中的纯配置断言（`tests/test_test_environment.py`、`tests/test_env_contracts.py`，秒级）
   5. 全量回归：`make test`（离线权限、流程、开发门禁与评估单元测试）
@@ -70,7 +70,7 @@
 
 - **测试环境只有一份定义**：`config/test.env` 是唯一测试环境，`load_config()` 在 `ECOM_MODE=test` 时自动解析它；本地与远端 CI 因此取到同一份取值，禁止再把测试变量抄进 `.github/workflows/ci.yml`。
 - **凭证只走宿主环境**：`config/test.env` 不含任何口令，`load_config()` 拒绝内嵌口令的测试连接串；`PGPASSWORD` 由本地 `.env` 或 CI 服务占位符注入，连接串与口令分离。
-- **命令集只有一份定义**：CI 直接调用 `make check-repository / check / lint-web / check-format / build-web / migrate-test / test / evals-agent-replay`，与推送前校验完全一致；新增步骤先加 Makefile 目标，不允许在 workflow 里手写等价命令。
+- **命令集只有一份定义**：CI 直接调用 `make check-repository / check-docs / check-docs-diff / check-compose / check / lint-py / lint-web / check-format / build-web / migrate-test / test / evals-agent-replay`，与推送前校验完全一致；新增步骤先加 Makefile 目标，不允许在 workflow 里手写等价命令。
 - **测试模式固定独立库**：`config/test.env` 的 DSN 必须指向 `/ecom_test`，端口与 CI 服务映射一致（`15432`）；用例若切 production 模式必须自行注入 DSN，不得依赖宿主恰好存在某个变量。
 - **推送后必须跟进结论**：推送后用 `gh run list --limit 1` 取 run id，`gh run watch <id> --exit-status` 等到变绿才算完成；失败必须贴出失败步骤与真实报错原文再修，不得重跑碰运气。
 - **本地不复刻远端环境**：需要干净依赖、独立测试库或真实容器的验证一律交给 GitHub CI；本地只跑第 1-4 类快检，避免重复搭建环境拖慢节奏。

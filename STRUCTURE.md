@@ -23,7 +23,7 @@
 | `migrations/` | Alembic 环境 |
 | `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns` → `004_drop_legacy_runtime_artifacts` → `005_production_rag_and_memory` → `006_bi_job_kind` → `007_enterprise_knowledge_governance` → `008_semantic_cache_production_indexes`） |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
-| `scripts/` | 部署、数据管理、评测数据集契约校验（`validate_eval_datasets.py`）、构建与运维；不含评估逻辑 |
+| `scripts/` | 部署、数据管理、评测数据集契约校验（`validate_eval_datasets.py`）、公开文档与同步门禁（`check_docs.py`）、构建与运维；不含评估逻辑 |
 | `src/` | Python 源码根目录 |
 | `src/taozhi/` | 淘智 (TaoZhi) 智能体工程核心根包 |
 | `src/taozhi/domain/` | 领域层：核心实体、权限规则、口令策略、注入防线、排序切片与数学/引文校验（零外部框架） |
@@ -78,7 +78,7 @@
 
 ## 根文件
 
-README.md 提供项目入口和文档索引，CONTRIBUTING.md 提供开发与提交规范。LICENSE 声明项目采用 AGPL-3.0。Makefile 提供维护命令，Dockerfile 定义构建目标，Compose 文件描述应用及中间件拓扑。Alembic 管理表结构版本，依赖锁文件用于复现验证。代码、格式和提交消息由 ESLint、Prettier、Commitlint 及仓库检查脚本验证。[部署手册](documentation/deployment/) · [GitHub CI](.github/workflows/ci.yml)
+README.md 提供项目入口和文档索引，CONTRIBUTING.md 提供开发与提交规范。LICENSE 声明项目采用 AGPL-3.0。Makefile 提供维护命令，Dockerfile 定义构建目标，Compose 文件描述应用及中间件拓扑。Alembic 管理表结构版本，依赖锁文件用于复现验证。代码、格式、公开文档同步和提交消息由 Ruff、ESLint、Prettier、Commitlint 及仓库/文档检查脚本验证。[部署手册](documentation/deployment/) · [GitHub CI](.github/workflows/ci.yml)
 
 AGENTS.md 是维护者的协作约定，随仓库版本化；本机个人学习文档放在已被整体忽略的 docs 私有子目录，公开文档不链接私有目录。`config/test.env` 是本地与远端 CI 共用的测试环境定义，库里只有模式、租户与免密连接串，口令由宿主的 `PGPASSWORD` 注入。
 

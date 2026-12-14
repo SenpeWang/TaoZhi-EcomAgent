@@ -20,14 +20,20 @@ ESLint Flat Config 组合 JavaScript、Vue 3 与 TypeScript 推荐规则，eslin
 具名业务函数和导出函数必须有中文 JSDoc；有输入、返回值或异常时解释含义。会话、CSRF、API、权限、文档、任务与审核必须说明拒绝路径及边界，不写照抄代码的注释。Python 关键业务用中文 docstring 和类型注解。禁止使用 any 隐去不确定响应、全局关闭 lint 规则或忽略权限失败；网络数据先以 unknown 接收并在边界校验，再进入接口类型。
 
 ~~~bash
-make lint-web         # ESLint、组件文件名和格式检查
-make format-web       # 显式整理前端；不自动暂存
-make check-format     # 仅格式检查
-make check-commits    # origin/main..HEAD 的提交信息与内容
+make lint-web               # ESLint、组件文件名和格式检查
+make format-web             # 显式整理前端；不自动暂存
+make check-format           # 仅格式检查
+make lint-py                # Python Ruff 规范与格式检查
+make check                  # Python 编译、注释策略与公开文档检查
+make check-docs             # 公开文档相对链接、反引号路径与已删除层禁引
+make check-docs-diff        # 校验增量提交源码目录的零豁免文档同步
+make check-docs-working-tree # 校验本地未提交源码目录的零豁免文档同步
+make check-compose          # 校验基础、生产隔离与 GPU 三套 Compose 配置
+make check-commits          # origin/main..HEAD 的提交信息与内容
 make check-commits COMMIT_BASE=<基准提交> COMMIT_HEAD=HEAD
-make test             # 共享测试环境 config/test.env 的离线回归
-make migrate-test     # 把测试库迁移到最新版本
-make build-web        # 类型检查、生产构建与原子切换
+make test                   # 共享测试环境 config/test.env 的离线回归
+make migrate-test           # 把测试库迁移到最新版本
+make build-web              # 类型检查、生产构建与原子切换
 ~~~
 
 缺少 Node 或前端依赖时明确失败。钩子不会联网安装、格式化、自动暂存或 stash；请自行修复后选择需要提交的文件。
@@ -102,8 +108,8 @@ tests/
 维护者在向远程仓库推送任何改动时，必须严格执行以下工作流：
 
 1. **本地快检四类全部通过（必要前提）**：
-   - 仓库边界：`make check-repository`；
-   - 语法与规范：`make check`、`make lint-web check-format`；
+   - 仓库边界与文档：`make check-repository`、`make check-docs`、`make check-docs-working-tree`、`make check-compose`；
+   - 语法与规范：`make check`、`make lint-py`、`make lint-web check-format`；
    - 生产构建：`make build-web`；
    - 配置契约：`ECOM_MODE=test .venv/bin/python -m pytest tests/test_test_environment.py -q`。
    全量回归不在本地复刻：`make migrate-test`、`make test`、`make evals-agent-replay`、`make check-commits` 由 GitHub Actions 在干净容器与独立 `ecom_test` 库执行。
@@ -149,7 +155,7 @@ git ls-remote origin refs/heads/main
 - pre-commit：先检查 **完整 Git 索引** 的公开边界，再从 Git blob 导出暂存快照，对该快照执行组件、ESLint 与 Prettier；最后检查暂存 diff 空白。未暂存修复不参与结果。临时目录成功和失败均清理。
 - commit-msg：检查消息中的秘密与 Conventional Commits，不回显原始标题、正文或秘密。
 - pre-push：限定目标仓库，逐次检查全部新增提交的文件树、目录、秘密、提交消息及前端快照。中间提交的资料或密钥即使最后删除也拒绝。
-- CI：由 main 的 push 触发，四个并行作业分别执行前端规范与生产构建、仓检与提交规范、Python 语法与 Agent 合成轨迹回放、测试库迁移与离线回归；全部经 Makefile 目标与本地同源，测试环境取自 `config/test.env`、口令由 `PGPASSWORD` 注入，不调用付费模型、不读取真实资料、不自动部署。
+- CI：由 main 的 push 与 pull_request 触发，四个并行作业分别执行仓检/文档同步零豁免强门禁/Compose 校验与提交规范、前端规范与生产构建、Python 语法/Ruff 检查与 Agent 合成轨迹回放、测试库迁移与离线回归；全部经 Makefile 目标与本地同源，测试环境取自 `config/test.env`、口令由 `PGPASSWORD` 注入，不调用付费模型、不读取真实资料、不自动部署。
 - 提交消息按数据和文件参数处理，不拼入 shell。CI 最小权限 contents: read；动作固定提交。
 - 每份克隆须 make install-hooks，Git 不会自动启用仓库钩子。文档与 CI 不能替代 GitHub 服务端保护设置；只有实际配置才可宣称强制启用。本期保持已有仓库设置。
 

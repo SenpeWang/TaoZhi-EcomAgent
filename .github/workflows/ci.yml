@@ -27,6 +27,10 @@ jobs:
           persist-credentials: false
       - name: 公开内容与目录检查
         run: make check-repository
+      - name: 公开文档链接与路径检查
+        run: make check-docs
+      - name: Compose 拓扑校验
+        run: make check-compose
       - name: Node 环境
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -45,6 +49,7 @@ jobs:
             CHECK_BASE="$(git merge-base origin/main "$CHECK_HEAD")"
           fi
           make check-commits COMMIT_BASE="$CHECK_BASE" COMMIT_HEAD="$CHECK_HEAD"
+          make check-docs-diff DIFF_BASE="$CHECK_BASE" DIFF_HEAD="$CHECK_HEAD"
 
   frontend_checks:
     name: 前端规范与生产构建
@@ -85,9 +90,13 @@ jobs:
           cache: pip
           cache-dependency-path: requirements.lock.txt
       - name: 安装锁定后端依赖
-        run: python -m pip install -r requirements.lock.txt
-      - name: Python 语法检查
+        run: |
+          python -m pip install -r requirements.lock.txt
+          python -m pip install --no-deps ruff==0.17.7
+      - name: Python 语法与文档检查
         run: make check
+      - name: Python 代码风格与格式检查
+        run: make lint-py
       - name: Agent 合成轨迹回归
         run: make evals-agent-replay
 

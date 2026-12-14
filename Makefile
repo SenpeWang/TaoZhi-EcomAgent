@@ -14,16 +14,21 @@ TEST_ENV := ECOM_MODE=test PYTHONPATH=$(PROJECT_ROOT)/src
 COMPOSE := docker compose
 COMPOSE_BUILD_ENV := $(shell docker buildx version >/dev/null 2>&1 && echo "" || echo "COMPOSE_BAKE=false")
 
-.PHONY: help start start-prod rebuild rebuild-prod stop status logs check-compose reindex test migrate-test import-corpus check build-web clean install-hooks check-repository lint-web format-web check-format format-py lint-py check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
+.PHONY: help start start-prod rebuild rebuild-prod stop status logs check-compose reindex test migrate-test import-corpus check build-web clean install-hooks check-repository check-docs check-docs-diff check-docs-working-tree lint-web format-web check-format format-py lint-py check-commits evals-tests evals-quick evals-full evals-baseline evals-agent evals-agent-replay evals-agent-publish evals-publish evals-sync evals-pipeline evals-follow evals-center-register evals-center-publish evals-center-check evals-center-purge
 
 GIT_SHA ?= $(shell git rev-parse HEAD 2>/dev/null)
 COMMIT_BASE ?= origin/main
 COMMIT_HEAD ?= HEAD
+DIFF_BASE ?= origin/main
+DIFF_HEAD ?= HEAD
 
 help:
 	@echo "make lint-web / format-web / check-format 前端检查与格式整理"
 	@echo "make lint-py / format-py 后端 Python 代码风格检查与格式化（Ruff）"
 	@echo "make check-commits  检查指定基准到 HEAD 的新增提交"
+	@echo "make check-docs     检查公开文档相对链接、反引号路径与已删除层禁引"
+	@echo "make check-docs-diff 检查 DIFF_BASE..DIFF_HEAD 源码目录变更的零豁免文档同步"
+	@echo "make check-docs-working-tree 检查当前未提交源码变更的零豁免文档同步"
 	@echo "make install-hooks  启用 Git 提交和推送检查"
 	@echo "make check-repository 检查已提交公开文件和目录登记"
 	@echo "make start          启动 Docker Compose 服务"
@@ -71,9 +76,9 @@ rebuild-prod:
 	GIT_SHA=$(GIT_SHA) $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml up -d --no-build --force-recreate migrate api worker
 
 check-compose:
-	$(COMPOSE) config --quiet
-	$(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml config --quiet
-	$(COMPOSE) -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+	ECOM_PG_PASSWORD=$${ECOM_PG_PASSWORD:-ci-placeholder} ECOM_MINIO_ACCESS_KEY=$${ECOM_MINIO_ACCESS_KEY:-ci-placeholder} ECOM_MINIO_SECRET_KEY=$${ECOM_MINIO_SECRET_KEY:-ci-placeholder} $(COMPOSE) config --quiet
+	ECOM_PG_PASSWORD=$${ECOM_PG_PASSWORD:-ci-placeholder} ECOM_MINIO_ACCESS_KEY=$${ECOM_MINIO_ACCESS_KEY:-ci-placeholder} ECOM_MINIO_SECRET_KEY=$${ECOM_MINIO_SECRET_KEY:-ci-placeholder} $(COMPOSE) -f docker-compose.yml -f docker-compose.prod.yml config --quiet
+	ECOM_PG_PASSWORD=$${ECOM_PG_PASSWORD:-ci-placeholder} ECOM_MINIO_ACCESS_KEY=$${ECOM_MINIO_ACCESS_KEY:-ci-placeholder} ECOM_MINIO_SECRET_KEY=$${ECOM_MINIO_SECRET_KEY:-ci-placeholder} $(COMPOSE) -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
 
 reindex:
 	$(COMPOSE) exec -T -e ECOM_ES_ENABLED=false api python scripts/import_corpus.py --purge $(IMPORT_ARGS)
@@ -101,6 +106,7 @@ import-corpus:
 check:
 	$(PYTHON) -m compileall -q src scripts migrations tests
 	python3 scripts/check_comments.py
+	python3 scripts/check_docs.py
 
 build-web:
 	cd web && npm run build
@@ -114,6 +120,15 @@ install-hooks:
 
 check-repository:
 	python3 scripts/check_repository.py --tracked
+
+check-docs:
+	python3 scripts/check_docs.py
+
+check-docs-diff:
+	python3 scripts/check_docs.py --diff "$(DIFF_BASE)" "$(DIFF_HEAD)" --strict
+
+check-docs-working-tree:
+	python3 scripts/check_docs.py --working-tree --strict
 
 lint-web:
 	python3 scripts/check_development.py lint

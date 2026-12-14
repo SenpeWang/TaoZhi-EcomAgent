@@ -15,6 +15,7 @@
 | `embedding_server.py` | 本地向量推理服务，供 embedding 容器调用 |
 | `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件与向量服务可用后再启动目标进程 |
 | `check_repository.py` | 敏感文件、秘密、`STRUCTURE.md` 目录登记及全目录 `README.md` / `AGENTS.md` 文档门禁检查 |
+| `check_docs.py` | 公开文档相对链接、反引号源码路径存活性、已删除层禁引与 `--diff` / `--working-tree` 零豁免文档同步检查 |
 | `check_comments.py` | 仓库注释策略检查（仅允许规范 docstring / JSDoc 与脚本 shebang） |
 | `architecture_metrics.py` | 分层依赖、服务定位器与接口/适配器规模架构度量 |
 | `check_development.py` | 前端规范、暂存快照与提交信息校验 |
