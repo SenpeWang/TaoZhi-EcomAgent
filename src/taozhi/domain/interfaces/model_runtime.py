@@ -16,6 +16,10 @@ class ModelTier(str, Enum):
     STRONG = "strong"
     VISION = "vision"
 
+    def __str__(self) -> str:
+        """返回原始字符串枚举值。"""
+        return str(self.value)
+
 
 @runtime_checkable
 class ModelClient(Protocol):

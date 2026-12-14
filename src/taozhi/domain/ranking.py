@@ -311,6 +311,13 @@ def version_tuple(title: str, text: str) -> tuple:
     return (max(versions, default=()), max(dates) if dates else "")
 
 
+def _recency_key(ver: tuple) -> tuple:
+    """统一版本元组与生效日期的比较口径，确保纯日期新版本不被旧版本号压制。"""
+    versions, date_str = ver
+    padded = (versions + (0, 0, 0))[:3] if versions else ()
+    return (date_str or "", padded)
+
+
 def apply_recency_tiebreak(
     query: str, ranked: list, chunks: list, allowed: dict, boost: float
 ) -> list:
@@ -326,16 +333,18 @@ def apply_recency_tiebreak(
             continue
         ver = version_tuple(title, c["text"])
         if ver != ((), ""):
-            families.setdefault(base, {})[c["document_id"]] = ver
+            prev = families.setdefault(base, {}).get(c["document_id"])
+            if prev is None or _recency_key(ver) > _recency_key(prev):
+                families[base][c["document_id"]] = ver
 
     multi_ver_docs: dict[str, float] = {}
     for _, doc_vers in families.items():
         unique_vers = set(doc_vers.values())
         if len(unique_vers) < 2:
             continue
-        latest = max(unique_vers)
+        latest_key = max(_recency_key(v) for v in unique_vers)
         for did, v in doc_vers.items():
-            multi_ver_docs[did] = boost if v == latest else -boost
+            multi_ver_docs[did] = boost if _recency_key(v) == latest_key else -boost
 
     if not multi_ver_docs:
         return ranked
@@ -375,30 +384,37 @@ def apply_entity_diversity(
     selected = []
     selected_indices = set()
     per_doc: dict[str, int] = {}
-    for ent in entities:
-        ent_u = ent.upper()
-        picked = False
-        for title_only in (True, False):
-            for idx, score in ranked:
-                if idx in selected_indices:
-                    continue
-                c = chunks[int(idx)]
-                did = c["document_id"]
-                if did not in allowed or per_doc.get(did, 0) >= max_per_doc:
-                    continue
-                title_u = chunk_title(c, allowed).upper()
-                matched = (
-                    ent_u in title_u if title_only else ent_u in f"{title_u}\n{c['text']}".upper()
-                )
-                if matched:
-                    selected.append((idx, score))
-                    selected_indices.add(idx)
-                    per_doc[did] = per_doc.get(did, 0) + 1
-                    picked = True
-                    break
-            if picked:
+    max_selected = min(limit, len(entities) * entity_quota)
+    for round_idx in range(entity_quota):
+        del round_idx
+        for ent in entities:
+            if len(selected) >= max_selected:
                 break
-        if len(selected) >= min(limit, len(entities) * entity_quota):
+            ent_u = ent.upper()
+            picked = False
+            for title_only in (True, False):
+                for idx, score in ranked:
+                    if idx in selected_indices:
+                        continue
+                    c = chunks[int(idx)]
+                    did = c["document_id"]
+                    if did not in allowed or per_doc.get(did, 0) >= max_per_doc:
+                        continue
+                    title_u = chunk_title(c, allowed).upper()
+                    matched = (
+                        ent_u in title_u
+                        if title_only
+                        else ent_u in f"{title_u}\n{c['text']}".upper()
+                    )
+                    if matched:
+                        selected.append((idx, score))
+                        selected_indices.add(idx)
+                        per_doc[did] = per_doc.get(did, 0) + 1
+                        picked = True
+                        break
+                if picked:
+                    break
+        if len(selected) >= max_selected:
             break
 
     for item in ranked:

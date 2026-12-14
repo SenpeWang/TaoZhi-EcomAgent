@@ -76,16 +76,26 @@ class StopReason(str, Enum):
     CANCELLED = "cancelled"
     TIMEOUT = "timeout"
     MAX_TURNS = "max_turns"
+    ERROR = "error"
+
+    def __str__(self) -> str:
+        """返回原始字符串枚举值。"""
+        return str(self.value)
 
 
 class ResearchStatus(str, Enum):
-    """调研任务的运行状态；只保留进行中、报告合成与三个终态。"""
+    """调研任务的运行状态。"""
 
     RUNNING = "RUNNING"
     REPORTING = "REPORTING"
     COMPLETED = "COMPLETED"
     CANCELLED = "CANCELLED"
     TIMEOUT = "TIMEOUT"
+    ERROR = "ERROR"
+
+    def __str__(self) -> str:
+        """返回原始字符串枚举值。"""
+        return str(self.value)
 
 
 class AgentRunState(str, Enum):
@@ -98,6 +108,10 @@ class AgentRunState(str, Enum):
     COMPLETED = "COMPLETED"
     PARTIAL_OR_FAILED = "PARTIAL_OR_FAILED"
 
+    def __str__(self) -> str:
+        """返回原始字符串枚举值。"""
+        return str(self.value)
+
 
 class ToolCaller(str, Enum):
     """工具调用者身份；能力策略按调用者而不是按固定角色绑定工具。"""
@@ -106,6 +120,10 @@ class ToolCaller(str, Enum):
     QUICK_ANSWER = "quick_answer"
     RESEARCH_WORKER = "research_worker"
     SYNTHESIZER = "synthesizer"
+
+    def __str__(self) -> str:
+        """返回原始字符串枚举值。"""
+        return str(self.value)
 
 
 @dataclass(frozen=True)
@@ -199,7 +217,7 @@ def classify_research_scope(
     needs_internal_docs = has_doc or bool(_INTERNAL_DOC_PATTERN.search(combined))
     needs_internal_data = bool(_INTERNAL_DATA_PATTERN.search(combined))
 
-    if has_doc and explicit_doc_only:
+    if explicit_doc_only:
         allowed = DOC_TOOLS + UTILITY_TOOLS
         forbidden = SOURCE_TOOLS + INTERNAL_DATA_TOOLS
     elif has_doc and not needs_sourcing and not needs_web:
@@ -290,8 +308,10 @@ def authorize_subagent_tasks(
 
     for idx, task in enumerate(proposed):
         tid = (task.task_id or f"sub_{idx + 1}").strip()
-        if tid in seen_ids:
-            tid = f"{tid}_{idx + 1}"
+        suffix = idx + 1
+        while tid in seen_ids:
+            tid = f"{(task.task_id or f'sub_{idx + 1}').strip()}_{suffix}"
+            suffix += 1
         seen_ids.add(tid)
         goal = (task.goal or "收集与品类相关的客观市场事实").strip()
         queries = tuple(q.strip() for q in task.seed_queries if q and q.strip())

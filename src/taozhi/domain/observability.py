@@ -2,31 +2,39 @@
 
 from __future__ import annotations
 
-import os
+import math
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 _lock = threading.RLock()
 _counters: dict[str, float] = {}
 _timers: dict[str, list[float]] = {}
 
-_PRICE_PER_1K = {"fast": 0.0004, "strong": 0.006, "vision": 0.003}
+_DEFAULT_PRICES = {"fast": 0.0004, "strong": 0.006, "vision": 0.003}
+_PRICE_PER_1K: dict[str, float] = dict(_DEFAULT_PRICES)
+
+
+def configure_pricing(prices: Mapping[str, float]) -> None:
+    """由运行时配置层注入各模型层级的 1K Token 美元单价。"""
+    with _lock:
+        for tier, raw in prices.items():
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if math.isfinite(val) and val >= 0.0:
+                _PRICE_PER_1K[str(tier).lower()] = val
 
 
 def price_per_1k(tier: str) -> float:
-    """获取指定 tier 的每 1K token 单价，优先读环境变量，未设则用唯一基准表。"""
-    key = f"ECOM_LLM_PRICE_{str(tier).upper()}_1K"
-    raw = os.getenv(key, "").strip()
-    if raw:
-        try:
-            return max(0.0, float(raw))
-        except ValueError:
-            pass
-    return _PRICE_PER_1K.get(tier, 0.0)
+    """获取指定 tier 的每 1K Token 单价（美元）。"""
+    key = str(getattr(tier, "value", tier) or "").strip().lower()
+    with _lock:
+        return _PRICE_PER_1K.get(key, 0.0)
 
 
 def estimate_cost_usd(tier: str, prompt_tokens: int, completion_tokens: int) -> float:
@@ -48,6 +56,9 @@ class UsageAccumulator:
     failovers: int = 0
     json_parse_attempts: int = 0
     json_retries: int = 0
+    _lock: threading.Lock = field(
+        default_factory=threading.Lock, init=False, repr=False, compare=False
+    )
 
     def add_call(
         self,
@@ -62,38 +73,42 @@ class UsageAccumulator:
         ct = max(0, int(completion_tokens or 0))
         tot = pt + ct
         cost = estimate_cost_usd(tier, pt, ct)
-        self.prompt_tokens += pt
-        self.completion_tokens += ct
-        self.total_tokens += tot
-        self.cost_usd += cost
-        self.llm_attempts += 1
-        if failover:
-            self.failovers += 1
+        with self._lock:
+            self.prompt_tokens += pt
+            self.completion_tokens += ct
+            self.total_tokens += tot
+            self.cost_usd += cost
+            self.llm_attempts += 1
+            if failover:
+                self.failovers += 1
 
     def add_error(self) -> None:
         """累计一次大模型调用失败计数。"""
-        self.llm_attempts += 1
-        self.llm_errors += 1
+        with self._lock:
+            self.llm_attempts += 1
+            self.llm_errors += 1
 
     def add_json_attempt(self, *, is_retry: bool = False) -> None:
         """累计结构化 JSON 解析尝试及重试次数。"""
-        self.json_parse_attempts += 1
-        if is_retry:
-            self.json_retries += 1
+        with self._lock:
+            self.json_parse_attempts += 1
+            if is_retry:
+                self.json_retries += 1
 
     def to_dict(self) -> dict[str, Any]:
         """导出可序列化的 Token 与重试统计字典。"""
-        return {
-            "prompt_tokens": int(self.prompt_tokens),
-            "completion_tokens": int(self.completion_tokens),
-            "total_tokens": int(self.total_tokens),
-            "cost_usd": round(float(self.cost_usd), 6),
-            "llm_attempts": int(self.llm_attempts),
-            "llm_errors": int(self.llm_errors),
-            "failovers": int(self.failovers),
-            "json_parse_attempts": int(self.json_parse_attempts),
-            "json_retries": int(self.json_retries),
-        }
+        with self._lock:
+            return {
+                "prompt_tokens": int(self.prompt_tokens),
+                "completion_tokens": int(self.completion_tokens),
+                "total_tokens": int(self.total_tokens),
+                "cost_usd": round(float(self.cost_usd), 6),
+                "llm_attempts": int(self.llm_attempts),
+                "llm_errors": int(self.llm_errors),
+                "failovers": int(self.failovers),
+                "json_parse_attempts": int(self.json_parse_attempts),
+                "json_retries": int(self.json_retries),
+            }
 
 
 _ACTIVE_USAGE: ContextVar[UsageAccumulator | None] = ContextVar("taozhi_active_usage", default=None)
@@ -123,9 +138,12 @@ def inc(name: str, value: float = 1.0) -> None:
 
 def observe(name: str, seconds: float) -> None:
     """记录耗时观测样本（保留最近 2000 条）。"""
+    val = float(seconds)
+    if not math.isfinite(val) or val < 0.0:
+        val = 0.0
     with _lock:
         values = _timers.setdefault(name, [])
-        values.append(seconds)
+        values.append(val)
         if len(values) > 2000:
             del values[:-2000]
 
@@ -138,35 +156,54 @@ def record_llm_call(
     *,
     failover: bool = False,
 ) -> None:
-    """记录一次大模型调用的延迟、Token 消耗与容灾切换指标。"""
-    inc(f"llm.calls.{tier}")
-    inc("llm.calls.total")
-    inc(f"llm.tokens.prompt.{tier}", prompt_tokens)
-    inc(f"llm.tokens.completion.{tier}", completion_tokens)
-    if failover:
-        inc("llm.failovers.total")
-    observe(f"llm.latency.{tier}", seconds)
+    """原子记录一次大模型调用的延迟、Token 消耗与容灾切换指标。"""
+    tier_key = str(getattr(tier, "value", tier) or "fast").strip().lower()
+    pt = max(0, int(prompt_tokens or 0))
+    ct = max(0, int(completion_tokens or 0))
+    sec = (
+        float(seconds)
+        if math.isfinite(float(seconds or 0.0)) and float(seconds or 0.0) >= 0.0
+        else 0.0
+    )
+    with _lock:
+        _counters[f"llm.calls.{tier_key}"] = _counters.get(f"llm.calls.{tier_key}", 0.0) + 1.0
+        _counters["llm.calls.total"] = _counters.get("llm.calls.total", 0.0) + 1.0
+        _counters[f"llm.tokens.prompt.{tier_key}"] = (
+            _counters.get(f"llm.tokens.prompt.{tier_key}", 0.0) + pt
+        )
+        _counters[f"llm.tokens.completion.{tier_key}"] = (
+            _counters.get(f"llm.tokens.completion.{tier_key}", 0.0) + ct
+        )
+        if failover:
+            _counters["llm.failovers.total"] = _counters.get("llm.failovers.total", 0.0) + 1.0
+        values = _timers.setdefault(f"llm.latency.{tier_key}", [])
+        values.append(sec)
+        if len(values) > 2000:
+            del values[:-2000]
     acc = _ACTIVE_USAGE.get()
     if acc is not None:
-        acc.add_call(tier, prompt_tokens, completion_tokens, failover=failover)
+        acc.add_call(tier_key, pt, ct, failover=failover)
 
 
 def record_llm_error(tier: str) -> None:
     """记录一次大模型调用异常计数。"""
-    inc(f"llm.errors.{tier}")
-    inc("llm.errors.total")
+    tier_key = str(getattr(tier, "value", tier) or "fast").strip().lower()
+    with _lock:
+        _counters[f"llm.errors.{tier_key}"] = _counters.get(f"llm.errors.{tier_key}", 0.0) + 1.0
+        _counters["llm.errors.total"] = _counters.get("llm.errors.total", 0.0) + 1.0
     acc = _ACTIVE_USAGE.get()
     if acc is not None:
         acc.add_error()
 
 
 def percentile(name: str, p: float = 0.95) -> float:
-    """计算指定耗时指标的分位数（默认 P95）。"""
+    """计算指定耗时指标的分位数（默认 P95，p 自动钳位至 [0.0, 1.0]）。"""
+    clamped = max(0.0, min(1.0, float(p)))
     with _lock:
         values = sorted(_timers.get(name, []))
     if not values:
         return 0.0
-    idx = min(len(values) - 1, int(round((len(values) - 1) * p)))
+    idx = min(len(values) - 1, max(0, int(round((len(values) - 1) * clamped))))
     return values[idx]
 
 
@@ -191,15 +228,12 @@ def snapshot() -> dict[str, float]:
 
 
 def token_usage() -> dict[str, float]:
-    """累计 token 用量与估算成本（美元），口径与 _PRICE_PER_1K 同源。
-
-    评测与成本看板都必须读这里，禁止各自按自己的单价重算——
-    否则同一批调用会算出两个成本。缺失 tier 的用量按 0 计，不编造。
-    """
+    """累计 Token 用量与估算成本（美元），口径与 _PRICE_PER_1K 同源。"""
     with _lock:
         counters = dict(_counters)
+        tiers = list(_PRICE_PER_1K)
     prompt = comp = cost = 0.0
-    for tier in _PRICE_PER_1K:
+    for tier in tiers:
         p_tok = counters.get(f"llm.tokens.prompt.{tier}", 0.0)
         c_tok = counters.get(f"llm.tokens.completion.{tier}", 0.0)
         prompt += p_tok
@@ -218,3 +252,5 @@ def reset() -> None:
     with _lock:
         _counters.clear()
         _timers.clear()
+        _PRICE_PER_1K.clear()
+        _PRICE_PER_1K.update(_DEFAULT_PRICES)

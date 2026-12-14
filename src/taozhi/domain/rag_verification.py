@@ -23,10 +23,25 @@ RetrievalDecision = Literal[
     "no_finance_evidence",
 ]
 
-_NUM_RE = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
+_NUM_RE = re.compile(
+    r"(?:USD|RMB|CNY|EUR|GBP|HKD|JPY)\s*(\d+(?:\.\d+)?)|(?<![A-Za-z])(\d+(?:\.\d+)?)", re.I
+)
+_PLAIN_NUM_RE = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
+_THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
+_DATE_TAIL_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\s*$")
 _RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)")
 _VOLT_AMP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[Vv]\s*(\d+(?:\.\d+)?)\s*[Aa]")
-_ARITH_UNIT_RE = re.compile(r"(?:个工作日|工作日|小时|元|块|折|成|天|台|件|%|W|w|g)")
+_ARITH_UNIT_RE = re.compile(r"(?:个工作日|工作日|小时|元|块|天|台|件|W|w|g)")
+_PCT_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
+_ZHE_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[折成]")
+_CN_DAYS = (
+    ("三十天", "30天"),
+    ("十五天", "15天"),
+    ("十天", "10天"),
+    ("七天", "7天"),
+    ("五天", "5天"),
+    ("三天", "3天"),
+)
 _FINANCE_TERMS = re.compile("财务|经营|成本|毛利|利润|收入|结算|分摊|账期|补贴|对账|底价")
 _PHONE_MODEL = re.compile(
     r"(?:iphone|ipad|galaxy\s*[as]?|pixel|mate|pura|redmi|小米)\s*\d+(?:\s*(?:pro\s*max|pro\+?|plus|ultra|max|mini|se))?(?![a-z0-9])",
@@ -251,7 +266,10 @@ def missing_models(question: str, evidence: list[dict], findings: list[dict]) ->
     if len(requested) < 2:
         return []
     for finding in findings:
-        source = evidence[finding["evidence_index"]]
+        index = finding.get("evidence_index")
+        if not isinstance(index, int) or not 0 <= index < len(evidence):
+            continue
+        source = evidence[index]
         requested.difference_update(
             _applicable_models(finding["claim"], source["quote"], source["title"])
         )
@@ -322,7 +340,9 @@ def _comparable_facts(document: str, title: str, document_id: str):
                 )
             )
             if label == "无理由退货":
-                unit = (match["window"] or "").replace("七天", "7天").replace("十五天", "15天")
+                unit = match["window"] or ""
+                for cn_day, arabic_day in _CN_DAYS:
+                    unit = unit.replace(cn_day, arabic_day)
                 value = not match["decision"].startswith("不")
             else:
                 unit, multiplier = _UNITS[match["unit"].lower()]
@@ -429,7 +449,9 @@ def cited_paragraphs(
     for position, finding in enumerate(findings):
         claim = finding["claim"]
         separator = "\n\n" if position else ""
-        index = finding["evidence_index"]
+        index = finding.get("evidence_index")
+        if not isinstance(index, int) or not 0 <= index < len(evidence):
+            continue
         title = str(evidence[index].get("title") or "").strip()
         citation = (
             f"（来源：《{title}》）[{index + 1}]"
@@ -492,17 +514,26 @@ def _eval_arith_ast(node: ast.AST, grounded_vals: set[float]) -> float | None:
     return None
 
 
+def _extract_numbers(text: str) -> list[str]:
+    """提取数字字面量（归一化千分位逗号，兼容 USD/RMB 等货币前缀）。"""
+    normalized = _THOUSANDS_RE.sub("", text or "")
+    return [g1 or g2 for g1, g2 in _NUM_RE.findall(normalized)]
+
+
 def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") -> bool:
     """数字与算式只在当前引用范围内核验，问题中的数字仅能用作运算输入。"""
-    claim_nums = _NUM_RE.findall(claim)
+    clean_claim = _THOUSANDS_RE.sub("", claim or "")
+    clean_doc = _THOUSANDS_RE.sub("", allowed_doc_text or "")
+    clean_question = _THOUSANDS_RE.sub("", question or "")
+    claim_nums = _extract_numbers(clean_claim)
     if not claim_nums:
         return True
-    src_tokens = set(_NUM_RE.findall(allowed_doc_text))
+    src_tokens = set(_extract_numbers(clean_doc))
     grounded_vals = {float(x) for x in src_tokens}
-    for v_s, a_s in _VOLT_AMP_RE.findall(allowed_doc_text):
+    for v_s, a_s in _VOLT_AMP_RE.findall(clean_doc):
         v_val, a_val = float(v_s), float(a_s)
         grounded_vals.update({v_val, a_val, v_val * a_val})
-    for a_s, b_s in _RATIO_RE.findall(allowed_doc_text):
+    for a_s, b_s in _RATIO_RE.findall(clean_doc):
         a_val, b_val = float(a_s), float(b_s)
         total = a_val + b_val
         if total > 0:
@@ -517,14 +548,23 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
                     100.0 * b_val / total,
                 }
             )
-    pure_formula = _FORMULA.fullmatch(claim) is not None
-    eq_parts = re.split(r"[=＝]", claim)
+    pure_formula = _FORMULA.fullmatch(clean_claim) is not None
+    eq_parts = re.split(r"[=＝]", clean_claim)
     for idx in range(len(eq_parts) - 1):
         lhs_raw = eq_parts[idx]
+        if _DATE_TAIL_RE.search(lhs_raw):
+            continue
         m_rhs = re.match(r"\s*(\d+(?:\.\d+)?)", eq_parts[idx + 1])
         if not m_rhs:
             continue
         expr = lhs_raw.replace("×", "*").replace("÷", "/").replace("（", "(").replace("）", ")")
+        extra_factors: set[float] = set()
+        if _PCT_TOKEN_RE.search(expr):
+            expr = _PCT_TOKEN_RE.sub(r"(\1*0.01)", expr)
+            extra_factors.add(0.01)
+        if _ZHE_TOKEN_RE.search(expr):
+            expr = _ZHE_TOKEN_RE.sub(r"(\1*0.1)", expr)
+            extra_factors.add(0.1)
         expr = "".join(_ARITH_UNIT_RE.sub("", expr).split())
         if not pure_formula:
             m_tail = re.search(r"([(\d][0-9+\-*/().]*)$", expr)
@@ -537,18 +577,18 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
             tree = ast.parse(expr, mode="eval")
         except (SyntaxError, ValueError, RecursionError):
             return False
-        operands = {float(tok) for tok in _NUM_RE.findall(expr)}
+        operands = {float(tok) for tok in _PLAIN_NUM_RE.findall(expr)} - extra_factors
         if not operands.intersection(grounded_vals):
             return False
-        val = _eval_arith_ast(
-            tree, grounded_vals | {float(tok) for tok in _NUM_RE.findall(question)}
-        )
+        q_nums = {float(tok) for tok in _extract_numbers(clean_question)}
+        val = _eval_arith_ast(tree, grounded_vals | q_nums | extra_factors)
         if val is None:
             return False
         rhs_val = float(m_rhs.group(1))
         if eq_parts[idx + 1][m_rhs.end() :].lstrip().startswith("%"):
             val *= 100.0
-        if not math.isfinite(val) or not math.isfinite(rhs_val) or abs(val - rhs_val) >= 1e-6:
+        tolerance = 0.011 if "/" in expr else 1e-4
+        if not math.isfinite(val) or not math.isfinite(rhs_val) or abs(val - rhs_val) >= tolerance:
             return False
         grounded_vals.update(operands)
         grounded_vals.add(rhs_val)

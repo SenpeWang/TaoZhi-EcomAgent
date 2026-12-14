@@ -58,14 +58,21 @@ def load_env(mode: str | None = None) -> dict[str, str]:
     return {key: str(value) for key, value in merged.items() if value is not None}
 
 
-_ENV_FILE = resolve_env_file(os.environ.get("ECOM_MODE", "production"))
+def _parse_bool(raw: str | None, default: bool = False) -> bool:
+    """将环境变量字符串宽松解析为布尔值。"""
+    if raw is None:
+        return default
+    cleaned = str(raw).strip().lower()
+    if not cleaned:
+        return default
+    return cleaned in ("1", "true", "yes")
 
 
 class Settings(BaseSettings):
     """系统级配置。所有字段均可在 .env / 环境变量中覆盖。"""
 
     model_config = SettingsConfigDict(
-        env_file=str(_ENV_FILE) if _ENV_FILE.is_file() else (),
+        env_file=(),
         env_file_encoding="utf-8",
         extra="ignore",
         populate_by_name=True,
@@ -144,6 +151,12 @@ class Settings(BaseSettings):
     amazon_search_key: str = Field(default="", alias="ECOM_AMAZON_SEARCH_KEY")
     fx_api_url: str = Field(default="", alias="ECOM_FX_API_URL")
     ocr_enabled: bool = Field(default=True, alias="ECOM_OCR_ENABLED")
+    memory_dir: str = Field(default="", alias="ECOM_MEMORY_DIR")
+    tracing_enabled: bool = Field(default=True, alias="TAOZHI_TRACING")
+    llm_price_fast_in_1k: float = Field(default=0.002, alias="ECOM_LLM_PRICE_FAST_IN_1K")
+    llm_price_fast_out_1k: float = Field(default=0.006, alias="ECOM_LLM_PRICE_FAST_OUT_1K")
+    llm_price_strong_in_1k: float = Field(default=0.008, alias="ECOM_LLM_PRICE_STRONG_IN_1K")
+    llm_price_strong_out_1k: float = Field(default=0.024, alias="ECOM_LLM_PRICE_STRONG_OUT_1K")
 
     business_api_url: str = ""
     business_api_token: str = ""
@@ -167,7 +180,8 @@ class Settings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
     """读取并缓存全局大模型与科研预算配置实例。"""
-    return Settings()
+    source = resolve_env_file(os.environ.get("ECOM_MODE", "production"))
+    return Settings(_env_file=str(source) if source.is_file() else None)
 
 
 def resolve_setting(attr: str, env_name: str) -> Any:
@@ -176,7 +190,11 @@ def resolve_setting(attr: str, env_name: str) -> Any:
         raw = os.environ[env_name]
         default = getattr(get_settings(), attr)
         if isinstance(default, bool):
-            return raw.strip().lower() in ("1", "true", "yes")
+            return _parse_bool(raw, default)
+        if isinstance(default, int):
+            return int(raw.strip())
+        if isinstance(default, float):
+            return float(raw.strip())
         return raw.strip() if isinstance(default, str) else raw
     return getattr(get_settings(), attr)
 
@@ -213,7 +231,7 @@ class Config:
     max_attempts: int = 3
     max_model_calls: int = 6
     max_pending: int = 50
-    embed_service_url: str = ""
+    embed_service_url: str = "http://127.0.0.1:18555"
     hyde_enabled: bool = True
     minio_enabled: bool = False
     minio_endpoint: str = "127.0.0.1:19000"
@@ -260,6 +278,7 @@ class Config:
     quick_login: bool = False
     quick_login_passwords: bool = False
     quick_login_password: str = ""
+    tracing_enabled: bool = True
 
 
 def resolve_runtime_dir(env_values: dict[str, str | None] | None = None) -> Path:
@@ -301,7 +320,7 @@ def load_config() -> Config:
         RuntimeError: 连接串缺失、模式非法、测试库不在 ecom_test 或连接串内嵌口令时抛出。
     """
     source = resolve_env_file(os.environ.get("ECOM_MODE", "production"))
-    values = {**dotenv_values(source), **os.environ}
+    values = load_env(os.environ.get("ECOM_MODE", "production"))
     mode = values.get("ECOM_MODE", "production")
     dsn_key = "ECOM_TEST_DATABASE_URL" if mode == "test" else "ECOM_DATABASE_URL"
     dsn = values.get(dsn_key, "")
@@ -310,7 +329,7 @@ def load_config() -> Config:
             f"企业数据库或运行环境未配置：缺少 {dsn_key}（仅支持 production / test）"
         )
     if mode == "test":
-        if "/ecom_test" not in dsn:
+        if urlsplit(dsn).path != "/ecom_test":
             raise RuntimeError("测试模式必须连接独立的 ecom_test 数据库，拒绝使用生产库")
         if urlsplit(dsn).password:
             raise RuntimeError("测试库连接串不得内嵌口令，请改用 PGPASSWORD 注入")
@@ -322,7 +341,7 @@ def load_config() -> Config:
     minio_secure = (
         not minio_ep.startswith(("127.0.0.1", "localhost"))
         if minio_secure_raw is None
-        else minio_secure_raw == "true"
+        else _parse_bool(minio_secure_raw, False)
     )
     runtime_dir = resolve_runtime_dir(values)
     return Config(
@@ -330,7 +349,7 @@ def load_config() -> Config:
         mode,
         private,
         values.get("ECOM_TENANT_CODE", DEFAULT_TENANT_CODE),
-        values.get("ECOM_COOKIE_SECURE", "false") == "true",
+        _parse_bool(values.get("ECOM_COOKIE_SECURE"), False),
         task_timeout=int(values.get("ECOM_TASK_TIMEOUT", "600")),
         review_timeout=int(values.get("ECOM_REVIEW_TIMEOUT", "86400")),
         lease_seconds=int(values.get("ECOM_LEASE_SECONDS", "45")),
@@ -338,8 +357,8 @@ def load_config() -> Config:
         max_model_calls=int(values.get("ECOM_MAX_MODEL_CALLS", "6")),
         max_pending=int(values.get("ECOM_MAX_PENDING", "50")),
         embed_service_url=values.get("ECOM_EMBED_SERVICE_URL", "http://127.0.0.1:18555"),
-        hyde_enabled=values.get("ECOM_HYDE_ENABLED", "true") == "true",
-        minio_enabled=values.get("ECOM_MINIO_ENABLED", "false") == "true",
+        hyde_enabled=_parse_bool(values.get("ECOM_HYDE_ENABLED"), True),
+        minio_enabled=_parse_bool(values.get("ECOM_MINIO_ENABLED"), False),
         minio_endpoint=minio_ep,
         minio_access_key=values.get("ECOM_MINIO_ACCESS_KEY", ""),
         minio_secret_key=values.get("ECOM_MINIO_SECRET_KEY", ""),
@@ -349,17 +368,17 @@ def load_config() -> Config:
         presign_ttl=int(values.get("ECOM_PRESIGN_TTL", "600")),
         runtime_dir=runtime_dir,
         env_file=source,
-        kafka_enabled=values.get("ECOM_KAFKA_ENABLED", "false") == "true",
+        kafka_enabled=_parse_bool(values.get("ECOM_KAFKA_ENABLED"), False),
         kafka_brokers=values.get("ECOM_KAFKA_BROKERS", "127.0.0.1:9092"),
         kafka_topic=values.get("ECOM_KAFKA_TOPIC", "ecom.tasks"),
         kafka_partitions=int(values.get("ECOM_KAFKA_PARTITIONS", "6")),
-        es_enabled=values.get("ECOM_ES_ENABLED", "false") == "true",
+        es_enabled=_parse_bool(values.get("ECOM_ES_ENABLED"), False),
         es_url=values.get("ECOM_ES_URL", "http://127.0.0.1:9200"),
         es_index=values.get("ECOM_ES_INDEX", "chunks"),
         es_analyzer=values.get("ECOM_ES_ANALYZER", "ik_max_word"),
         es_search_analyzer=values.get("ECOM_ES_SEARCH_ANALYZER", "ik_smart"),
         ann_max_distance=float(values.get("ECOM_ANN_MAX_DIST", "0.45")),
-        rerank_enabled=values.get("ECOM_RERANK_ENABLED", "true") == "true",
+        rerank_enabled=_parse_bool(values.get("ECOM_RERANK_ENABLED"), True),
         rerank_candidates=int(values.get("ECOM_RERANK_CANDIDATES", "30")),
         rerank_timeout=float(values.get("ECOM_RERANK_TIMEOUT", "20")),
         quote_max_chars=int(values.get("ECOM_QUOTE_MAX_CHARS", "1200")),
@@ -370,7 +389,7 @@ def load_config() -> Config:
         rerank_relative=float(values.get("ECOM_RERANK_RELATIVE", "0.15")),
         chunk_max_tokens=int(values.get("ECOM_CHUNK_MAX_TOKENS", "384")),
         chunk_overlap_tokens=int(values.get("ECOM_CHUNK_OVERLAP_TOKENS", "64")),
-        adaptive_hyde=values.get("ECOM_ADAPTIVE_HYDE", "true") == "true",
+        adaptive_hyde=_parse_bool(values.get("ECOM_ADAPTIVE_HYDE"), True),
         hyde_rerank_threshold=float(values.get("ECOM_HYDE_RERANK_THRESHOLD", "0.65")),
         hyde_max_tokens=int(values.get("ECOM_HYDE_MAX_TOKENS", "220")),
         hyde_passage_chars=int(values.get("ECOM_HYDE_PASSAGE_CHARS", "800")),
@@ -382,7 +401,8 @@ def load_config() -> Config:
         semantic_cache_max_entries=int(values.get("ECOM_SEMANTIC_CACHE_MAX_ENTRIES", "10000")),
         specialist_concurrency=int(values.get("ECOM_SPECIALIST_CONCURRENCY", "2")),
         api_base_url=values.get("ECOM_API_BASE_URL", "http://127.0.0.1:18080"),
-        quick_login=values.get("ECOM_QUICK_LOGIN", "false") == "true",
-        quick_login_passwords=values.get("ECOM_QUICK_LOGIN_PASSWORDS", "false") == "true",
+        quick_login=_parse_bool(values.get("ECOM_QUICK_LOGIN"), False),
+        quick_login_passwords=_parse_bool(values.get("ECOM_QUICK_LOGIN_PASSWORDS"), False),
         quick_login_password=values.get("ECOM_QUICK_LOGIN_PASSWORD", ""),
+        tracing_enabled=_parse_bool(values.get("TAOZHI_TRACING"), True),
     )

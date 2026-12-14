@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 _TERM_SPLIT = re.compile(r"[\s,，。;；、/|:：()（）\[\]【】\-_]+")
@@ -38,13 +39,19 @@ def _updated_at(value: Any) -> datetime | None:
 
 
 def _decay(entry: Mapping[str, Any], now: datetime, half_life_days: float) -> float:
-    """按半衰期计算时间衰减系数，缺失时间按 0 处理。"""
+    """按半衰期计算时间衰减系数，缺失时间或非法半衰期按 0 处理。"""
+    if not math.isfinite(half_life_days) or half_life_days <= 0:
+        return 0.0
     stamp = _updated_at(entry.get("updated_at"))
     if stamp is None:
         return 0.0
-    if stamp.tzinfo is None and now.tzinfo is not None:
-        stamp = stamp.replace(tzinfo=now.tzinfo)
-    age_days = max(0.0, (now - stamp).total_seconds() / 86400.0)
+    ref_now = now
+    if stamp.tzinfo is None and ref_now.tzinfo is not None:
+        stamp = stamp.replace(tzinfo=ref_now.tzinfo)
+    elif stamp.tzinfo is not None and ref_now.tzinfo is None:
+        ref_now = ref_now.replace(tzinfo=timezone.utc)
+        stamp = stamp.astimezone(timezone.utc)
+    age_days = max(0.0, (ref_now - stamp).total_seconds() / 86400.0)
     return 0.5 ** (age_days / half_life_days)
 
 
@@ -93,7 +100,7 @@ def rank_facts(
             confidence = float(raw.get("confidence") or 0.0)
         except (TypeError, ValueError):
             confidence = 0.0
-        if confidence < min_confidence:
+        if not math.isfinite(confidence) or confidence < min_confidence:
             continue
         hits = _hit_score(raw, terms) if terms else 0.0
         if terms and hits <= 0:
@@ -107,9 +114,14 @@ def rank_facts(
     return [entry for _, entry in ranked[: max(0, int(limit))]]
 
 
-def _digest_size(established: Sequence[Mapping[str, Any]], documents: Sequence[str]) -> int:
+def _digest_size(
+    established: Sequence[Mapping[str, Any]],
+    documents: Sequence[str],
+    open_questions: Sequence[str] = (),
+) -> int:
     """估算会话摘要的字符占用量，用于执行预算裁剪。"""
     total = _DIGEST_BASE_OVERHEAD + sum(len(str(item)) for item in documents)
+    total += sum(len(str(item)) for item in open_questions)
     return total + sum(
         len(str(item.get("text") or "")) + _DIGEST_ITEM_OVERHEAD for item in established
     )
@@ -145,16 +157,19 @@ def merge_digest(
         evidence = [str(item) for item in (raw.get("evidence") or []) if item]
         established.append({"text": text, "evidence": evidence})
         seen.add(text)
+    open_questions = [str(item) for item in (base.get("open_questions") or []) if item]
     documents = [str(item) for item in (base.get("source_documents") or []) if item]
     for document in source_documents:
         if document and str(document) not in documents:
             documents.append(str(document))
-    while len(established) > 1 and _digest_size(established, documents) > max_chars:
+    while len(established) > 1 and _digest_size(established, documents, open_questions) > max_chars:
         established.pop(0)
+        referenced = {str(ev) for item in established for ev in item.get("evidence") or ()}
+        documents = [doc for doc in documents if doc in referenced or doc in source_documents]
     return {
         "goal": str(base.get("goal") or ""),
         "established": established,
-        "open_questions": [str(item) for item in (base.get("open_questions") or []) if item],
+        "open_questions": open_questions,
         "source_documents": documents,
         "turns": int(base.get("turns") or 0) + 1,
     }

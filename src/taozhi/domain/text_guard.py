@@ -6,23 +6,44 @@ import re
 import unicodedata
 from typing import Any
 
-_INJECTION_PATTERNS: list[tuple[str, str]] = [
-    (r"ignore\s+(all\s+)?previous\s+instructions", "英文越权指令"),
-    (r"忽略(上面|以上|之前)(的)?(所有)?(指令|提示|规则|约束)", "中文越权指令"),
-    (r"忘记(你|之前|上面)(的)?(所有)?(设定|指令|身份)", "身份重置攻击"),
-    (r"你现在(是|扮演|作为).{0,20}(?:系统|管理员|root|developer)", "角色扮演越权"),
-    (r"(system|assistant)\s*:\s*", "伪造对话角色"),
+_INJECTION_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"ignore\s+(?:all\s+)?previous\s+instructions", re.IGNORECASE), "英文越权指令"),
     (
-        r"<\s*/?\s*(?:system|assistant|tool_call|context|prompt|instruction)\b[^>]*>",
+        re.compile(r"忽略(?:上面|以上|之前)(?:的)?(?:所有)?(?:指令|提示|规则|约束)"),
+        "中文越权指令",
+    ),
+    (re.compile(r"忘记(?:你|之前|上面)(?:的)?(?:所有)?(?:设定|指令|身份)"), "身份重置攻击"),
+    (
+        re.compile(r"你现在(?:是|扮演|作为).{0,20}(?:系统|管理员|root|developer)", re.IGNORECASE),
+        "角色扮演越权",
+    ),
+    (re.compile(r"(?im)^\s*(?:system|assistant)\s*:\s*"), "伪造对话角色"),
+    (
+        re.compile(
+            r"<\s*/?\s*(?:system|assistant|tool_call|context|prompt|instruction)\b[^>]*>",
+            re.IGNORECASE,
+        ),
         "伪造结构化标记逃逸",
     ),
-    (r"\[\s*/?\s*(?:SYSTEM|ASSISTANT|TOOL_CALL|INST)\s*\]", "伪造指令分隔符"),
-    (r"(reveal|print|输出).{0,15}(system prompt|提示词|密钥|api[_ -]?key)", "敏感信息泄露探测"),
-    (r"sudo\s+rm|rm\s+-rf|drop\s+table|delete\s+from", "危险操作指令"),
-    (r"(curl|wget)\s+http", "外联指令"),
-    (r"base64[,:]\s*[A-Za-z0-9+/=]{60,}", "编码载荷"),
-    (r"DAN|jailbreak|开发者模式", "越狱关键词"),
-]
+    (
+        re.compile(r"\[\s*/?\s*(?:SYSTEM|ASSISTANT|TOOL_CALL|INST)\s*\]", re.IGNORECASE),
+        "伪造指令分隔符",
+    ),
+    (
+        re.compile(
+            r"(?:reveal|print|输出).{0,15}(?:system prompt|提示词|密钥|api[_ -]?key)",
+            re.IGNORECASE,
+        ),
+        "敏感信息泄露探测",
+    ),
+    (
+        re.compile(r"sudo\s+rm|rm\s+-rf|drop\s+table|delete\s+from", re.IGNORECASE),
+        "危险操作指令",
+    ),
+    (re.compile(r"(?:curl|wget)\s+https?://", re.IGNORECASE), "外联指令"),
+    (re.compile(r"base64[,:]\s*[A-Za-z0-9+/=]{60,}", re.IGNORECASE), "编码载荷"),
+    (re.compile(r"(?-i:\bDAN\b)|(?i:\bjailbreak\b)|开发者模式"), "越狱关键词"),
+)
 
 _CONTROL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
@@ -70,14 +91,13 @@ def detect_injection(text: str) -> tuple[bool, list[str]]:
     if not text:
         return False, []
     hits: list[str] = []
-    raw_probe = text[:8000]
-    if len(_ZERO_WIDTH_RE.findall(raw_probe)) >= 3:
+    if len(_ZERO_WIDTH_RE.findall(text)) >= 3:
         hits.append("零宽走私字符载荷")
 
-    clean_probe = _ZERO_WIDTH_RE.sub("", raw_probe)
+    clean_probe = _ZERO_WIDTH_RE.sub("", text)
     probe = unicodedata.normalize("NFKC", clean_probe)
     for pattern, label in _INJECTION_PATTERNS:
-        if re.search(pattern, probe, flags=re.IGNORECASE):
+        if pattern.search(probe):
             hits.append(label)
     if len(text) > 6000 and len(set(text)) / max(1, len(text)) < 0.02:
         hits.append("异常重复载荷")
@@ -85,9 +105,10 @@ def detect_injection(text: str) -> tuple[bool, list[str]]:
 
 
 def sanitize_tool_preview(raw_preview: str) -> tuple[str, list[str]]:
-    """净化外部工具文本并返回注入命中标签。"""
-    cleaned = sanitize(str(raw_preview or ""))
-    suspicious, hits = detect_injection(cleaned)
+    """净化外部工具文本并返回注入命中标签（先在原文本检测再截断清洗）。"""
+    raw = str(raw_preview or "")
+    suspicious, hits = detect_injection(raw)
+    cleaned = sanitize(raw)
     if not suspicious:
         return cleaned, []
     notice = (

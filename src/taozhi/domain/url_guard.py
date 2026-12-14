@@ -28,8 +28,11 @@ def _is_public_ip(ip_str: str) -> bool:
 
 
 def _resolve_ips(url: str) -> tuple[str, list[str]]:
-    """校验 URL 语法、端口与用户凭据并返回规范化 URL 及全部解析 IP。"""
-    raw = str(url or "").strip()
+    """校验 URL 语法、控制字符、端口与用户凭据并返回规范化 URL 及全部解析 IP。"""
+    raw_input = str(url or "")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in raw_input):
+        raise Denied("目标链接被安全策略拦截：禁止包含控制字符", "SSRF_BLOCKED", 403)
+    raw = raw_input.strip()
     parsed = urlsplit(raw)
     if parsed.scheme.lower() not in _ALLOWED_SCHEMES or not parsed.hostname:
         raise Denied("仅允许访问公网 HTTP/HTTPS 网页链接", "SSRF_BLOCKED", 403)

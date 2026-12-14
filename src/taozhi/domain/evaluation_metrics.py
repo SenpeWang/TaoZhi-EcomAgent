@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
@@ -310,17 +311,7 @@ def catalog() -> dict[str, Any]:
     for eval_kind, scopes in SCOPES.items():
         kinds[eval_kind] = {
             "label": KIND_LABELS.get(eval_kind, eval_kind),
-            "scopes": {
-                scope: {
-                    "version": SCHEMA_VERSION,
-                    "eval_kind": eval_kind,
-                    "scope": scope,
-                    "label": f"{KIND_LABELS.get(eval_kind, eval_kind)} · "
-                    f"{SCOPE_LABELS.get(scope, scope)}",
-                    "metrics": _serialise(specs),
-                }
-                for scope, specs in scopes.items()
-            },
+            "scopes": {scope: schema(eval_kind, scope) for scope in scopes},
         }
     return {"version": SCHEMA_VERSION, "kinds": kinds}
 
@@ -344,17 +335,18 @@ def _dig(value: Any, path: tuple[str, ...]) -> Any:
 
 
 def to_number(value: Any) -> float | None:
-    """把指标值归一为 float；布尔与非数值返回 None。
+    """把指标值归一为有限 float；布尔、非数值与 NaN/Inf 返回 None。
 
     Args:
         value: 待归一的值。
 
     Returns:
-        浮点数值或 None。
+        有限浮点数值或 None。
     """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    num = float(value)
+    return num if math.isfinite(num) else None
 
 
 def extract(

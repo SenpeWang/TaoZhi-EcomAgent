@@ -14,7 +14,15 @@ from enum import Enum
 from typing import Any
 
 
-class MissionStatus(str, Enum):
+class _StrEnum(str, Enum):
+    """Python 3.10 兼容字符串枚举基类，保证 str() 与 f-string 输出原始枚举值。"""
+
+    def __str__(self) -> str:
+        """返回原始字符串枚举值。"""
+        return str(self.value)
+
+
+class MissionStatus(_StrEnum):
     """Mission 生命周期：active/completed/stopped。"""
 
     ACTIVE = "active"
@@ -22,7 +30,7 @@ class MissionStatus(str, Enum):
     STOPPED = "stopped"
 
 
-class RunPhase(str, Enum):
+class RunPhase(_StrEnum):
     """Run 生命周期：排队、提交、运行、终态与暂停。"""
 
     QUEUED = "queued"
@@ -35,7 +43,7 @@ class RunPhase(str, Enum):
     INTERRUPTED = "interrupted"
 
 
-class DeliveryStatus(str, Enum):
+class DeliveryStatus(_StrEnum):
     """Worker 交付状态：进度、可交付、阻塞、失败。"""
 
     PROGRESS = "progress"
@@ -44,7 +52,7 @@ class DeliveryStatus(str, Enum):
     FAILED = "failed"
 
 
-class CheckType(str, Enum):
+class CheckType(_StrEnum):
     """通用检查类型（与设计规格 §8 对齐）。"""
 
     CITATION_GROUNDED = "citation_grounded"
@@ -54,7 +62,7 @@ class CheckType(str, Enum):
     EVIDENCE_COVERAGE = "evidence_coverage"
 
 
-class CheckOutcome(str, Enum):
+class CheckOutcome(_StrEnum):
     """检查结果：通过、失败、无法判定。"""
 
     PASS = "pass"
@@ -62,7 +70,7 @@ class CheckOutcome(str, Enum):
     UNKNOWN = "unknown"
 
 
-class AcceptanceOutcome(str, Enum):
+class AcceptanceOutcome(_StrEnum):
     """独立验收结果。"""
 
     PASS = "pass"
@@ -70,7 +78,7 @@ class AcceptanceOutcome(str, Enum):
     UNKNOWN = "unknown"
 
 
-class MessagePurpose(str, Enum):
+class MessagePurpose(_StrEnum):
     """消息用途；决定是否对用户可见、是否触发 Worker 模型调用。"""
 
     USER_REQUEST = "execute_user_request"
@@ -81,7 +89,7 @@ class MessagePurpose(str, Enum):
     SYSTEM_EVENT = "system_event"
 
 
-class InputDecision(str, Enum):
+class InputDecision(_StrEnum):
     """Router 对一次输入的处理决定。"""
 
     ACCEPT = "accept"
@@ -119,14 +127,13 @@ class MissionPolicy:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> MissionPolicy:
-        """从数据库 JSON 恢复策略；缺省字段使用规格默认值。"""
+        """从数据库 JSON 恢复策略；显式传入空列表时予以保留。"""
         data = dict(raw or {})
         checks = data.get("required_checks")
+        resolved_checks = tuple(checks) if isinstance(checks, list) else DEFAULT_REQUIRED_CHECKS
         return cls(
             independent_acceptance=bool(data.get("independent_acceptance", True)),
-            required_checks=tuple(checks)
-            if isinstance(checks, list) and checks
-            else DEFAULT_REQUIRED_CHECKS,
+            required_checks=resolved_checks,
             tool_preset=str(data.get("tool_preset") or "engineering"),
             require_confirmation=bool(data.get("require_confirmation", False)),
         )
@@ -303,13 +310,20 @@ def mission_delivered(
     """
     if delivery.status != DeliveryStatus.READY or not ready_requires_self_check(delivery):
         return False
-    passed = {check.check_type for check in checks if check.outcome == CheckOutcome.PASS}
+    latest_checks: dict[str, CheckOutcome] = {}
+    for check in checks:
+        if check.mission_id != delivery.mission_id or check.run_id != delivery.run_id:
+            continue
+        latest_checks[check.check_type] = check.outcome
+    passed = {ctype for ctype, outcome in latest_checks.items() if outcome == CheckOutcome.PASS}
     if not set(policy.required_checks) <= passed:
         return False
     if not policy.independent_acceptance:
         return True
     return bool(
         acceptance
+        and acceptance.mission_id == delivery.mission_id
+        and acceptance.delivery_id == delivery.id
         and acceptance.outcome == AcceptanceOutcome.PASS
         and acceptance.delivery_revision == delivery.revision
     )
@@ -321,14 +335,8 @@ def delivery_revision(run_id: str, report_sha256: str) -> str:
 
 
 def truncate_message_content(content: str) -> tuple[str, bool]:
-    """把过长消息截断为带原文指针的模型可见内容。
-
-    Args:
-        content: 原始消息正文。
-
-    Returns:
-        (入库正文, 是否被截断)；入库正文保留全部原文。
-    """
+    """把过长消息截断为带截断提示的可见正文，严格不超过 MESSAGE_MAX_CHARS。"""
     if len(content) <= MESSAGE_MAX_CHARS:
         return content, False
-    return content[:MESSAGE_MAX_CHARS] + "\n[原文过长，已按上限截断]", True
+    notice = "\n[原文过长，已按上限截断]"
+    return content[: MESSAGE_MAX_CHARS - len(notice)] + notice, True

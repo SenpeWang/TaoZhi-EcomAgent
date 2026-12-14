@@ -31,7 +31,8 @@ def can_task(p: Principal, job: dict) -> bool:
     if job.get("tenant_id") != p.tenant_id:
         return False
     return p.id == job.get("owner_id") or (
-        p.manages(job.get("node_id")) and p.grade(job.get("node_id")) >= job.get("input_level", 1)
+        p.manages(job.get("node_id"))
+        and p.grade(job.get("node_id")) >= int(job.get("input_level") or 1)
     )
 
 
@@ -48,7 +49,7 @@ def can_review(p: Principal, job: dict) -> bool:
     return (
         job.get("tenant_id") == p.tenant_id
         and p.manages(job.get("node_id"))
-        and p.grade(job.get("node_id")) >= job.get("input_level", 1)
+        and p.grade(job.get("node_id")) >= int(job.get("input_level") or 1)
     )
 
 
@@ -80,8 +81,8 @@ def evaluate_read_permission(
     if p.superuser:
         return True
     return doc.get("scope") != "selected" and p.grade(
-        doc.get("node_id"), doc.get("scope", "org")
-    ) >= doc.get("level", 1)
+        doc.get("node_id"), doc.get("scope") or "org"
+    ) >= int(doc.get("level") or 1)
 
 
 def evaluate_write_permission(p: Principal, doc: dict, grant: dict | None = None) -> bool:
@@ -99,18 +100,10 @@ def evaluate_write_permission(p: Principal, doc: dict, grant: dict | None = None
         return False
     if grant and grant.get("effect") == "deny":
         return False
-    return (
-        p.superuser
-        or (
-            p.manages(doc.get("node_id"))
-            and doc.get("level", 1) <= 2
-            and doc.get("scope") != "company"
-        )
-        or (
-            is_system_admin(p.role_level)
-            and doc.get("scope") == "company"
-            and doc.get("level") == 1
-        )
+    return p.superuser or (
+        p.manages(doc.get("node_id"))
+        and int(doc.get("level") or 1) <= 2
+        and doc.get("scope") != "company"
     )
 
 
@@ -136,8 +129,8 @@ def evaluate_download_permission(
         or bool(grant and grant.get("effect") == "allow" and grant.get("can_download"))
         or (
             doc.get("scope") != "selected"
-            and p.grade(doc.get("node_id"), doc.get("scope", "org")) >= doc.get("level", 1)
-            and doc.get("download_allowed", False)
+            and p.grade(doc.get("node_id"), doc.get("scope") or "org") >= int(doc.get("level") or 1)
+            and bool(doc.get("download_allowed", False))
         )
     )
 
@@ -166,5 +159,5 @@ def evaluate_metric_read_permission(
     if p.superuser:
         return True
     return metric.get("scope") != "selected" and p.grade(
-        metric.get("node_id"), metric.get("scope", "org")
-    ) >= metric.get("level", 1)
+        metric.get("node_id"), metric.get("scope") or "org"
+    ) >= int(metric.get("level") or 1)

@@ -69,21 +69,42 @@ class MissionToolCache:
         digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
         return f"{tenant_id}:{user_id}:{tool_name}:{digest}"
 
-    def get_or_acquire(self, key: str) -> tuple[ToolOutcome | None, bool]:
+    def _sweep_expired_unlocked(self, now: float) -> None:
+        """清理已过期的缓存键以防止长期运行内存增长。"""
+        expired = [k for k, (expires_at, _) in self._entries.items() if now > expires_at]
+        for k in expired:
+            self._entries.pop(k, None)
+
+    def get_or_acquire(
+        self,
+        key: str,
+        *,
+        timeout: float = 30.0,
+        cancel_event: threading.Event | None = None,
+    ) -> tuple[ToolOutcome | None, bool]:
         """命中未过期缓存直接返回；否则竞争单飞占位锁防止并发重复采集。"""
+        deadline = time.monotonic() + max(0.5, float(timeout))
         while True:
             with self._lock:
+                now = time.monotonic()
+                if len(self._entries) > 128:
+                    self._sweep_expired_unlocked(now)
                 cached = self._entries.get(key)
                 if cached is not None:
                     expires_at, outcome = cached
-                    if time.monotonic() <= expires_at:
+                    if now <= expires_at:
                         return outcome, True
                     self._entries.pop(key, None)
                 event = self._inflight.get(key)
                 if event is None:
                     self._inflight[key] = threading.Event()
                     return None, False
-            event.wait(timeout=15.0)
+            if cancel_event is not None and cancel_event.is_set():
+                return None, False
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, False
+            event.wait(timeout=min(remaining, 1.0))
 
     def complete(self, key: str, outcome: ToolOutcome, ttl_seconds: int) -> None:
         """写入有效缓存并唤醒同键并发等待方。"""

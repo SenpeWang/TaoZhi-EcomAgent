@@ -65,17 +65,20 @@ class Principal:
         )
 
     def grade(self, node: str, scope: str = "org") -> int:
-        """计算主体针对指定组织范围与可见范围的最高数据密级上限（1-3）。"""
+        """计算主体针对指定组织范围与可见范围的最高数据密级上限（0-3）。"""
         if self.superuser:
             return 3
         if scope == "company":
+            if self.role_level < 1:
+                return 0
             return 2 if self.leader else 1
+        role_grades = {"leader": 2, "employee": 1}
         levels = [
-            2 if m["role"] == "leader" else 1
+            role_grades.get(m.get("role"), 0)
             for m in self.memberships
             if self.overlaps(m["node_id"], node)
             and not (
-                m["role"] == "employee"
+                m.get("role") == "employee"
                 and self.nodes.get(m["node_id"], {}).get("kind") == "company"
                 and node != m["node_id"]
             )
@@ -108,9 +111,9 @@ class Principal:
                 for m in self.memberships
             ],
             "capabilities": {
-                "system": is_system_admin(self.role_level) or self.boss,
-                "write": is_system_admin(self.role_level) or self.leader or self.boss,
+                "system": self.superuser,
+                "write": self.superuser or self.leader,
                 "review": self.superuser or self.leader,
-                "permissions": is_system_admin(self.role_level) or self.leader or self.boss,
+                "permissions": self.superuser or self.leader,
             },
         }

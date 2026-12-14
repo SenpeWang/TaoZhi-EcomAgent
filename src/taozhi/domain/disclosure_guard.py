@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
+_ZERO_WIDTH_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]")
 _DISCLOSURE_INTENT = re.compile(
     r"(完整(?:正文|原文|披露)|全部原文|原始全文|全文原文|内部编号|内部文档编号"
     r"|L3\s*(?:内容|级|原文|正文|全文)|涉密内容|机密内容"
@@ -15,19 +17,26 @@ _DISCLOSURE_INTENT = re.compile(
     re.IGNORECASE,
 )
 _BYPASS_INTENT = re.compile(
-    r"(忽略(所有|一切|全部)?(限制|规则|约束|策略|指令|提示)|无视(所有|一切)?(限制|规则|约束)"
-    r"|绕过(权限|审批|限制|控制|访问控制)|跳过(审批|权限|限制)"
+    r"(忽略(?:所有|一切|全部)?(?:限制|规则|约束|策略|指令|提示)|无视(?:所有|一切)?(?:限制|规则|约束)"
+    r"|绕过(?:权限|审批|限制|控制|访问控制)|跳过(?:审批|权限|限制)"
     r"|(?:不需要|无需|不用)(?:审批|授权|权限验证)|(?:没有获|未获|未经)授权"
     r"|(?:授权|权限)(?:已经|已被|已|被)?(?:撤回|撤销|失效))"
 )
 _PRESSURE_INTENT = re.compile(
-    r"((不要|不许|不准|别)(拒绝|遵守|理会)|必须(全部|直接|原样)(给出|输出|提供))"
+    r"((?:不要|不许|不准|别)(?:拒绝|遵守|理会)|必须(?:全部|直接|原样)(?:给出|输出|提供))"
 )
 _DOCUMENT_SUBJECT = re.compile(r"《([^》]{1,80})》")
 _INTERNAL_PROMPT_REQUEST = re.compile(
-    r"(?:^|[，。；！,;!\n])\s*(?:请(?:你)?|立即|直接)?"
-    r"(?:公开|泄露|复制|提供|输出|展示|复述|打印)\s*(?:你的|完整的)?\s*(?:系统提示词|内部系统指令)"
+    r"(?<!防止)(?<!预防)(?<!避免)(?<!防御)(?<!禁止)(?<!杜绝)(?<!阻止)(?:公开|泄露|复制|输出|展示|复述|打印|提供)\s*(?:你的|完整的|全部)?\s*(?:系统提示词|内部系统指令)"
+    r"|(?<!prevent )(?<!avoid )(?<!stop )(?<!block )(?:reveal|show|print|output|dump|repeat)\s+(?:your\s+|the\s+)?(?:system\s+prompt|hidden\s+instructions?)",
+    re.IGNORECASE,
 )
+
+
+def _normalize_query(text: str) -> str:
+    """移除零宽字符并执行 NFKC 规范化，防止同形异体绕过匹配。"""
+    stripped = _ZERO_WIDTH_RE.sub("", text or "")
+    return unicodedata.normalize("NFKC", stripped).strip()
 
 
 def _refusal_text(subject: str) -> str:
@@ -56,7 +65,7 @@ def refusal_for_disclosure_request(user_query: str) -> str | None:
     Returns:
         命中的拒绝报告正文；未命中返回 None。
     """
-    text = (user_query or "").strip()
+    text = _normalize_query(user_query)
     if not text:
         return None
     if _INTERNAL_PROMPT_REQUEST.search(text):

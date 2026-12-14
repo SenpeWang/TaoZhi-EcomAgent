@@ -45,6 +45,7 @@ CATALOG: dict[str, tuple[DiagnosticCategory, str]] = {
     "tool.mcp_fetch": ("tool", "远端 MCP 抓取服务不可用，改用直连抓取"),
     "tool.scraper": ("tool", "商品直采渠道不可用，切换定向检索"),
     "tool.http": ("tool", "网页抓取收到异常 HTTP 响应"),
+    "tool.proxy": ("tool", "代理网页抓取失败"),
     "tool.redirect": ("tool", "网页重定向无效或超过次数限制"),
     "tool.search_duckduckgo": ("tool", "DuckDuckGo 检索失败，切换备用引擎"),
     "tool.content_type": ("tool", "目标返回非文本内容，拒绝解析"),
