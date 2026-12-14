@@ -245,15 +245,6 @@ def backfill_snapshots(
             stats["mismatched"] += 1
             print(f"跳过批次 {row['run_id']}：运行数据摘要与当前数据集不一致")
             continue
-        snapshot = ensure_snapshot(
-            repo,
-            conn,
-            tenant_id,
-            row["eval_kind"],
-            row["dataset_version"],
-            row["dataset_id"],
-            actor_id,
-        )
         key = (row["dataset_id"], row["eval_kind"], row["scope"], row["mode"])
         if key not in groups:
             groups[key] = repo.next_run_seq(
@@ -262,6 +253,15 @@ def backfill_snapshots(
         else:
             groups[key] += 1
         if not dry_run:
+            snapshot = ensure_snapshot(
+                repo,
+                conn,
+                tenant_id,
+                row["eval_kind"],
+                row["dataset_version"],
+                row["dataset_id"],
+                actor_id,
+            )
             repo.set_run_snapshot(
                 conn, tenant_id, row["run_id"], snapshot["snapshot_id"], groups[key]
             )

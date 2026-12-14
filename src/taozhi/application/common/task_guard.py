@@ -5,6 +5,7 @@ from __future__ import annotations
 import functools
 import time
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from typing import Any
 
 from taozhi.application.common.guard_context import current_guard_store
@@ -12,6 +13,14 @@ from taozhi.config import load_config
 from taozhi.domain import telemetry
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
+
+
+def elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
+    """计算两个 UTC 时间戳之间的毫秒差。"""
+    if start_dt is None:
+        return 0
+    end_dt = end_dt if end_dt is not None else datetime.now(timezone.utc)
+    return max(0, int((end_dt - start_dt).total_seconds() * 1000))
 
 
 def empty_token_usage() -> dict:

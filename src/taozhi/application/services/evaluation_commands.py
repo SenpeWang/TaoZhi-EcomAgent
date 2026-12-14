@@ -92,8 +92,7 @@ def store_report(
         raise ValueError("原始报告超过单份大小上限，拒绝入库")
     key = f"evaluations/{eval_kind}/{dataset_id or 'unknown'}/{run_id}/report.json"
     digest = sha256(payload).hexdigest()
-    store.blob_store.put_blob(tenant_id, key, payload)
-    return store.eval_run_repo.insert_run_report(
+    inserted = store.eval_run_repo.insert_run_report(
         conn,
         tenant_id,
         run_id,
@@ -101,6 +100,9 @@ def store_report(
         digest=digest,
         byte_size=len(payload),
     )
+    if inserted:
+        store.blob_store.put_blob(tenant_id, key, payload)
+    return inserted
 
 
 def _trigger_fingerprint(payload: dict, dataset_version: str) -> str:
@@ -178,6 +180,18 @@ def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | N
         if replayed is not None:
             return replayed
         store.eval_dataset_repo.dataset_row_lock(conn, dataset["dataset_id"])
+        dataset = store.eval_dataset_repo.dataset_row(conn, dataset["dataset_id"])
+        if dataset is None or dataset["status"] == "archived":
+            raise Denied("所选评测数据集不存在或已归档", "NOT_FOUND", 404)
+        if dataset["status"] != "frozen":
+            raise Denied(
+                "评测数据集尚未冻结，仅已冻结数据集可用于触发评测", "DATASET_NOT_FROZEN", 422
+            )
+        parent_run_id = str(payload.get("parent_run_id") or "").strip()
+        if parent_run_id:
+            parent_run = require_run(store, conn, p, parent_run_id)
+            if parent_run["eval_kind"] != payload["eval_kind"]:
+                raise Denied("父批次类型不匹配", "INVALID_PARENT_RUN", 422)
         replayed = _replay_trigger_if_exists(store, conn, p, resolved_key, fingerprint)
         if replayed is not None:
             return replayed
@@ -244,8 +258,9 @@ def trigger(store: Any, p: Principal, payload: dict, *, idempotency_key: str | N
 
 def cancel_job(store: Any, p: Principal, job_id: str) -> dict:
     """请求取消排队或执行中的评测任务；执行中由 Worker 终止评测子进程。"""
+    require_eval_writer(p)
     with store.connection() as conn:
-        job = require_job(store, p, conn, job_id)
+        job = require_job(store, p, conn, job_id, for_update=True)
         if job["state"] not in ("queued", "running"):
             raise Denied("评测任务已经结束", "CONFLICT", 409)
         store.job_repo.mark_job_cancelled(conn, job_id)

@@ -8,9 +8,6 @@ from typing import Any, Protocol
 class WorkerRuntime(Protocol):
     """任务守护进程所需的基础设施能力。"""
 
-    def connection(self) -> Any:
-        """返回数据库事务上下文。"""
-
     def renew_lease(self, job: dict, worker_id: str, lease_seconds: int) -> None:
         """续约任务租约。"""
 

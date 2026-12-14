@@ -2,28 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
+from taozhi.application.common.task_guard import elapsed_ms
 from taozhi.application.rag.execution import execute_rag_question
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
 
 
-def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
-    """计算两个 UTC 时间戳之间的毫秒差。"""
-    if start_dt is None:
-        return 0
-    end_dt = end_dt if end_dt is not None else datetime.now(timezone.utc)
-    return max(0, int((end_dt - start_dt).total_seconds() * 1000))
-
-
 def process_question_job(job: dict[str, Any]) -> None:
     """执行企业知识库 RAG 问答前置安全拦截并交由 RAG 工作流执行。"""
     question = job["question"]
     payload = job["payload"]
-    queue_wait_ms = _elapsed_ms(job.get("created_at"), job.get("started_at"))
+    queue_wait_ms = elapsed_ms(job.get("created_at"), job.get("started_at"))
     refusal = refusal_for_disclosure_request(question)
     if refusal:
         execution = get_rag_ports().execution
@@ -51,7 +43,7 @@ def process_question_job(job: dict[str, Any]) -> None:
                     "usage": [],
                     "timing": {
                         "queue_wait_ms": queue_wait_ms,
-                        "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
+                        "e2e_ms": elapsed_ms(row.get("created_at") or job.get("created_at")),
                     },
                 },
                 sources=[],

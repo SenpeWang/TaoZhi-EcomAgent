@@ -309,6 +309,7 @@ def test_task_thread_feedback_and_gap_ops_flow():
             ),
         ),
         access=SimpleNamespace(
+            can_read=lambda *_args, **_kwargs: True,
             sources_valid=lambda *_args, **_kwargs: True,
             batch_sources_validity=lambda _c, _p, rows: {r["id"]: True for r in rows},
             audit=lambda _c, *args, **kwargs: audits.append((args, kwargs)),

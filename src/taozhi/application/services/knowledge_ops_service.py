@@ -14,6 +14,7 @@ from taozhi.domain.privacy import redact
 from taozhi.domain.roles import is_system_admin
 
 _PUNCT_TAIL_RE = re.compile(r"[。？！?!.,，；;：:]+$")
+_GAP_STATUSES = frozenset({"open", "in_progress", "resolved", "ignored"})
 
 
 def normalize_gap_question(question: str) -> tuple[str, str]:
@@ -49,14 +50,10 @@ def _gap_types_for_row(row: dict[str, Any]) -> list[str]:
     return tags
 
 
-def list_knowledge_gaps(
-    store: Any,
-    p: Principal,
-    *,
-    status_filter: str = "",
-    limit: int = 100,
+def _cluster_knowledge_gaps(
+    store: Any, p: Principal, *, status_filter: str = ""
 ) -> list[dict[str, Any]]:
-    """聚类租户内高风险/未解决知识缺口提问并结合权限脱敏返回。"""
+    """聚类租户内可见的知识缺口提问，供列表页分片展示与全量查找共用。"""
     _require_gap_operator(p)
     with store.connection() as c:
         raw_rows = store.knowledge_ops_repo.list_gap_source_jobs(c, p.tenant_id)
@@ -131,7 +128,18 @@ def list_knowledge_gaps(
         key=lambda item: (item["unhelpful_count"] * 3 + item["ask_count"], item["last_asked_at"]),
         reverse=True,
     )
-    return items[: max(1, min(limit, 500))]
+    return items
+
+
+def list_knowledge_gaps(
+    store: Any,
+    p: Principal,
+    *,
+    status_filter: str = "",
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """聚类租户内高风险/未解决知识缺口提问并结合权限脱敏返回。"""
+    return _cluster_knowledge_gaps(store, p, status_filter=status_filter)[: max(1, min(limit, 500))]
 
 
 def update_knowledge_gap(
@@ -145,11 +153,17 @@ def update_knowledge_gap(
 ) -> dict[str, Any]:
     """更新知识缺口的运营处理状态与补充文档关联。"""
     _require_gap_operator(p)
+    if status not in _GAP_STATUSES:
+        raise Denied("无效的缺口状态", "INVALID_STATUS", 422)
     doc_id = linked_document_id.strip()
     with store.connection() as c:
         if doc_id:
             doc = store.document_repo.find_document_any(c, p.tenant_id, doc_id)
-            if not doc or doc.get("state") == "deleted":
+            if (
+                not doc
+                or doc.get("state") == "deleted"
+                or not store.access.can_read(c, p, doc, True)
+            ):
                 raise Denied("关联文档不存在", "NOT_FOUND", 404)
         saved = store.knowledge_ops_repo.upsert_gap_resolution(
             c,
@@ -182,7 +196,7 @@ def update_knowledge_gap(
 
 def build_gap_eval_draft(store: Any, p: Principal, fingerprint: str) -> dict[str, Any]:
     """将线上知识缺口转换为可直接纳入回归测试的评测用例草案。"""
-    items = list_knowledge_gaps(store, p, limit=500)
+    items = _cluster_knowledge_gaps(store, p)
     match = next((item for item in items if item["fingerprint"] == fingerprint), None)
     if match is None:
         raise Denied("知识缺口记录不存在", "NOT_FOUND", 404)

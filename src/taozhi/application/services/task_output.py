@@ -118,7 +118,12 @@ def read_stream_page(
             elif kind == "result_delta":
                 if not allowed:
                     continue
-                record["text"] = row["output_text"]
+                delta_text = row["output_text"]
+                record["text"] = (
+                    delta_text
+                    if (delta_text is None or p.id == job["owner_id"] or p.superuser)
+                    else redact(delta_text)
+                )
             events.append((kind, record))
         terminal = None
         if not has_more and job["state"] in _TERMINAL_STATES:

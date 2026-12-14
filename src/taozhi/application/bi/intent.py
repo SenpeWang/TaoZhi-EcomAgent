@@ -32,7 +32,7 @@ def _parse_time_range(q: str) -> dict | None:
         return None
     m = re.search(r"近\s*(\d+)\s*天", q)
     if m:
-        return {"days": min(int(m.group(1)), 365)}
+        return {"days": max(1, min(int(m.group(1)), 365))}
     if re.search("本周|这一周|这周|近一周|最近一周|上周", q):
         return {"days": 7}
     if re.search("近两周|最近两周", q):

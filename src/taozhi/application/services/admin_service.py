@@ -109,6 +109,8 @@ def change_own_password(
 def create_organization(store: Any, p: Principal, *, name: str, kind: str, parent_id: str) -> dict:
     """在系统管理员/老板权限下新增部门或小组节点。"""
     store.access.require_system(p)
+    if kind not in ("department", "team"):
+        raise Denied("仅支持创建部门或小组", "INVALID_ORGANIZATION", 400)
     parent = p.nodes.get(parent_id)
     if (
         not parent
@@ -123,6 +125,9 @@ def create_organization(store: Any, p: Principal, *, name: str, kind: str, paren
     return row
 
 
+_ALLOWED_ORG_CHANGE_FIELDS = frozenset({"name", "parent_id", "active"})
+
+
 def request_organization_change(
     store: Any, p: Principal, node_id: str, changes: dict[str, Any]
 ) -> dict:
@@ -131,13 +136,18 @@ def request_organization_change(
     n = p.nodes.get(node_id)
     if not n or n["kind"] == "company":
         raise Denied("组织不存在或不能修改", "INVALID", 400)
+    clean_changes = {
+        k: val for k, val in changes.items() if k in _ALLOWED_ORG_CHANGE_FIELDS and val is not None
+    }
+    if not clean_changes:
+        raise Denied("未提供有效的组织变更字段", "INVALID", 400)
     with store.connection() as c:
         return store.admin_repo.create_approval(
             c,
             p,
             "org",
             node_id,
-            dict(**changes, expected_version=n["version"]),
+            dict(**clean_changes, expected_version=n["version"]),
             p.root,
         )
 
@@ -284,8 +294,10 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
                 or (is_system_admin(p.role_level) and a["kind"] in ("membership", "user", "org"))
             ):
                 continue
-            d = store.document_repo.find_document_any(c, p.tenant_id, a["target_id"])
-            title = d["title"] if d and store.access.can_read(c, p, d, True) else ""
+            title = ""
+            if a["kind"] in ("document_policy", "grant", "publish"):
+                d = store.document_repo.find_document_any(c, p.tenant_id, a["target_id"])
+                title = d["title"] if d and store.access.can_read(c, p, d, True) else ""
             payload = {k: v for k, v in a["payload"].items() if k != "password_hash"}
             if "password_hash" in a["payload"]:
                 payload["reset_password"] = True
@@ -313,11 +325,131 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
         return result
 
 
+def _approve_membership_or_user(
+    store: Any,
+    conn: Any,
+    p: Principal,
+    approval: dict[str, Any],
+    *,
+    is_prod: bool,
+) -> None:
+    """校验乐观锁并在事务内应用组织任职或账号变更审批。"""
+    v = approval["payload"]
+    kind = approval["kind"]
+    u = store.admin_repo.get_user(conn, p.tenant_id, approval["target_id"], for_update=True)
+    if not u or u["version"] != v["expected_version"]:
+        raise Denied("人员状态已变化，请重新申请", "STALE", 409)
+    if kind == "membership":
+        if v["role"] != "employee" and not p.superuser:
+            raise Denied()
+        if v["remove"]:
+            _ensure_last_governance_holder(store, conn, p.tenant_id, u["id"], remove_role=v["role"])
+        store.admin_repo.upsert_or_delete_membership(
+            conn, p.tenant_id, u["id"], v["node_id"], v["role"], remove=bool(v["remove"])
+        )
+    else:
+        _ensure_last_governance_holder(
+            store,
+            conn,
+            p.tenant_id,
+            u["id"],
+            disable=v.get("active") is False,
+            remove_admin=v.get("system_admin") is False,
+        )
+        store.admin_repo.update_user_fields(conn, p.tenant_id, u["id"], v, is_production=is_prod)
+    store.admin_repo.invalidate_authorization(conn, p.tenant_id, u["id"])
+
+
+def _approve_document_action(
+    store: Any,
+    conn: Any,
+    p: Principal,
+    approval: dict[str, Any],
+) -> tuple[str, list[dict[str, Any]] | None]:
+    """在事务内执行文档发布、单文档授权或策略变更，返回 (doc_id, 待同步 ES 切片列表)。"""
+    v = approval["payload"]
+    kind = approval["kind"]
+    d = store.access.get_document(conn, p, approval["target_id"])
+    store.document_repo.lock_document(conn, d["id"])
+    d = store.access.get_document(conn, p, d["id"])
+    if d["acl_version"] != v["expected_acl"] or d["current_version"] != v["expected_version"]:
+        raise Denied("资料版本或权限已变化，请重新申请", "STALE", 409)
+    index_rows: list[dict[str, Any]] | None = None
+    if kind == "publish":
+        if not store.access.can_write(conn, p, d) or (
+            not p.superuser and (d["level"] > 2 or approval["requested_by"] == p.id)
+        ):
+            raise Denied("需要另一位负责人审核发布")
+        if d["state"] != "review" or not store.document_repo.has_version_chunks(
+            conn, d["id"], d["current_version"]
+        ):
+            raise Denied("资料尚未完成解析", "NOT_READY", 409)
+        store.document_repo.publish_document_state(conn, d["id"])
+        enqueue_fn = getattr(store.document_repo, "enqueue_es_outbox", None)
+        if callable(enqueue_fn):
+            enqueue_fn(conn, p.tenant_id, d["id"], int(d["current_version"]), "upsert")
+        if store.es_index.available():
+            index_rows = store.document_repo.list_version_chunks_for_index(
+                conn, d["id"], d["current_version"]
+            )
+    elif kind == "grant":
+        if not p.superuser:
+            raise Denied()
+        target = store.admin_repo.get_user(conn, p.tenant_id, v["user_id"], active_only=True)
+        if not target:
+            raise Denied("授权人员已失效", "STALE", 409)
+        store.document_repo.upsert_or_revoke_grant(
+            conn,
+            tenant_id=p.tenant_id,
+            doc_id=d["id"],
+            target_user_id=target["id"],
+            granted_by=p.id,
+            payload=v,
+        )
+    else:
+        if not p.superuser:
+            raise Denied()
+        store.document_repo.update_document_policy_fields(conn, d["id"], v)
+    store.admin_repo.invalidate_authorization(conn, p.tenant_id)
+    return d["id"], index_rows
+
+
+def _approve_org_action(store: Any, conn: Any, p: Principal, approval: dict[str, Any]) -> None:
+    """在事务内校验组织层级与循环引用并更新组织节点。"""
+    v = approval["payload"]
+    if not p.superuser:
+        raise Denied()
+    n = store.admin_repo.get_org_node_for_update(conn, p.tenant_id, approval["target_id"])
+    if not n or n["version"] != v["expected_version"]:
+        raise Denied("组织状态已变化", "STALE", 409)
+    parent = v.get("parent_id", n["parent_id"])
+    if parent and (parent not in p.nodes or p.covers(n["id"], parent)):
+        raise Denied("组织不能形成循环", "INVALID", 400)
+    if n["kind"] == "company":
+        raise Denied("公司根节点不能移动或停用", "INVALID", 400)
+    parent_node = p.nodes.get(parent)
+    if (
+        not parent_node
+        or (n["kind"] == "department" and parent_node["kind"] != "company")
+        or (n["kind"] == "team" and parent_node["kind"] != "department")
+    ):
+        raise Denied("部门必须属于公司，小组必须属于部门", "INVALID", 400)
+    if v.get("active") is False and store.admin_repo.has_active_child_org(conn, n["id"]):
+        raise Denied("请先处理下级组织", "CONFLICT", 409)
+    store.admin_repo.update_org_node(
+        conn, n["id"], v.get("name", n["name"]), parent, v.get("active", n["active"])
+    )
+    for uid in store.admin_repo.list_distinct_member_user_ids(conn, p.tenant_id):
+        store.admin_repo.invalidate_authorization(conn, p.tenant_id, uid)
+
+
 def decide_approval(
     store: Any, p: Principal, aid: str, *, approve: bool, comment: str
 ) -> dict[str, str]:
-    """在单事务中校验并发乐观锁并执行审批通过或拒绝落库。"""
+    """在单事务中校验并发乐观锁与权限后执行审批落库，提交后再同步 ES 与语义缓存。"""
     is_prod = load_config().mode == "production"
+    invalidated_doc_id: str | None = None
+    index_rows: list[dict[str, Any]] | None = None
     with store.connection() as c:
         a = store.admin_repo.get_approval_for_update(c, p.tenant_id, aid)
         if not a:
@@ -328,116 +460,14 @@ def decide_approval(
             a["required_role"] == "boss" or not p.manages(a["node_id"]) or p.id == a["requested_by"]
         ):
             raise Denied("此申请需要对应业务负责人审批")
-        v = a["payload"]
         kind = a["kind"]
         if approve:
             if kind in ("membership", "user"):
-                u = store.admin_repo.get_user(c, p.tenant_id, a["target_id"], for_update=True)
-                if not u or u["version"] != v["expected_version"]:
-                    raise Denied("人员状态已变化，请重新申请", "STALE", 409)
-                if kind == "membership":
-                    if v["role"] != "employee" and not p.superuser:
-                        raise Denied()
-                    if v["remove"]:
-                        _ensure_last_governance_holder(
-                            store, c, p.tenant_id, u["id"], remove_role=v["role"]
-                        )
-                    store.admin_repo.upsert_or_delete_membership(
-                        c, p.tenant_id, u["id"], v["node_id"], v["role"], remove=bool(v["remove"])
-                    )
-                else:
-                    _ensure_last_governance_holder(
-                        store,
-                        c,
-                        p.tenant_id,
-                        u["id"],
-                        disable=v.get("active") is False,
-                        remove_admin=v.get("system_admin") is False,
-                    )
-                    store.admin_repo.update_user_fields(
-                        c, p.tenant_id, u["id"], v, is_production=is_prod
-                    )
-                store.admin_repo.invalidate_authorization(c, p.tenant_id, u["id"])
+                _approve_membership_or_user(store, c, p, a, is_prod=is_prod)
             elif kind in ("document_policy", "grant", "publish"):
-                d = store.access.get_document(c, p, a["target_id"])
-                store.document_repo.lock_document(c, d["id"])
-                d = store.access.get_document(c, p, d["id"])
-                if (
-                    d["acl_version"] != v["expected_acl"]
-                    or d["current_version"] != v["expected_version"]
-                ):
-                    raise Denied("资料版本或权限已变化，请重新申请", "STALE", 409)
-                if kind == "publish":
-                    if not store.access.can_write(c, p, d) or (
-                        not p.superuser and (d["level"] > 2 or a["requested_by"] == p.id)
-                    ):
-                        raise Denied("需要另一位负责人审核发布")
-                    if d["state"] != "review" or not store.document_repo.has_version_chunks(
-                        c, d["id"], d["current_version"]
-                    ):
-                        raise Denied("资料尚未完成解析", "NOT_READY", 409)
-                    store.document_repo.publish_document_state(c, d["id"])
-                    enqueue_fn = getattr(store.document_repo, "enqueue_es_outbox", None)
-                    es_ok = False
-                    try:
-                        if store.es_index.available():
-                            rows = store.document_repo.list_version_chunks_for_index(
-                                c, d["id"], d["current_version"]
-                            )
-                            store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
-                            store.es_index.index_chunks(rows)
-                            es_ok = True
-                    except Exception as exc:
-                        _LOG.warning("ES 发布索引同步失败 (%s): %s", type(exc).__name__, exc)
-                    if not es_ok and callable(enqueue_fn):
-                        enqueue_fn(c, p.tenant_id, d["id"], int(d["current_version"]), "upsert")
-                elif kind == "grant":
-                    if not p.superuser:
-                        raise Denied()
-                    target = store.admin_repo.get_user(
-                        c, p.tenant_id, v["user_id"], active_only=True
-                    )
-                    if not target:
-                        raise Denied("授权人员已失效", "STALE", 409)
-                    store.document_repo.upsert_or_revoke_grant(
-                        c,
-                        tenant_id=p.tenant_id,
-                        doc_id=d["id"],
-                        target_user_id=target["id"],
-                        granted_by=p.id,
-                        payload=v,
-                    )
-                else:
-                    if not p.superuser:
-                        raise Denied()
-                    store.document_repo.update_document_policy_fields(c, d["id"], v)
-                store.admin_repo.invalidate_authorization(c, p.tenant_id)
-                store.semantic_cache().invalidate(p.tenant_id, document_id=d["id"])
+                invalidated_doc_id, index_rows = _approve_document_action(store, c, p, a)
             elif kind == "org":
-                if not p.superuser:
-                    raise Denied()
-                n = store.admin_repo.get_org_node_for_update(c, p.tenant_id, a["target_id"])
-                if not n or n["version"] != v["expected_version"]:
-                    raise Denied("组织状态已变化", "STALE", 409)
-                parent = v.get("parent_id", n["parent_id"])
-                if parent and (parent not in p.nodes or p.covers(n["id"], parent)):
-                    raise Denied("组织不能形成循环", "INVALID", 400)
-                if n["kind"] == "company":
-                    raise Denied("公司根节点不能移动或停用", "INVALID", 400)
-                parent_node = p.nodes.get(parent)
-                if (
-                    not parent_node
-                    or (n["kind"] == "department" and parent_node["kind"] != "company")
-                    or (n["kind"] == "team" and parent_node["kind"] != "department")
-                ):
-                    raise Denied("部门必须属于公司，小组必须属于部门", "INVALID", 400)
-                if v.get("active") is False and store.admin_repo.has_active_child_org(c, n["id"]):
-                    raise Denied("请先处理下级组织", "CONFLICT", 409)
-                store.admin_repo.update_org_node(
-                    c, n["id"], v.get("name", n["name"]), parent, v.get("active", n["active"])
-                )
-                for uid in store.admin_repo.list_distinct_member_user_ids(c, p.tenant_id):
-                    store.admin_repo.invalidate_authorization(c, p.tenant_id, uid)
+                _approve_org_action(store, c, p, a)
             else:
                 raise Denied("申请类型不支持", "INVALID", 400)
         store.admin_repo.finalize_approval(c, aid, approve, p.id, comment)
@@ -450,6 +480,17 @@ def decide_approval(
             system=kind in ("membership", "user", "org"),
             detail={"kind": kind, "decision": "approved" if approve else "rejected"},
         )
+    if invalidated_doc_id is not None:
+        try:
+            store.semantic_cache().invalidate(p.tenant_id, document_id=invalidated_doc_id)
+        except Exception as exc:
+            _LOG.warning("审批后清理语义缓存失败 (%s): %s", invalidated_doc_id, exc)
+        if index_rows is not None:
+            try:
+                store.es_index.delete_chunks(invalidated_doc_id, tenant_id=p.tenant_id)
+                store.es_index.index_chunks(index_rows)
+            except Exception as exc:
+                _LOG.warning("ES 发布索引同步失败 (%s): %s", type(exc).__name__, exc)
     return {"message": "申请已批准" if approve else "申请已拒绝"}
 
 

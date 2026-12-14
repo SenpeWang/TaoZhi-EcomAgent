@@ -17,6 +17,7 @@ from taozhi.domain.roles import is_system_admin
 from taozhi.domain.trace_activity import CHAIN_CATEGORY_BY_NAME, CHAIN_OPERATIONS, activity_category
 
 _SPAN_FLUSH_GRACE = timedelta(seconds=10)
+_MAX_TRACE_BATCHES = 20
 _TRACE_OPERATIONS = {
     "task.ask": "问答任务",
     "task.bi": "经营问数任务",
@@ -137,8 +138,10 @@ def list_traces(
     query = query.strip()
     batch_size = max(limit + 1, 50) if query and not is_system_admin(p.role_level) else limit + 1
     rows = []
+    batches = 0
     with store.connection() as conn:
-        while len(rows) <= limit:
+        while len(rows) <= limit and batches < _MAX_TRACE_BATCHES:
+            batches += 1
             batch = store.trace_repo.list_traces(
                 conn,
                 p.tenant_id,
@@ -192,7 +195,12 @@ def get_trace(
     return {
         "trace": _display_trace(row, question_visible),
         "events": [
-            {**event, "stage": _display_stage(event["stage"], event["status"])}
+            {
+                **event,
+                "stage": _display_stage(event["stage"], event["status"])
+                if question_visible
+                else "任务状态已更新",
+            }
             for event in events[:event_limit]
         ],
         "has_more_events": len(events) > event_limit,

@@ -6,7 +6,7 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
-from taozhi.application.common.pagination import decode_time_cursor
+from taozhi.application.common.pagination import decode_time_cursor, paginate_rows
 from taozhi.application.evaluation import dataset_snapshots as snapshots
 from taozhi.config import PROJECT_ROOT
 from taozhi.domain import evaluation_metrics
@@ -67,6 +67,10 @@ def compare_pair(
         return None
     if current.get("scope") != baseline.get("scope"):
         return None
+    if current.get("eval_kind") != baseline.get("eval_kind"):
+        return None
+    if current.get("dataset_version") != baseline.get("dataset_version"):
+        return None
     return {
         "baseline_sha256": baseline["report_sha256"],
         **pair_case_results(
@@ -83,7 +87,9 @@ def real_modes(metadata: dict | None) -> list[str]:
     return modes or list(REAL_EVAL_MODES)
 
 
-def require_job(store: Any, p: Principal, conn: Any, job_id: str) -> dict:
+def require_job(
+    store: Any, p: Principal, conn: Any, job_id: str, *, for_update: bool = False
+) -> dict:
     """读取当前主体有权查看的评测任务。
 
     Args:
@@ -91,6 +97,7 @@ def require_job(store: Any, p: Principal, conn: Any, job_id: str) -> dict:
         p: 当前主体。
         conn: 数据库连接。
         job_id: 任务编号。
+        for_update: 是否在事务内对任务行加排他锁。
 
     Returns:
         评测任务行。
@@ -98,7 +105,7 @@ def require_job(store: Any, p: Principal, conn: Any, job_id: str) -> dict:
     Raises:
         Denied: 任务不存在、类型不符或无权查看时抛出。
     """
-    job = store.job_repo.get_job(conn, p.tenant_id, job_id)
+    job = store.job_repo.get_job(conn, p.tenant_id, job_id, for_update=for_update)
     if job is None or job["kind"] != "evaluation":
         raise Denied("评测任务不存在", "NOT_FOUND", 404)
     if job["owner_id"] != p.id and p.role_level < ROLE_LEVEL_BOSS:
@@ -202,9 +209,7 @@ def get_dataset(
             if item["suite"] == suite or (item.get("case_payload") or {}).get("suite") == suite
         ]
     payload = [item["case_payload"] for item in dc_rows]
-    offset = int(cursor) if cursor else 0
-    page = payload[offset : offset + limit]
-    following = str(offset + limit) if offset + limit < len(payload) else None
+    page, following = paginate_rows(payload, cursor=cursor, limit=limit)
     return {"dataset": row, "cases": page, "next_cursor": following, "total_cases": len(payload)}
 
 
@@ -435,9 +440,7 @@ def get_run_snapshot(
             raise Denied("该批次没有数据集内容快照", "NOT_FOUND", 404)
         snapshot = store.eval_dataset_repo.dataset_snapshot_row(conn, p.tenant_id, snapshot_id)
         cases = store.eval_dataset_repo.dataset_snapshot_cases(conn, p.tenant_id, snapshot_id)
-    offset = int(cursor) if cursor else 0
-    page = cases[offset : offset + limit]
-    following = str(offset + limit) if offset + limit < len(cases) else None
+    page, following = paginate_rows(cases, cursor=cursor, limit=limit)
     return {"snapshot": snapshot, "items": page, "next_cursor": following, "total": len(cases)}
 
 

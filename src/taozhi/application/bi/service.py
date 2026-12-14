@@ -2,24 +2,15 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
-from taozhi.application.common.task_guard import validate_task_execution
+from taozhi.application.common.task_guard import elapsed_ms, validate_task_execution
 from taozhi.domain import telemetry
 from taozhi.domain.access import can_task
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.rag import get_rag_ports
-
-
-def _elapsed_ms(start_dt: datetime | None, end_dt: datetime | None = None) -> int:
-    """计算两个 UTC 时间戳之间的毫秒差。"""
-    if start_dt is None:
-        return 0
-    end_dt = end_dt if end_dt is not None else datetime.now(timezone.utc)
-    return max(0, int((end_dt - start_dt).total_seconds() * 1000))
 
 
 def submit_bi_query(
@@ -70,7 +61,7 @@ def list_bi_queries(store: Any, p: Principal) -> list[dict[str, Any]]:
 
 def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
     """执行 ChatBI 受控问数工作流并校验权限后回填任务终态。"""
-    queue_wait_ms = _elapsed_ms(job.get("created_at"), job.get("started_at"))
+    queue_wait_ms = elapsed_ms(job.get("created_at"), job.get("started_at"))
     execution = get_rag_ports().execution
     refusal = refusal_for_disclosure_request(job["question"])
     if refusal:
@@ -95,7 +86,7 @@ def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
                     "usage": [],
                     "timing": {
                         "queue_wait_ms": queue_wait_ms,
-                        "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
+                        "e2e_ms": elapsed_ms(row.get("created_at") or job.get("created_at")),
                     },
                 },
                 sources=[],
@@ -129,7 +120,7 @@ def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
         result["timing"] = {
             **(state.get("timing") or {}),
             "queue_wait_ms": queue_wait_ms,
-            "e2e_ms": _elapsed_ms(row.get("created_at") or job.get("created_at")),
+            "e2e_ms": elapsed_ms(row.get("created_at") or job.get("created_at")),
         }
         if trace_id:
             result["trace_id"] = trace_id

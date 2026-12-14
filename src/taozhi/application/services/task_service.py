@@ -180,17 +180,20 @@ def review_task(
     """审核待人工复核的业务答案并校验双方权限及来源时效。"""
     with store.connection() as c:
         r = store.job_repo.get_job(c, p.tenant_id, task_id, for_update=True)
-        if not r or r["state"] != "review":
-            raise Denied("任务不在待审核状态", "CONFLICT", 409)
+        if not r:
+            raise Denied("任务不存在", "NOT_FOUND", 404)
         if not can_review(p, r) or (r["owner_id"] == p.id and not p.superuser):
             raise Denied("需要对应范围的另一位负责人审核")
-        owner = store.access.load_principal(c, r["owner_id"])
-        if not store.access.sources_valid(c, p, r["sources"]) or not store.access.sources_valid(
-            c, owner, r["sources"]
-        ):
-            raise Denied("来源或权限已变化，请重新查询", "STALE", 409)
-        if approve and (r["result"] or {}).get("hard_block"):
-            raise Denied("缺少可靠来源，不能审核为事实", "QUALITY_BLOCK", 409)
+        if r["state"] != "review":
+            raise Denied("任务不在待审核状态", "CONFLICT", 409)
+        if approve:
+            owner = store.access.load_principal(c, r["owner_id"])
+            if not store.access.sources_valid(c, p, r["sources"]) or not store.access.sources_valid(
+                c, owner, r["sources"]
+            ):
+                raise Denied("来源或权限已变化，请重新查询", "STALE", 409)
+            if (r["result"] or {}).get("hard_block"):
+                raise Denied("缺少可靠来源，不能审核为事实", "QUALITY_BLOCK", 409)
         store.job_repo.save_task_review(c, p.tenant_id, r["id"], p.id, approve, comment)
         store.access.audit(
             c,

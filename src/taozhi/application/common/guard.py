@@ -16,7 +16,7 @@ class GuardStore(Protocol):
         """返回事务上下文。"""
         ...
 
-    def get_job_by_id(self, conn: Any, job_id: str, *, for_update: bool = False) -> dict | None:
+    def get_job_by_id(self, conn: Any, job_id: str) -> dict | None:
         """按任务编号读取任务。"""
         ...
 

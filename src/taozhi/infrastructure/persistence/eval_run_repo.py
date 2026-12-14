@@ -223,7 +223,7 @@ def runs_missing_snapshot(conn: Any, tenant_id: str) -> list[dict]:
     return fetch_all(
         conn,
         """
-        SELECT run_id, dataset_id, dataset_version, eval_kind, scope, mode, created_at
+        SELECT run_id, dataset_id, dataset_version, dataset_sha256, eval_kind, scope, mode, created_at
         FROM eval_runs
         WHERE tenant_id=%s AND dataset_snapshot_id IS NULL
         ORDER BY dataset_id, eval_kind, scope, mode, created_at, run_id

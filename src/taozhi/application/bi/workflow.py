@@ -69,7 +69,8 @@ def data_query_node(store: Any, state: BiState) -> dict:
                     )
                 except Denied as e:
                     result = {"denied": True, "message": f"指标执行被安全策略拒绝：{e}"}
-                except Exception:
+                except Exception as exc:
+                    telemetry.record_diagnostic("bi.metric", "failed", exc)
                     result = {"denied": True, "message": "指标查询暂时不可用，请稍后重试。"}
     return {
         "data_result": result,

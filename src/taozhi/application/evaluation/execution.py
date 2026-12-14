@@ -238,7 +238,7 @@ def _publish_command(job: dict, report_path: Path) -> list[str]:
     if payload.get("parent_run_id"):
         command.extend(["--parent-run-id", payload["parent_run_id"]])
     if payload.get("trigger_note"):
-        command.extend(["--trigger-note", payload["trigger_note"]])
+        command.append(f"--trigger-note={payload['trigger_note']}")
     return command
 
 
@@ -283,13 +283,16 @@ def _terminate(process: subprocess.Popen) -> None:
 def _tail_progress(
     repo: Any, path: Path, tenant_id: str, job_id: str, run_version: int, stop: threading.Event
 ) -> None:
-    """尾随进度 JSONL 并回写任务阶段与百分比。"""
+    """尾随换行完整落盘的进度 JSONL 并回写任务阶段与百分比。"""
     offset = 0
     while not stop.is_set():
         try:
             with path.open("rb") as handle:
                 handle.seek(offset)
-                for raw in handle:
+                while True:
+                    raw = handle.readline()
+                    if not raw or not raw.endswith(b"\n"):
+                        break
                     offset = handle.tell()
                     try:
                         record = json.loads(raw.decode("utf-8"))
@@ -301,7 +304,7 @@ def _tail_progress(
                         _update_progress(repo, tenant_id, job_id, run_version, stage, progress)
         except FileNotFoundError:
             pass
-        time.sleep(POLL_SECONDS)
+        stop.wait(POLL_SECONDS)
 
 
 def _run_process(
@@ -345,7 +348,10 @@ def _run_process(
                 time.sleep(POLL_SECONDS)
             return process.returncode
         finally:
+            if process.poll() is None:
+                _terminate(process)
             stop.set()
+            tail.join(timeout=5.0)
 
 
 def process_evaluation_job(repo: Any, job: dict) -> None:
@@ -353,7 +359,7 @@ def process_evaluation_job(repo: Any, job: dict) -> None:
     cfg = load_config()
     job_id = job["id"]
     timeout_seconds = int(getattr(cfg, "eval_timeout_seconds", 3600))
-    work_dir = RUNTIME / job_id
+    work_dir = RUNTIME / f"{job_id}_v{job['run_version']}"
     report_dir = work_dir / "report"
     work_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     report_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -386,6 +392,8 @@ def process_evaluation_job(repo: Any, job: dict) -> None:
             timeout_seconds=timeout_seconds,
             progress_file=progress_file,
         )
+        if exit_code < 0 or exit_code > 1:
+            raise EvaluationFailed(f"评测运行器异常退出（exit_code={exit_code}）")
         report_path = _latest_report(report_dir, job["payload"]["eval_kind"])
         _validate_report_binding(report_path, job, dataset)
         _update_progress(
