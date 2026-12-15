@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from taozhi.application.agent.contracts import AgentStop, AgentTool
-from taozhi.application.agent.harness import AgentHarness, ToolExecution
-from taozhi.application.agent.loop import Agent
+from taozhi.domain.agent.contracts import AgentStop, AgentTool, ToolExecution
 from taozhi.domain.ai.types import Model, StreamEvent, Tool, ToolCall
+from taozhi.infrastructure.agent.harness import AgentHarness
+from taozhi.infrastructure.agent.loop import Agent
 
 
 def _model() -> Model:

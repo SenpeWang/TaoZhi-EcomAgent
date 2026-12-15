@@ -9,16 +9,15 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from typing import Any
 
-from taozhi.application.agent.contracts import AgentStop, AgentTool
-from taozhi.application.agent.harness import AgentHarness
-from taozhi.application.agent.interfaces import get_agent_session_factory
 from taozhi.application.memory.context import token_profile
 from taozhi.application.memory.recall import render_long_term
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import AgentStop, AgentTool
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool, ToolCall
 from taozhi.domain.errors import Denied
+from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
 from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
@@ -105,7 +104,7 @@ class _SubagentReAct:
         self._steering_lock = steering_lock or threading.Lock()
         self.mission_bus = mission_bus
         self._seen_inbox_ids: set[str] = set()
-        self.harness = AgentHarness()
+        self.harness = get_agent_runtime().create_harness()
         self.findings: SubagentFindingsSchema | None = None
         self.scratch_files: list[str] = []
         self._scratch_seq = 0
@@ -437,7 +436,7 @@ def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
     mission_bus = state.get("mission_bus")
     mcp_client = get_mcp_client()
     mcp_specs = mcp_client.list_tool_specs(tools_for_caller(ToolCaller.RESEARCH_WORKER, scope))
-    session_factory = get_agent_session_factory().create(
+    session_factory = get_agent_runtime().create_session(
         conversation_id=task.task_id,
         tenant_id=str(state.get("tenant_id") or "default"),
     )

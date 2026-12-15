@@ -349,6 +349,21 @@ class AiModelRuntime(ModelRuntime):
         models, model = resolve_default_model(current, allow_overseas=allow_overseas, tier=tier)
         yield AiAgentModelSession(models, model, tier=tier_name(tier), on_attempt=on_attempt)
 
+    def resolve_endpoint(
+        self,
+        *,
+        tier: Any = "fast",
+        allow_overseas: bool = True,
+        settings: Any = None,
+    ) -> Any:
+        """解析首个可用模型通道端点供需要直连端点的评测适配器使用。"""
+        from taozhi.infrastructure.ai.catalog import resolve_primary_endpoint
+
+        current = settings or taozhi_config.get_settings()
+        return resolve_primary_endpoint(
+            current, allow_overseas=allow_overseas, tier=tier_name(tier)
+        )
+
 
 def configure_default_model_runtime() -> None:
     """把 AI Models 运行期注入领域端口。"""

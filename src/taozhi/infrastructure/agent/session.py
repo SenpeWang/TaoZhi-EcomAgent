@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from taozhi.application.agent.protocol import WorkspaceMode
-from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import WorkspaceMode
 from taozhi.domain.interfaces.memory import MemoryStore
+
+from .workspace import AgentWorkspace
 
 
 class AgentSession:
-    """单次多智能体调研执行的统一会话组合根（Composition Root）。"""
+    """单次多智能体调研执行的统一会话实现。"""
 
     def __init__(
         self,

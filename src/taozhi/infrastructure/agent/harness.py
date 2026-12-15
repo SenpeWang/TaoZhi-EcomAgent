@@ -1,60 +1,25 @@
-"""业务 Agent 运行层：工具账本与统一的原生工具调用执行入口。"""
+"""Agent 运行基础设施：工具账本与统一的原生工具调用执行入口。"""
 
 from __future__ import annotations
 
 import threading
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any
 
-from taozhi.domain.ai.provider import AgentModelSession
-from taozhi.domain.tool_result import ToolOutcome
-
-from .contracts import (
+from taozhi.domain.agent.contracts import (
     AgentResult,
     AgentTool,
     BeforeTurnHook,
+    ToolExecution,
     TurnContextBuilder,
     UnknownToolHandler,
+    summarize_outcome,
 )
+from taozhi.domain.ai.provider import AgentModelSession
+from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort
+from taozhi.domain.tool_result import ToolOutcome
+
 from .loop import Agent
-
-
-def summarize_outcome(outcome: ToolOutcome) -> str:
-    """生成工具回执的单行摘要。
-
-    Args:
-        outcome: 工具回执。
-
-    Returns:
-        供进度信标与审计记录复用的单行摘要。
-    """
-    if outcome.status != "ok":
-        return f"状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
-    return f"提取 {outcome.data_count} 条结果 (耗时 {outcome.elapsed}s)"
-
-
-@dataclass(frozen=True)
-class ToolExecution:
-    """一次工具执行的客观结果。"""
-
-    name: str
-    parameters: Mapping[str, Any]
-    status: str
-    summary: str = ""
-    data_count: int = 0
-    dispatched: bool = True
-    elapsed: float = 0.0
-
-    @property
-    def failed(self) -> bool:
-        """是否属于失败类状态。"""
-        return self.status in ("error", "timeout", "cancelled")
-
-    @property
-    def succeeded(self) -> bool:
-        """是否成功返回。"""
-        return self.status == "ok"
 
 
 class ToolLedger:
@@ -129,13 +94,13 @@ class ToolLedger:
 class AgentHarness:
     """一次业务 Agent 运行的唯一入口：工具账本 + 原生工具调用循环。"""
 
-    def __init__(self, *, ledger: ToolLedger | None = None) -> None:
+    def __init__(self, *, ledger: ToolLedgerPort | None = None) -> None:
         """初始化 Harness。
 
         Args:
             ledger: 复用的工具账本，省略时新建。
         """
-        self.ledger = ledger or ToolLedger()
+        self.ledger: ToolLedgerPort = ledger if ledger is not None else ToolLedger()
 
     def run(
         self,

@@ -27,14 +27,15 @@
 | `src/` | Python 源码根目录 |
 | `src/taozhi/` | 淘智 (TaoZhi) 智能体工程核心根包 |
 | `src/taozhi/domain/` | 领域层：核心实体、权限规则、口令策略、注入防线、排序切片与数学/引文校验（零外部框架） |
-| `src/taozhi/infrastructure/ai/` | AI Provider 注册表与 OpenAI-compatible 适配器；唯一模型访问实现 |
+| `src/taozhi/domain/agent/` | 智能体领域公共契约：`AgentStop`、`AgentTool`、`AgentEvent`、`AgentResult`、`ToolExecution` 与隔离协议 `WorkspaceMode` |
+| `src/taozhi/infrastructure/ai/` | AI Provider 注册表、OpenAI-compatible 适配器与端点解析；唯一模型访问实现 |
+| `src/taozhi/infrastructure/agent/` | 智能体运行核基础设施：`loop` 唯一 Turn 循环、`harness` 工具账本、`workspace` 隔离工作区、`session` 会话与 `DefaultAgentRuntime` |
 | `src/taozhi/infrastructure/` | 基础设施层：数据库、知识、MCP、Kafka 队列及实时业务网关 |
 | `src/taozhi/infrastructure/persistence/` | PostgreSQL 连接、业务仓储、受控指标 SQL 和工作流检查点 |
 | `src/taozhi/infrastructure/knowledge/` | 文档解析、附件存储、混合检索、索引与语义缓存 |
 | `src/taozhi/infrastructure/mcp/` | 电商与情报类标准 MCP 协议服务端（tools/list & tools/call）与智能体客户端适配器 |
 | `src/taozhi/infrastructure/rag/` | RAG 端口适配器与运行时配置 |
 | `src/taozhi/infrastructure/observability/` | 在线任务的 OpenTelemetry 采集、中文诊断和 Span 批量投递 |
-| `src/taozhi/application/agent/` | 智能体运行时核心：`contracts` 契约、`loop` 唯一 turn 循环、`harness` 工具账本、`workspace` 隔离工作区与 AgentSession 会话组合根 |
 | `src/taozhi/infrastructure/tools/` | 原子工具集与统一结构化 ToolOutcome / 行边界截断工具 |
 | `src/taozhi/infrastructure/memory/` | 租户物理隔离长期记忆库：文件锁原子写入、召回排序适配与会话摘要持久化 |
 | `src/taozhi/application/` | 应用层：业务用例服务、RAG 问答工作流与多智能体自主调研执行图 |

@@ -17,7 +17,7 @@
 | `check_repository.py` | 敏感文件、秘密、`STRUCTURE.md` 目录登记及全目录 `README.md` / `AGENTS.md` 文档门禁检查 |
 | `check_docs.py` | 公开文档相对链接、反引号源码路径存活性、已删除层禁引与 `--diff` / `--working-tree` 零豁免文档同步检查 |
 | `check_comments.py` | 仓库注释策略检查（仅允许规范 docstring / JSDoc 与脚本 shebang） |
-| `architecture_metrics.py` | 分层依赖、服务定位器与接口/适配器规模架构度量 |
+| `architecture_metrics.py` | 分层依赖（`domain/interfaces` 与应用契约）、服务定位器与接口/适配器规模架构度量 |
 | `check_development.py` | 前端规范、暂存快照与提交信息校验 |
 | `validate_eval_datasets.py` | 校验全版本评测数据集 `dataset_id` / `validation` 契约、证据与语料指纹，支持 `--version` 与 `--check` |
 | `clean_cache.py` | 清理本地 Python 与 pytest 缓存 |

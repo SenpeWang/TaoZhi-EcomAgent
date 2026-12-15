@@ -7,6 +7,7 @@
 | `__init__.py` | 标识基础设施适配层包 |
 | `business_gateway.py` | 受控实时业务系统查询客户端，负责库存/订单查询校验与敏感字段脱敏 |
 | `task_queue.py` | 基于 Kafka 与数据库 Outbox 的异步任务发布中继与消费认领循环 |
+| `agent/` | 智能体运行核实现：Turn 循环、工具账本、隔离工作区、会话与 `DefaultAgentRuntime` |
 | `ai/` | OpenAI 兼容大模型适配器、通道故障转移与墙钟截止控制 |
 | `knowledge/` | 文档解析切片、向量/ES 混合检索、索引缓存、MinIO/本地对象存储与语义缓存 |
 | `mcp/` | MCP 协议数据模型、参数 Schema 校验、内置电商工具服务端与远端 HTTP 检索客户端 |

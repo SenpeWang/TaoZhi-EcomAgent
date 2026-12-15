@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-from taozhi.application.agent.harness import ToolExecution, ToolLedger
+from taozhi.domain.agent.contracts import ToolExecution
+from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort
 from taozhi.domain.research import AgentTransition, EvidenceRecord, ToolAuditRecord
 from taozhi.domain.text_guard import sanitize_tool_preview
 
@@ -58,7 +59,7 @@ def build_evidence(
     goal: str,
     status: str,
     summary: str,
-    ledger: ToolLedger,
+    ledger: ToolLedgerPort,
     elapsed: float,
     key_metrics: Iterable[str] = (),
     platform_items: Mapping[str, list[dict[str, Any]]] | None = None,
@@ -111,7 +112,7 @@ def build_transition(
     state_from: str,
     state_to: str,
     decision_reason: str,
-    ledger: ToolLedger,
+    ledger: ToolLedgerPort,
     elapsed: float,
     scratch_files: Iterable[str] = (),
 ) -> AgentTransition:
@@ -151,7 +152,7 @@ def publish_board(
     task_key: str,
     role: str,
     evidence: EvidenceRecord,
-    ledger: ToolLedger,
+    ledger: ToolLedgerPort,
     elapsed: float,
     extra: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:

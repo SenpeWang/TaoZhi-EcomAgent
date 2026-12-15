@@ -8,9 +8,9 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from taozhi.application.agent.contracts import AgentTool
 from taozhi.application.memory.working import normalize_working_steps
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import AgentTool
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool
 from taozhi.domain.research import (

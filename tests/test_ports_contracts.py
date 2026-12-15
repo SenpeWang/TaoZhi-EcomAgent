@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from taozhi.domain.interfaces.agent_runtime import AgentRuntime
 from taozhi.domain.interfaces.common import IdGenerator
 from taozhi.domain.interfaces.documents import DocumentParser, ParsedDocument
 from taozhi.domain.interfaces.model import ModelGateway
+from taozhi.domain.interfaces.model_runtime import ModelEndpoint, ModelRuntime
+from taozhi.infrastructure.agent.runtime import DefaultAgentRuntime
+from taozhi.infrastructure.ai.runtime import AiModelRuntime
 
 
 class _FakeParser:
@@ -32,3 +36,29 @@ def test_protocols_accept_structural_fakes():
     assert isinstance(_FakeParser(), IdGenerator) is False
     assert isinstance(_FakeParser(), DocumentParser)
     assert isinstance(_FakeModel(), ModelGateway)
+
+
+def test_agent_and_model_runtime_ports(monkeypatch):
+    """DefaultAgentRuntime 与 AiModelRuntime 应满足领域端口并暴露 resolve_endpoint。"""
+    from types import SimpleNamespace
+
+    from taozhi import config as taozhi_config
+
+    assert isinstance(DefaultAgentRuntime(), AgentRuntime)
+    runtime = AiModelRuntime()
+    assert isinstance(runtime, ModelRuntime)
+    fake_settings = SimpleNamespace(
+        bailian_base_url="https://bailian.invalid/v1",
+        bailian_api_key="test-key",
+        bailian_model="deepseek-v4.1-flash",
+        llm_timeout=45.0,
+    )
+    monkeypatch.setattr(taozhi_config, "get_settings", lambda: fake_settings)
+    endpoint = runtime.resolve_endpoint()
+    assert endpoint == ModelEndpoint(
+        provider_id="bailian",
+        base_url="https://bailian.invalid/v1",
+        api_key="test-key",
+        model_id="deepseek-v4.1-flash",
+        timeout=45.0,
+    )

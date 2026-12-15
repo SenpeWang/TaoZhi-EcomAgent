@@ -74,7 +74,6 @@ def main() -> int:
                 interface_infra.append(f"{path.relative_to(ROOT)} -> {module}")
     contracts = list((SRC / "domain" / "interfaces").glob("*.py"))
     application_contracts = [
-        SRC / "application/agent/interfaces.py",
         SRC / "application/common/guard.py",
         SRC / "application/common/guard_context.py",
         SRC / "application/common/worker_runtime.py",

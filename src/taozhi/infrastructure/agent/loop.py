@@ -6,17 +6,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 
-from taozhi.domain.ai.types import (
-    AssistantMessage,
-    Context,
-    Message,
-    Model,
-    ToolCall,
-    ToolResultMessage,
-    UserMessage,
-)
-
-from .contracts import (
+from taozhi.domain.agent.contracts import (
     AgentEvent,
     AgentResult,
     AgentStop,
@@ -25,6 +15,15 @@ from .contracts import (
     StreamFn,
     TurnContextBuilder,
     UnknownToolHandler,
+)
+from taozhi.domain.ai.types import (
+    AssistantMessage,
+    Context,
+    Message,
+    Model,
+    ToolCall,
+    ToolResultMessage,
+    UserMessage,
 )
 
 

@@ -10,11 +10,13 @@ Agent = turn 循环 + 消息 + AgentTool（原生 function calling）+ AgentMode
 
 唯一实现：
 
-- `application/agent/contracts.py`：工具、事件、结果与终止原因；
-- `application/agent/loop.py`：唯一 turn 循环；
-- `application/agent/harness.py`：业务运行层（`AgentHarness` 与 `ToolLedger`）；
-- `application/agent/workspace.py`：Agent 隔离工作区与交付工件；
-- `application/agent/session.py`：会话组合根与长效事实写入；
+- `domain/agent/contracts.py`：工具、事件、结果、工作区模式与终止原因；
+- `domain/interfaces/agent_runtime.py`：`AgentRuntime`、`AgentHarnessPort`、`ToolLedgerPort`、`AgentWorkspacePort`、`AgentSessionPort` 端口；
+- `infrastructure/agent/loop.py`：唯一 turn 循环；
+- `infrastructure/agent/harness.py`：业务运行层（`AgentHarness` 与 `ToolLedger`）；
+- `infrastructure/agent/workspace.py`：Agent 隔离工作区与交付工件；
+- `infrastructure/agent/session.py`：会话管理与长效事实写入；
+- `infrastructure/agent/runtime.py`：`DefaultAgentRuntime` 端口适配器；
 - `domain/ai/provider.py`：`AgentModelSession` 原生工具调用会话契约。
 
 ## 1. 公共契约
@@ -129,7 +131,8 @@ harness.ledger -> ToolLedger
 - `domain/ai`：公共类型与 Provider/AgentModelSession 契约；
 - `domain/research.py`：证据、审计跃迁与工具审计记录契约；
 - `infrastructure/ai`：Models/Provider/原生会话适配；
-- `application/agent`：Agent 契约、循环、Harness、工作区与会话；
+- `domain/agent` 与 `domain/interfaces/agent_runtime.py`：Agent 契约与运行核端口；
+- `infrastructure/agent`：Agent 循环、Harness、工作区、会话与 `DefaultAgentRuntime`；
 - `application/research`：业务 Agent 策略、工具 Schema、证据与进度构建；
 - `interface/container.py`：唯一组合根。
 

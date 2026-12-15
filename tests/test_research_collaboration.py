@@ -10,15 +10,15 @@ from types import SimpleNamespace
 
 import pytest
 
-from taozhi.application.agent.contracts import AgentStop, AgentTool
-from taozhi.application.agent.loop import Agent
 from taozhi.application.research.collaboration import LinkedCancelEvent, MissionBus
 from taozhi.application.research.host import checks, service as host_service
 from taozhi.application.research.lead_agent import _LeadLoop
+from taozhi.domain.agent.contracts import AgentStop, AgentTool
 from taozhi.domain.ai.types import Model, StreamEvent, Tool, ToolCall
 from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.research_host import CheckOutcome, CheckType
+from taozhi.infrastructure.agent.loop import Agent
 from taozhi.infrastructure.persistence.research_task_repo import create_tasks
 
 

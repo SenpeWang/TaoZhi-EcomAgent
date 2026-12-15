@@ -10,10 +10,9 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from taozhi.application.agent.contracts import AgentStop
-from taozhi.application.agent.harness import AgentHarness
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import AgentStop
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import (
     AssistantMessage,
@@ -23,6 +22,7 @@ from taozhi.domain.ai.types import (
     UserMessage,
 )
 from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
+from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
     AgentRunState,
@@ -119,7 +119,7 @@ class _LeadLoop:
         )
         self.tools = self.actions.tools()
         self.tool_specs = tuple(tool.spec for tool in self.tools)
-        self.harness = AgentHarness()
+        self.harness = get_agent_runtime().create_harness()
         self.turn = 0
         self.halt: Any = None
 

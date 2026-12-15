@@ -5,17 +5,19 @@ from __future__ import annotations
 import time
 import uuid
 from collections.abc import Callable
+from contextlib import ExitStack
 from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from taozhi.application.agent.interfaces import AgentSessionPort, get_agent_session_factory
 from taozhi.application.memory.recall import recall_long_term
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.interfaces.agent_runtime import AgentSessionPort, get_agent_runtime
 from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.research import ResearchStatus, StopReason
+from taozhi.domain.tool_context import use_tool_principal
 
 from .hooks import (
     RuntimeHooks,
@@ -295,6 +297,7 @@ def execute_autonomous_agents(
     mandate_scope: str = "",
     recovery_snapshot: dict[str, Any] | None = None,
     save_recovery_fn: Callable[[dict[str, Any]], None] | None = None,
+    principal: Any = None,
 ) -> dict[str, Any]:
     """在 AgentSession 与检查点保护下启动电商市场自主协同调研系统。
 
@@ -340,7 +343,7 @@ def execute_autonomous_agents(
         working_memory_fn=working_memory_fn,
         save_recovery_fn=save_recovery_fn,
     )
-    session = get_agent_session_factory().create(
+    session = get_agent_runtime().create_session(
         conversation_id=conversation_id or job_id or hook_run_id,
         tenant_id=tenant_id,
     )
@@ -438,30 +441,33 @@ def execute_autonomous_agents(
     for list_key in list_fields:
         merged_state[list_key] = list(init_state[list_key])
 
-    with telemetry.node_span("worker.research", "CHAIN"):
-        register_hooks(hook_run_id, hooks)
-        try:
-            for chunk in graph.stream(init_state, config=config, stream_mode="updates"):
-                for delta in chunk.values():
-                    if not isinstance(delta, dict):
-                        continue
-                    for k, v in delta.items():
-                        if k in list_fields and isinstance(v, list):
-                            merged_state[k].extend(v)
-                        else:
-                            merged_state[k] = v
-        finally:
-            unregister_hooks(hook_run_id)
+    with ExitStack() as scope:
+        if principal is not None:
+            scope.enter_context(use_tool_principal(principal))
+        with telemetry.node_span("worker.research", "CHAIN"):
+            register_hooks(hook_run_id, hooks)
+            try:
+                for chunk in graph.stream(init_state, config=config, stream_mode="updates"):
+                    for delta in chunk.values():
+                        if not isinstance(delta, dict):
+                            continue
+                        for k, v in delta.items():
+                            if k in list_fields and isinstance(v, list):
+                                merged_state[k].extend(v)
+                            else:
+                                merged_state[k] = v
+            finally:
+                unregister_hooks(hook_run_id)
 
-        result = _build_research_result_payload(
-            merged_state=merged_state,
-            keyword=keyword,
-            conversation_id=conversation_id,
-            total_elapsed=round(max(0.0, time.time() - started_at), 1),
-            session=session,
-            hooks=hooks,
-        )
-        trace_id = telemetry.current_trace_id()
-        if trace_id:
-            result["trace_id"] = trace_id
-        return result
+            result = _build_research_result_payload(
+                merged_state=merged_state,
+                keyword=keyword,
+                conversation_id=conversation_id,
+                total_elapsed=round(max(0.0, time.time() - started_at), 1),
+                session=session,
+                hooks=hooks,
+            )
+            trace_id = telemetry.current_trace_id()
+            if trace_id:
+                result["trace_id"] = trace_id
+            return result

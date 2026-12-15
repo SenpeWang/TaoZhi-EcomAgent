@@ -8,12 +8,12 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from typing import Any
 
-from taozhi.application.agent.contracts import AgentStop, AgentTool
-from taozhi.application.agent.harness import AgentHarness
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import AgentStop, AgentTool
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool, ToolCall
 from taozhi.domain.errors import Denied
+from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
 from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
@@ -60,7 +60,7 @@ class _QuickAnswerRun:
         self.keyword = keyword
         self.remaining_seconds = remaining_seconds
         self.role = agent_display_name("research.quick_answer")
-        self.harness = AgentHarness()
+        self.harness = get_agent_runtime().create_harness()
         self.channel = "direct"
         self.platform_items: dict[str, list[dict[str, Any]]] = {}
         self.time_references: list[str] = []

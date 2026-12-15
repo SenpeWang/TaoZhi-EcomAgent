@@ -7,11 +7,11 @@ import time
 from collections.abc import Iterator
 from typing import Any
 
-from taozhi.application.agent.harness import ToolLedger
-from taozhi.application.agent.workspace import AgentWorkspace, ArtifactMetadata
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
+from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
 from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import (
@@ -53,7 +53,8 @@ def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
     active_ev = active_evidence(state)
 
     emit_progress(hooks, "[agent_handoff] 整合已核验黑板证据，转入终审研报合成", 85)
-    workspace = AgentWorkspace(
+    agent_runtime = get_agent_runtime()
+    workspace = agent_runtime.create_workspace(
         conversation_id=f"rep_{state.get('job_id', 'task')}_{int(time.time())}",
         role=agent_display_name("research.synthesizer"),
     )
@@ -144,7 +145,7 @@ def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
         state_from=AgentRunState.SYNTHESIZING.value,
         state_to=AgentRunState.COMPLETED.value,
         decision_reason=state.get("decision_reason", ""),
-        ledger=ToolLedger(),
+        ledger=agent_runtime.create_ledger(),
         elapsed=elapsed,
         scratch_files=tuple(workspace.get_scratch_files()),
     )

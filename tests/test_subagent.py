@@ -6,9 +6,9 @@ from unittest.mock import MagicMock, patch
 
 from research_support import scripted, tool_call
 
-from taozhi.application.agent.protocol import WorkspaceMode
-from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.application.research.graph import execute_autonomous_agents
+from taozhi.domain.agent.contracts import WorkspaceMode
+from taozhi.infrastructure.agent.workspace import AgentWorkspace
 from taozhi.infrastructure.tools.search_web import search_web
 
 

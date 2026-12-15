@@ -355,9 +355,10 @@ def test_prune_expired_runtime_records_cleans_dead_rows():
 
 def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     """子智能体执行过程中发生异常时，finally 仍应清理临时 scratch 与 workspace。"""
-    from taozhi.application.agent.protocol import WorkspaceMode
-    from taozhi.application.agent.workspace import AgentWorkspace
     from taozhi.application.research import subagents
+    from taozhi.domain.agent.contracts import WorkspaceMode
+    from taozhi.infrastructure.agent.runtime import DefaultAgentRuntime
+    from taozhi.infrastructure.agent.workspace import AgentWorkspace
 
     sandbox = AgentWorkspace(
         conversation_id="sub_err_gc",
@@ -371,11 +372,15 @@ def test_subagent_worker_cleans_sandbox_even_on_error(tmp_path):
     session = SimpleNamespace(
         open_agent_workspace=lambda **_: sandbox,
     )
-    factory = SimpleNamespace(create=lambda **_: session)
+    real_runtime = DefaultAgentRuntime()
+    runtime = SimpleNamespace(
+        create_session=lambda **_: session,
+        create_harness=real_runtime.create_harness,
+        create_ledger=real_runtime.create_ledger,
+        create_workspace=real_runtime.create_workspace,
+    )
     with (
-        patch(
-            "taozhi.application.research.subagents.get_agent_session_factory", return_value=factory
-        ),
+        patch("taozhi.application.research.subagents.get_agent_runtime", return_value=runtime),
         patch(
             "taozhi.application.research.subagents._SubagentReAct.tools",
             side_effect=RuntimeError("boom"),

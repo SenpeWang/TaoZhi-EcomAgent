@@ -26,7 +26,7 @@
 | `ModelGateway` | `domain/interfaces/model.py` | `chat(messages, tier, ...)`、`chat_json(messages, schema, ...)` | `ModelUnavailable` |
 | `ModelClient` | `domain/interfaces/model_runtime.py` | `chat`/`chat_json`/`close`/上下文管理 | `ModelOutputDeliveryError` |
 | `AgentModelSession` | `domain/ai/provider.py` | `model`、`stream(context)`（原生工具调用事件流） | 事件流内编码错误 |
-| `ModelRuntime` | `domain/interfaces/model_runtime.py` | `client(...)`、`agent_client(...)` | 未配置时抛 `RuntimeError` |
+| `ModelRuntime` | `domain/interfaces/model_runtime.py` | `client(...)`、`agent_client(...)`、`resolve_endpoint(...) -> ModelEndpoint` | 未配置时抛 `RuntimeError` |
 | `MemoryStore` | `domain/interfaces/memory.py` | `remember_fact(...)`/`recall_facts(...)`、`remember_rule(...)`/`recall_rules(...)` | 由适配器转换 |
 | `ConversationMemory` | `domain/interfaces/memory.py` | `get_followup_context(...)`、`store(tenant_id=...)`、`load_digest(...)`/`save_digest(...)` | 未配置时抛 `RuntimeError` |
 
@@ -45,7 +45,7 @@
 | --- | --- | --- |
 | `GuardStore` | `application/common/guard.py` | 任务守卫数据端口，组合根注入 |
 | `WorkerRuntime` | `application/common/worker_runtime.py` | Worker 运行期最小契约，组合根注入 |
-| `AgentSessionPort`/`AgentSessionFactory` | `application/agent/interfaces.py` | 智能体会话构造契约 |
+| `AgentRuntime` / `AgentSessionPort` | `domain/interfaces/agent_runtime.py` | 智能体运行核（Ledger/Harness/Workspace/Session）端口，组合根注入 `DefaultAgentRuntime` |
 | 数据端口注册表 | `domain/interfaces/ports.py` | services/document/bi/evaluation/research 五类 store，只由组合根 `configure_*_store` 注入；evaluation store 含 `evaluation_center` 评测中心数据端口（归属解析、数据集、批次、基线、审计、清理，评测层不直连数据库）；research store 含 `research_host` 端口（Thread/Mission/Run/Message/Inbox/Delivery/Check/Acceptance/Operation/Evidence） |
 | MCP 客户端注册表 | `domain/interfaces/mcp.py` | 组合根注入，应用层读取 |
 | 模型/记忆/RAG 端口注册 | `domain/interfaces/model_runtime.py`、`memory.py`、`rag.py` | 组合根在进程启动时注入 |

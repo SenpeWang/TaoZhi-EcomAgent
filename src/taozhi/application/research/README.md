@@ -9,7 +9,7 @@
 | `collaboration.py` | 实现线程安全多智能体协同总线 `MissionBus`（`AgentMessage` 邮箱、共享工作区、联动取消与工具缓存） |
 | `coordinator_tool.py` | 实现协调员直接工具节点 `coordinator_tool_node`，执行轻量核验并回写黑板 |
 | `evidence.py` | 统一构建调研证据、工具审计跃迁与 Team 任务板结果 |
-| `graph.py` | 组装并执行市场调研 LangGraph 编排图（`build_autonomous_agent_graph`、`execute_autonomous_agents`） |
+| `graph.py` | 组装并执行市场调研 LangGraph 编排图（`build_autonomous_agent_graph`、`execute_autonomous_agents`，按可选 `principal` 绑定 `use_tool_principal`） |
 | `hooks.py` | 提供运行时回调注册表 `RuntimeHooks`、进度推送及 Steering 增量收集助手 |
 | `lead_actions.py` | 定义 Lead 的原生 Team 工具动作集合 `TeamActions` 及其 JSON Schema 规约 |
 | `lead_agent.py` | 实现调研 Lead Agent 原生工具调用循环（`lead_agent_node`、`_LeadLoop`） |

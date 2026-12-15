@@ -3,10 +3,22 @@
 from __future__ import annotations
 
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Protocol, runtime_checkable
 
 from taozhi.domain.ai.provider import AgentModelSession
+
+
+@dataclass(frozen=True)
+class ModelEndpoint:
+    """对上层暴露的最小模型通道端点信息，隐藏具体 SDK 与凭据装配细节。"""
+
+    provider_id: str
+    base_url: str
+    api_key: str
+    model_id: str
+    timeout: float = 60.0
 
 
 class ModelTier(str, Enum):
@@ -84,6 +96,16 @@ class ModelRuntime(Protocol):
         on_attempt: Any = None,
     ) -> AbstractContextManager[AgentModelSession]:
         """打开原生工具调用模型会话。"""
+        ...
+
+    def resolve_endpoint(
+        self,
+        *,
+        tier: ModelTier | str = ModelTier.FAST,
+        allow_overseas: bool = True,
+        settings: Any = None,
+    ) -> ModelEndpoint:
+        """按优先级与模型档位解析首个已配置凭据的模型端点。"""
         ...
 
 

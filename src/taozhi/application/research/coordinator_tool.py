@@ -5,9 +5,10 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from taozhi.application.agent.harness import ToolExecution, ToolLedger
 from taozhi.domain import telemetry
+from taozhi.domain.agent.contracts import ToolExecution
 from taozhi.domain.errors import Denied
+from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort, get_agent_runtime
 from taozhi.domain.interfaces.mcp import get_mcp_client
 from taozhi.domain.research import (
     SOURCING_TOOLS,
@@ -65,7 +66,7 @@ def _arguments(state: AutonomousAgentState, spec: dict[str, Any]) -> dict[str, A
 
 
 def _record_failure(
-    ledger: ToolLedger, tool_name: str, arguments: dict[str, Any], message: str
+    ledger: ToolLedgerPort, tool_name: str, arguments: dict[str, Any], message: str
 ) -> None:
     """把一次未派发的失败登记为工具账本记录与缺口。"""
     ledger.record(
@@ -112,7 +113,7 @@ def coordinator_tool_node(state: AutonomousAgentState) -> dict[str, Any]:
     adapter = get_mcp_client()
     spec = _tool_spec(adapter, tool_name)
     arguments = _arguments(state, spec)
-    ledger = ToolLedger()
+    ledger = get_agent_runtime().create_ledger()
     outcome: ToolOutcome | None = None
     try:
         enforce_tool_allowed(tool_name, scope, caller=ToolCaller.ORCHESTRATOR)

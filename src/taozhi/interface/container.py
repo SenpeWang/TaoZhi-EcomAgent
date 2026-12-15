@@ -241,39 +241,18 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
                 consume_forever=task_queue.consume_forever,
             )
         )
+        from taozhi.infrastructure.agent.runtime import configure_default_agent_runtime
         from taozhi.infrastructure.ai.runtime import configure_default_model_runtime
         from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
         from taozhi.infrastructure.memory.interfaces import configure_default_conversation_memory
         from taozhi.infrastructure.rag.adapters import configure_default_rag_ports
 
         configure_default_rag_ports()
-        _configure_agent_session()
         configure_default_conversation_memory()
+        configure_default_agent_runtime()
         configure_default_model_runtime()
         configure_default_mcp_client()
         _bootstrapped_worker = True
-
-
-def _configure_agent_session() -> None:
-    """把 AgentSession 适配到应用会话接口。"""
-    from types import SimpleNamespace
-
-    from taozhi.application.agent.interfaces import (
-        AgentSessionPort,
-        configure_agent_session_factory,
-    )
-    from taozhi.application.agent.session import AgentSession
-    from taozhi.domain.interfaces.memory import get_conversation_memory
-
-    def create(*, conversation_id: str, tenant_id: str = "default") -> AgentSessionPort:
-        """创建带租户记忆的会话。"""
-        return AgentSession(
-            conversation_id=conversation_id,
-            tenant_id=tenant_id,
-            memory=get_conversation_memory().store(tenant_id=tenant_id),
-        )
-
-    configure_agent_session_factory(SimpleNamespace(create=create))
 
 
 def shutdown_runtime() -> None:

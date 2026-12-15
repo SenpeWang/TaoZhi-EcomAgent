@@ -42,7 +42,7 @@
 
 Team 任务板与在跑子智能体目录每轮由 `lead_context.py` 注入上下文，不单独暴露只读查询工具。
 
-Lead 决策循环：运行在 `application/agent` 的 `AgentHarness` 上，模型通过原生 function calling 选择 Team 工具（每个工具独立 JSON Schema），由 `AgentTool` 执行并把结果记入工具账本；直到 `finalize_report` 或预算耗尽/取消。策略按职责拆分：`lead_context`（上下文准备）、`lead_actions`（Team 动作）、`lead_board`（黑板与并发执行）、`lead_agent`（轮前预算与终态收敛）。预算沿用现有`ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
+Lead 决策循环：通过 `domain/interfaces/agent_runtime.py` 获取基础设施层的 `AgentHarness`，模型通过原生 function calling 选择 Team 工具（每个工具独立 JSON Schema），由 `AgentTool` 执行并把结果记入工具账本；直到 `finalize_report` 或预算耗尽/取消。策略按职责拆分：`lead_context`（上下文准备）、`lead_actions`（Team 动作）、`lead_board`（黑板与并发执行）、`lead_agent`（轮前预算与终态收敛）。预算沿用现有`ResearchBudget`（轮次、并发、单子智能体步数、总时长）。
 
 ## 4. 状态与持久化
 

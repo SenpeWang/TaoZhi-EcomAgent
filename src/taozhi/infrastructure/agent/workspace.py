@@ -6,44 +6,10 @@ import json
 import shutil
 import uuid
 from pathlib import Path
-from typing import Any
 
+from taozhi.config import resolve_runtime_dir
 from taozhi.domain import telemetry
-
-from .protocol import WorkspaceMode
-
-
-class ArtifactMetadata:
-    """定义工件元数据属性契约。"""
-
-    def __init__(
-        self,
-        summary: str,
-        user_facing: bool = True,
-        request_feedback: bool = False,
-    ) -> None:
-        """初始化工件元数据。
-
-        Args:
-            summary: 详细多行摘要说明。
-            user_facing: 是否向终端用户直接展示。
-            request_feedback: 是否请求用户确认/反馈。
-        """
-        self.summary = summary
-        self.user_facing = user_facing
-        self.request_feedback = request_feedback
-
-    def to_dict(self) -> dict[str, Any]:
-        """序列化为字典。
-
-        Returns:
-            Dict[str, Any]: 元数据字典。
-        """
-        return {
-            "Summary": self.summary,
-            "UserFacing": self.user_facing,
-            "RequestFeedback": self.request_feedback,
-        }
+from taozhi.domain.agent.contracts import ArtifactMetadata, WorkspaceMode
 
 
 class AgentWorkspace:
@@ -51,14 +17,14 @@ class AgentWorkspace:
 
     Attributes:
         conversation_id (str): 子会话全局唯一 ID。
-        parent_id (Optional[str]): 父智能体 ID（根智能体为 None）。
+        parent_id (str | None): 父智能体 ID（根智能体为 None）。
         role (str): 智能体所扮演的业务角色。
         depth (int): 智能体派生嵌套深度。
         workspace_mode (WorkspaceMode): 工作区隔离模式。
         base_dir (Path): 该智能体专用的存储根目录。
         scratch_dir (Path): 暂存大容量原始抓取数据的 scratch 目录。
         artifacts_dir (Path): 存放最终交付工件的 artifacts 目录。
-        workspace_dir (Optional[Path]): 分支隔离工作区（BRANCH 模式）。
+        workspace_dir (Path | None): 分支隔离工作区（BRANCH 模式）。
     """
 
     def __init__(
@@ -97,12 +63,8 @@ class AgentWorkspace:
         self.depth = depth
         self.workspace_mode = workspace_mode
 
-        if root_dir is None:
-            from taozhi.config import resolve_runtime_dir
-
-            root_dir = resolve_runtime_dir() / "brain"
-
-        root_resolved = root_dir.resolve()
+        target_root = root_dir if root_dir is not None else (resolve_runtime_dir() / "brain")
+        root_resolved = target_root.resolve()
         candidate_base = (root_resolved / self.conversation_id).resolve()
         if not candidate_base.is_relative_to(root_resolved) or candidate_base == root_resolved:
             raise ValueError("工作区目录越界")
@@ -144,7 +106,7 @@ class AgentWorkspace:
             content: 文本正文或原始 JSON 字符串。
 
         Returns:
-            Path: 写入后的绝对路径。
+            写入后的绝对路径。
         """
         target = self._resolve_under(self.scratch_dir, filename)
         target.write_text(content, encoding="utf-8")
@@ -164,7 +126,7 @@ class AgentWorkspace:
             metadata: 工件元数据配置。
 
         Returns:
-            Path: 写入后的绝对路径。
+            写入后的绝对路径。
         """
         target = self._resolve_under(self.artifacts_dir, filename)
         target.write_text(content, encoding="utf-8")
@@ -181,7 +143,7 @@ class AgentWorkspace:
         """获取当前 scratch 目录下的全部文件路径列表。
 
         Returns:
-            List[str]: 文件绝对路径字符串列表。
+            文件绝对路径字符串列表。
         """
         if not self.scratch_dir.exists():
             return []
@@ -191,7 +153,7 @@ class AgentWorkspace:
         """获取当前 artifacts 目录下的全部文件路径列表（过滤元数据文件）。
 
         Returns:
-            List[str]: 文件绝对路径字符串列表。
+            文件绝对路径字符串列表。
         """
         if not self.artifacts_dir.exists():
             return []

@@ -10,9 +10,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from taozhi.application.agent.protocol import WorkspaceMode
-from taozhi.application.agent.workspace import AgentWorkspace
 from taozhi.config import resolve_runtime_dir
+from taozhi.domain.agent.contracts import WorkspaceMode
+from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
 from taozhi.domain.tool_context import MissionToolCache
 
 
@@ -99,7 +99,7 @@ class MissionBus:
         base_root = (
             root_dir if root_dir is not None else (resolve_runtime_dir() / "research_workspaces")
         )
-        self.workspace = AgentWorkspace(
+        self.workspace = get_agent_runtime().create_workspace(
             conversation_id=f"bus_{self.mission_id}",
             role="mission_shared",
             workspace_mode=WorkspaceMode.SHARE,
