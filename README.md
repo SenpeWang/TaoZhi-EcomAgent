@@ -26,8 +26,9 @@
 [![淘智系统架构，展示工作台、API、任务执行、知识检索、运行观测与测评中心之间的关系](web/src/assets/system-architecture.svg)](web/src/assets/system-architecture.svg)
 
 - **工作台与服务**采用 Vue 3、Element Plus 与 FastAPI。工作台通过 SSE 实时显示进度和结果；后台任务经 Kafka 事件队列投递，由带租约的 Worker 执行，启动闸门在依赖就绪后才放行 API 与 Worker。
-- **知识与数据**以 PostgreSQL 管理业务记录、资料版本与权限，向量索引使用 pgvector，原件保存在 MinIO。知识问答结合关键词与向量检索，可按需启用 Elasticsearch；数据中心经指标语义层执行受控查询。
-- **应用编排**使用 LangGraph 组织检索、核验、确定性问答控制和多智能体调研。工具统一结构化输出，外部通道按预算与可用性降级。
+- **知识与数据**以 PostgreSQL 管理业务记录、资料版本与权限，向量索引使用 pgvector，原件保存在 MinIO。知识问答结合 pgvector 与集成 `analysis-ik` 中文分词的 Elasticsearch 混合检索与精排；数据中心经指标语义层执行受控查询。
+- **模型与 Agent 基础设施层**采用分层隔离设计：大模型网关（默认使用阿里云百炼 `deepseek-v4.1-flash`，可按环境变量按需扩展备选通道）与 Agent 运行内核（循环、沙箱工作区、会话与工具账本）均下沉基础设施层，通过领域端口向应用层暴露接口，底层演进对上层透明。
+- **应用编排**使用 LangGraph 组织 RAG 问答、确定性核验与多智能体协同调研；工具经 MCP 声明式契约统一结构化输出。
 - **运行观测与测评**使用 OpenTelemetry 记录模型与工具调用，轨迹中心关联任务、执行过程和错误。测评中心用不可变数据集快照、算法版本、基线与审计记录衡量工作流表现。
 
 ## 权限、轨迹与审计
@@ -54,7 +55,7 @@
 | --- | --- |
 | 体验工作台 | [本地演示](documentation/quickstart/) |
 | 准备资料、入库及核对答复依据 | [手机配件资料与问答](documentation/knowledge-base/) |
-| 理解源码分层和数据模型 | [目录契约](STRUCTURE.md) · [数据库模型](documentation/database/) |
+| 理解源码分层和数据模型 | [目录契约](STRUCTURE.md) · [端口与分层契约](documentation/architecture/PORTS.md) · [Agent 运行内核](documentation/architecture/agent-harness.md) · [数据库模型](documentation/database/) |
 | 配置、部署与运维 | [部署与运维手册](documentation/deployment/) |
 | 权限、审计与隔离边界 | [权限与文档治理](documentation/access-control/) |
 | 场景评测、门禁与验收要求 | [质量与门控需求](documentation/quality/) |
