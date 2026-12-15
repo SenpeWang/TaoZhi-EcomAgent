@@ -544,7 +544,7 @@ class _HostRepoFake:
             {"id": "run_worker", "phase": "submitted", "job_id": "job_worker"},
         ]
 
-    def active_user_id(self, conn, tenant_id, username):
+    def active_user_id(self, conn, tenant_code, username):
         """返回固定评测账号编号。"""
         return "user_owner"
 
@@ -659,9 +659,9 @@ def test_live_gateway_loads_principal_from_configured_account(monkeypatch):
         class _Repo(_HostRepoFake):
             """模拟账号查询仓储替身。"""
 
-            def active_user_id(self, conn, tenant_id, username):
+            def active_user_id(self, conn, tenant_code, username):
                 """记录账号查询参数并返回固定用户编号。"""
-                calls["params"] = (tenant_id, username)
+                calls["params"] = (tenant_code, username)
                 return "user_owner"
 
         def __init__(self):
@@ -683,7 +683,7 @@ def test_live_gateway_loads_principal_from_configured_account(monkeypatch):
         class _Repo(_HostRepoFake):
             """模拟账号缺失的仓储替身。"""
 
-            def active_user_id(self, conn, tenant_id, username):
+            def active_user_id(self, conn, tenant_code, username):
                 """返回 None，表示配置账号不可用。"""
                 return None
 

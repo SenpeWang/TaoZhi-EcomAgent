@@ -13,7 +13,6 @@ from typing import Any
 
 from datasets import Dataset
 from evals import metrics
-from evals.runtime_snapshot import llm_endpoints
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.embeddings import Embeddings
 from langchain_core.outputs import LLMResult
@@ -25,8 +24,9 @@ from ragas.metrics._answer_relevance import ResponseRelevancy
 from ragas.metrics._faithfulness import Faithfulness
 from ragas.metrics._nv_metrics import ContextRelevance
 
-from taozhi.config import load_config
 from taozhi.domain import observability as obs_metrics
+from taozhi.domain.interfaces.model_runtime import ModelEndpoint, get_model_runtime
+from taozhi.infrastructure.ai.runtime import AiModelRuntime
 from taozhi.infrastructure.knowledge.embedding import encode_passages, encode_query
 
 RAGAS_METRIC_KEYS: tuple[str, ...] = (
@@ -73,11 +73,21 @@ class _LocalRagasEmbeddings(Embeddings):
         return matrix[0].tolist()
 
 
-def _select_llm_endpoint(settings: Any) -> tuple[str, str, str]:
+def _resolve_endpoint(settings: Any = None) -> ModelEndpoint:
+    """经 ModelRuntime 对外端口解析可用模型端点；独立进程未装配组合根时回退默认适配器。"""
+    if settings is not None:
+        return AiModelRuntime().resolve_endpoint(settings=settings)
+    try:
+        return get_model_runtime().resolve_endpoint()
+    except RuntimeError:
+        return AiModelRuntime().resolve_endpoint()
+
+
+def _select_llm_endpoint(settings: Any = None) -> tuple[str, str, str]:
     """按项目通道优先级选择可用的 OpenAI-compatible 端点。
 
     Args:
-        settings: 运行配置对象。
+        settings: 可选运行配置对象。
 
     Returns:
         (base_url, api_key, model_id) 三元组。
@@ -85,30 +95,29 @@ def _select_llm_endpoint(settings: Any) -> tuple[str, str, str]:
     Raises:
         RuntimeError: 未配置任何有效模型通道密钥时抛出。
     """
-    for _eid, base_url, api_key, model_id in llm_endpoints(settings):
-        if base_url and api_key and model_id:
-            return base_url, api_key, model_id
-    raise RuntimeError("未配置可用的大模型通道，无法运行 Ragas 生成质量评测")
+    try:
+        endpoint = _resolve_endpoint(settings)
+    except RuntimeError as exc:
+        raise RuntimeError("未配置可用的大模型通道，无法运行 Ragas 生成质量评测") from exc
+    return endpoint.base_url, endpoint.api_key, endpoint.model_id
 
 
 def build_ragas_llm(settings: Any = None) -> LangchainLLMWrapper:
     """构造供 Ragas 使用的评估 LLM 包装器。
 
     Args:
-        settings: 可选配置对象；缺省时加载当前项目配置。
+        settings: 可选配置对象；缺省时经 ModelRuntime 解析。
 
     Returns:
         Ragas ``LangchainLLMWrapper`` 实例。
     """
-    cfg = settings or load_config()
-    base_url, api_key, model_id = _select_llm_endpoint(cfg)
-    timeout = float(getattr(cfg, "llm_timeout", 60.0) or 60.0)
+    endpoint = _resolve_endpoint(settings)
     chat_model = ChatOpenAI(
-        model=model_id,
-        api_key=api_key,
-        base_url=base_url,
+        model=endpoint.model_id,
+        api_key=endpoint.api_key,
+        base_url=endpoint.base_url,
         temperature=0.0,
-        timeout=timeout,
+        timeout=endpoint.timeout,
         max_retries=2,
     )
     return LangchainLLMWrapper(chat_model)

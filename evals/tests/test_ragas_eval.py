@@ -250,3 +250,36 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
         "k-cn",
         "sensenova-6.8-flash",
     )
+
+
+def test_build_ragas_llm_reads_settings_via_model_runtime(monkeypatch) -> None:
+    """缺省调用 build_ragas_llm 应经 get_settings/ModelRuntime 解析凭据而非 load_config。"""
+    from types import SimpleNamespace
+
+    from evals.rag_eval import ragas_eval
+
+    from taozhi import config as taozhi_config
+
+    fake_settings = SimpleNamespace(
+        model="sensenova-6.8-flash",
+        bailian_base_url="https://bailian.invalid/v1/",
+        bailian_api_key="ragas-live-key",
+        bailian_model="deepseek-v4.1-flash",
+        llm_timeout=35.0,
+    )
+    monkeypatch.setattr(taozhi_config, "get_settings", lambda: fake_settings)
+    captured: dict[str, object] = {}
+
+    class _FakeChat:
+        """收集 ChatOpenAI 构造参数的桩对象。"""
+
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+    monkeypatch.setattr(ragas_eval, "ChatOpenAI", _FakeChat)
+    monkeypatch.setattr(ragas_eval, "LangchainLLMWrapper", lambda llm: llm)
+    ragas_eval.build_ragas_llm()
+    assert captured["api_key"] == "ragas-live-key"
+    assert captured["base_url"] == "https://bailian.invalid/v1"
+    assert captured["model"] == "deepseek-v4.1-flash"
+    assert captured["timeout"] == 35.0

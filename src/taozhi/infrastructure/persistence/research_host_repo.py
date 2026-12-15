@@ -619,13 +619,14 @@ class ResearchHostRepository:
             ),
         )
 
-    def active_user_id(self, conn: Any, tenant_id: str, username: str) -> str | None:
-        """按租户与登录名读取个人账号编号（评测等可信调用方使用）。"""
+    def active_user_id(self, conn: Any, tenant_code: str, username: str) -> str | None:
+        """按租户编码与登录名读取启用中的个人账号编号（评测等可信调用方使用）。"""
         row = fetch_one(
             conn,
-            "SELECT id FROM users WHERE tenant_id=%s AND username=%s AND active "
-            "ORDER BY created_at LIMIT 1",
-            (tenant_id, username),
+            "SELECT u.id FROM users u JOIN tenants t ON t.id = u.tenant_id "
+            "WHERE t.code=%s AND t.enabled AND u.username=%s AND u.active "
+            "ORDER BY u.created_at LIMIT 1",
+            (tenant_code, username),
         )
         return str(row["id"]) if row else None
 

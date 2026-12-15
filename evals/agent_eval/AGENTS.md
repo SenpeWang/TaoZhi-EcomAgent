@@ -1,6 +1,6 @@
 # evals/agent_eval/ — Agent 调研评测维护约定
 
-> 维护市场调研自治多智能体系统评测（`src/taozhi/application/research/`、`src/taozhi/application/agent/`、`evals/agent_eval/`）。与 RAG 体系独立，不混用数据集、判定器与基线。
+> 维护市场调研自治多智能体系统评测（`src/taozhi/application/research/`、`src/taozhi/infrastructure/agent/`、`src/taozhi/domain/agent/`、`evals/agent_eval/`）。与 RAG 体系独立，不混用数据集、判定器与基线。
 
 ## 1. 质量目标
 
@@ -13,7 +13,7 @@
 
 - 公开摘要：[`./测评记录.md`](./测评记录.md)，只保留当前状态、关键指标和可复现命令。
 - 详细逐例记录：`../../docs/private/评测实验记录.md`（已忽略，禁止上传 GitHub）；包含逐例结果、失败归因、Trace/Token、长日志。
-- 修改 `src/taozhi/application/research/`、`src/taozhi/application/agent/`、`evals/agent_eval/`，或执行 `make evals-agent` / `evals.agent_eval.runner` 后必须更新公开摘要与私有记录。
+- 修改 `src/taozhi/application/research/`、`src/taozhi/infrastructure/agent/`、`src/taozhi/domain/agent/`、`evals/agent_eval/`，或执行 `make evals-agent` / `evals.agent_eval.runner` 后必须更新公开摘要与私有记录。
 - 只记录真实 live 结果；合成回放不进入评测中心。
 
 ## 3. 用例与判定

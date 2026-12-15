@@ -62,11 +62,39 @@ class AgentRunResult:
     final_state: dict | None = None
 
 
+_EVAL_PRINCIPAL_LOCK = threading.Lock()
+_EVAL_PRINCIPAL: Any = None
+
+
+def _load_eval_principal() -> Any:
+    """装配工作区运行时并按配置账号加载执行主体权限，供工具 RBAC 校验使用。"""
+    global _EVAL_PRINCIPAL
+    with _EVAL_PRINCIPAL_LOCK:
+        if _EVAL_PRINCIPAL is not None:
+            return _EVAL_PRINCIPAL
+        from taozhi.config import load_config
+        from taozhi.domain.interfaces.ports import get_research_store
+        from taozhi.interface.container import bootstrap_runtime
+
+        bootstrap_runtime(worker=True)
+        store = get_research_store()
+        username = os.environ.get("ECOM_EVAL_HOST_USERNAME") or "owner"
+        with store.connection() as conn:
+            user_id = store.research_host.active_user_id(conn, load_config().tenant_code, username)
+            if user_id is None:
+                raise RuntimeError(f"数据库中不存在可用的评测账号：{username}")
+            _EVAL_PRINCIPAL = store.access.load_principal(conn, user_id)
+        return _EVAL_PRINCIPAL
+
+
 def _run_research(*, observe_trace: Callable[[str], None], **kwargs: Any) -> dict:
-    """按需加载在线依赖，将本次执行关联到独立的评测轨迹。"""
+    """按需加载在线依赖，绑定正式账号主体并关联独立的评测轨迹。"""
     from taozhi.application.research import graph
     from taozhi.infrastructure.observability.tracing import current_trace_id, node_span
 
+    principal = _load_eval_principal()
+    kwargs["principal"] = principal
+    kwargs["tenant_id"] = principal.tenant_id
     with node_span("eval.agent_run", "CHAIN"):
         observe_trace(current_trace_id())
         return graph.execute_autonomous_agents(**kwargs)

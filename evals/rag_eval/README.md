@@ -9,7 +9,7 @@
 | `behavior.py` | 行为层端到端问答、确定性规则校验与 Ragas 生成质量评估（`phase_behavior`） |
 | `checkpoint.py` | 按 `(phase, case_id, round)` 持久化逐例断点，支持 `--resume` 与 `--retry-failed-from` |
 | `client.py` | 运行期配置 `EvalConfig`、API/鉴权会话客户端、遥测采集与实时进度输出 |
-| `ragas_eval.py` | 基于 Ragas 框架的 `answer_relevance`、`context_relevance`、`faithfulness` 评估适配器 |
+| `ragas_eval.py` | 基于 Ragas 框架的 `answer_relevance`、`context_relevance`、`faithfulness` 评估适配器（经 `ModelRuntime.resolve_endpoint` 解析端点） |
 | `reporting.py` | 六项核心指标聚合（`six_metrics`）、看板输出、配对 Bootstrap 对比与门禁判定（`gate_check`） |
 | `retrieval.py` | 检索层评测执行（HyDE/混合检索）与 Recall/Precision/MRR/nDCG 汇总（`phase_retrieval`） |
 | `run.py` | 命令行入口 `python -m evals.rag_eval.run`，组装 `EvalConfig` 并编排三层评测、台账追加与基线保存 |
