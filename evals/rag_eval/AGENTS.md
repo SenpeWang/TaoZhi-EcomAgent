@@ -12,9 +12,9 @@
 ## 2. 记录路由
 
 - 公开摘要：[`./测评记录.md`](./测评记录.md)，只保留当前状态、关键指标和可复现命令。
-- 算法演进发布：每次修改 RAG / 检索核心算法后，必须在 `../../docs/release/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-rag-algo-vN.md`，严禁覆盖历史版本）并登记至 [`../../docs/release/README.md`](../../docs/release/README.md)。
+- 算法演进发布：每次修改 RAG / 检索核心算法后，必须在 `../../docs/release/rag/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-rag-algo-v<N>.md`，严禁覆盖历史版本），严格套用 [`../../docs/release/rag/AGENTS.md`](../../docs/release/rag/AGENTS.md) 格式模板并登记至 [`../../docs/release/rag/README.md`](../../docs/release/rag/README.md) 与 [`../../docs/release/README.md`](../../docs/release/README.md)。
 - 详细逐例记录：`../../docs/private/评测实验记录.md`（已忽略，禁止上传 GitHub）；包含逐例结果、失败归因、Trace/Token、长日志。
-- 修改 `src/taozhi/application/rag/`、`src/taozhi/infrastructure/knowledge/`、`evals/metrics.py`、`evals/rag_eval/`，或运行 `evals.rag_eval.run` 后必须同步更新公开摘要、`../../docs/release/` 新版本文档与私有记录。
+- 修改 `src/taozhi/application/rag/`、`src/taozhi/infrastructure/knowledge/`、`evals/metrics.py`、`evals/rag_eval/`，或运行 `evals.rag_eval.run` 后必须同步更新公开摘要、`../../docs/release/rag/` 新版本文档与私有记录。
 - 只记录真实 `live` 结果；合成/回放不进入记录与评测中心。
 
 ## 3. 核心指标

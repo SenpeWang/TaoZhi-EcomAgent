@@ -1,22 +1,30 @@
-# 算法演进发布记录 (`docs/release`)
+# 算法演进发布目录 (`docs/release`)
 
-本目录存放 **RAG 知识问答** 与 **Agent 智能调研** 每次算法迭代的独立公开演进记录，确保每次调优的动机、改动边界、前后对比指标与评测中心批次可追溯。
+本目录按体系拆分为 **`rag/`** 与 **`agents/`** 两个独立子目录，统一归档 RAG 知识问答与 Agent 智能调研每次算法迭代的公开演进记录。所有写作者须先阅读总约束 [AGENTS.md](AGENTS.md) 及对应子目录的格式规范。
 
-## 维护约定（强制）
+## 子目录导航与规范入口
 
-1. **一改一文、禁止覆盖**：凡修改 RAG 或 Agent 核心算法（检索、召回重排、查询规划、证据打包、事实核验、工具作用域、多智能体编排、运行期干预或 Prompt 目录），必须在 `docs/release/` **新增一篇独立文档**并在下方索引表登记，严禁覆盖历史版本文档。
-2. **文件命名**：`YYYY-MM-DD-<rag|agent>-algo-v<N>.md`（同日多次发布可追加 `-r<M>` 后缀，如 `2026-12-16-rag-algo-v4.md`）。
-3. **必备章节**：
-   - 变更背景与目标；
-   - 核心算法改动与源码模块清单；
-   - 配置与接口/Prompt 契约影响；
-   - 公开核心指标前后对比（仅填真实跑批数据）及评测中心 `run_id` / 快照 `dataset_snapshot_id`；
-   - 可复现评测与入库命令。
-4. **公私边界**：逐例失败日志、Trace 详情与长表格统一保留在本机被忽略的 `docs/private/评测实验记录.md`，本目录只记录结构化摘要、前后指标对照与可复现命令。
+| 体系 | 发布记录目录 | 格式与生成约束 | 当前最新门禁通过版本 | 评测中心最新入库 |
+| --- | --- | --- | --- | --- |
+| **RAG 知识问答** | [rag/](rag/README.md) | [rag/AGENTS.md](rag/AGENTS.md) | `algo-v3`（[2026-12-15-rag-algo-v3.md](rag/2026-12-15-rag-algo-v3.md)） | `rag_20261215_201546_018b0bd5` (`run_seq=3`, `PASS`) |
+| **Agent 智能调研** | [agents/](agents/README.md) | [agents/AGENTS.md](agents/AGENTS.md) | `algo-v3`（[2026-12-15-agent-algo-v3.md](agents/2026-12-15-agent-algo-v3.md)） | `20261215_170351_219667_ecb9f9ce` (`run_seq=3`, `PASS`) |
 
-## 发布索引
+## 演进总览（`v1 → v2 → v3`）
 
-| 日期 | 体系 | 算法版本 | 门禁结论 | 评测中心批次 | 文档 |
+### RAG 知识问答线
+
+| 版本 | 日期 | 提交 | 门禁 | 关键演进与指标里程碑 | 文档 |
 | --- | --- | --- | --- | --- | --- |
-| 2026-12-15 | RAG 知识问答 | `algo-v3` | `PASS` | `rag_20261215_201546_018b0bd5` (`run_seq=3`) | [2026-12-15-rag-algo-v3.md](2026-12-15-rag-algo-v3.md) |
-| 2026-12-15 | Agent 智能调研 | `algo-v3` | `PASS` | `20261215_170351_219667_ecb9f9ce` (`run_seq=3`) | [2026-12-15-agent-algo-v3.md](2026-12-15-agent-algo-v3.md) |
+| `algo-v1` | 2026-12-14 | `c837456` | `PASS`（Ragas 缺样） | 四节点状态机、`analysis-ik` ES、`pgvector` 缓存、BI 解耦；`Recall@8=0.957`、对抗 `100%`、`CiteValid=100%` | [2026-12-14-rag-algo-v1.md](rag/2026-12-14-rag-algo-v1.md) |
+| `algo-v2` | 2026-12-15 | `429af29` | `FAIL` | Pi 3 层下沉 + `ragas_eval` 接入 `ModelRuntime`；首次产出 Ragas `Faithfulness=0.832`、`AR=0.436` | [2026-12-15-rag-algo-v2.md](rag/2026-12-15-rag-algo-v2.md) |
+| `algo-v3` | 2026-12-15 | `be4db6d` | **`PASS`** | 核验放行 + 轮转打包 + 多跳跨文档 + Prompt v5 + 关闭思考链；`Faithfulness=0.853`、P95 `-60%` | [2026-12-15-rag-algo-v3.md](rag/2026-12-15-rag-algo-v3.md) |
+
+### Agent 智能调研线
+
+| 版本 | 日期 | 提交 | 门禁 | 关键演进与指标里程碑 | 文档 |
+| --- | --- | --- | --- | --- | --- |
+| `algo-v1` | 2026-12-14 | `c837456` | `FAIL` | `MissionBus` 协同 + TDQS v1.3 14 工具 + Harness 硬化；安全 `20/20`，主集因缺主体上下文 403 | [2026-12-14-agent-algo-v1.md](agents/2026-12-14-agent-algo-v1.md) |
+| `algo-v2` | 2026-12-15 | `429af29` | `FAIL` | Pi 3 层下沉 + 挂架主体绑定修复；`search_documents` 零 403，`fact=51.4%`，暴露 `239` 次越权工具 | [2026-12-15-agent-algo-v2.md](agents/2026-12-15-agent-algo-v2.md) |
+| `algo-v3` | 2026-12-15 | `0171467` | **`PASS`** | 最小权限 + 精确短语闸门 + 收敛前干预吸收 + Prompt v5；主集 `88.37%`、安全 `100%`、越权 `0` | [2026-12-15-agent-algo-v3.md](agents/2026-12-15-agent-algo-v3.md) |
+
+返回统一文档总目录：[docs/README.md](../README.md)。

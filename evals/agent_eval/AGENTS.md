@@ -12,9 +12,9 @@
 ## 2. 记录路由
 
 - 公开摘要：[`./测评记录.md`](./测评记录.md)，只保留当前状态、关键指标和可复现命令。
-- 算法演进发布：每次修改 Agent 调研 / 工具 / 检索协同核心算法后，必须在 `../../docs/release/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-agent-algo-vN.md`，严禁覆盖历史版本）并登记至 [`../../docs/release/README.md`](../../docs/release/README.md)。
+- 算法演进发布：每次修改 Agent 调研 / 工具 / 检索协同核心算法后，必须在 `../../docs/release/agents/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-agent-algo-v<N>.md`，严禁覆盖历史版本），严格套用 [`../../docs/release/agents/AGENTS.md`](../../docs/release/agents/AGENTS.md) 格式模板并登记至 [`../../docs/release/agents/README.md`](../../docs/release/agents/README.md) 与 [`../../docs/release/README.md`](../../docs/release/README.md)。
 - 详细逐例记录：`../../docs/private/评测实验记录.md`（已忽略，禁止上传 GitHub）；包含逐例结果、失败归因、Trace/Token、长日志。
-- 修改 `src/taozhi/application/research/`、`src/taozhi/infrastructure/agent/`、`src/taozhi/domain/agent/`、`evals/agent_eval/`，或执行 `make evals-agent` / `evals.agent_eval.runner` 后必须同步更新公开摘要、`../../docs/release/` 新版本文档与私有记录。
+- 修改 `src/taozhi/application/research/`、`src/taozhi/infrastructure/agent/`、`src/taozhi/domain/agent/`、`evals/agent_eval/`，或执行 `make evals-agent` / `evals.agent_eval.runner` 后必须同步更新公开摘要、`../../docs/release/agents/` 新版本文档与私有记录。
 - 只记录真实 live 结果；合成回放不进入评测中心。
 
 ## 3. 用例与判定

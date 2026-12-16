@@ -16,4 +16,4 @@
 | `semantic_cache.py` | 实现校验租户、密级、主体与脱敏范围的多租户语义答复缓存 `SemanticCache` |
 | `storage.py` | 提供 `MinioBlobStore`、`LocalBlobStore` 与双写/回退 `DualBlobStore` 对象存储层 |
 
-> 算法迭代约定：每次修改本目录检索召回、切分或重排算法，必须在 [算法演进发布目录](../../../../docs/release/README.md) 新增一篇独立版本文档，记录改动与实测前后对比，不得覆盖旧版本记录。
+> 算法迭代约定：每次修改本目录检索召回、切分或重排算法，必须在对应体系发布目录（[RAG](../../../../docs/release/rag/README.md) / [Agent](../../../../docs/release/agents/README.md)）按模板新增一篇独立版本文档，不得覆盖旧版本记录。

@@ -1,6 +1,8 @@
 # Agent 智能调研算法 `algo-v3` 演进记录（2026-12-15）
 
-- **发布日期**：2026-12-15
+- **发布日期**：2026-12-15（评测运行于 `2026-12-15 17:03:51`）
+- **版本标识**：`algo-v3`
+- **前置版本**：[2026-12-15-agent-algo-v2.md](2026-12-15-agent-algo-v2.md)
 - **对应提交**：`be4db6d`、`0171467`
 - **评测通道**：独占阿里云百炼 `deepseek-v4.1-flash`（`enable_thinking=false`）
 - **评测中心入库**：`run_id=20261215_170351_219667_ecb9f9ce`，`dataset_snapshot_id=snap_1c813eef50783fd5`，`run_seq=3`，**`gate_passed=true`**

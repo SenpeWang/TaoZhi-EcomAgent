@@ -11,6 +11,6 @@
 | 权限治理 | [access-control](access-control/README.md) | 身份、资料决策、审计与隔离边界 |
 | 质量与门控 | [quality](quality/README.md) | 场景级评测、发版门禁、证据包与验收要求 |
 | 架构规格 | [architecture](architecture/README.md) | 分层架构、Ports、AI/Agent 运行核与 SDD 规格 |
-| 算法演进记录 | [release](release/README.md) | 每次修改 RAG / Agent 算法的独立版本演进与评测对比文档 |
+| 算法演进记录 | [release](release/README.md) | 按 `rag/` 与 `agents/` 分目录维护每次算法迭代文档与格式规范 |
 
 项目总入口见根目录 [README](../README.md)。

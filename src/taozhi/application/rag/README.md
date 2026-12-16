@@ -16,4 +16,4 @@
 | `state.py` | 定义知识问答 v4 工作流状态契约 `State` |
 | `workflow.py` | 组装 LangGraph 知识问答四节点状态机 `build_rag_workflow` |
 
-> 算法迭代约定：每次修改本目录核心问答/规划/核验/生成算法，必须在 [算法演进发布目录](../../../../docs/release/README.md) 新增一篇独立版本文档，记录改动与实测前后对比，不得覆盖旧版本记录。
+> 算法迭代约定：每次修改本目录核心问答/规划/核验/生成算法，必须在 [RAG 算法演进发布目录](../../../../docs/release/rag/README.md) 新增一篇独立版本文档（格式遵守 [rag/AGENTS.md](../../../../docs/release/rag/AGENTS.md)），不得覆盖旧版本记录。

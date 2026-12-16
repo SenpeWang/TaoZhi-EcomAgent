@@ -103,7 +103,7 @@
 ## 13. 评测实验记录与算法演进发布
 
 - 详细评测/实验记录统一写入 `docs/private/评测实验记录.md`；该目录已被 `.gitignore` 忽略，禁止提交或上传 GitHub。
-- **算法迭代一改一文（强制）**：每次修改 RAG 问答或 Agent 调研核心算法（检索、重排、规划、证据打包、事实核验、工具作用域、多智能体编排、运行期干预或 Prompt 目录），必须在 `docs/release/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-<rag|agent>-algo-v<N>.md`，严禁覆盖历史版本）并登记至 `docs/release/README.md`，正文记录改动模块、前后核心指标对比、评测中心批次与可复现命令。
+- **算法迭代一改一文（强制）**：每次修改 RAG 问答或 Agent 调研核心算法（检索、重排、规划、证据打包、事实核验、工具作用域、多智能体编排、运行期干预或 Prompt 目录），必须按体系分别在 `docs/release/rag/`（命名 `YYYY-MM-DD-rag-algo-v<N>.md`）或 `docs/release/agents/`（命名 `YYYY-MM-DD-agent-algo-v<N>.md`）**新增一篇独立版本文档**（严禁覆盖历史版本），严格遵守 `docs/release/AGENTS.md` 与对应子目录 `AGENTS.md` 的格式模板，并同步登记至子目录及总索引 `docs/release/README.md`。
 - 仓库内只保留公开的指标口径、当前状态摘要、版本演进记录和可复现命令；逐例结果、失败日志、Trace、Token、长表格只写私有记录。
 - 每次运行 RAG/Agent 评测，必须同时更新私有记录和对应层的 `AGENTS.md` 摘要；私有记录可引用本机 `evals/reports/` 报告路径。
 - 各层 `AGENTS.md` 必须写清“公开摘要 / 算法演进记录 / 私有详细记录”的分工，禁止把详细实验记录写进受版本控制的文档。

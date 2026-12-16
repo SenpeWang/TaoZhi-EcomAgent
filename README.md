@@ -59,7 +59,7 @@
 | 配置、部署与运维 | [部署与运维手册](docs/deployment/) |
 | 权限、审计与隔离边界 | [权限与文档治理](docs/access-control/) |
 | 场景评测、门禁与验收要求 | [质量与门控需求](docs/quality/) |
-| RAG / Agent 算法演进与迭代对比 | [算法演进发布记录](docs/release/)（每次算法修改独立落盘一份文档） |
+| RAG / Agent 算法演进与迭代对比 | [算法演进发布](docs/release/) · [RAG 演进](docs/release/rag/) · [Agent 演进](docs/release/agents/)（受各层 `AGENTS.md` 格式约束） |
 | 运行评测、管理数据集与对照基线 | [评测指南](evals/README.md) · [基准与门禁](evals/BENCHMARK.md) · [数据集版本矩阵](evals/datasets/README.md) |
 | 参与开发与提交规范 | [贡献规范](CONTRIBUTING.md) |
 
