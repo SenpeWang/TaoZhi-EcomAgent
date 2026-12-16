@@ -112,14 +112,18 @@ def build_ragas_llm(settings: Any = None) -> LangchainLLMWrapper:
         Ragas ``LangchainLLMWrapper`` 实例。
     """
     endpoint = _resolve_endpoint(settings)
-    chat_model = ChatOpenAI(
-        model=endpoint.model_id,
-        api_key=endpoint.api_key,
-        base_url=endpoint.base_url,
-        temperature=0.0,
-        timeout=endpoint.timeout,
-        max_retries=2,
-    )
+    extra_body = {"enable_thinking": False} if "dashscope" in endpoint.base_url.lower() else None
+    chat_kwargs: dict[str, Any] = {
+        "model": endpoint.model_id,
+        "api_key": endpoint.api_key,
+        "base_url": endpoint.base_url,
+        "temperature": 0.0,
+        "timeout": endpoint.timeout,
+        "max_retries": 2,
+    }
+    if extra_body:
+        chat_kwargs["extra_body"] = extra_body
+    chat_model = ChatOpenAI(**chat_kwargs)
     return LangchainLLMWrapper(chat_model)
 
 
@@ -129,9 +133,9 @@ def build_ragas_embeddings() -> LangchainEmbeddingsWrapper:
 
 
 def build_ragas_metrics() -> list[Any]:
-    """构造 Ragas 生成层三项标准指标实例。"""
+    """构造 Ragas 生成层三项标准指标实例（适配单生成通道约束 strictness=1）。"""
     return [
-        ResponseRelevancy(),
+        ResponseRelevancy(strictness=1),
         ContextRelevance(),
         Faithfulness(),
     ]

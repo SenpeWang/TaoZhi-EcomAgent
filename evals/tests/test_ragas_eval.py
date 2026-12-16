@@ -133,6 +133,7 @@ def test_build_ragas_metrics_passes_ragas_dataset_validation() -> None:
     )
     ragas_metrics = build_ragas_metrics()
     assert len(ragas_metrics) == 3
+    assert ragas_metrics[0].strictness == 1
     eval_ds = EvaluationDataset.from_list(convert_v1_to_v2_dataset(dataset).to_list())
     validate_required_columns(eval_ds, ragas_metrics)
     validate_supported_metrics(eval_ds, ragas_metrics)
@@ -262,7 +263,7 @@ def test_build_ragas_llm_reads_settings_via_model_runtime(monkeypatch) -> None:
 
     fake_settings = SimpleNamespace(
         model="sensenova-6.8-flash",
-        bailian_base_url="https://bailian.invalid/v1/",
+        bailian_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1/",
         bailian_api_key="ragas-live-key",
         bailian_model="deepseek-v4.1-flash",
         llm_timeout=35.0,
@@ -280,6 +281,7 @@ def test_build_ragas_llm_reads_settings_via_model_runtime(monkeypatch) -> None:
     monkeypatch.setattr(ragas_eval, "LangchainLLMWrapper", lambda llm: llm)
     ragas_eval.build_ragas_llm()
     assert captured["api_key"] == "ragas-live-key"
-    assert captured["base_url"] == "https://bailian.invalid/v1"
+    assert captured["base_url"] == "https://dashscope.aliyuncs.com/compatible-mode/v1"
     assert captured["model"] == "deepseek-v4.1-flash"
     assert captured["timeout"] == 35.0
+    assert captured["extra_body"] == {"enable_thinking": False}

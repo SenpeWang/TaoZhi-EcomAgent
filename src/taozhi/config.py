@@ -106,6 +106,7 @@ class Settings(BaseSettings):
     bailian_api_key: str = Field(default="", alias="BAILIAN_API_KEY")
     bailian_model: str = Field(default="deepseek-v4.1-flash", alias="BAILIAN_MODEL")
     strong_model: str = Field(default="", alias="ECOM_STRONG_MODEL")
+    llm_enable_thinking: bool = Field(default=False, alias="ECOM_LLM_ENABLE_THINKING")
 
     research_max_turns: int = Field(default=5, ge=1, le=20)
     research_max_parallel_subagents: int = Field(default=4, ge=1, le=8)
@@ -128,7 +129,7 @@ class Settings(BaseSettings):
     context_compact_threshold: float = Field(default=0.75, gt=0.0, le=1.0)
     context_keep_recent_items: int = Field(default=2, ge=0, le=20)
     context_observation_preview_chars: int = Field(default=1500, ge=100, le=8000)
-    context_evidence_budget_tokens: int = Field(default=2500, ge=200, le=32000)
+    context_evidence_budget_tokens: int = Field(default=6000, ge=200, le=32000)
     context_conversation_digest_tokens: int = Field(default=600, ge=100, le=8000)
     context_summary_max_tokens: int = Field(default=400, ge=64, le=2048)
     context_compaction_history_limit: int = Field(default=20, ge=1, le=200)

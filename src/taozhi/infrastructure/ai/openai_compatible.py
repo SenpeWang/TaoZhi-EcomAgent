@@ -37,6 +37,7 @@ class ProviderConfig:
     models: tuple[Model, ...]
     timeout: float = 120.0
     budget_seconds: float = 180.0
+    extra_body: dict[str, Any] | None = None
 
 
 class OpenAICompatibleProvider:
@@ -145,6 +146,8 @@ class OpenAICompatibleProvider:
             request["max_tokens"] = int(context.max_tokens)
         if context.response_format is not None:
             request["response_format"] = dict(context.response_format)
+        if self._config.extra_body:
+            request["extra_body"] = dict(self._config.extra_body)
         return request
 
     def stream(self, model: Model, context: Context) -> Iterator[StreamEvent]:

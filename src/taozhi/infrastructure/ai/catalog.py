@@ -22,6 +22,7 @@ def _add(
     max_tokens: int,
     timeout: float,
     budget_seconds: float,
+    enable_thinking: bool = False,
 ) -> None:
     """把有密钥的通道加入回退链。"""
     if not base_url or not api_key:
@@ -35,6 +36,11 @@ def _add(
         context_window=131072,
         max_tokens=max_tokens,
     )
+    extra_body = (
+        {"enable_thinking": False}
+        if not enable_thinking and "dashscope" in base_url.lower()
+        else None
+    )
     config = ProviderConfig(
         id=endpoint_id,
         name=label,
@@ -43,6 +49,7 @@ def _add(
         models=(model,),
         timeout=timeout,
         budget_seconds=budget_seconds,
+        extra_body=extra_body,
     )
     entries.append((OpenAICompatibleProvider(config), model))
 
@@ -125,6 +132,7 @@ def build_default_fallback(
     target, configured, max_tokens, timeout, budget_seconds = _configured_endpoints(
         settings, allow_overseas=allow_overseas, tier=tier
     )
+    enable_thinking = bool(getattr(settings, "llm_enable_thinking", False))
     entries: list[tuple[object, Model]] = []
     for item in configured:
         _add(
@@ -137,6 +145,7 @@ def build_default_fallback(
             max_tokens=max_tokens,
             timeout=timeout,
             budget_seconds=budget_seconds,
+            enable_thinking=enable_thinking,
         )
     default = Model(
         id=target,
