@@ -11,7 +11,7 @@
 | `.github/workflows/` | main 推送触发的最小权限 CI，不自动部署 |
 | `.githooks/` | 每份克隆主动启用的提交与推送门禁 |
 | `config/` | 本地与远端 CI 共用的测试环境定义，不含任何凭据 |
-| `docs/` | 统一公开文档根目录：使用手册、架构规格；私有文档放在 private 子目录并整体忽略 |
+| `docs/` | 统一公开文档根目录：使用手册、架构规格、算法演进记录；私有文档放在 private 子目录并整体忽略 |
 | `docs/quickstart/` | 本地快速开始与首次体验手册 |
 | `docs/knowledge-base/` | 资料准备、入库与答复依据手册 |
 | `docs/database/` | 数据模型、索引与迁移手册 |
@@ -19,6 +19,7 @@
 | `docs/access-control/` | 权限、审计与隔离边界手册 |
 | `docs/quality/` | 场景级质量、决策门控与验收需求手册 |
 | `docs/architecture/` | 分层架构、application ports 与 SDD 规格 |
+| `docs/release/` | RAG 与 Agent 算法演进发布记录（每次修改算法新增独立版本文档） |
 | `migrations/` | Alembic 环境 |
 | `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns` → `004_drop_legacy_runtime_artifacts` → `005_production_rag_and_memory` → `006_bi_job_kind` → `007_enterprise_knowledge_governance` → `008_semantic_cache_production_indexes`） |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
