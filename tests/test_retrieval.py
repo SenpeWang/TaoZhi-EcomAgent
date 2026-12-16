@@ -563,3 +563,94 @@ def test_explicit_title_miss_keeps_all_authorized_documents():
     allowed = {"DOC_001": {"title": "采购与供应商管理制度"}}
     ids = ent_retriever._explicit_title_document_ids("请根据《不存在的外部制度》回答。", allowed)
     assert ids == []
+
+
+def test_multi_part_query_preserves_cross_document_scope():
+    """复合问句虽提及单个《文档》仍不得把候选集硬裁剪为单一文档。"""
+    assert ent_retriever._is_multi_part_query(
+        "处理《保修政策执行手册》时适用哪个版本？版本切换本身该如何留痕？"
+    )
+    assert ent_retriever._is_multi_part_query("先按排班倒推截止时间，再据仓库规则判定。")
+    assert not ent_retriever._is_multi_part_query("《保修政策执行手册》的保修期限是多久？")
+
+
+def test_ann_gate_preserves_exact_query_and_top_bm25_hits():
+    """ANN 距离闸门应豁免精确短语命中与前排词法命中，且域外无匹配时仍拦截。"""
+    base = np.zeros(512, dtype="float32")
+    base[0] = 1.0
+    close = np.zeros(512, dtype="float32")
+    close[0] = 0.60
+    close[1] = float(np.sqrt(1.0 - 0.60 * 0.60))
+    far_vec = np.zeros(512, dtype="float32")
+    far_vec[0] = 0.45
+    far_vec[1] = float(np.sqrt(1.0 - 0.45 * 0.45))
+    exact_far_vec = far_vec.copy()
+
+    chunks = [
+        {"id": "c_close", "text": "一般队列交接备注流程"},
+        {"id": "c_exact", "text": "GOV-007 信息转交判定\n获授权转交业务原件与目录索引"},
+        {"id": "c_bm25", "text": "高顺位词法命中切片"},
+        {"id": "c_noise", "text": "超出语义门槛的噪声切片"},
+    ]
+    vecs = [close, exact_far_vec, exact_far_vec, far_vec]
+    kept, _ = ent_retriever._ann_gate(
+        chunks,
+        vecs,
+        base,
+        0.45,
+        query="GOV-007 信息转交判定",
+        lexical_keep_ids={"c_bm25"},
+    )
+    assert [c["id"] for c in kept] == ["c_close", "c_exact", "c_bm25"]
+
+    ood_vec = np.zeros(512, dtype="float32")
+    ood_vec[1] = 1.0
+    blocked, _ = ent_retriever._ann_gate(
+        [{"id": "ood", "text": "完全不相关的领域外内容"}],
+        [ood_vec],
+        base,
+        0.45,
+        query="GOV-007 信息转交判定",
+    )
+    assert blocked == []
+
+
+def test_rerank_order_breaks_near_ties_for_exact_phrase_match(monkeypatch):
+    """精排分数接近时优先返回完整匹配查询短语的高分切片，且不提拔低于阈值的切片。"""
+    chunks = [
+        {"id": "k_other", "text": "PRD-010 对位检查判定\n图表汇总读数"},
+        {"id": "k_exact", "text": "PRD-010 输入条件判定\n适用条件为底座外包装只标最大输出"},
+        {"id": "k_low", "text": "PRD-010 输入条件判定 噪声片段"},
+    ]
+    fused = np.array([0.05, 0.05, 0.04])
+    monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg())
+    monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.9886, 0.9871, 0.01])
+    ranked = ent_retriever._rerank_order("PRD-010 输入条件判定", chunks, fused)
+    assert [idx for idx, _ in ranked] == [1, 0, 2]
+
+    low_vs_valid = [
+        {"id": "k_valid", "text": "底座输入供电说明与适配器要求"},
+        {"id": "k_below_floor", "text": "PRD-010 输入条件判定 极低相关性噪声"},
+    ]
+    fused2 = np.array([0.05, 0.04])
+    monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.50, 0.01])
+    ranked2 = ent_retriever._rerank_order("PRD-010 输入条件判定", low_vs_valid, fused2)
+    assert [idx for idx, _ in ranked2] == [0, 1]
+
+
+def test_merge_neighbor_context_does_not_prepend_unlabeled_previous_section():
+    """带章节头的新切片不得前置无标签的上一节尾表，仅可向后追加本节无标签续段。"""
+    curr = "[《员工入职转正调岗离职交接制度》 分类:企业治理]\nGOV-007 信息转交判定\n适用条件为岗位重要资料存在个人目录。处理要求是获授权转交业务原件与目录索引，审阅访问范围。"
+    prev_unlabeled = "表 03 · 队列继承交接分流\n| 可用资料 | 责任岗位 | 处理与后续 |\n| 核实离职员工名下工单未处理 | 直属主管 | 迁移工单 |"
+    next_unlabeled = "证据的有效范围：责任交接以接收人确认为准。"
+    merged_same = ent_retriever._merge_neighbor_context(
+        curr, prev_unlabeled, next_unlabeled, max_chars=800
+    )
+    assert "表 03" not in merged_same
+    assert "证据的有效范围" in merged_same
+
+    next_other_section = "[《员工入职转正调岗离职交接制度》 分类:其他]\n08 归档核验"
+    merged_cross = ent_retriever._merge_neighbor_context(
+        curr, prev_unlabeled, next_other_section, max_chars=800
+    )
+    assert "08 归档核验" not in merged_cross

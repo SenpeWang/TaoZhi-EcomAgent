@@ -27,6 +27,7 @@ from taozhi.config import Config, load_config
 from taozhi.domain.entity_extraction import extract_entities
 from taozhi.domain.observability import record_retrieval
 from taozhi.domain.privacy import redact
+from taozhi.domain.question_context import extract_explicit_titles
 from taozhi.domain.ranking import (
     RRF_K,
     apply_entity_diversity,
@@ -45,6 +46,33 @@ RRF_FLOOR = 0.0022
 BACKFILL_LIMIT = 256
 SEMANTIC_DIM = 512
 GATE_MARGIN = 0.06
+_EXACT_PHRASE_RERANK_BOOST = 0.025
+
+
+def _exact_query_match(query: str, text: str) -> bool:
+    """判断切片正文是否精确包含归一化后的查询短语或编号+主题词组合。
+
+    Args:
+        query: 原始查询文本。
+        text: 候选切片正文。
+
+    Returns:
+        命中完整短语或带编号的短多词组合时返回 True，否则返回 False。
+    """
+    norm_query = re.sub(r"\s+", " ", (query or "").strip()).lower()
+    norm_text = re.sub(r"\s+", " ", (text or "").strip()).lower()
+    if len(norm_query) < 4 or not norm_text:
+        return False
+    if norm_query in norm_text:
+        return True
+    tokens = norm_query.split(" ")
+    if (
+        2 <= len(tokens) <= 4
+        and any(re.search(r"[0-9-]", token) for token in tokens)
+        and all(len(token) >= 2 and token in norm_text for token in tokens)
+    ):
+        return True
+    return False
 
 
 def _ranks(scores):
@@ -151,13 +179,19 @@ def _rerank_order(
             for i in cand
         ]
         scores = np.asarray(rerank_client(query, rerank_texts), dtype="float32")
+        adjusted = scores.astype(np.float64).copy()
+        for j in range(len(cand)):
+            if float(scores[j]) >= cfg.rerank_min_score and _exact_query_match(
+                query, str(chunks[cand[j]].get("text") or "")
+            ):
+                adjusted[j] += _EXACT_PHRASE_RERANK_BOOST
         if trace_out is not None:
             trace_out.update(
                 rerank_ms=int((time.perf_counter() - t0) * 1000),
                 rerank_used=True,
                 rerank_fallback=False,
             )
-        return [(cand[j], float(scores[j])) for j in np.argsort(-scores, kind="mergesort")]
+        return [(cand[j], float(adjusted[j])) for j in np.argsort(-adjusted, kind="mergesort")]
     except Exception as exc:
         record_diagnostic("retrieval.rerank", "fallback", exc)
         if trace_out is not None:
@@ -191,7 +225,7 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
     parts: list[str] = []
     if prev_txt:
         prev_sec, prev_body = _split_section_prefix(prev_txt)
-        same_section = not curr_sec or not prev_sec or curr_sec == prev_sec
+        same_section = not curr_sec or prev_sec == curr_sec
         if same_section and prev_body.strip() and prev_body.strip() not in raw_text:
             lines = [
                 ln for ln in prev_body.splitlines() if ln.strip() and ln.strip() not in raw_text
@@ -207,7 +241,7 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
     parts.append(raw_text)
     if next_txt and budget_left >= 40:
         next_sec, next_body = _split_section_prefix(next_txt)
-        same_section = not curr_sec or not next_sec or curr_sec == next_sec
+        same_section = not next_sec or curr_sec == next_sec
         if same_section and next_body.strip() and next_body.strip() not in raw_text:
             lines = [
                 ln for ln in next_body.splitlines() if ln.strip() and ln.strip() not in raw_text
@@ -371,8 +405,17 @@ def _finalize(
     return result
 
 
-def _ann_gate(chunks, vecs, qv, max_dist, hyde_vec=None):
-    """ANN 距离闸门（两级判定）：启用 HyDE 时按 query/HyDE 最小余弦距离判别相关性。"""
+def _ann_gate(
+    chunks,
+    vecs,
+    qv,
+    max_dist,
+    hyde_vec=None,
+    *,
+    query: str = "",
+    lexical_keep_ids: set[str] | None = None,
+):
+    """ANN 距离闸门（两级判定）：启用 HyDE 时按 query/HyDE 最小余弦距离判别相关性，并对精确短语或高顺位词法命中豁免。"""
     if qv is None and hyde_vec is None:
         return chunks, vecs
     q = np.asarray(qv, dtype="float32").reshape(-1) if qv is not None else None
@@ -393,10 +436,20 @@ def _ann_gate(chunks, vecs, qv, max_dist, hyde_vec=None):
     known = [d for d in dists if d is not None]
     if not known:
         return chunks, vecs
-    if min(known) > max_dist:
+    exact_hits = [
+        bool(query) and _exact_query_match(query, str(c.get("text") or "")) for c in chunks
+    ]
+    if min(known) > max_dist and not any(exact_hits):
         return [], []
     ceiling = max(max_dist, min(known) + GATE_MARGIN)
-    keep = [i for i, d in enumerate(dists) if d is None or d <= ceiling]
+    keep = [
+        i
+        for i, d in enumerate(dists)
+        if d is None
+        or d <= ceiling
+        or exact_hits[i]
+        or (lexical_keep_ids is not None and str(chunks[i].get("id")) in lexical_keep_ids)
+    ]
     return [chunks[i] for i in keep], [vecs[i] for i in keep]
 
 
@@ -460,6 +513,12 @@ def _lexical_signals(query: str, chunks: list, tfidf_features: int) -> tuple:
 
 
 _QUOTED_TITLE = re.compile(r"《([^》]{2,100})》")
+_MULTI_PART_QUERY_RE = re.compile(r"先.{1,40}再|版本切换|留痕")
+
+
+def _is_multi_part_query(query: str) -> bool:
+    """判断问句是否含多跳或跨文档子问，避免按单一书名号标题误裁关联制度文档。"""
+    return (query.count("？") + query.count("?")) >= 2 or bool(_MULTI_PART_QUERY_RE.search(query))
 
 
 def _explicit_title_document_ids(
@@ -648,6 +707,7 @@ def search_documents_multi(
     }
     for sub_q in cleaned[:3]:
         sub_tr: dict[str, Any] = {}
+        sub_titles = extract_explicit_titles(sub_q)
         rows = search_documents(
             conn,
             p,
@@ -655,7 +715,7 @@ def search_documents_multi(
             limit,
             hyde_vector=hyde_vector,
             trace_out=sub_tr,
-            preferred_titles=preferred_titles,
+            preferred_titles=sub_titles or None,
             metadata_filters=metadata_filters,
         )
         sub_results.append(rows)
@@ -773,7 +833,7 @@ def _search_authorized_documents(
         if not allowed:
             return []
         explicit_ids = _explicit_title_document_ids(query, allowed, preferred_titles)
-        if explicit_ids:
+        if explicit_ids and not _is_multi_part_query(query):
             allowed = {key: value for key, value in allowed.items() if str(key) in explicit_ids}
 
         def _fetch_query_vec() -> tuple[Any, int]:
@@ -882,7 +942,15 @@ def _search_authorized_documents(
                 return []
             vecs = [to_vector(c.get("embedding")) for c in chunks]
             pre_gate_n = len(chunks)
-            chunks, vecs = _ann_gate(chunks, vecs, qv, cfg.ann_max_distance, hyde_vec=hyde_vector)
+            chunks, vecs = _ann_gate(
+                chunks,
+                vecs,
+                qv,
+                cfg.ann_max_distance,
+                hyde_vec=hyde_vector,
+                query=query,
+                lexical_keep_ids={str(cid) for cid in list(bm25_rank or ())[:20]},
+            )
             if pre_gate_n > 0 and not chunks:
                 tr["ann_blocked"] = True
                 return []
@@ -924,7 +992,14 @@ def _search_authorized_documents(
         if qv is not None:
             vecs = [to_vector(c.get("embedding")) for c in chunks]
             pre_gate_n = len(chunks)
-            chunks, vecs = _ann_gate(chunks, vecs, qv, cfg.ann_max_distance, hyde_vec=hyde_vector)
+            chunks, vecs = _ann_gate(
+                chunks,
+                vecs,
+                qv,
+                cfg.ann_max_distance,
+                hyde_vec=hyde_vector,
+                query=query,
+            )
             if pre_gate_n > 0 and not chunks:
                 tr["ann_blocked"] = True
                 return []
@@ -941,7 +1016,12 @@ def _search_authorized_documents(
                     vecs_list = [matrix[i] if present[i] else None for i in range(len(chunks))]
                     pre_n = len(chunks)
                     kept_chunks, _ = _ann_gate(
-                        chunks, vecs_list, qv, cfg.ann_max_distance, hyde_vec=hyde_vector
+                        chunks,
+                        vecs_list,
+                        qv,
+                        cfg.ann_max_distance,
+                        hyde_vec=hyde_vector,
+                        query=query,
                     )
                     if pre_n > 0 and not kept_chunks:
                         tr["ann_blocked"] = True
