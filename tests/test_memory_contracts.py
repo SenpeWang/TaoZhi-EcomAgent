@@ -48,8 +48,8 @@ def test_prompt_catalog_declares_memory_layers():
     subagent = RESEARCH_PROMPTS.get("research.subagent.step")
     for token in ("{{memory_block}}", "{{goal}}"):
         assert token in (subagent.user_template or ""), token
-    assert lead.version == "v4"
-    assert RESEARCH_PROMPTS.get("research.context.compact").version == "v4"
+    assert lead.version == "v5"
+    assert RESEARCH_PROMPTS.get("research.context.compact").version == "v5"
 
 
 def test_agent_state_has_no_recall_compat_flag():

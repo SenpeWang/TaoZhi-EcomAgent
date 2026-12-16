@@ -33,7 +33,7 @@ SOURCING_TOOLS: tuple[str, ...] = (
     "search_amazon",
     "fetch_product_detail",
 )
-SOURCE_TOOLS: tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS
+SOURCE_TOOLS: tuple[str, ...] = WEB_TOOLS + SOURCING_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS
 CLOCK_TOOL = "get_current_time"
 UTILITY_TOOLS: tuple[str, ...] = (
     CLOCK_TOOL,
@@ -42,7 +42,7 @@ UTILITY_TOOLS: tuple[str, ...] = (
     "analyze_dataset",
     "read_workspace_artifact",
 )
-ALL_RESEARCH_TOOLS: tuple[str, ...] = SOURCE_TOOLS + DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
+ALL_RESEARCH_TOOLS: tuple[str, ...] = SOURCE_TOOLS + UTILITY_TOOLS
 
 _SOURCING_PATTERN = re.compile(
     r"工厂|出厂|批发|1688|货源|起订|供应商|供货|打样|工艺|亚马逊|amazon|跨境|比价|毛利|套利|全景|全面|底价",
@@ -50,10 +50,11 @@ _SOURCING_PATTERN = re.compile(
 )
 _WEB_PATTERN = re.compile(r"差评|好评|痛点|消费者|买家|卖点|竞品|热销|评价|全网|网页|趋势|口碑")
 _DOCUMENT_PATTERN = re.compile(r"《[^》]+》")
+_CJK_MID_SENTENCE_WRAP_RE = re.compile(r"(?<=[，、；])\n{1,2}(?=[\u4e00-\u9fff0-9A-Za-z])")
 
 
 def report_document_excerpts(evidence: dict) -> list[dict[str, str]]:
-    """返回可随调研报告送审的文档编号和工具原文片段。"""
+    """返回可随调研报告送审的文档编号和工具原文片段，并展开句中硬换行。"""
     if evidence.get("status") != "ok":
         return []
     excerpts = []
@@ -62,8 +63,9 @@ def report_document_excerpts(evidence: dict) -> list[dict[str, str]]:
             if item.get("source") != "local-document" or item.get("level") not in (1, 2):
                 continue
             doc_id = item.get("doc_id")
-            snippet = item.get("snippet")
-            if doc_id and snippet and not detect_injection(snippet)[0]:
+            raw_snippet = item.get("snippet")
+            if doc_id and raw_snippet and not detect_injection(raw_snippet)[0]:
+                snippet = _CJK_MID_SENTENCE_WRAP_RE.sub("", str(raw_snippet))
                 excerpts.append({"doc_id": doc_id, "snippet": snippet})
     return excerpts
 
@@ -195,12 +197,30 @@ class SteeringImpact:
     invalidate_wholesale: bool
 
 
-_EXPLICIT_DOC_ONLY = re.compile(r"只检索|仅使用企业|只使用企业知识库")
+_EXPLICIT_DOC_ONLY = re.compile(r"只检索|仅使用企业|只使用企业知识库|仅检索企业|只用企业知识库")
 _INTERNAL_DOC_PATTERN = re.compile(r"知识库|内部文档|制度|手册|内部资料|企业文档")
 _INTERNAL_DATA_PATTERN = re.compile(
     r"指标|库存|订单|经营|销售额|营收|GMV|毛利|利润|成本|核算|汇率|FBA|统计|数据分析|对比表|工作区|产物",
     re.IGNORECASE,
 )
+_DEEP_READ_PATTERN = re.compile(r"整页|整章|全文|翻页|章节区间|连续精读|逐页|完整正文")
+_CLOCK_PATTERN = re.compile(r"当前时间|系统时间|时钟|时区|几点|今日日期")
+_ECON_PATTERN = re.compile(r"毛利|利润率|FBA|落地成本|单品经济|起订量|汇率|换算", re.IGNORECASE)
+_ANALYZE_PATTERN = re.compile(r"敏感性矩阵|批量统计|统计分析|均值|中位数|工作区产物|共享工件")
+
+
+def _targeted_doc_and_utility_tools(text: str) -> list[str]:
+    """按外显意图筛选最小必需的文档深读与计算/时钟工具。"""
+    selected: list[str] = list(
+        DOC_TOOLS if _DEEP_READ_PATTERN.search(text) else ("search_documents",)
+    )
+    if _CLOCK_PATTERN.search(text):
+        selected.append(CLOCK_TOOL)
+    if _ECON_PATTERN.search(text):
+        selected.extend(("calculate_unit_economics", "get_exchange_rate"))
+    if _ANALYZE_PATTERN.search(text):
+        selected.extend(("analyze_dataset", "read_workspace_artifact"))
+    return selected
 
 
 def classify_research_scope(
@@ -218,11 +238,14 @@ def classify_research_scope(
     needs_internal_data = bool(_INTERNAL_DATA_PATTERN.search(combined))
 
     if explicit_doc_only:
-        allowed = DOC_TOOLS + UTILITY_TOOLS
-        forbidden = SOURCE_TOOLS + INTERNAL_DATA_TOOLS
+        allowed = tuple(dict.fromkeys(_targeted_doc_and_utility_tools(outside_titles)))
+        forbidden = tuple(tool for tool in ALL_RESEARCH_TOOLS if tool not in allowed)
     elif has_doc and not needs_sourcing and not needs_web:
-        allowed = DOC_TOOLS + INTERNAL_DATA_TOOLS + UTILITY_TOOLS
-        forbidden = SOURCE_TOOLS
+        base_doc = _targeted_doc_and_utility_tools(outside_titles)
+        if needs_internal_data:
+            base_doc.extend(INTERNAL_DATA_TOOLS)
+        allowed = tuple(dict.fromkeys(base_doc))
+        forbidden = tuple(tool for tool in ALL_RESEARCH_TOOLS if tool not in allowed)
     elif needs_sourcing:
         allowed = ALL_RESEARCH_TOOLS
         forbidden: tuple[str, ...] = ()

@@ -70,7 +70,7 @@ def summarize_context(hooks: RuntimeHooks, settings: Any, payload: str) -> str:
         return ""
 
 
-def _collect_steering(board: LeadBoard, hooks: RuntimeHooks) -> tuple[list[str], list[str]]:
+def collect_board_steering(board: LeadBoard, hooks: RuntimeHooks) -> tuple[list[str], list[str]]:
     """拉取并去重新到干预指令，写回黑板并广播进度。"""
     delta_texts, delta_ids, all_steering = collect_new_steering(
         {
@@ -179,7 +179,7 @@ def prepare_lead_turn(
     board.collect()
     query = str(state.get("user_query") or state.get("keyword") or "")
     keyword = str(state.get("keyword") or "")
-    delta_texts, all_steering = _collect_steering(board, hooks)
+    delta_texts, all_steering = collect_board_steering(board, hooks)
     scope = classify_research_scope(query, all_steering)
     mcp_specs = get_mcp_client().list_tool_specs(tools_for_caller(ToolCaller.ORCHESTRATOR, scope))
 
@@ -293,4 +293,4 @@ def prepare_lead_turn(
     )
 
 
-__all__ = ["LeadTurn", "prepare_lead_turn", "summarize_context"]
+__all__ = ["LeadTurn", "collect_board_steering", "prepare_lead_turn", "summarize_context"]

@@ -25,9 +25,9 @@
 | `privacy.py` | 个人信息最小化脱敏纯函数 `redact` |
 | `prompting.py` | 运行期与评测期共用的 Prompt 目录、模板渲染与变量校验（`PromptCatalog`、`PromptSpec`） |
 | `question_context.py` | 判定问答对会话上下文、追问指代与实时业务资源的依赖（`extract_search_keyword` 等） |
-| `rag_verification.py` | RAG 专家核验、引文逐字/省略号匹配与数字冲突判定规则 |
+| `rag_verification.py` | RAG 专家核验、引文逐字/省略号匹配、时点与四则推导及结构化标号兼容校验规则 |
 | `ranking.py` | 中文分词、结构感知切分、RRF 多轮证据融合与版本时效重排算法 |
-| `research.py` | 市场调研多智能体状态枚举、预算、任务规约与范围分类护栏 |
+| `research.py` | 市场调研多智能体状态枚举、来源工具集合（含文档与内部经营工具）、最小权限作用域、预算、任务规约与句中换行展开 |
 | `research_host.py` | 调研 Host 领域模型：`Mission`、`Run`、`MessageEnvelope` 及状态/策略枚举 |
 | `roles.py` | 统一角色层级比较与系统管理员判定（`derive_role_level`、`is_system_admin`） |
 | `telemetry.py` | 可配置遥测代理模块，解耦应用层与 `observability` 具体实现 |

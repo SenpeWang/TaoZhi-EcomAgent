@@ -173,7 +173,7 @@ class _SubagentReAct:
                     execute=self._post_peer_note,
                 )
             ]
-            if not has_read_art:
+            if not has_read_art and "read_workspace_artifact" in self.scope.allowed_tools:
                 art_specs = self.mcp_client.list_tool_specs(["read_workspace_artifact"])
                 if art_specs:
                     art_spec = art_specs[0]

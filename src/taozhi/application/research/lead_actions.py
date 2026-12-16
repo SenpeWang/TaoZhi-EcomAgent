@@ -24,7 +24,7 @@ from taozhi.domain.research import (
 from .coordinator_tool import coordinator_tool_node
 from .hooks import RuntimeHooks, bump_progress, emit_progress, emit_working_memory
 from .lead_board import LeadBoard
-from .lead_context import LeadTurn
+from .lead_context import LeadTurn, collect_board_steering
 from .orchestration import default_fallback_tasks
 from .quick_answer import quick_answer_worker_node
 from .reporter import synthesizer_node
@@ -523,12 +523,18 @@ class TeamActions:
         return "速答已完成"
 
     def _finalize(self, arguments: FinalizeReportArguments) -> str:
-        """等待在跑子智能体后收敛生成研报并结束本次调研。"""
+        """等待在跑子智能体并检查新到干预后收敛生成研报，若发现未处理干预则先暂缓收敛。"""
         del arguments
         if self.board.running:
             self.board.wait(self.board.remaining_seconds())
         else:
             self.board.collect()
+        delta_texts, _ = collect_board_steering(self.board, self.hooks)
+        if delta_texts and self.turn < self.budget.max_turns:
+            return (
+                "已吸收新到的运行期补充干预指令，暂缓收敛；"
+                "请结合补充要求决定是否补充检索，或再次调用 finalize_report 将补充要求纳入最终研报。"
+            )
         if not self.board.active_evidence():
             raise ValueError("当前黑板尚无有效证据，不能收敛研报；请先派发子智能体收集证据。")
         self.board.merge(run_synthesizer(self.state, self.board.work))

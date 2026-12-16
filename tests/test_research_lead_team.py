@@ -13,6 +13,7 @@ from taozhi.application.research.hooks import RuntimeHooks, register_hooks, unre
 from taozhi.application.research.lead_actions import TeamActions
 from taozhi.application.research.lead_board import LeadBoard, RunningSubagent
 from taozhi.application.research.schemas import (
+    FinalizeReportArguments,
     InterruptAgentArguments,
     LeadSubtaskSchema,
     LeadTaskStepSchema,
@@ -362,3 +363,63 @@ def test_coordinator_call_tool_increments_counter_and_emits_single_start(researc
     assert coord_ev_ids == ["coord_job_team_1", "coord_job_team_2"]
     start_events = [stage for stage in events if "[tool_execution_start]" in stage]
     assert len(start_events) == 2
+
+
+def test_finalize_absorbs_mid_trajectory_steering_before_synthesizing(monkeypatch):
+    """收敛前刚到达的运行期干预应先被吸收并暂缓合成，二次收敛时再带入最终研报。"""
+    from taozhi.application.research import lead_actions
+
+    events: list[str] = []
+    pending_steering = ["核对结果末尾增加待复核凭证栏目，仅使用已授权文档结果。"]
+
+    def _fetch_steering():
+        """首次调用返回待处理干预，后续返回空列表。"""
+        items = list(pending_steering)
+        pending_steering.clear()
+        return items
+
+    hooks = RuntimeHooks(
+        emit_fn=lambda stage, _pct: events.append(stage),
+        fetch_steering_fn=_fetch_steering,
+    )
+    state = {
+        **_state(),
+        "evidence_pool": [
+            {"evidence_id": "ev_1", "role": "research.market_intelligence", "status": "ok"}
+        ],
+    }
+    board = LeadBoard(state=state, budget=ResearchBudget(max_turns=4), hooks=hooks)
+    synthesized: list[list[str]] = []
+
+    def _fake_synthesizer(_state, work):
+        """记录进入终审合成时的干预信箱内容。"""
+        synthesized.append(list(work["steering_inbox"]))
+        return {"report": "# 研报\n\n## 待复核凭证"}
+
+    monkeypatch.setattr(lead_actions, "run_synthesizer", _fake_synthesizer)
+    actions = TeamActions(
+        board=board,
+        state=state,
+        hooks=hooks,
+        budget=ResearchBudget(max_turns=4),
+        started_at=0.0,
+        keyword="保温杯",
+        settings=None,
+    )
+    actions.turn = 2
+    first_reply = actions._finalize(FinalizeReportArguments(reason="收敛", outline=["概览"]))
+    assert "暂缓收敛" in first_reply
+    assert actions.finished is False
+    assert synthesized == []
+    assert board.work["steering_inbox"] == [
+        "核对结果末尾增加待复核凭证栏目，仅使用已授权文档结果。"
+    ]
+    assert any(stage.startswith("[steering]") for stage in events)
+
+    actions.turn = 3
+    second_reply = actions._finalize(
+        FinalizeReportArguments(reason="带上干预收敛", outline=["概览"])
+    )
+    assert second_reply == "已收敛生成研报"
+    assert actions.finished is True
+    assert synthesized == [["核对结果末尾增加待复核凭证栏目，仅使用已授权文档结果。"]]

@@ -807,3 +807,55 @@ def test_research_host_worker_emits_working_memory_event():
         if call.kwargs.get("event_type") == "working_memory"
     ]
     assert events and events[0]["payload"]["goal"] == "蓝牙耳机"
+
+
+def test_classify_research_scope_uses_least_privilege_for_doc_queries():
+    """纯知识库检索仅授予 search_documents，明确要求整章精读时才授予 read_document_section。"""
+    narrow = classify_research_scope(
+        "只使用企业知识库的 GOV-006 图01读数 作为检索词。复核《文档与知识库管理制度》图01。"
+    )
+    assert narrow.allowed_tools == ("search_documents",)
+    assert "read_document_section" in narrow.forbidden_tools
+    assert "get_current_time" in narrow.forbidden_tools
+
+    deep = classify_research_scope("只检索企业文档《售后手册》，请连续精读第三章完整正文。")
+    assert "search_documents" in deep.allowed_tools
+    assert "read_document_section" in deep.allowed_tools
+
+
+def test_source_tools_include_document_and_internal_data_and_unwrap_excerpts():
+    """文档与内部经营工具应归属 SOURCE_TOOLS，且摘录应合并句内硬换行。"""
+    from taozhi.domain.research import (
+        ALL_RESEARCH_TOOLS,
+        SOURCE_TOOLS,
+        UTILITY_TOOLS,
+        report_document_excerpts,
+    )
+
+    assert "search_documents" in SOURCE_TOOLS
+    assert "read_document_section" in SOURCE_TOOLS
+    assert "query_business_metrics" in SOURCE_TOOLS
+    assert "query_internal_inventory" in SOURCE_TOOLS
+    assert set(ALL_RESEARCH_TOOLS) == set(SOURCE_TOOLS) | set(UTILITY_TOOLS)
+
+    excerpts = report_document_excerpts(
+        {
+            "status": "ok",
+            "platform_items": {
+                "web": [
+                    {
+                        "source": "local-document",
+                        "level": 2,
+                        "doc_id": "DOC_037",
+                        "snippet": "处理要求是把接口外形与数据规范分开记录，\n\n核对线材条件。",
+                    }
+                ]
+            },
+        }
+    )
+    assert excerpts == [
+        {
+            "doc_id": "DOC_037",
+            "snippet": "处理要求是把接口外形与数据规范分开记录，核对线材条件。",
+        }
+    ]
