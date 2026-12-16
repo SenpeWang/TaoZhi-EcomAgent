@@ -15,3 +15,5 @@
 | `publication.py` | 确定性数字/算式/引文/冲突护栏核验、草稿撤回纠错自愈、拒答详情保留与分层依据定稿 `verify_and_finalize` |
 | `state.py` | 定义知识问答 v4 工作流状态契约 `State` |
 | `workflow.py` | 组装 LangGraph 知识问答四节点状态机 `build_rag_workflow` |
+
+> 算法迭代约定：每次修改本目录核心问答/规划/核验/生成算法，必须在 [算法演进发布目录](../../../../docs/release/README.md) 新增一篇独立版本文档，记录改动与实测前后对比，不得覆盖旧版本记录。

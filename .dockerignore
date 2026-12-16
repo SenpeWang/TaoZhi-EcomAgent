@@ -16,7 +16,6 @@ __pycache__
 !.env.example
 data
 docs
-documentation
 tests
 evals/reports
 evals/tests

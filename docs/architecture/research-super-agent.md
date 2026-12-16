@@ -2,7 +2,7 @@
 
 本文件是调研 Worker 从「固定 planner 扇出的 LangGraph 多智能体」迁移到「DSH Agent Teams 式 super agent」的唯一规格。实现必须先满足规格，再写代码；测试先于实现。
 
-参考实现（本机 DSH 安装，只读）：`docs/subsystems/subagent.zh.md`、`packages/agent-team/README.zh.md`、`packages/tool-agent-team/README.zh.md`、`packages/subagent/tool-subagent-control/README.zh.md`。DSH 采用「一个 lead/root + subagent 树 + 持久共享任务板 + 收件箱消息 + wait/interrupt」，由模型通过工具动态编排，而不是宿主预先写死工作流。
+参考实现（本机外部 DSH 仓库只读参考）：`subsystems/subagent.zh.md`、`packages/agent-team/README.zh.md`、`packages/tool-agent-team/README.zh.md`、`packages/subagent/tool-subagent-control/README.zh.md`。DSH 采用「一个 lead/root + subagent 树 + 持久共享任务板 + 收件箱消息 + wait/interrupt」，由模型通过工具动态编排，而不是宿主预先写死工作流。
 
 ## 1. 概念映射
 

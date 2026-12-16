@@ -20,7 +20,7 @@
 make import-corpus
 ```
 
-企业附件、运行记录和派生索引由对应环境保管。[资料与问答手册](../documentation/knowledge-base/)
+企业附件、运行记录和派生索引由对应环境保管。[资料与问答手册](../docs/knowledge-base/)
 
 ## 版本库范围
 

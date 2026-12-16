@@ -3,7 +3,8 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-_TARGETS = (ROOT / "src" / "taozhi", ROOT / "web" / "src", ROOT / "documentation")
+_TARGETS = (ROOT / "src" / "taozhi", ROOT / "web" / "src", ROOT / "docs")
+_PRIVATE_DOCS = ROOT / "docs" / "private"
 _SUFFIXES = {".py", ".ts", ".vue", ".md", ".css"}
 _LEGACY = (
     "analyze" + "_question",
@@ -23,10 +24,12 @@ _LEGACY = (
 
 
 def test_legacy_rag_names_are_removed():
-    """源码、前端与文档中不得再出现旧节点名或旧阶段名。"""
+    """源码、前端与公开文档中不得再出现旧节点名或旧阶段名。"""
     hits = []
     for base in _TARGETS:
         for path in base.rglob("*"):
+            if path.is_relative_to(_PRIVATE_DOCS):
+                continue
             if path.suffix not in _SUFFIXES or not path.is_file():
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")

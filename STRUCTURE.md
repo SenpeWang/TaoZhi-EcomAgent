@@ -11,15 +11,14 @@
 | `.github/workflows/` | main 推送触发的最小权限 CI，不自动部署 |
 | `.githooks/` | 每份克隆主动启用的提交与推送门禁 |
 | `config/` | 本地与远端 CI 共用的测试环境定义，不含任何凭据 |
-| `documentation/` | 使用手册根目录，每篇手册为独立子目录，入口统一为 `README.md` |
-| `docs/` | 公开运维文档与索引；私有文档放在 private 子目录并整体忽略 |
-| `documentation/quickstart/` | 本地快速开始与首次体验手册 |
-| `documentation/knowledge-base/` | 资料准备、入库与答复依据手册 |
-| `documentation/database/` | 数据模型、索引与迁移手册 |
-| `documentation/deployment/` | 配置、部署与运维手册 |
-| `documentation/access-control/` | 权限、审计与隔离边界手册 |
-| `documentation/quality/` | 场景级质量、决策门控与验收需求手册 |
-| `documentation/architecture/` | 分层架构、application ports 与 SDD 规格 |
+| `docs/` | 统一公开文档根目录：使用手册、架构规格；私有文档放在 private 子目录并整体忽略 |
+| `docs/quickstart/` | 本地快速开始与首次体验手册 |
+| `docs/knowledge-base/` | 资料准备、入库与答复依据手册 |
+| `docs/database/` | 数据模型、索引与迁移手册 |
+| `docs/deployment/` | 配置、部署与运维手册 |
+| `docs/access-control/` | 权限、审计与隔离边界手册 |
+| `docs/quality/` | 场景级质量、决策门控与验收需求手册 |
+| `docs/architecture/` | 分层架构、application ports 与 SDD 规格 |
 | `migrations/` | Alembic 环境 |
 | `migrations/versions/` | 只追加已验证的数据库升级版本（`001_baseline` → `002_eval_idempotency_and_visual_model` → `003_drop_eval_legacy_compat_columns` → `004_drop_legacy_runtime_artifacts` → `005_production_rag_and_memory` → `006_bi_job_kind` → `007_enterprise_knowledge_governance` → `008_semantic_cache_production_indexes`） |
 | `migrations/sql/` | 基线建表 SQL，由 `001_baseline` 迁移执行 |
@@ -79,7 +78,7 @@
 
 ## 根文件
 
-README.md 提供项目入口和文档索引，CONTRIBUTING.md 提供开发与提交规范。LICENSE 声明项目采用 AGPL-3.0。Makefile 提供维护命令，Dockerfile 定义构建目标，Compose 文件描述应用及中间件拓扑。Alembic 管理表结构版本，依赖锁文件用于复现验证。代码、格式、公开文档同步和提交消息由 Ruff、ESLint、Prettier、Commitlint 及仓库/文档检查脚本验证。[部署手册](documentation/deployment/) · [GitHub CI](.github/workflows/ci.yml)
+README.md 提供项目入口和文档索引，CONTRIBUTING.md 提供开发与提交规范。LICENSE 声明项目采用 AGPL-3.0。Makefile 提供维护命令，Dockerfile 定义构建目标，Compose 文件描述应用及中间件拓扑。Alembic 管理表结构版本，依赖锁文件用于复现验证。代码、格式、公开文档同步和提交消息由 Ruff、ESLint、Prettier、Commitlint 及仓库/文档检查脚本验证。[部署手册](docs/deployment/) · [GitHub CI](.github/workflows/ci.yml)
 
 AGENTS.md 是维护者的协作约定，随仓库版本化；本机个人学习文档放在已被整体忽略的 docs 私有子目录，公开文档不链接私有目录。`config/test.env` 是本地与远端 CI 共用的测试环境定义，库里只有模式、租户与免密连接串，口令由宿主的 `PGPASSWORD` 注入。
 

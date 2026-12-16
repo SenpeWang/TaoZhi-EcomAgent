@@ -23,3 +23,5 @@
 | `schemas.py` | 定义市场调研多智能体结构化输出 Schema 与 Lead 工具参数契约 |
 | `subagents.py` | 实现专职子智能体 ReAct 节点 `subagent_worker_node`，按工具作用域接入 Agent Harness 工具账本 |
 | `task_board.py` | 提供调研任务板应用服务 `TaskBoard` 及上下文绑定工具，同步持久化子任务状态 |
+
+> 算法迭代约定：每次修改本目录调研调度、子智能体协作或提示词策略，必须在 [算法演进发布目录](../../../../docs/release/README.md) 新增一篇独立版本文档，记录改动与实测前后对比，不得覆盖旧版本记录。

@@ -100,12 +100,13 @@
 - 升级后必须更新数据集版本矩阵、中心登记，并运行对应门禁/CI；
 - 不得为通过门禁修改数据、判定器或阈值，不得伪造评测结果。
 
-## 13. 评测实验记录（私有，不入 GitHub）
+## 13. 评测实验记录与算法演进发布
 
 - 详细评测/实验记录统一写入 `docs/private/评测实验记录.md`；该目录已被 `.gitignore` 忽略，禁止提交或上传 GitHub。
-- 仓库内只保留公开的指标口径、当前状态摘要和可复现命令；逐例结果、失败日志、Trace、Token、长表格只写私有记录。
+- **算法迭代一改一文（强制）**：每次修改 RAG 问答或 Agent 调研核心算法（检索、重排、规划、证据打包、事实核验、工具作用域、多智能体编排、运行期干预或 Prompt 目录），必须在 `docs/release/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-<rag|agent>-algo-v<N>.md`，严禁覆盖历史版本）并登记至 `docs/release/README.md`，正文记录改动模块、前后核心指标对比、评测中心批次与可复现命令。
+- 仓库内只保留公开的指标口径、当前状态摘要、版本演进记录和可复现命令；逐例结果、失败日志、Trace、Token、长表格只写私有记录。
 - 每次运行 RAG/Agent 评测，必须同时更新私有记录和对应层的 `AGENTS.md` 摘要；私有记录可引用本机 `evals/reports/` 报告路径。
-- 各层 `AGENTS.md` 必须写清“公开摘要 / 私有详细记录”的分工，禁止把详细实验记录写进受版本控制的文档。
+- 各层 `AGENTS.md` 必须写清“公开摘要 / 算法演进记录 / 私有详细记录”的分工，禁止把详细实验记录写进受版本控制的文档。
 
 ## 14. Agent 运行时经验规则
 
@@ -124,6 +125,6 @@
 ## 15. 生产级工程与容器交付规范
 
 - **统一以生产级标准设计与实现**：所有业务代码、数据库迁移、API 契约与部署配置必须按生产级可靠性标准开发（并发安全与行锁粒度、幂等重试、显式校验、可观测链路完整、优雅停机、秘钥与配置外部注入），禁止只在“本地能跑”前提下凑合。
-- **单一应用镜像构建与上下文瘦身**：`docker-compose.yml` 仅由 `migrate` 构建 `taozhi-ecomagent/app:latest`，`api` 与 `worker` 直接复用该镜像，禁止多服务重复构建/导出；`.dockerignore` 必须排除 `tests`、`docs`、`documentation`、`evals/tests`、`.env*` 与私有数据，严禁将本地测试、密钥或冗余缓存打入生产镜像。
+- **单一应用镜像构建与上下文瘦身**：`docker-compose.yml` 仅由 `migrate` 构建 `taozhi-ecomagent/app:latest`，`api` 与 `worker` 直接复用该镜像，禁止多服务重复构建/导出；`.dockerignore` 必须排除 `tests`、`docs`、`evals/tests`、`.env*` 与私有数据，严禁将本地测试、密钥或冗余缓存打入生产镜像。
 - **WSL2 单机与生产隔离双环境叠加**：`docker-compose.yml` 保持第 9 节本机 WSL2 约定；正式生产服务器必须叠加 `docker-compose.prod.yml`（`docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`），切入隔离内网 `ecom-net`、关闭中间件宿主机端口与本地代理变量，仅回环暴露 API 端口给反向代理，并按需通过 `ECOM_WORKER_REPLICAS` 水平扩展 Worker。
 - **运行时安全、日志与优雅停机硬约束**：生产容器统一以非 root 用户运行并开启 `init: true` 与 `security_opt: no-new-privileges:true`；全容器强制开启 `json-file` 日志轮转（`max-size: 50m`、`max-file: 5`）；`api`/`worker` 保持 `STOPSIGNAL SIGTERM` 与 `stop_grace_period: 30s`，确保停机前完成 Kafka 位点提交与 Span 刷盘；变更提交前需通过 `test_compose_startup.py`、`test_startup_gate.py`、`test_env_contracts.py` 与 `docker compose config` 校验。

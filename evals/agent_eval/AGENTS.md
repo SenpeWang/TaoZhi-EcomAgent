@@ -12,8 +12,9 @@
 ## 2. 记录路由
 
 - 公开摘要：[`./测评记录.md`](./测评记录.md)，只保留当前状态、关键指标和可复现命令。
+- 算法演进发布：每次修改 Agent 调研 / 工具 / 检索协同核心算法后，必须在 `../../docs/release/` **新增一篇独立版本文档**（命名 `YYYY-MM-DD-agent-algo-vN.md`，严禁覆盖历史版本）并登记至 [`../../docs/release/README.md`](../../docs/release/README.md)。
 - 详细逐例记录：`../../docs/private/评测实验记录.md`（已忽略，禁止上传 GitHub）；包含逐例结果、失败归因、Trace/Token、长日志。
-- 修改 `src/taozhi/application/research/`、`src/taozhi/infrastructure/agent/`、`src/taozhi/domain/agent/`、`evals/agent_eval/`，或执行 `make evals-agent` / `evals.agent_eval.runner` 后必须更新公开摘要与私有记录。
+- 修改 `src/taozhi/application/research/`、`src/taozhi/infrastructure/agent/`、`src/taozhi/domain/agent/`、`evals/agent_eval/`，或执行 `make evals-agent` / `evals.agent_eval.runner` 后必须同步更新公开摘要、`../../docs/release/` 新版本文档与私有记录。
 - 只记录真实 live 结果；合成回放不进入评测中心。
 
 ## 3. 用例与判定
@@ -45,7 +46,7 @@
 - 数据集必须匹配当前 PDF 指纹；PDF 变化时重新生成第一版，不新增 v2/v3。
 - 入库统一走 `python -m evals.center.cli publish --kind agent`（由 `evals/center` 校验、快照关联并落库）。
 - 单例评测预算默认 420 秒，可用 `ECOM_EVAL_CASE_TIMEOUT_SECONDS` 覆盖；模型调用硬预算、流式优先与运行期降级契约见
-  [`../../documentation/architecture/model-runtime-resilience.md`](../../documentation/architecture/model-runtime-resilience.md)。
+  [`../../docs/architecture/model-runtime-resilience.md`](../../docs/architecture/model-runtime-resilience.md)。
 
 ## 7. Host 全链路挂架
 

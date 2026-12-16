@@ -29,7 +29,7 @@ MANAGED_CODE_PATH_PREFIXES = (
     "evals/",
     "tests/",
     "web/src/",
-    "documentation/",
+    "docs/",
     "config/",
 )
 RETIRED_LAYER_PREFIXES = (
@@ -129,6 +129,8 @@ def check_inline_code_paths(repo_root: Path) -> list[str]:
             raw_token = match.group(1).strip()
             candidate = raw_token.split("#", 1)[0].strip()
             if not candidate or any(marker in candidate for marker in skip_markers):
+                continue
+            if candidate.startswith(IGNORED_DOC_PREFIXES):
                 continue
             if candidate.startswith(RETIRED_LAYER_PREFIXES):
                 issues.append(f"{doc_rel}: retired layer reference -> {raw_token}")

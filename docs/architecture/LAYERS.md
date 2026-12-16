@@ -46,5 +46,5 @@
 ## 5. 债务守卫
 
 - `scripts/architecture_metrics.py` 采集分层依赖、服务定位器、接口/适配器规模与全仓 Python 行数；
-- 基线登记在 `documentation/architecture/METRICS.md`，每完成一个工作包重新采集并更新，指标不得回退；
+- 基线登记在 `docs/architecture/METRICS.md`，每完成一个工作包重新采集并更新，指标不得回退；
 - 新增层依赖、`get_*_store()` 服务定位调用或 Store 绑定适配器都会使 `tests/test_architecture_metrics.py` 失败。

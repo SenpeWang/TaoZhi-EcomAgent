@@ -53,12 +53,13 @@
 
 | 要了解什么 | 文档 |
 | --- | --- |
-| 体验工作台 | [本地演示](documentation/quickstart/) |
-| 准备资料、入库及核对答复依据 | [手机配件资料与问答](documentation/knowledge-base/) |
-| 理解源码分层和数据模型 | [目录契约](STRUCTURE.md) · [端口与分层契约](documentation/architecture/PORTS.md) · [Agent 运行内核](documentation/architecture/agent-harness.md) · [数据库模型](documentation/database/) |
-| 配置、部署与运维 | [部署与运维手册](documentation/deployment/) |
-| 权限、审计与隔离边界 | [权限与文档治理](documentation/access-control/) |
-| 场景评测、门禁与验收要求 | [质量与门控需求](documentation/quality/) |
+| 体验工作台 | [本地演示](docs/quickstart/) |
+| 准备资料、入库及核对答复依据 | [手机配件资料与问答](docs/knowledge-base/) |
+| 理解源码分层和数据模型 | [目录契约](STRUCTURE.md) · [端口与分层契约](docs/architecture/PORTS.md) · [Agent 运行内核](docs/architecture/agent-harness.md) · [数据库模型](docs/database/) |
+| 配置、部署与运维 | [部署与运维手册](docs/deployment/) |
+| 权限、审计与隔离边界 | [权限与文档治理](docs/access-control/) |
+| 场景评测、门禁与验收要求 | [质量与门控需求](docs/quality/) |
+| RAG / Agent 算法演进与迭代对比 | [算法演进发布记录](docs/release/)（每次算法修改独立落盘一份文档） |
 | 运行评测、管理数据集与对照基线 | [评测指南](evals/README.md) · [基准与门禁](evals/BENCHMARK.md) · [数据集版本矩阵](evals/datasets/README.md) |
 | 参与开发与提交规范 | [贡献规范](CONTRIBUTING.md) |
 
