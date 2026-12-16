@@ -169,3 +169,26 @@ def test_generator_rechecks_external_permission_before_reserving_model_call(monk
     assert checks.call_args.args[2:] == (state["sources"], True)
     reserve.assert_not_called()
     client.chat_stream.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "先判定这个时间点后的状态，再据规则说明检索端必须验证哪些环节？",
+        "这张订单适用哪个版本？版本切换本身该如何留痕？",
+    ],
+)
+def test_multi_step_and_multi_question_enable_multi_hop(monkeypatch, question):
+    """验证多问句、先…再…与版本切换留痕均标记 needs_multi_hop 触发拆解。"""
+    job = {
+        "id": "j-multi",
+        "question": question,
+        "input_level": 3,
+        "payload": {"allow_external": False},
+    }
+    monkeypatch.setattr(planner, "validate_task_execution", lambda *_: (None, job))
+    monkeypatch.setattr(
+        planner.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False)
+    )
+    out = planner.plan_query({"job_id": "j-multi", "run_version": 1})
+    assert out["query_plan"]["needs_multi_hop"] is True

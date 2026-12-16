@@ -6,12 +6,12 @@
 | --- | --- |
 | `__init__.py` | 标识企业知识库问答工作流应用包 |
 | `execution.py` | RAG 问答总入口 `execute_rag_question`，负责权限隔离语义缓存、`single-flight` 合并、会话摘要沉淀与发布复核 |
-| `planner.py` | 查询规划节点 `plan_query`，承担指代消解、复合子查询拆解（快路径 0 LLM / 复杂路径轻量规划）与《书名号》标题识别 |
+| `planner.py` | 查询规划节点 `plan_query`，承担指代消解、复合/多跳子查询拆解（快路径 0 LLM / 复杂路径轻量规划）与《书名号》标题识别 |
 | `phases.py` | 定义 v4 四节点 `RagNode`、阶段 `RagPhase` 及合法状态转移规则 |
-| `prompts.py` | 定义 RAG v4 运行期 Prompt 模板（`rag.query.plan`、`rag.hyde`、`rag.answer.grounded`、`rag.answer.repair`、`rag.general.fallback`） |
+| `prompts.py` | 定义 RAG v5 运行期 Prompt 模板（`rag.query.plan`、`rag.hyde`、`rag.answer.grounded`、`rag.answer.repair`、`rag.general.fallback`） |
 | `query_expansion.py` | 按外发许可与预算生成 HyDE 检索向量（`build_hyde_vector`、`HydePassage`） |
 | `retrieval.py` | 多子查询混合检索、自适应缺口补查（弱证据/实体漏检/低精排分）与权限/外发/财务门禁节点 `retrieve_evidence` |
-| `generator.py` | 基于编号授权证据与 Token 预算的单次受控流式生成节点 `generate_answer` |
-| `publication.py` | 确定性数字/算式/引文/冲突护栏核验、草稿撤回纠错自愈与分层依据定稿节点 `verify_and_finalize` |
+| `generator.py` | 按文档多样性轮转选中编号授权证据，在 Token 预算内执行单次受控流式生成 `generate_answer` |
+| `publication.py` | 确定性数字/算式/引文/冲突护栏核验、草稿撤回纠错自愈、拒答详情保留与分层依据定稿 `verify_and_finalize` |
 | `state.py` | 定义知识问答 v4 工作流状态契约 `State` |
 | `workflow.py` | 组装 LangGraph 知识问答四节点状态机 `build_rag_workflow` |

@@ -297,3 +297,41 @@ def test_conflict_does_not_hide_an_independently_supported_fact(monkeypatch):
     assert result["answer"] == "A1 切幅100mm。 [3]"
     assert result["used_indices"] == [2]
     assert any("保修期限记载不一致" in issue for issue in result["missing"])
+
+
+def test_numbers_supported_accepts_list_markers_question_echo_and_time_arithmetic():
+    """验证结构化列表序号、题设日期复述、HH:MM 时间加减及页码版本均可通过数字核验。"""
+    from taozhi.application.rag.generator import format_evidence_blocks
+    from taozhi.domain.context_budget import TokenProfile
+    from taozhi.domain.rag_verification import numbers_supported
+
+    doc = "末班交接在 16:30，打包与交接共需要 45 分钟。"
+    question = "12月02日下单，16:00接到加急单如何处理？"
+    claim = (
+        "### 1. 处理时间线\n"
+        "1. 12月02日及16:00加急单，按末班16:30提前45分钟即15:45前提交。\n"
+        "2) 参照第4页V1条款执行（1）确认登记。"
+    )
+    assert numbers_supported(claim, f"《排班指引》（V1 · 第4页）\n{doc}", question=question)
+    assert not numbers_supported("截止时间 14:20 罚款 999 元。", doc, question=question)
+
+    verified = verify_grounded_answer(
+        "第4页V1怎么规定？",
+        "依据 [1] 《排班指引》（V1 · 第4页）规定。",
+        [{"title": "排班指引", "version": 1, "page": 4, "quote": "需按排班执行。"}],
+    )
+    assert verified["ok"]
+
+    evidence = [
+        {"document_id": "D1", "title": "主手册", "version": 1, "page": 1, "quote": "主手册" * 40},
+        {"document_id": "D1", "title": "主手册", "version": 1, "page": 2, "quote": "主手册" * 40},
+        {"document_id": "D2", "title": "制度", "version": 1, "page": 3, "quote": "版本留痕要求。"},
+    ]
+    text, count, _ = format_evidence_blocks(
+        evidence,
+        quote_cap=400,
+        evidence_budget_tokens=200,
+        profile=TokenProfile(cjk_weight=1.0, other_chars_per_token=3.5),
+    )
+    assert count >= 2
+    assert "[1] 《主手册》" in text and "[3] 《制度》" in text

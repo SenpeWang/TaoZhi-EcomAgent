@@ -36,6 +36,8 @@ from .prompts import RAG_PROMPTS
 from .state import State
 
 _COMPARISON_RE = re.compile(r"对比|比较|区别|差异|各自|分别")
+_MULTI_STEP_RE = re.compile(r"先.{1,40}再(?:沿|据|去|按|结合|核对|说明|判定|决定)")
+_VERSION_AUDIT_RE = re.compile(r"版本切换|留痕|旧条款.{0,20}新版")
 _PROCEDURAL_RE = re.compile(r"步骤|流程|如何操作|怎么操作|故障排查|排障|带教")
 _POLICY_RE = re.compile(r"退货|退款|保修|质保|制度|政策|违规|违禁|赔偿|条款")
 _DEFINITION_RE = re.compile(r"什么是|什么叫|的定义|的含义|是什么意思")
@@ -55,17 +57,20 @@ class QueryPlanOutput(BaseModel):
 
 
 def _infer_query_type(question: str, entities: list[str]) -> tuple[str, bool]:
-    """根据问题语义与实体数判定查询类别与多跳复杂度。"""
+    """根据问题语义、实体数与复合子问线索判定查询类别与多跳复杂度。"""
     multi_subject = len(fact_subjects(question)) >= 2
+    multi_question = (question.count("？") + question.count("?")) >= 2
+    multi_step = bool(_MULTI_STEP_RE.search(question) or _VERSION_AUDIT_RE.search(question))
+    needs_multi_hop = bool(multi_subject or multi_question or multi_step)
     if _COMPARISON_RE.search(question) or len(entities) >= 2:
         return "comparison", True
     if _DEFINITION_RE.search(question):
-        return "definition", False
+        return "definition", needs_multi_hop
     if _PROCEDURAL_RE.search(question):
-        return "procedural", multi_subject
+        return "procedural", needs_multi_hop
     if _POLICY_RE.search(question):
-        return "policy", multi_subject
-    return "factoid", multi_subject
+        return "policy", needs_multi_hop
+    return "factoid", needs_multi_hop
 
 
 def _is_finance_only(question: str) -> bool:

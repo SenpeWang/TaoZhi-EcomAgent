@@ -240,6 +240,7 @@ def verify_and_finalize(state: State) -> dict:
     degraded = dict(state.get("degraded") or {})
 
     answer = ""
+    abstained_answer = ""
     basis: AnswerBasis = "insufficient_evidence"
     used_indices: list[int] = []
     excerpt_indices: list[int] = []
@@ -310,12 +311,13 @@ def verify_and_finalize(state: State) -> dict:
             if missing:
                 guidance = resolve_evidence_gap(question, allow_public_reference=False)["guidance"]
         elif active_answer and report["abstained"]:
+            abstained_answer = active_answer
             was_streamed = _withdraw_draft_if_streamed(state, can_stream, was_streamed)
         elif draft_answer and not active_answer and not hard_block:
             was_streamed = _withdraw_draft_if_streamed(state, can_stream, was_streamed)
             verification_issue = verification_issue or "model_empty_output"
 
-    if basis != "internal_evidence" and not hard_block:
+    if basis != "internal_evidence" and not hard_block and not abstained_answer:
         excerpt_state = {
             **state,
             "verification_issue": verification_issue,
@@ -360,6 +362,8 @@ def verify_and_finalize(state: State) -> dict:
             gap["guidance"],
             gap["public_sources"],
         )
+        if basis == "insufficient_evidence" and abstained_answer and not hard_block:
+            answer = abstained_answer
         if basis == "public_reference":
             missing = []
         elif (

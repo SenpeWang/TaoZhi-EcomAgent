@@ -33,9 +33,11 @@ def format_evidence_blocks(
     evidence_budget_tokens: int,
     profile,
 ) -> tuple[str, int, int]:
-    """按预算将脱敏后的授权证据格式化为 [1]..[N] 带来源头部的文本块。"""
-    blocks: list[str] = []
-    used_tokens = 0
+    """按文档多样性轮转选中证据并维持原始 [1]..[N] 编号输出。"""
+    if not evidence:
+        return "", 0, 0
+    formatted: list[tuple[int, str, int, str]] = []
+    grouped: dict[str, list[int]] = {}
     for idx, item in enumerate(evidence):
         title = redact(str(item.get("title") or "授权文档"))
         quote = redact(str(item.get("quote") or "")[:quote_cap])
@@ -44,11 +46,28 @@ def format_evidence_blocks(
         page_label = f" · 第{page}页" if page else ""
         block = f"[{idx + 1}] 《{title}》（V{version}{page_label}）\n{quote}"
         block_tokens = estimate_tokens(block, profile=profile)
-        if blocks and used_tokens + block_tokens > evidence_budget_tokens:
-            break
-        blocks.append(block)
+        doc_key = str(item.get("document_id") or f"__doc_{idx}")
+        formatted.append((idx, doc_key, block_tokens, block))
+        grouped.setdefault(doc_key, []).append(idx)
+
+    rr_indices: list[int] = []
+    max_depth = max(len(indices) for indices in grouped.values())
+    for depth in range(max_depth):
+        for indices in grouped.values():
+            if depth < len(indices):
+                rr_indices.append(indices[depth])
+
+    selected: list[int] = []
+    used_tokens = 0
+    for idx in rr_indices:
+        block_tokens = formatted[idx][2]
+        if selected and used_tokens + block_tokens > evidence_budget_tokens:
+            continue
+        selected.append(idx)
         used_tokens += block_tokens
-    return "\n\n".join(blocks), len(blocks), used_tokens
+
+    ordered_blocks = [formatted[idx][3] for idx in sorted(selected)]
+    return "\n\n".join(ordered_blocks), len(ordered_blocks), used_tokens
 
 
 def _merge_generation_usage(

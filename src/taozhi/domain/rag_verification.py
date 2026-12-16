@@ -27,6 +27,14 @@ _NUM_RE = re.compile(
     r"(?:USD|RMB|CNY|EUR|GBP|HKD|JPY)\s*(\d+(?:\.\d+)?)|(?<![A-Za-z])(\d+(?:\.\d+)?)", re.I
 )
 _PLAIN_NUM_RE = re.compile(r"(?<![A-Za-z])\d+(?:\.\d+)?")
+_STRUCTURAL_LINE_ORDINAL_RE = re.compile(
+    r"^\s*(?:#{1,6}\s*)?(?:\*{1,2})?\d+[.、)）](?:\*{1,2})?(?:\s+|$)",
+    re.MULTILINE,
+)
+_STRUCTURAL_PAREN_ORDINAL_RE = re.compile(
+    r"(?:^|(?<=[\s。；：:，,、\u4e00-\u9fff]))(?:（\d{1,2}）|\(\d{1,2}\))(?![*+\-/×÷=＝])"
+)
+_TIME_HM_RE = re.compile(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)")
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _DATE_TAIL_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\s*$")
 _RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)")
@@ -514,6 +522,12 @@ def _eval_arith_ast(node: ast.AST, grounded_vals: set[float]) -> float | None:
     return None
 
 
+def _strip_structural_markers(text: str) -> str:
+    """仅剔除 Markdown 编号标题与条目前缀序号，完整保留正文数值与算式。"""
+    cleaned = _STRUCTURAL_LINE_ORDINAL_RE.sub("", text or "")
+    return _STRUCTURAL_PAREN_ORDINAL_RE.sub("", cleaned)
+
+
 def _extract_numbers(text: str) -> list[str]:
     """提取数字字面量（归一化千分位逗号，兼容 USD/RMB 等货币前缀）。"""
     normalized = _THOUSANDS_RE.sub("", text or "")
@@ -521,15 +535,32 @@ def _extract_numbers(text: str) -> list[str]:
 
 
 def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") -> bool:
-    """数字与算式只在当前引用范围内核验，问题中的数字仅能用作运算输入。"""
+    """数字与算式只在当前引用范围内核验，问题中的数字仅能用作复述与运算输入。"""
     clean_claim = _THOUSANDS_RE.sub("", claim or "")
     clean_doc = _THOUSANDS_RE.sub("", allowed_doc_text or "")
     clean_question = _THOUSANDS_RE.sub("", question or "")
-    claim_nums = _extract_numbers(clean_claim)
+    claim_nums = _extract_numbers(_strip_structural_markers(clean_claim))
     if not claim_nums:
         return True
-    src_tokens = set(_extract_numbers(clean_doc))
+    q_tokens = set(_extract_numbers(clean_question))
+    src_tokens = set(_extract_numbers(clean_doc)) | q_tokens
     grounded_vals = {float(x) for x in src_tokens}
+    base_int_offsets = {
+        int(float(x)) for x in src_tokens if float(x).is_integer() and 0 < float(x) <= 720
+    }
+    times_mins: list[int] = []
+    for h_s, m_s in _TIME_HM_RE.findall(f"{clean_doc}\n{clean_question}"):
+        hour, minute = int(h_s), int(m_s)
+        if 0 <= hour <= 23 and 0 <= minute <= 59:
+            times_mins.append(hour * 60 + minute)
+    for idx_t, t1 in enumerate(times_mins):
+        for t2 in times_mins[idx_t + 1 :]:
+            diff = abs(t2 - t1)
+            grounded_vals.update({float(diff), diff / 60.0})
+        for offset in base_int_offsets:
+            for candidate_min in (t1 + offset, t1 - offset):
+                if 0 <= candidate_min < 24 * 60:
+                    grounded_vals.update({float(candidate_min // 60), float(candidate_min % 60)})
     for v_s, a_s in _VOLT_AMP_RE.findall(clean_doc):
         v_val, a_val = float(v_s), float(a_s)
         grounded_vals.update({v_val, a_val, v_val * a_val})
@@ -673,15 +704,17 @@ def verify_grounded_answer(question: str, answer: str, evidence: list[dict]) -> 
     if not used_indices and not abstained:
         issues.append("答复未标注有效来源引用编号")
 
+    def _evidence_text(item: dict) -> str:
+        """拼接包含文档标题、版本号、页码与正文的允许核验文本。"""
+        version = item.get("version") or 1
+        page = item.get("page")
+        page_part = f" · 第{page}页" if page else ""
+        return f"《{item.get('title', '')}》（V{version}{page_part}）\n{item.get('quote', '')}"
+
     if used_indices:
-        allowed_text = "\n".join(
-            f"{evidence[idx].get('title', '')}\n{evidence[idx].get('quote', '')}"
-            for idx in used_indices
-        )
+        allowed_text = "\n".join(_evidence_text(evidence[idx]) for idx in used_indices)
     else:
-        allowed_text = "\n".join(
-            f"{item.get('title', '')}\n{item.get('quote', '')}" for item in evidence
-        )
+        allowed_text = "\n".join(_evidence_text(item) for item in evidence)
     prose_for_numbers = _CITATION_MARKER_RE.sub(" ", cleaned)
     if not numbers_supported(prose_for_numbers, allowed_text, question=question):
         issues.append("答复中存在未由已引用原文支撑的数字或算式")
