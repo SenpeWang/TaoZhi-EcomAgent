@@ -113,6 +113,9 @@ interface ApprovalPayload {
   active?: boolean
   system_admin?: boolean
   name?: string
+  display_name?: string
+  target_user_name?: string
+  node_name?: string
   expected_version?: number
   expected_acl?: number
 }
@@ -130,6 +133,10 @@ export interface Approval {
   state: string
   target_id: string
   requested_by: string
+  requested_by_name?: string
+  requested_by_username?: string
+  decided_by_name?: string
+  decided_by_username?: string
   required_role: string
   payload: ApprovalPayload
   can_decide: boolean
@@ -137,14 +144,16 @@ export interface Approval {
 
 /**
  * 操作审计记录。
- * action 为动作编码；actor_id 为操作人；node_id 为作用节点，level 为密级；
- * system 表示该动作由系统自动执行。
+ * action 为动作编码；actor_id 为操作人编号，actor_name 与 actor_username 为操作人名称与登录名；
+ * node_id 为作用节点，level 为密级；system 表示该动作由系统自动执行。
  */
 export interface AuditEvent {
   id: number
   created_at: string
   action: string
   actor_id: string
+  actor_name?: string | null
+  actor_username?: string | null
   node_id: string
   level: number
   system: boolean

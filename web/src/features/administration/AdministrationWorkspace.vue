@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { levelText, orgNodeName, stateText } from '../../shared/labels'
+import { levelText, orgNodeName, stateText, userDisplayLabel } from '../../shared/labels'
 import type { ApiClient, CreatedResource, Items } from '../../shared/apiTypes'
 import type {
   AdministrationPage,
@@ -302,7 +302,11 @@ onMounted(async () => {
       <el-table :data="audits" empty-text="暂无操作日志">
         <el-table-column prop="created_at" label="时间" width="195" />
         <el-table-column prop="action" label="操作行为" min-width="200" />
-        <el-table-column prop="actor_id" label="操作账号" min-width="150" />
+        <el-table-column label="操作人" min-width="170">
+          <template #default="{ row }">
+            {{ userDisplayLabel(row.actor_name, row.actor_username, row.actor_id) }}
+          </template>
+        </el-table-column>
         <el-table-column label="关联部门" min-width="140">
           <template #default="{ row }">
             {{ orgNodeName(organizations, row.node_id) }}

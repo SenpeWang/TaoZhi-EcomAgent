@@ -19,6 +19,15 @@ function isNullableNumber(value: unknown): boolean {
 }
 
 /**
+ * 检查可选人员姓名或账号字段：允许省略、为 null 或为字符串。
+ * @param value - 响应中的字段值。
+ * @returns 是否满足可选可空字符串约定。
+ */
+function isOptionalNullableString(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string'
+}
+
+/**
  * 核对指标目录中的单个指标定义。
  * @param spec - 未验证的指标定义。
  * @returns 是否具备键、名称、单位与方向。
@@ -129,8 +138,8 @@ function validEvaluationRun(item: unknown): item is JsonRecord & { run_id: strin
     ['git_sha', 'transcript_sha256', 'counterexamples_sha256', 'model_config_sha256'].every(
       (key) => item[key] === null || typeof item[key] === 'string',
     ) &&
-    ['dataset_snapshot_id', 'parent_run_id', 'trigger_note'].every(
-      (key) => item[key] === undefined || item[key] === null || typeof item[key] === 'string',
+    ['dataset_snapshot_id', 'parent_run_id', 'trigger_note', 'owner_username'].every((key) =>
+      isOptionalNullableString(item[key]),
     ) &&
     (item.run_seq === undefined ||
       item.run_seq === null ||
@@ -336,6 +345,8 @@ function validProfile(item: unknown): boolean {
     typeof item.prompt_sha256 === 'string' &&
     typeof item.notes === 'string' &&
     typeof item.created_by === 'string' &&
+    isOptionalNullableString(item.created_by_name) &&
+    isOptionalNullableString(item.created_by_username) &&
     typeof item.created_at === 'string' &&
     isRecord(item.tech_stack) &&
     isRecord(item.retrieval_params) &&
@@ -360,6 +371,8 @@ function validBaseline(item: unknown): boolean {
     typeof item.run_id === 'string' &&
     typeof item.note === 'string' &&
     typeof item.created_by === 'string' &&
+    isOptionalNullableString(item.created_by_name) &&
+    isOptionalNullableString(item.created_by_username) &&
     typeof item.created_at === 'string' &&
     typeof item.active === 'boolean'
   )
@@ -376,6 +389,8 @@ function validAuditLog(item: unknown): boolean {
     typeof item.audit_id === 'string' &&
     typeof item.tenant_id === 'string' &&
     typeof item.actor_id === 'string' &&
+    isOptionalNullableString(item.actor_name) &&
+    isOptionalNullableString(item.actor_username) &&
     typeof item.action === 'string' &&
     typeof item.target_id === 'string' &&
     isRecord(item.summary) &&

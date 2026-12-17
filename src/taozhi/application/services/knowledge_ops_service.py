@@ -102,6 +102,8 @@ def _cluster_knowledge_gaps(
                 "linked_document_id": str(res.get("linked_document_id") or ""),
                 "note": str(res.get("note") or ""),
                 "updated_by": str(res.get("updated_by") or ""),
+                "updated_by_name": str(res.get("updated_by_name") or ""),
+                "updated_by_username": str(res.get("updated_by_username") or ""),
                 "updated_at": updated_at.isoformat()
                 if hasattr(updated_at, "isoformat")
                 else updated_at,
@@ -190,6 +192,8 @@ def update_knowledge_gap(
         "linked_document_id": saved["linked_document_id"],
         "note": saved["note"],
         "updated_by": saved["updated_by"],
+        "updated_by_name": str(saved.get("updated_by_name") or p.display_name),
+        "updated_by_username": str(saved.get("updated_by_username") or p.username),
         "updated_at": updated_at.isoformat() if hasattr(updated_at, "isoformat") else updated_at,
     }
 

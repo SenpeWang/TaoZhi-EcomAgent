@@ -12,6 +12,18 @@ from psycopg.types.json import Jsonb
 from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
 
 
+def _user_identity(conn: Any, tenant_id: str, user_id: str) -> tuple[str | None, str | None]:
+    """查询指定租户下用户的展示名与登录名。"""
+    row = fetch_one(
+        conn,
+        "SELECT display_name, username FROM users WHERE tenant_id=%s AND id=%s",
+        (tenant_id, user_id),
+    )
+    if not row:
+        return None, None
+    return row.get("display_name"), row.get("username")
+
+
 def profiles(
     conn: Any,
     tenant_id: str,
@@ -38,15 +50,19 @@ def profiles(
         conn,
         f"""
         SELECT p.profile_id, p.eval_kind, p.version_no, p.version_tag, p.digest, p.git_sha, p.dataset_version,
-               p.tech_stack, p.retrieval_params, p.prompt_snapshots, p.prompt_sha256, p.notes, p.created_by, p.created_at,
+               p.tech_stack, p.retrieval_params, p.prompt_snapshots, p.prompt_sha256, p.notes,
+               p.created_by, u.display_name AS created_by_name, u.username AS created_by_username,
+               p.created_at,
                count(r.run_id) AS batch_count, avg(r.pass_rate) AS avg_pass_rate,
                avg(r.mean_score) AS avg_mean_score, avg(r.latency_p50_ms) AS avg_latency_p50_ms,
                avg(r.total_tokens) AS avg_tokens
         FROM eval_profiles p
+        LEFT JOIN users u ON (u.tenant_id, u.id) = (p.tenant_id, p.created_by)
         LEFT JOIN eval_runs r ON {join_filter}
         WHERE {" AND ".join(filters)}
         GROUP BY p.profile_id, p.eval_kind, p.version_no, p.version_tag, p.digest, p.git_sha, p.dataset_version,
-                 p.tech_stack, p.retrieval_params, p.prompt_snapshots, p.prompt_sha256, p.notes, p.created_by, p.created_at
+                 p.tech_stack, p.retrieval_params, p.prompt_snapshots, p.prompt_sha256, p.notes,
+                 p.created_by, u.display_name, u.username, p.created_at
         ORDER BY p.version_no DESC, p.created_at DESC
     """,
         tuple(params),
@@ -57,7 +73,9 @@ def profile_by_id(conn: Any, tenant_id: str, profile_id: str) -> dict | None:
     """按主键查询指定租户下的算法版本。"""
     return fetch_one(
         conn,
-        "SELECT * FROM eval_profiles WHERE tenant_id=%s AND profile_id=%s",
+        "SELECT p.*, u.display_name AS created_by_name, u.username AS created_by_username "
+        "FROM eval_profiles p LEFT JOIN users u ON (u.tenant_id, u.id) = (p.tenant_id, p.created_by) "
+        "WHERE p.tenant_id=%s AND p.profile_id=%s",
         (tenant_id, profile_id),
     )
 
@@ -66,7 +84,9 @@ def profile_by_digest(conn: Any, tenant_id: str, eval_kind: str, digest: str) ->
     """按摘要查询已登记的算法版本，用于同一算法快照复用版本号。"""
     return fetch_one(
         conn,
-        "SELECT * FROM eval_profiles WHERE tenant_id=%s AND eval_kind=%s AND digest=%s",
+        "SELECT p.*, u.display_name AS created_by_name, u.username AS created_by_username "
+        "FROM eval_profiles p LEFT JOIN users u ON (u.tenant_id, u.id) = (p.tenant_id, p.created_by) "
+        "WHERE p.tenant_id=%s AND p.eval_kind=%s AND p.digest=%s",
         (tenant_id, eval_kind, digest),
     )
 
@@ -113,17 +133,20 @@ def audit_logs(
 ) -> list[dict]:
     """按租户读取受控写入审计留痕，时间倒序分页。"""
     clauses = [
-        "SELECT audit_id, tenant_id, actor_id, action, target_id, git_sha, summary, created_at "
-        "FROM eval_audit_logs WHERE tenant_id=%s"
+        "SELECT l.audit_id, l.tenant_id, l.actor_id, u.display_name AS actor_name, "
+        "u.username AS actor_username, l.action, l.target_id, l.git_sha, l.summary, l.created_at "
+        "FROM eval_audit_logs l "
+        "LEFT JOIN users u ON (u.tenant_id, u.id) = (l.tenant_id, l.actor_id) "
+        "WHERE l.tenant_id=%s"
     ]
     params: list[Any] = [tenant_id]
     if action is not None:
-        clauses.append("AND action=%s")
+        clauses.append("AND l.action=%s")
         params.append(action)
     if before is not None:
-        clauses.append("AND (created_at,audit_id)<(%s,%s)")
+        clauses.append("AND (l.created_at,l.audit_id)<(%s,%s)")
         params.extend(before)
-    clauses.append("ORDER BY created_at DESC, audit_id DESC LIMIT %s")
+    clauses.append("ORDER BY l.created_at DESC, l.audit_id DESC LIMIT %s")
     return fetch_all(conn, " ".join(clauses), (*params, limit))
 
 
@@ -198,8 +221,11 @@ def insert_profile(conn: Any, tenant_id: str, actor_id: str, payload: dict) -> d
             "digest": digest,
         },
     )
+    created_by_name, created_by_username = _user_identity(conn, tenant_id, actor_id)
     return {
         **inserted,
+        "created_by_name": created_by_name,
+        "created_by_username": created_by_username,
         "batch_count": 0,
         "avg_pass_rate": None,
         "avg_mean_score": None,
@@ -221,11 +247,13 @@ def baselines(
     clauses = [
         """
         SELECT b.baseline_id, b.eval_kind, b.dataset_id, b.dataset_version, b.scope, b.mode, b.run_id,
-               b.note, b.created_by, b.created_at, b.active, b.superseded_at,
+               b.note, b.created_by, u.display_name AS created_by_name, u.username AS created_by_username,
+               b.created_at, b.active, b.superseded_at,
                r.created_at AS run_created_at, r.gate_passed AS run_gate_passed, r.pass_rate AS run_pass_rate,
                r.mode AS run_mode, r.git_sha AS run_git_sha, r.report_sha256 AS run_report_sha256,
                p.version_tag AS algorithm_version
         FROM eval_baselines b
+        LEFT JOIN users u ON (u.tenant_id, u.id) = (b.tenant_id, b.created_by)
         JOIN eval_runs r ON (r.tenant_id,r.run_id)=(b.tenant_id,b.run_id)
         LEFT JOIN eval_profiles p ON p.profile_id=r.profile_id
         WHERE b.tenant_id=%s
@@ -306,4 +334,9 @@ def set_baseline(conn: Any, tenant_id: str, actor_id: str, *, run: dict, note: s
             "note": note,
         },
     )
-    return row
+    created_by_name, created_by_username = _user_identity(conn, tenant_id, actor_id)
+    return {
+        **row,
+        "created_by_name": created_by_name,
+        "created_by_username": created_by_username,
+    }

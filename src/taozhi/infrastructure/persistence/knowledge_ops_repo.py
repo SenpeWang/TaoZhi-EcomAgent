@@ -84,11 +84,14 @@ def list_gap_source_jobs(conn: Any, tenant_id: str, limit: int = 1000) -> list[d
 
 
 def list_gap_resolutions(conn: Any, tenant_id: str) -> dict[str, dict[str, Any]]:
-    """查询租户下全部知识缺口的运营处理记录。"""
+    """查询租户下全部知识缺口的运营处理记录，并关联更新人显示名与登录名。"""
     rows = fetch_all(
         conn,
-        "SELECT id,tenant_id,question_fingerprint,status,linked_document_id,note,updated_by,updated_at "
-        "FROM knowledge_gap_resolutions WHERE tenant_id=%s",
+        "SELECT r.id,r.tenant_id,r.question_fingerprint,r.status,r.linked_document_id,r.note,"
+        "r.updated_by,u.display_name AS updated_by_name,u.username AS updated_by_username,r.updated_at "
+        "FROM knowledge_gap_resolutions r "
+        "LEFT JOIN users u ON (u.tenant_id, u.id) = (r.tenant_id, r.updated_by) "
+        "WHERE r.tenant_id=%s",
         (tenant_id,),
     )
     return {row["question_fingerprint"]: dict(row) for row in rows}
@@ -108,12 +111,16 @@ def upsert_gap_resolution(
     gid = "gap_" + secrets.token_hex(12)
     row = fetch_one(
         conn,
+        "WITH upserted AS ("
         "INSERT INTO knowledge_gap_resolutions(id,tenant_id,question_fingerprint,status,linked_document_id,note,updated_by) "
         "VALUES(%s,%s,%s,%s,%s,%s,%s) "
         "ON CONFLICT (tenant_id, question_fingerprint) DO UPDATE SET "
         "status=EXCLUDED.status, linked_document_id=EXCLUDED.linked_document_id, "
         "note=EXCLUDED.note, updated_by=EXCLUDED.updated_by, updated_at=now() "
-        "RETURNING id,tenant_id,question_fingerprint,status,linked_document_id,note,updated_by,updated_at",
+        "RETURNING id,tenant_id,question_fingerprint,status,linked_document_id,note,updated_by,updated_at"
+        ") "
+        "SELECT r.*, u.display_name AS updated_by_name, u.username AS updated_by_username "
+        "FROM upserted r LEFT JOIN users u ON (u.tenant_id, u.id) = (r.tenant_id, r.updated_by)",
         (gid, tenant_id, fingerprint, status, linked_document_id, note, updated_by),
     )
     return dict(row)

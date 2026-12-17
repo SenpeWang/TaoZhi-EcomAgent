@@ -53,7 +53,10 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
 
     created = admin.post("/api/evaluations/profiles", json=profile_payload)
     assert created.status_code == 201, created.text
-    profile_id = created.json()["profile_id"]
+    created_data = created.json()
+    assert created_data["created_by_name"] == "系统管理员"
+    assert created_data["created_by_username"] == "admin"
+    profile_id = created_data["profile_id"]
     again = admin.post("/api/evaluations/profiles", json=profile_payload)
     assert again.status_code == 201 and again.json()["profile_id"] == profile_id
     conflict = admin.post(
@@ -130,16 +133,27 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
     assert admin_profiles.status_code == 200
     assert admin_profiles.json()["items"][0]["batch_count"] == 1
     assert admin_profiles.json()["items"][0]["avg_pass_rate"] == 1.0
+    assert admin_profiles.json()["items"][0]["created_by_name"] == "系统管理员"
+    assert admin_profiles.json()["items"][0]["created_by_username"] == "admin"
 
     assert admin.get("/api/evaluations/runs?eval_kind=rag").json()["items"] == []
-    assert (
-        len(
-            admin.get("/api/evaluations/runs?eval_kind=agent&dataset_id=v1_20261123_agent").json()[
-                "items"
-            ]
-        )
-        == 1
+    runs_resp = admin.get(
+        "/api/evaluations/runs?eval_kind=agent&dataset_id=v1_20261123_agent"
+    ).json()
+    assert len(runs_resp["items"]) == 1
+    assert runs_resp["items"][0]["owner_name"] == "系统管理员"
+    assert runs_resp["items"][0]["owner_username"] == "admin"
+
+    baseline_resp = admin.post(
+        "/api/evaluations/baselines",
+        json={"run_id": "run_agent_v1_001", "note": "基线校验"},
     )
+    assert baseline_resp.status_code == 200, baseline_resp.text
+    assert baseline_resp.json()["created_by_name"] == "系统管理员"
+    assert baseline_resp.json()["created_by_username"] == "admin"
+    baselines_list = staff.get("/api/evaluations/baselines?eval_kind=agent").json()["items"]
+    assert baselines_list[0]["created_by_name"] == "系统管理员"
+    assert baselines_list[0]["created_by_username"] == "admin"
 
     trigger_body = {
         "eval_kind": "agent",
@@ -151,6 +165,10 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
     trig = admin.post("/api/evaluations/runs/trigger", json=trigger_body)
     assert trig.status_code == 202, trig.text
 
+    audit_items = admin.get("/api/evaluations/audit-logs").json()["items"]
+    assert audit_items[0]["actor_name"] == "系统管理员"
+    assert audit_items[0]["actor_username"] == "admin"
+
     with database_connection() as conn:
         audits = fetch_all(conn, "SELECT action, actor_id FROM eval_audit_logs ORDER BY created_at")
-    assert [a["action"] for a in audits] == ["register_profile", "trigger_run"]
+    assert [a["action"] for a in audits] == ["register_profile", "set_baseline", "trigger_run"]

@@ -76,10 +76,13 @@ def get_document_version(conn: Any, doc_id: str, version: int) -> dict | None:
 
 
 def list_document_versions(conn: Any, tenant_id: str, doc_id: str) -> list[dict]:
-    """按版本号降序列出文档历史版本。"""
+    """按版本号降序列出文档历史版本，并关联创建人显示名与登录名。"""
     return fetch_all(
         conn,
-        "SELECT * FROM document_versions WHERE tenant_id=%s AND document_id=%s ORDER BY version DESC",
+        "SELECT v.*, u.display_name AS created_by_name, u.username AS created_by_username "
+        "FROM document_versions v "
+        "LEFT JOIN users u ON (u.tenant_id, u.id) = (v.tenant_id, v.created_by) "
+        "WHERE v.tenant_id=%s AND v.document_id=%s ORDER BY v.version DESC",
         (tenant_id, doc_id),
     )
 

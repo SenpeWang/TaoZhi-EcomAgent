@@ -270,8 +270,19 @@ def _ensure_last_governance_holder(
             raise Denied("不能停用或移除最后一位管理员", "LAST_ADMIN", 409)
 
 
+def _format_user_label(user: dict[str, Any] | None) -> str:
+    """将用户行格式化为「显示名（登录名）」形式，缺省时回退非空值。"""
+    if not user:
+        return ""
+    name = str(user.get("display_name") or "").strip()
+    username = str(user.get("username") or "").strip()
+    if name and username and name != username:
+        return f"{name}（{username}）"
+    return name or username
+
+
 def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any]]:
-    """列出当前用户有审批权、申请权或管理员可见的审批申请单。"""
+    """列出当前用户有审批权、申请权或管理员可见的审批申请单，并解析人员与部门名称。"""
     kind_labels = {
         "membership": "组织任职",
         "user": "账号变更",
@@ -281,6 +292,8 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
         "org": "组织调整",
     }
     with store.connection() as c:
+        users_by_id = {u["id"]: u for u in store.admin_repo.list_users_in_tenant(c, p.tenant_id)}
+        nodes_by_id = {n["id"]: n for n in store.admin_repo.list_all_org_nodes(c, p.tenant_id)}
         result = []
         for a in store.admin_repo.list_approvals(c, p.tenant_id):
             responsible = p.superuser or (
@@ -298,9 +311,26 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
             if a["kind"] in ("document_policy", "grant", "publish"):
                 d = store.document_repo.find_document_any(c, p.tenant_id, a["target_id"])
                 title = d["title"] if d and store.access.can_read(c, p, d, True) else ""
+            elif a["kind"] in ("membership", "user"):
+                title = _format_user_label(users_by_id.get(a["target_id"]))
+            elif a["kind"] == "org":
+                node = nodes_by_id.get(a["target_id"])
+                title = str(node["name"]) if node else ""
             payload = {k: v for k, v in a["payload"].items() if k != "password_hash"}
             if "password_hash" in a["payload"]:
                 payload["reset_password"] = True
+            target_user_id = payload.get("user_id")
+            if isinstance(target_user_id, str) and target_user_id:
+                target_label = _format_user_label(users_by_id.get(target_user_id))
+                if target_label:
+                    payload["target_user_name"] = target_label
+            payload_node_id = payload.get("node_id")
+            if isinstance(payload_node_id, str) and payload_node_id:
+                node = nodes_by_id.get(payload_node_id)
+                if node and node.get("name"):
+                    payload["node_name"] = str(node["name"])
+            requester = users_by_id.get(a["requested_by"]) or {}
+            decider = users_by_id.get(a.get("decided_by")) or {}
             result.append(
                 dict(
                     **{
@@ -316,6 +346,10 @@ def list_approvals_for_principal(store: Any, p: Principal) -> list[dict[str, Any
                             "comment",
                         )
                     },
+                    requested_by_name=str(requester.get("display_name") or ""),
+                    requested_by_username=str(requester.get("username") or ""),
+                    decided_by_name=str(decider.get("display_name") or ""),
+                    decided_by_username=str(decider.get("username") or ""),
                     label=kind_labels.get(a["kind"], "业务申请"),
                     title=title,
                     can_decide=responsible,

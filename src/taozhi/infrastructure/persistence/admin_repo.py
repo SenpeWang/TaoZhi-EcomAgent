@@ -331,6 +331,15 @@ def has_active_child_org(conn: Any, node_id: str) -> bool:
     )
 
 
+def list_all_org_nodes(conn: Any, tenant_id: str) -> list[dict]:
+    """列出租户内全部组织节点（含历史已停用节点），供审批列表解析名称。"""
+    return fetch_all(
+        conn,
+        "SELECT id, name, kind, parent_id, active FROM org_nodes WHERE tenant_id=%s ORDER BY name",
+        (tenant_id,),
+    )
+
+
 def update_org_node(
     conn: Any, node_id: str, name: str, parent_id: str | None, active: bool
 ) -> None:
@@ -366,10 +375,13 @@ def finalize_approval(conn: Any, aid: str, approve: bool, decided_by: str, comme
 
 
 def list_audit_events(conn: Any, tenant_id: str) -> list[dict]:
-    """按主键倒序查询租户审计事件流水。"""
+    """按主键倒序查询租户审计事件流水，并关联操作人显示名与登录名。"""
     return fetch_all(
         conn,
-        "SELECT * FROM audit_events WHERE tenant_id=%s ORDER BY id DESC LIMIT 500",
+        "SELECT a.*, u.display_name AS actor_name, u.username AS actor_username "
+        "FROM audit_events a "
+        "LEFT JOIN users u ON (u.tenant_id, u.id) = (a.tenant_id, a.actor_id) "
+        "WHERE a.tenant_id=%s ORDER BY a.id DESC LIMIT 500",
         (tenant_id,),
     )
 

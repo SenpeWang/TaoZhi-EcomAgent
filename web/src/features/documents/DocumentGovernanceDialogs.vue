@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { reactive, ref, watch } from 'vue'
+import { traceTime, userDisplayLabel } from '../../shared/labels'
 import type { ManagedUser, Organization } from '../administration/types'
 import type {
   DocumentGrantPayload,
@@ -236,7 +237,7 @@ function submitGrant(): void {
       <el-collapse-item
         v-for="v in history"
         :key="v.version"
-        :title="`V${v.version} · ${v.title} (${v.created_at})`"
+        :title="`V${v.version} · ${v.title}${v.created_by_name || v.created_by_username ? ' · ' + userDisplayLabel(v.created_by_name, v.created_by_username) : ''} (${traceTime(v.created_at)})`"
       >
         <pre class="quote-body">{{ v.body }}</pre>
       </el-collapse-item>

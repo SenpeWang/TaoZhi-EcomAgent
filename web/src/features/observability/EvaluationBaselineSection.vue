@@ -74,7 +74,15 @@
             </div>
             <div>
               <dt>设置人</dt>
-              <dd>{{ activeBaseline.created_by }}</dd>
+              <dd>
+                {{
+                  userDisplayLabel(
+                    activeBaseline.created_by_name,
+                    activeBaseline.created_by_username,
+                    activeBaseline.created_by,
+                  )
+                }}
+              </dd>
             </div>
           </dl>
         </div>
@@ -125,6 +133,11 @@
               </template>
               <template #default="{ row }">{{ row.run_gate_passed ? '通过' : '阻断' }}</template>
             </el-table-column>
+            <el-table-column label="设置人" min-width="140">
+              <template #default="{ row }">
+                {{ userDisplayLabel(row.created_by_name, row.created_by_username, row.created_by) }}
+              </template>
+            </el-table-column>
             <el-table-column label="备注" min-width="160">
               <template #default="{ row }">{{ row.note || '—' }}</template>
             </el-table-column>
@@ -136,7 +149,7 @@
 </template>
 
 <script setup lang="ts">
-import { traceTime } from '../../shared/labels'
+import { traceTime, userDisplayLabel } from '../../shared/labels'
 import { formatPassRate } from './evaluationDashboard'
 import { gateTooltip } from './evaluationHelpers'
 import type { EvaluationBaseline, EvaluationComparison, EvaluationKind } from './evaluationTypes'

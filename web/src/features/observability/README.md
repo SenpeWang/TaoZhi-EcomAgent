@@ -6,7 +6,7 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `evaluationTypes.ts` | 评测体系（`EvaluationKind`）、固定执行方式（`EVAL_MODE`）、口径、批次、数据集、快照、基线、趋势与审计等类型定义 |
+| `evaluationTypes.ts` | 评测体系（`EvaluationKind`）、固定执行方式（`EVAL_MODE`）、口径、批次、数据集、快照、基线、趋势与审计（含人员展示名字段）等类型定义 |
 | `evaluationResponse.ts` | 校验评测目录、趋势、算法版本、基线、任务、审计、批次、回归矩阵、分面聚合、逐例详情、数据集及快照等接口响应结构的 `validateEvaluationResponse` |
 | `types.ts` | 轨迹列表摘要、执行版本（`TraceRun`）、调用节点（`TraceSpan`）、行动条目与诊断记录类型定义 |
 | `traceResponse.ts` | 校验轨迹详情、调用节点分页与诊断记录结构的 `validateTraceResponse` |
@@ -26,22 +26,22 @@
 | `EvaluationKindSwitch.vue` | Agent 多智能体调研与 RAG 企业知识问答体系切换控件 |
 | `EvaluationStatusStrip.vue` | 展示最新批次门禁状态、通过率与核心指标的顶部状态条 |
 | `EvaluationTrendChart.vue` | 按指标与批次窗口展示评测趋势的 ECharts 图表组件 |
-| `EvaluationBaselineSection.vue` | 当前生效基线与历史基线对照区块 |
+| `EvaluationBaselineSection.vue` | 当前生效基线与历史基线对照区块（展示基线设置人可读名称） |
 | `EvaluationComparisonSummary.vue` | 批次与入库基线的配对回归统计汇总组件 |
 | `EvaluationMatrixSection.vue` | 跨批次逐例回归矩阵组件，展示各批次用例稳定性与抖动样本 |
 | `EvaluationRunTable.vue` | 支持按发起人（管理员）与门禁阻断状态筛选的评测批次分页表格 |
-| `EvaluationRunDetailDrawer.vue` | 批次详情抽屉，展示指标卡、分面聚合、逐例判定弹窗与数据集快照抽屉 |
+| `EvaluationRunDetailDrawer.vue` | 批次详情抽屉，展示发起人可读名称、指标卡、分面聚合、逐例判定弹窗与数据集快照抽屉 |
 | `EvaluationFacetsSection.vue` | 批次分面聚合面板，按能力、难度、赛道与错误类型维度汇总通过率与故障归因 |
 | `EvaluationTriggerDialog.vue` | 登记不可变技术栈与 Prompt 算法版本弹窗 |
 | `EvaluationBaselineDialog.vue` | 将指定评测批次设为基线的确认与备注弹窗 |
-| `EvaluationAuditPanel.vue` | 评测操作审计留痕分页表格面板 |
+| `EvaluationAuditPanel.vue` | 评测操作审计留痕分页表格面板（展示操作人可读名称） |
 
 ## 轨迹分析组件
 
 | 文件 | 用途 |
 | --- | --- |
-| `TraceCenter.vue` | 执行轨迹列表页，支持按发起人、关键词与状态筛选并打开详情弹窗 |
-| `TraceInspector.vue` | 轨迹详情弹窗，展示原始提问、任务状态元信息并挂载执行链路检查器 |
+| `TraceCenter.vue` | 执行轨迹列表页，支持按发起人、关键词与状态筛选并统一展示发起人名称 |
+| `TraceInspector.vue` | 轨迹详情弹窗，展示原始提问、发起人名称与任务状态元信息并挂载执行链路检查器 |
 | `TraceRunInspector.vue` | 单个执行版本（`run_version`）检查器，协调时间线、瀑布图与诊断日志 |
 | `TraceActivityTimeline.vue` | 按开始时间排列智能体行动、工具调用、状态与耗时的时间线表格 |
 | `SpanWaterfall.vue` | 调用节点树、耗时降序排行与失败中断节点瀑布图组件 |

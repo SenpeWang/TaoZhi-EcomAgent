@@ -260,3 +260,26 @@ export function orgNodeName(
   if (!nodeId) return '—'
   return organizations.find((organization) => organization.id === nodeId)?.name || nodeId
 }
+
+/**
+ * 将用户显示名、登录名与可选回退标识格式化为可读人员名称，屏蔽内部 user_<hex> 代号。
+ * @param displayName - 用户角色/展示名称。
+ * @param username - 用户登录账号。
+ * @param fallback - 缺少姓名与登录名时的回退标识。
+ * @returns 面向界面展示的可读人员名称。
+ */
+export function userDisplayLabel(
+  displayName?: string | null,
+  username?: string | null,
+  fallback?: string | null,
+): string {
+  const name = (displayName || '').trim()
+  const handle = (username || '').trim()
+  if (name && handle && name !== handle) return `${name}（${handle}）`
+  if (name) return name
+  if (handle) return handle
+  const fb = (fallback || '').trim()
+  if (!fb) return '—'
+  if (/^user_[0-9a-f]{12,}$/i.test(fb)) return '已注销成员'
+  return fb
+}

@@ -55,7 +55,15 @@
         </div>
         <div>
           <dt>发起人</dt>
-          <dd>{{ runDetail.run.owner_name || runDetail.run.owner_id }}</dd>
+          <dd>
+            {{
+              userDisplayLabel(
+                runDetail.run.owner_name,
+                runDetail.run.owner_username,
+                runDetail.run.owner_id,
+              )
+            }}
+          </dd>
         </div>
         <div v-if="runDetail.run.trigger_note">
           <dt>运行备注</dt>
@@ -155,7 +163,12 @@
             </div>
             <div>
               <dt>发起人账号</dt>
-              <dd class="evaluation-code">{{ runDetail.run.owner_id }}</dd>
+              <dd>
+                {{
+                  runDetail.run.owner_username ||
+                  userDisplayLabel(runDetail.run.owner_name, null, runDetail.run.owner_id)
+                }}
+              </dd>
             </div>
           </dl>
         </el-collapse-item>
@@ -374,7 +387,7 @@ import {
 import { useRunDetail } from './useRunDetail'
 import EvaluationComparisonSummary from './EvaluationComparisonSummary.vue'
 import EvaluationFacetsSection from './EvaluationFacetsSection.vue'
-import { traceTime } from '../../shared/labels'
+import { traceTime, userDisplayLabel } from '../../shared/labels'
 import './evaluations.css'
 
 const props = defineProps<{

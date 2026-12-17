@@ -22,7 +22,13 @@
           <div>
             <dt>发起人</dt>
             <dd>
-              {{ detail.trace.display_name || detail.trace.username || detail.trace.owner_id }}
+              {{
+                userDisplayLabel(
+                  detail.trace.display_name,
+                  detail.trace.username,
+                  detail.trace.owner_id,
+                )
+              }}
             </dd>
           </div>
           <div>
@@ -108,7 +114,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { formatStage, stateTag, stateText, traceKind, traceTime } from '../../shared/labels'
+import {
+  formatStage,
+  stateTag,
+  stateText,
+  traceKind,
+  traceTime,
+  userDisplayLabel,
+} from '../../shared/labels'
 import { useCursorPage } from '../../shared/useCursorPage'
 import type { ApiReader } from '../../shared/apiTypes'
 import type { TraceDetail } from './types'

@@ -314,24 +314,28 @@ for (const invalidMetrics of [null, [], 'invalid']) {
 }
 const profile = {
   profile_id:'p1', eval_kind:'agent', version_no:1, version_tag:'v1', digest:'d',
-  prompt_sha256:'s', notes:'', created_by:'u', created_at:'2026-01-01T00:00:00Z',
+  prompt_sha256:'s', notes:'', created_by:'u', created_by_name:'公司老板', created_by_username:'owner',
+  created_at:'2026-01-01T00:00:00Z',
   tech_stack:{}, retrieval_params:{}, prompt_snapshots:{},
 }
 assert.deepEqual((await load('/evaluations/profiles', {items:[profile]})).items, [profile])
 await assert.rejects(load('/evaluations/profiles', {}), /评测记录响应异常/)
+await assert.rejects(load('/evaluations/profiles', {items:[{...profile, created_by_name:123}]}), /评测记录响应异常/)
 const baseline = {
   baseline_id:'b1', eval_kind:'agent', dataset_id:'ds1', dataset_version:'v1',
   scope:'full', mode:'live', run_id:'test-a', note:'ok', created_by:'u',
+  created_by_name:'系统管理员', created_by_username:'admin',
   created_at:'2026-01-01T00:00:00Z', active:true,
 }
 assert.deepEqual((await load('/evaluations/baselines', {items:[baseline]})).items, [baseline])
 await assert.rejects(load('/evaluations/baselines', {items:[{...baseline,mode:'synthetic_trace_regrade'}]}), /评测记录响应异常/)
 const audit = {
-  audit_id:'a1', tenant_id:'t1', actor_id:'u1', action:'set_baseline',
-  target_id:'test-a', summary:{}, created_at:'2026-01-01T00:00:00Z',
+  audit_id:'a1', tenant_id:'t1', actor_id:'u1', actor_name:'运营组长', actor_username:'leader',
+  action:'set_baseline', target_id:'test-a', summary:{}, created_at:'2026-01-01T00:00:00Z',
 }
 assert.deepEqual((await load('/evaluations/audit-logs', {items:[audit], next_cursor:null})).items, [audit])
 await assert.rejects(load('/evaluations/audit-logs', {items:[audit]}), /评测记录响应异常/)
+await assert.rejects(load('/evaluations/audit-logs', {items:[{...audit, actor_name:99}], next_cursor:null}), /评测记录响应异常/)
 const job = {job_id:'j1', state:'running', stage:'run', progress:20, error:'', created_at:'2026-01-01T00:00:00Z', result:null}
 assert.equal((await load('/evaluations/jobs/j1', job)).state, 'running')
 await assert.rejects(load('/evaluations/jobs/j1', {...job, state:'legacy'}), /评测记录响应异常/)
@@ -454,6 +458,34 @@ second.onerror()
 assert.equal(opens, 1)
 assert.equal(errors, 1)
 connected.close()
+"""
+    source = source.replace("MODULE", json.dumps(module))
+    result = subprocess.run(
+        [executable, "--experimental-strip-types", "--input-type=module"],
+        input=source,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_user_display_label_masks_internal_user_ids():
+    """验证前端统一人员格式化函数对各正式角色、同名去重与内部代号兜底屏蔽。"""
+    executable = _node()
+    module = (PROJECT / "web/src/shared/labels.ts").as_uri()
+    source = """
+import assert from 'node:assert/strict'
+const { userDisplayLabel } = await import(MODULE)
+assert.equal(userDisplayLabel('公司老板', 'owner', 'user_9a563e883fec73fbc602a807'), '公司老板（owner）')
+assert.equal(userDisplayLabel('系统管理员', 'admin', 'user_d745b57ecfc5625d545e9cb0'), '系统管理员（admin）')
+assert.equal(userDisplayLabel('运营组长', 'leader', 'user_e52950093e4b76e71fecb930'), '运营组长（leader）')
+assert.equal(userDisplayLabel('运营员工', 'staff', 'user_8419b90c0b794016e58c13b0'), '运营员工（staff）')
+assert.equal(userDisplayLabel('张三', '张三', 'user_1234567890abcdef'), '张三')
+assert.equal(userDisplayLabel('公司老板', '', 'user_9a563e883fec73fbc602a807'), '公司老板')
+assert.equal(userDisplayLabel('', 'leader', 'user_e52950093e4b76e71fecb930'), 'leader')
+assert.equal(userDisplayLabel('', '', 'user_9a563e883fec73fbc602a807'), '已注销成员')
+assert.equal(userDisplayLabel('', '', 'system'), 'system')
+assert.equal(userDisplayLabel('', '', ''), '—')
 """
     source = source.replace("MODULE", json.dumps(module))
     result = subprocess.run(

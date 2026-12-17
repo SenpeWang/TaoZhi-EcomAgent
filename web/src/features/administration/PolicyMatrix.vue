@@ -51,6 +51,13 @@
             <span class="summary-text">{{ summarize(row) }}</span>
           </template>
         </el-table-column>
+        <el-table-column label="申请人" min-width="150">
+          <template #default="{ row }">
+            {{
+              userDisplayLabel(row.requested_by_name, row.requested_by_username, row.requested_by)
+            }}
+          </template>
+        </el-table-column>
         <el-table-column label="审批角色" width="130">
           <template #default="{ row }">
             <el-tag
@@ -252,6 +259,7 @@ import {
   roleName,
   statePillClass,
   stateText,
+  userDisplayLabel,
   userInitial,
   userRoleTags,
   userTone,
@@ -401,21 +409,38 @@ function orgKindLabel(kind: string): string {
  */
 function summarize(row: Approval): string {
   const p = row.payload || {}
-  if (row.kind === 'membership')
-    return `${p.remove ? '移出部门' : '分配岗位'}：${roleName(p.role || '')}`
-  if (row.kind === 'document_policy')
-    return `可见范围=${p.scope === 'company' ? '全企业' : '指定部门'} · 密级=L${p.level} · AI分析=${p.ai_allowed ? '允许' : '禁止'}`
-  if (row.kind === 'document_grant')
-    return `${p.revoke ? '收回阅读授权' : '授予阅读权限'}${p.can_download ? '（含原件下载）' : ''}`
-  if (row.kind === 'user_security')
-    return [
+  if (row.kind === 'membership') {
+    const dept = p.node_name ? ` · ${p.node_name}` : ''
+    return `${p.remove ? '移出部门' : '分配岗位'}：${roleName(p.role || '')}${dept}`
+  }
+  if (row.kind === 'document_policy') {
+    const scopeLabel = p.scope === 'company' ? '全企业' : p.node_name || '指定部门'
+    const aiLabel = p.ai_allowed !== undefined ? ` · AI分析=${p.ai_allowed ? '允许' : '禁止'}` : ''
+    return `可见范围=${scopeLabel} · 密级=L${p.level}${aiLabel}`
+  }
+  if (row.kind === 'grant') {
+    const action = p.revoke ? '收回阅读授权' : p.effect === 'deny' ? '禁止访问' : '授予阅读权限'
+    const target = p.target_user_name ? `：${p.target_user_name}` : ''
+    const dl = p.can_download ? '（含原件下载）' : ''
+    return `${action}${target}${dl}`
+  }
+  if (row.kind === 'user') {
+    const parts = [
       p.reset_password ? '重置登录密码' : '',
       p.active !== undefined ? (p.active ? '启用账号' : '停用账号') : '',
       p.system_admin !== undefined ? (p.system_admin ? '设为系统管理员' : '取消系统管理员') : '',
-    ]
-      .filter(Boolean)
-      .join(' · ')
-  if (row.kind === 'org_change') return `部门变更：${p.name || ''}`
-  return JSON.stringify(p)
+      p.display_name ? `修改姓名：${p.display_name}` : '',
+    ].filter(Boolean)
+    return parts.join(' · ') || '账号安全变更'
+  }
+  if (row.kind === 'publish') return '申请发布文档'
+  if (row.kind === 'org') {
+    const parts = [
+      p.name ? `部门名称：${p.name}` : '',
+      p.active !== undefined ? (p.active ? '启用部门' : '停用部门') : '',
+    ].filter(Boolean)
+    return parts.join(' · ') || '组织架构调整'
+  }
+  return '业务权限变更'
 }
 </script>

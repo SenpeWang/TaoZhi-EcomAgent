@@ -20,8 +20,10 @@
     <el-table-column label="对象" min-width="190">
       <template #default="{ row }">{{ row.target_id }}</template>
     </el-table-column>
-    <el-table-column label="操作人" min-width="130">
-      <template #default="{ row }">{{ row.actor_id }}</template>
+    <el-table-column label="操作人" min-width="150">
+      <template #default="{ row }">
+        {{ userDisplayLabel(row.actor_name, row.actor_username, row.actor_id) }}
+      </template>
     </el-table-column>
     <el-table-column label="时间" min-width="150">
       <template #default="{ row }">{{ traceTime(row.created_at) }}</template>
@@ -42,7 +44,7 @@
 <script setup lang="ts">
 import { type EvaluationAuditLog } from './evaluationTypes'
 import { auditActionLabel, summarizeJson } from './evaluationHelpers'
-import { traceTime } from '../../shared/labels'
+import { traceTime, userDisplayLabel } from '../../shared/labels'
 import './evaluations.css'
 
 defineProps<{

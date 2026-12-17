@@ -70,7 +70,9 @@
         </el-table-column>
         <el-table-column label="发起人" min-width="140">
           <template #default="{ row }">
-            <span>{{ row.display_name || row.username || row.owner_id }}</span>
+            <span>{{
+              row.display_name || row.username || userDisplayLabel(null, null, row.owner_id)
+            }}</span>
             <small v-if="row.node_name">{{ row.node_name }}</small>
             <small v-else-if="row.username && row.username !== row.display_name">{{
               row.username
@@ -106,7 +108,7 @@
               {{ trace.question || trace.id }}
             </button>
             <small
-              >{{ trace.display_name || trace.username || trace.owner_id }} ·
+              >{{ userDisplayLabel(trace.display_name, trace.username, trace.owner_id) }} ·
               {{ traceTime(trace.created_at) }}</small
             >
           </li>
@@ -129,7 +131,14 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { formatStage, stateTag, stateText, traceKind, traceTime } from '../../shared/labels'
+import {
+  formatStage,
+  stateTag,
+  stateText,
+  traceKind,
+  traceTime,
+  userDisplayLabel,
+} from '../../shared/labels'
 import type { ApiReader } from '../../shared/apiTypes'
 import type { TraceSummary } from './types'
 import { useCursorPage } from '../../shared/useCursorPage'

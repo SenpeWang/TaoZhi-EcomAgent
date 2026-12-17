@@ -106,6 +106,7 @@ export interface EvaluationRun {
   run_id: string
   owner_id: string
   owner_name: string
+  owner_username?: string | null
   created_at: string
   mode: EvaluationMode
   scope: EvaluationScope
@@ -266,6 +267,8 @@ export interface EvaluationProfile {
   prompt_sha256: string
   notes: string
   created_by: string
+  created_by_name?: string | null
+  created_by_username?: string | null
   created_at: string
   created: boolean
   batch_count: number
@@ -318,6 +321,8 @@ export interface EvaluationBaseline {
   run_id: string
   note: string
   created_by: string
+  created_by_name?: string | null
+  created_by_username?: string | null
   created_at: string
   active: boolean
   superseded_at: string | null
@@ -421,6 +426,8 @@ export interface EvaluationAuditLog {
   audit_id: string
   tenant_id: string
   actor_id: string
+  actor_name?: string | null
+  actor_username?: string | null
   action: EvaluationAuditAction
   target_id: string
   git_sha: string | null

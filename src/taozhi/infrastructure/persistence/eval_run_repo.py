@@ -10,7 +10,7 @@ from taozhi.infrastructure.persistence.database import fetch_all, fetch_one
 from taozhi.infrastructure.persistence.eval_dataset_repo import upsert_dataset
 
 _RUN = """
-    SELECT r.run_id, r.owner_id, u.display_name AS owner_name, r.created_at, r.mode, r.git_sha,
+    SELECT r.run_id, r.owner_id, u.display_name AS owner_name, u.username AS owner_username, r.created_at, r.mode, r.git_sha,
            r.dataset_sha256, r.judges_sha256, r.gate_passed, r.passed_cases, r.failed_cases, r.unassessable_cases,
            r.metrics->'provenance'->>'transcript_sha256' AS transcript_sha256,
            r.metrics->'provenance'->>'counterexamples_sha256' AS counterexamples_sha256,

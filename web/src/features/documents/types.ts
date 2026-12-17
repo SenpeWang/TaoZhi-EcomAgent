@@ -44,6 +44,9 @@ export interface DocumentVersion {
   version: number
   title: string
   body: string
+  created_by?: string
+  created_by_name?: string | null
+  created_by_username?: string | null
   created_at: string
 }
 
@@ -142,6 +145,9 @@ export interface KnowledgeGapItem {
   status: 'open' | 'in_progress' | 'resolved' | 'ignored'
   linked_document_id: string
   note: string
+  updated_by?: string
+  updated_by_name?: string
+  updated_by_username?: string
 }
 
 /**
