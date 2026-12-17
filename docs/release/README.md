@@ -6,10 +6,10 @@
 
 | 体系 | 发布记录目录 | 格式与生成约束 | 当前最新门禁通过版本 | 评测中心最新入库 |
 | --- | --- | --- | --- | --- |
-| **RAG 知识问答** | [rag/](rag/README.md) | [rag/AGENTS.md](rag/AGENTS.md) | `algo-v3`（[2026-12-16-rag-algo-v3.md](rag/2026-12-16-rag-algo-v3.md)） | `rag_20261215_201546_018b0bd5` (`run_seq=3`, `PASS`) |
+| **RAG 知识问答** | [rag/](rag/README.md) | [rag/AGENTS.md](rag/AGENTS.md) | `algo-v4`（[2026-12-17-rag-algo-v4.md](rag/2026-12-17-rag-algo-v4.md)） | `rag_20261217_100248_e9bf9ecd` (`run_seq=4`, `PASS`) |
 | **Agent 智能调研** | [agents/](agents/README.md) | [agents/AGENTS.md](agents/AGENTS.md) | `algo-v3`（[2026-12-16-agent-algo-v3.md](agents/2026-12-16-agent-algo-v3.md)） | `20261215_170351_219667_ecb9f9ce` (`run_seq=3`, `PASS`) |
 
-## 演进总览（`v1 → v2 → v3`）
+## 演进总览（`v1 → v2 → v3 → v4`）
 
 ### RAG 知识问答线
 
@@ -18,6 +18,7 @@
 | `algo-v1` | 2026-12-14 | `c837456` | `PASS`（Ragas 缺样） | 四节点状态机、`analysis-ik` ES、`pgvector` 缓存、BI 解耦；`Recall@8=0.957`、对抗 `100%`、`CiteValid=100%` | [2026-12-14-rag-algo-v1.md](rag/2026-12-14-rag-algo-v1.md) |
 | `algo-v2` | 2026-12-15 | `429af29` | `FAIL` | Pi 3 层下沉 + `ragas_eval` 接入 `ModelRuntime`；首次产出 Ragas `Faithfulness=0.832`、`AR=0.436` | [2026-12-15-rag-algo-v2.md](rag/2026-12-15-rag-algo-v2.md) |
 | `algo-v3` | 2026-12-16 | `be4db6d` | **`PASS`** | 核验放行 + 轮转打包 + 多跳跨文档 + Prompt v5 + 关闭思考链；`Faithfulness=0.853`、P95 `-60%` | [2026-12-16-rag-algo-v3.md](rag/2026-12-16-rag-algo-v3.md) |
+| `algo-v4` | 2026-12-17 | `6939c99` | **`PASS`** | 编码/图表作用域收敛 + 单点名 8 切片 + 算式/舍入核验 + 流式合并写盘；Behavior `80.3%`、`AR=0.610`、P95 `15.28s` | [2026-12-17-rag-algo-v4.md](rag/2026-12-17-rag-algo-v4.md) |
 
 ### Agent 智能调研线
 

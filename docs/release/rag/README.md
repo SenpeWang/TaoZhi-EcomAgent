@@ -9,6 +9,7 @@
 | `algo-v1` | 2026-12-14 | `c837456` | `rag_20261215_101816_d9ea3c93` (`run_seq=1`) | `PASS`（Ragas 缺样） | 四节点工作流、PDF 结构切分、`analysis-ik` ES、`pgvector` 共享缓存与 BI 解耦 | [2026-12-14-rag-algo-v1.md](2026-12-14-rag-algo-v1.md) |
 | `algo-v2` | 2026-12-15 | `429af29` | `rag_20261215_152552_8f9d9350` (`run_seq=2`) | `FAIL` | Pi 3 层下沉并修复 `ragas_eval` 模型凭据链路，首次恢复 Ragas 三指标实测值（`F=0.832`） | [2026-12-15-rag-algo-v2.md](2026-12-15-rag-algo-v2.md) |
 | `algo-v3` | 2026-12-16 | `be4db6d` | `rag_20261215_201546_018b0bd5` (`run_seq=3`) | **`PASS`** | 核验放行 + 轮转打包 + 多跳检索 + Prompt v5 + 关闭思考链 + Ragas `strictness=1` | [2026-12-16-rag-algo-v3.md](2026-12-16-rag-algo-v3.md) |
+| `algo-v4` | 2026-12-17 | `6939c99` | `rag_20261217_100248_e9bf9ecd` (`run_seq=4`) | **`PASS`** | 编码全局/图表点名限定 + 单点名 8 切片 + 算式/舍入核验 + 流式合并写盘；Behavior `80.3%`、P95 `15.28s` | [2026-12-17-rag-algo-v4.md](2026-12-17-rag-algo-v4.md) |
 
 ## 前置架构演进脉络（GitHub 历史溯源）
 
