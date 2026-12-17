@@ -864,3 +864,71 @@ def test_multi_search_inherits_explicit_titles_and_es_bm25_scopes_figures(monkey
         item.get("match_phrase", {}).get("text", {}).get("query") == "图01"
         for item in unscoped_should
     )
+
+
+def test_search_falls_back_to_local_scan_when_only_exact_identifier_matches(monkeypatch):
+    """ES 与 pgvector 均无命中时，仅命中精确编码不得短路本地全量检索回落与精排。"""
+    cfg = _Cfg()
+    cfg.es_enabled = False
+    monkeypatch.setattr(ent_retriever, "load_config", lambda: cfg)
+    doc = {
+        "id": "d1",
+        "title": "产品手册",
+        "scope": "company",
+        "level": 1,
+        "node_id": "n1",
+        "ai_allowed": True,
+        "acl_version": 1,
+    }
+    chunks = [
+        {
+            "id": "c_other",
+            "tenant_id": "t1",
+            "document_id": "d1",
+            "version": 1,
+            "ordinal": 0,
+            "page": 1,
+            "text": "订单通常在 24 小时内安排发货。",
+            "doc_title": "产品手册",
+            "embedding": None,
+        },
+        {
+            "id": "c_exact",
+            "tenant_id": "t1",
+            "document_id": "d1",
+            "version": 1,
+            "ordinal": 1,
+            "page": 2,
+            "text": "MC-500 切幅规格为 420mm。",
+            "doc_title": "产品手册",
+            "embedding": None,
+        },
+    ]
+    monkeypatch.setattr(
+        ent_retriever, "readable_published_documents", lambda conn, p, prefix: {"d1": doc}
+    )
+    monkeypatch.setattr(ent_embedding, "available", lambda: False)
+    monkeypatch.setattr(
+        ent_retriever, "_exact_identifier_chunk_ids", lambda *args, **kwargs: ["c_exact"]
+    )
+    monkeypatch.setattr(
+        ent_retriever,
+        "fetch_all",
+        lambda conn, sql, params=(): chunks if "FROM chunks" in sql else [],
+    )
+    monkeypatch.setattr(ent_retriever, "_semantic_matrix", lambda *args, **kwargs: None)
+    monkeypatch.setattr(ent_retriever, "_neighbor_context_map", lambda *args, **kwargs: {})
+    rerank_calls = []
+
+    def _fake_rerank(query, texts):
+        """记录精排输入条数，给出与精确编码加权对齐后的分数。"""
+        rerank_calls.append(len(texts))
+        return [0.70 if "MC-500" in t else 0.75 for t in texts]
+
+    monkeypatch.setattr(ent_embedding, "rerank", _fake_rerank)
+    principal = type("PrincipalStub", (), {"superuser": True, "tenant_id": "t1", "id": "u1"})()
+    out = ent_retriever.search_documents(
+        None, principal, "MC-500 的切幅是多少？发货需要多久？", limit=8
+    )
+    assert rerank_calls == [2]
+    assert [item["chunk_id"] for item in out] == ["c_exact", "c_other"]

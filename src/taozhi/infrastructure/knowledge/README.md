@@ -12,7 +12,7 @@
 | `import_adapters.py` | 将解析、嵌入、ES、存储与 ID 生成封装为文档导入端口适配器 |
 | `index_cache.py` | 按切片指纹缓存并复用向量结果（`encode_index`） |
 | `ingest.py` | 上传文件格式校验、PDF/DOCX 文本抽取（含可选 OCR）与结构感知切片 |
-| `retriever.py` | 授权候选集内的不可变混合检索（BM25 + 字符向量 + 语义向量 + HyDE + 编码全局/图表点名限定补查），支持 ANN 距离闸门豁免、点名文档精排提权与分档配额（单点名 8 / 多点名 5 切片），按子查询继承并独立匹配书名号 |
+| `retriever.py` | 授权候选集内的不可变混合检索（BM25 + 字符向量 + 语义向量 + HyDE + 编码全局/图表点名限定补查；ES/pgvector 均空时自动回落本地全量并保留精确编码提权），支持 ANN 距离闸门豁免、点名文档精排提权与分档配额（单点名 8 / 多点名 5 切片），按子查询继承并独立匹配书名号 |
 | `semantic_cache.py` | 实现校验租户、密级、主体与脱敏范围的多租户语义答复缓存 `SemanticCache` |
 | `storage.py` | 提供 `MinioBlobStore`、`LocalBlobStore` 与双写/回退 `DualBlobStore` 对象存储层 |
 

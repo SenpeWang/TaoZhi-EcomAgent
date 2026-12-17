@@ -1124,7 +1124,7 @@ def _search_authorized_documents(
         )
         exact_rank = {cid: rank for rank, cid in enumerate(exact_chunk_ids, 1)}
 
-        if bm25_rank or ann_rank or hyde_rank or exact_chunk_ids:
+        if bm25_rank or ann_rank or hyde_rank:
             entities = extract_entities(query)
             mention_ids = _mention_chunk_ids(
                 conn, p.tenant_id, list(allowed), entities, int(getattr(cfg, "entity_quota", 2))
@@ -1219,6 +1219,7 @@ def _search_authorized_documents(
                 cfg.ann_max_distance,
                 hyde_vec=hyde_vector,
                 query=query,
+                lexical_keep_ids=set(exact_chunk_ids),
             )
             if pre_gate_n > 0 and not chunks:
                 tr["ann_blocked"] = True
@@ -1242,6 +1243,7 @@ def _search_authorized_documents(
                         cfg.ann_max_distance,
                         hyde_vec=hyde_vector,
                         query=query,
+                        lexical_keep_ids=set(exact_chunk_ids),
                     )
                     if pre_n > 0 and not kept_chunks:
                         tr["ann_blocked"] = True
@@ -1268,7 +1270,7 @@ def _search_authorized_documents(
                         signals.append(hy)
             except Exception as exc:
                 record_diagnostic("retrieval.score", "fallback", exc)
-        fused = np.zeros(len(chunks))
+        fused = 2.0 * _rrf_from_ranks(exact_rank, chunks)
         for s in signals:
             if np.max(s) > np.min(s):
                 fused += 1.0 / (RRF_K + _ranks(s))
