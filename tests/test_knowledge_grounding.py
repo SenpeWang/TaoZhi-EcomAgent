@@ -335,3 +335,22 @@ def test_numbers_supported_accepts_list_markers_question_echo_and_time_arithmeti
     )
     assert count >= 2
     assert "[1] 《主手册》" in text and "[3] 《制度》" in text
+
+
+def test_numbers_supported_handles_unicode_minus_approx_units_and_percentage_scaling():
+    """验证 Unicode 减号、约等号百分比舍入及中文计数单位均可通过数字核验，错误算式仍被拦截。"""
+    from taozhi.domain.rag_verification import numbers_supported
+
+    doc = (
+        "图01记录第一组25件，第二组27件，第三组28件，第四组21件。四组共101件。\n"
+        "第四组由「承运排班」20条和「截单通知」17条构成，共37条，整册共123条。"
+    )
+    valid_claim = (
+        "总量差：其余三组合计 25件 + 28件 + 21件 = 74件，74件 − 27件 = 47件；"
+        "第二组占比 = 27 ÷ 101 × 100% ≈ 26.7%。"
+        "另一口径 123条 − 37条 = 86条。"
+    )
+    assert numbers_supported(valid_claim, doc)
+    assert numbers_supported("第三组占比：27 ÷ 101 × 100 = 26.7%。", doc)
+    assert not numbers_supported("第二组占比 = 27 ÷ 101 × 100% = 35.0%。", doc)
+    assert not numbers_supported("虚构总额 74 − 27 = 99。", doc)

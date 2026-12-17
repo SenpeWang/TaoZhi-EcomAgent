@@ -25,6 +25,9 @@ from .phases import RagPhase
 from .prompts import RAG_PROMPTS
 from .state import State
 
+_STREAM_FLUSH_CHARS = 80
+_STREAM_FLUSH_INTERVAL_SEC = 0.25
+
 
 def format_evidence_blocks(
     evidence: list[dict],
@@ -77,6 +80,83 @@ def _merge_generation_usage(
     next_usage = [*usage_list, record]
     next_tokens = merge_token_usage(token_usage, "rag.generator", totals)
     return next_usage, next_tokens, model_calls + 1
+
+
+def _has_retry_budget(tasks, state: State, config) -> bool:
+    """检查在首包未产出前是否仍有富余模型预算供瞬时抖动重试一次。"""
+    if int(config.max_model_calls) <= 1:
+        return False
+    try:
+        with tasks.connection() as c:
+            return tasks.count_model_calls(c, state["job_id"]) < int(config.max_model_calls)
+    except Exception:
+        return False
+
+
+def _stream_draft(
+    state: State,
+    user_content: str,
+    tier: str,
+    system: str,
+    can_stream: bool,
+    started: float,
+    progress: dict[str, int | bool],
+) -> list[str]:
+    """消费一次流式生成并按批次合并增量写盘，未产出首包异常交由上层统一决策。"""
+    chunks: list[str] = []
+    pending: list[str] = []
+    pending_chars = 0
+    last_flush = started
+
+    def _flush_pending() -> None:
+        """将当前缓冲的流式增量一次性推送至任务输出事件表。"""
+        nonlocal pending_chars, last_flush
+        if not pending:
+            return
+        batch = "".join(pending)
+        pending.clear()
+        pending_chars = 0
+        publish_answer_delta(
+            get_rag_ports().services,
+            state["job_id"],
+            state["run_version"],
+            batch,
+            state["sources"],
+        )
+        last_flush = time.monotonic()
+        progress["streamed_any"] = True
+
+    try:
+        for delta in get_rag_ports().model.chat_stream(
+            [{"role": "user", "content": user_content}],
+            tier=tier,
+            system=system or "",
+            max_tokens=1536,
+        ):
+            if not delta:
+                continue
+            is_first = progress["ttft_ms"] == 0
+            if is_first:
+                progress["ttft_ms"] = max(1, int((time.monotonic() - started) * 1000))
+            chunks.append(delta)
+            if can_stream:
+                pending.append(delta)
+                pending_chars += len(delta)
+                if (
+                    is_first
+                    or pending_chars >= _STREAM_FLUSH_CHARS
+                    or (time.monotonic() - last_flush) >= _STREAM_FLUSH_INTERVAL_SEC
+                ):
+                    _flush_pending()
+        if can_stream and pending:
+            _flush_pending()
+    except Exception:
+        if progress["streamed_any"] and can_stream:
+            publish_report_delta(
+                get_rag_ports().services, state["job_id"], state["run_version"], None
+            )
+        raise
+    return chunks
 
 
 def generate_answer(state: State) -> dict:
@@ -163,41 +243,30 @@ def generate_answer(state: State) -> dict:
         call_id = tasks.insert_model_call(c, current["tenant_id"], state["job_id"], "rag.generator")
 
     started = time.monotonic()
-    ttft_ms = 0
     outcome = "ok"
     chunks: list[str] = []
-    streamed_any = False
+    progress: dict[str, int | bool] = {"ttft_ms": 0, "streamed_any": False}
     with usage_scope() as gen_usage:
         try:
-            for delta in get_rag_ports().model.chat_stream(
-                [{"role": "user", "content": user_content}],
-                tier=tier,
-                system=system or "",
-                max_tokens=1536,
-            ):
-                if not delta:
-                    continue
-                if ttft_ms == 0:
-                    ttft_ms = max(1, int((time.monotonic() - started) * 1000))
-                chunks.append(delta)
-                if can_stream:
-                    publish_answer_delta(
-                        get_rag_ports().services,
-                        state["job_id"],
-                        state["run_version"],
-                        delta,
-                        state["sources"],
-                    )
-                    streamed_any = True
+            chunks = _stream_draft(
+                state, user_content, tier, system or "", can_stream, started, progress
+            )
         except Exception as exc:
-            outcome = "failed"
-            telemetry.record_diagnostic("rag.generator", "fallback", exc)
-            if streamed_any and can_stream:
-                publish_report_delta(
-                    get_rag_ports().services, state["job_id"], state["run_version"], None
-                )
-                streamed_any = False
+            if progress["ttft_ms"] == 0 and _has_retry_budget(tasks, state, config):
+                progress = {"ttft_ms": 0, "streamed_any": False}
+                try:
+                    chunks = _stream_draft(
+                        state, user_content, tier, system or "", can_stream, started, progress
+                    )
+                except Exception as retry_exc:
+                    outcome = "failed"
+                    telemetry.record_diagnostic("rag.generator", "fallback", retry_exc)
+            else:
+                outcome = "failed"
+                telemetry.record_diagnostic("rag.generator", "fallback", exc)
 
+    ttft_ms = int(progress["ttft_ms"])
+    streamed_any = bool(progress["streamed_any"])
     elapsed = int((time.monotonic() - started) * 1000)
     usage_totals = gen_usage.to_dict()
     if call_id:

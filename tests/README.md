@@ -10,5 +10,5 @@
 - 分层与仓库守卫分别由 `test_layering.py`、`test_repository_guard.py`、`test_rag_legacy_removed.py`、`test_docs_checks.py`（公开文档链接、路径与零豁免变更同步门禁）约束；
 - `test_ports_contracts.py` 约束领域端口（含 `AgentRuntime` 与 `ModelRuntime.resolve_endpoint`）同时接受正式适配器与替身桩；
 - `test_research_domain.py` 校验调研最小权限工具作用域（含纯文档核验禁用深读与时钟越界）、并行上限与停止守卫；
-- `test_knowledge_grounding.py`、`test_rag_query_planner.py` 与 `test_retrieval.py` 覆盖数字/时点核验、多文档上下文轮转打包、ANN 精确短语豁免与精排微调及跨文档子查询拆解范围；
+- `test_knowledge_grounding.py`、`test_rag_query_planner.py` 与 `test_retrieval.py` 覆盖数字/时点/Unicode 减号/近似百分比核验、多文档上下文轮转打包、ANN 精确短语豁免与精确编码/图表检索提权、规则图表复合子查询及生成首包前重试；
 - `test_test_environment.py` 约束测试环境免密、解析路径正确，以及远端工作流不得自行声明测试变量。

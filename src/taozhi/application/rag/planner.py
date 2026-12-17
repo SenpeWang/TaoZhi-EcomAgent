@@ -45,6 +45,8 @@ _FINANCE_RE = re.compile(r"财务|毛利|利润|成本|底价|结算|对账|分�
 _NON_FINANCE_RE = re.compile(
     r"切幅|尺寸|规格|参数|型号|兼容|适配|保修|质保|退货|退款|发货|交期|操作"
 )
+_FIGURE_REF_RE = re.compile(r"([图表])\s*(0?\d{1,2})(?![0-9])")
+_RULE_AND_FIGURE_RE = re.compile(r"适用条件|评审|处置|复核.*并")
 
 
 class QueryPlanOutput(BaseModel):
@@ -61,7 +63,8 @@ def _infer_query_type(question: str, entities: list[str]) -> tuple[str, bool]:
     multi_subject = len(fact_subjects(question)) >= 2
     multi_question = (question.count("？") + question.count("?")) >= 2
     multi_step = bool(_MULTI_STEP_RE.search(question) or _VERSION_AUDIT_RE.search(question))
-    needs_multi_hop = bool(multi_subject or multi_question or multi_step)
+    rule_and_figure = bool(_FIGURE_REF_RE.search(question) and _RULE_AND_FIGURE_RE.search(question))
+    needs_multi_hop = bool(multi_subject or multi_question or multi_step or rule_and_figure)
     if _COMPARISON_RE.search(question) or len(entities) >= 2:
         return "comparison", True
     if _DEFINITION_RE.search(question):
@@ -71,6 +74,18 @@ def _infer_query_type(question: str, entities: list[str]) -> tuple[str, bool]:
     if _POLICY_RE.search(question):
         return "policy", needs_multi_hop
     return "factoid", needs_multi_hop
+
+
+def _default_sub_queries(question: str, explicit_titles: list[str]) -> list[str]:
+    """为规则与图表复合查询补充定向图表子查询，保证双主题均可进入候选池。"""
+    if not (_FIGURE_REF_RE.search(question) and _RULE_AND_FIGURE_RE.search(question)):
+        return [question]
+    figs = list(dict.fromkeys(f"{kind}{num}" for kind, num in _FIGURE_REF_RE.findall(question)))
+    title_prefix = " ".join(f"《{t}》" for t in explicit_titles[:2])
+    figure_query = f"{title_prefix} {' '.join(figs)} 读数 表01".strip()
+    if figure_query and figure_query != question:
+        return [question, figure_query]
+    return [question]
 
 
 def _is_finance_only(question: str) -> bool:
@@ -93,9 +108,10 @@ def plan_query(state: State) -> dict:
     query_type, needs_multi_hop = _infer_query_type(question, entities)
     finance_only = _is_finance_only(question)
 
+    default_sub_queries = _default_sub_queries(question, explicit_titles)
     plan: dict = {
         "standalone_query": question,
-        "sub_queries": [question],
+        "sub_queries": default_sub_queries,
         "query_type": query_type,
         "needs_multi_hop": needs_multi_hop,
         "entities": entities,
@@ -194,6 +210,8 @@ def plan_query(state: State) -> dict:
                     )
                     parsed = QueryPlanOutput.model_validate(raw).model_dump()
                     sub_queries = [q.strip() for q in parsed["sub_queries"] if q and q.strip()][:3]
+                    if len(sub_queries) == 1 and len(default_sub_queries) > 1:
+                        sub_queries = [sub_queries[0], *default_sub_queries[1:]][:3]
                     if sub_queries:
                         plan.update(
                             standalone_query=parsed["standalone_query"].strip() or question,

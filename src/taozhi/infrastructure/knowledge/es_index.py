@@ -10,9 +10,12 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 
 from taozhi.config import load_config
+from taozhi.domain.entity_extraction import extract_exact_identifiers
+from taozhi.domain.question_context import extract_explicit_titles
 
 _LOG = logging.getLogger(__name__)
 FALLBACK_ANALYZER = "cjk"
@@ -195,6 +198,19 @@ def search_bm25(
             for title in (preferred_titles or ())
             if title
         ]
+        codes, figures = extract_exact_identifiers(query)
+        for code in codes:
+            should.append({"match_phrase": {"text": {"query": code, "boost": 4.0}}})
+        if not (preferred_titles or extract_explicit_titles(query)):
+            for fig in figures:
+                kind = fig[0]
+                num_part = re.sub(r"\D+", "", fig)
+                should.append(
+                    {"match_phrase": {"text": {"query": f"{kind}{num_part}", "boost": 4.0}}}
+                )
+                should.append(
+                    {"match_phrase": {"text": {"query": f"{kind} {num_part}", "boost": 4.0}}}
+                )
         bool_query: dict = {
             "must": [{"multi_match": {"query": query, "fields": ["text", "title^1.5"]}}],
             "filter": acl["bool"]["filter"],

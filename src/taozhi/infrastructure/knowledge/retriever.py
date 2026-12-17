@@ -24,7 +24,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 from taozhi.config import Config, load_config
-from taozhi.domain.entity_extraction import extract_entities
+from taozhi.domain.entity_extraction import extract_entities, extract_exact_identifiers
 from taozhi.domain.observability import record_retrieval
 from taozhi.domain.privacy import redact
 from taozhi.domain.question_context import extract_explicit_titles
@@ -47,6 +47,152 @@ BACKFILL_LIMIT = 256
 SEMANTIC_DIM = 512
 GATE_MARGIN = 0.06
 _EXACT_PHRASE_RERANK_BOOST = 0.025
+_EXACT_CODE_RERANK_BOOST = 0.15
+_EXACT_UNIQUE_CODE_RERANK_BOOST = 1.0
+_EXACT_FIGURE_RERANK_BOOST = 0.08
+_SINGLE_EXPLICIT_DOC_MAX_CHUNKS = 8
+_MULTI_EXPLICIT_DOC_MAX_CHUNKS = 5
+
+
+def _explicit_doc_cap(base_cap: int, explicit_count: int) -> int:
+    """按显式点名文档数分档计算单文档切片保留上限。"""
+    if explicit_count == 1:
+        return max(base_cap, _SINGLE_EXPLICIT_DOC_MAX_CHUNKS)
+    if explicit_count >= 2:
+        return max(base_cap, _MULTI_EXPLICIT_DOC_MAX_CHUNKS)
+    return base_cap
+
+
+def _match_exact_identifiers(codes: list[str], figures: list[str], text: str) -> tuple[bool, bool]:
+    """检查候选切片正文是否精确命中目标业务编码或图表编号。
+
+    Args:
+        codes: 业务编码列表。
+        figures: 图表编号列表（如 ``图01``、``表01``）。
+        text: 候选切片正文。
+
+    Returns:
+        ``(code_hit, figure_hit)`` 布尔二元组。
+    """
+    if not text:
+        return False, False
+    code_hit = bool(codes) and any(
+        re.search(rf"(?<![A-Za-z0-9-]){re.escape(code)}(?![A-Za-z0-9-])", text, re.I)
+        for code in codes
+    )
+    figure_hit = False
+    if figures:
+        for fig in figures:
+            kind = fig[0]
+            num_digits = str(int(re.sub(r"\D+", "", fig)))
+            if re.search(rf"{re.escape(kind)}\s*0*{num_digits}(?![0-9])", text):
+                figure_hit = True
+                break
+    return code_hit, figure_hit
+
+
+def _query_identifier_chunk_ids(
+    conn,
+    tenant_id: str,
+    target_doc_ids: list,
+    patterns: list[str],
+    codes: list[str],
+    figures: list[str],
+    quota: int,
+    seen: set[str],
+) -> list[str]:
+    """在指定文档子集内按精确编码或图表通配模式补查候选切片标识。"""
+    if not target_doc_ids or not patterns or quota <= 0:
+        return []
+    dedup_patterns = list(dict.fromkeys(patterns))
+    rows = fetch_all(
+        conn,
+        "SELECT c.id, c.text FROM chunks c "
+        "JOIN documents d ON d.id=c.document_id AND COALESCE(d.published_version, d.current_version)=c.version "
+        "WHERE c.tenant_id=%s AND c.document_id=ANY(%s) AND c.text ILIKE ANY(%s) "
+        "ORDER BY c.document_id, c.ordinal LIMIT %s",
+        (tenant_id, target_doc_ids, dedup_patterns, max(quota * 4, 20)),
+    )
+    out: list[str] = []
+    for row in rows:
+        cid = str(row.get("id") or "")
+        if not cid or cid in seen:
+            continue
+        code_hit, fig_hit = _match_exact_identifiers(codes, figures, str(row.get("text") or ""))
+        if code_hit or fig_hit:
+            seen.add(cid)
+            out.append(cid)
+            if len(out) >= quota:
+                break
+    return out
+
+
+def _exact_identifier_chunk_ids(
+    conn,
+    tenant_id: str,
+    allowed_ids: list,
+    codes: list[str],
+    figures: list[str],
+    quota: int = 4,
+    *,
+    figure_allowed_ids: list[str] | None = None,
+) -> list[str]:
+    """在授权文档范围内基于精确业务编码（全局）与图表编号（点名文档内限定）补查候选切片。
+
+    Args:
+        conn: 数据库连接；为 None 时跳过。
+        tenant_id: 租户标识。
+        allowed_ids: 通过权限与时效前置过滤的文档标识列表。
+        codes: 业务编码列表。
+        figures: 图表编号列表。
+        quota: 返回候选上限。
+        figure_allowed_ids: 显式点名文档标识列表；非空时图表补查仅限定于此范围。
+
+    Returns:
+        命中的 ``chunk_id`` 列表（保持顺序并去重）。
+    """
+    if conn is None or not allowed_ids or (not codes and not figures) or quota <= 0:
+        return []
+    seen: set[str] = set()
+    out: list[str] = []
+    if codes:
+        out.extend(
+            _query_identifier_chunk_ids(
+                conn,
+                tenant_id,
+                allowed_ids,
+                [f"%{code}%" for code in codes],
+                codes,
+                [],
+                quota,
+                seen,
+            )
+        )
+    if figures and len(out) < quota:
+        fig_patterns: list[str] = []
+        for fig in figures:
+            kind = fig[0]
+            raw_num = re.sub(r"\D+", "", fig)
+            num_int = str(int(raw_num))
+            fig_patterns.append(f"%{kind}{raw_num}%")
+            fig_patterns.append(f"%{kind} {raw_num}%")
+            if raw_num != num_int:
+                fig_patterns.append(f"%{kind}{num_int}%")
+                fig_patterns.append(f"%{kind} {num_int}%")
+        fig_doc_ids = figure_allowed_ids if figure_allowed_ids else allowed_ids
+        out.extend(
+            _query_identifier_chunk_ids(
+                conn,
+                tenant_id,
+                fig_doc_ids,
+                fig_patterns,
+                [],
+                figures,
+                quota - len(out),
+                seen,
+            )
+        )
+    return out
 
 
 def _exact_query_match(query: str, text: str) -> bool:
@@ -159,6 +305,7 @@ def _rerank_order(
     trace_out: dict[str, Any] | None = None,
     *,
     cfg: Config | None = None,
+    explicit_doc_ids: set[str] | None = None,
 ):
     """RRF 融合后的候选精排，返回 [(下标, 精排分或 None)]，输入附带文档标题以消除盲区。"""
     cfg = cfg or load_config()
@@ -180,10 +327,22 @@ def _rerank_order(
         ]
         scores = np.asarray(rerank_client(query, rerank_texts), dtype="float32")
         adjusted = scores.astype(np.float64).copy()
+        codes, figures = extract_exact_identifiers(query)
+        unique_codes = [code for code in codes if code.count("-") >= 2]
         for j in range(len(cand)):
-            if float(scores[j]) >= cfg.rerank_min_score and _exact_query_match(
-                query, str(chunks[cand[j]].get("text") or "")
-            ):
+            if float(scores[j]) < cfg.rerank_min_score:
+                continue
+            chunk_text = str(chunks[cand[j]].get("text") or "")
+            doc_id = str(chunks[cand[j]].get("document_id") or "")
+            explicit_fig_scope = not explicit_doc_ids or doc_id in explicit_doc_ids
+            code_hit, fig_hit = _match_exact_identifiers(codes, figures, chunk_text)
+            if unique_codes and _match_exact_identifiers(unique_codes, [], chunk_text)[0]:
+                adjusted[j] += _EXACT_UNIQUE_CODE_RERANK_BOOST
+            elif code_hit:
+                adjusted[j] += _EXACT_CODE_RERANK_BOOST
+            if fig_hit and explicit_fig_scope:
+                adjusted[j] += _EXACT_FIGURE_RERANK_BOOST
+            if _exact_query_match(query, chunk_text):
                 adjusted[j] += _EXACT_PHRASE_RERANK_BOOST
         if trace_out is not None:
             trace_out.update(
@@ -325,10 +484,19 @@ def _finalize(
     *,
     cfg: Config | None = None,
     conn: Any = None,
+    explicit_doc_ids: set[str] | None = None,
 ):
     """结果装配：带标题精排 → 低分过滤 → 版本/多实体排序校正 → 同文档限流 → 文本去重 → 相邻上下文扩展。"""
     cfg = cfg or load_config()
-    ranked = _rerank_order(query, chunks, fused, allowed=allowed, trace_out=trace_out, cfg=cfg)
+    ranked = _rerank_order(
+        query,
+        chunks,
+        fused,
+        allowed=allowed,
+        trace_out=trace_out,
+        cfg=cfg,
+        explicit_doc_ids=explicit_doc_ids,
+    )
     top = next((s for _, s in ranked if s is not None), None)
     if top is not None:
         floor = max(cfg.rerank_min_score, top * cfg.rerank_relative)
@@ -363,7 +531,12 @@ def _finalize(
         d = allowed.get(c["document_id"])
         if d is None:
             continue
-        if per_doc.get(d["id"], 0) >= cfg.max_chunks_per_doc:
+        doc_cap = (
+            _explicit_doc_cap(cfg.max_chunks_per_doc, len(explicit_doc_ids))
+            if explicit_doc_ids and str(d["id"]) in explicit_doc_ids
+            else cfg.max_chunks_per_doc
+        )
+        if per_doc.get(d["id"], 0) >= doc_cap:
             continue
         per_doc[d["id"]] = per_doc.get(d["id"], 0) + 1
         picked.append((c, score, float(fused[i])))
@@ -521,6 +694,17 @@ def _is_multi_part_query(query: str) -> bool:
     return (query.count("？") + query.count("?")) >= 2 or bool(_MULTI_PART_QUERY_RE.search(query))
 
 
+def _title_matches_explicit(
+    title: str, explicit_titles: list[str] | tuple[str, ...] | None
+) -> bool:
+    """判定文档标题是否命中显式点名标题列表（去空白后双向包含）。"""
+    norm_title = re.sub(r"\s+", "", str(title or ""))
+    if not norm_title or not explicit_titles:
+        return False
+    candidates = [re.sub(r"\s+", "", t) for t in explicit_titles if t and t.strip()]
+    return any(candidate in norm_title or norm_title in candidate for candidate in candidates)
+
+
 def _explicit_title_document_ids(
     query: str,
     allowed: dict[str, dict],
@@ -537,15 +721,14 @@ def _explicit_title_document_ids(
         标题明确命中的文档编号列表；无命中时返回空列表。
     """
     candidates = [*(_QUOTED_TITLE.findall(query)), *(preferred_titles or ())]
-    titles = [re.sub(r"\s+", "", value) for value in candidates if value and value.strip()]
+    titles = [value for value in candidates if value and value.strip()]
     if not titles:
         return []
-    matched = []
-    for document_id, document in allowed.items():
-        title = re.sub(r"\s+", "", str(document.get("title") or ""))
-        if title and any(candidate in title or title in candidate for candidate in titles):
-            matched.append(str(document_id))
-    return matched
+    return [
+        str(document_id)
+        for document_id, document in allowed.items()
+        if _title_matches_explicit(str(document.get("title") or ""), titles)
+    ]
 
 
 def _coerce_date(value: Any) -> date | None:
@@ -705,6 +888,14 @@ def search_documents_multi(
         "rerank_count": 0,
         "final_count": 0,
     }
+    all_explicit_titles = list(
+        dict.fromkeys(
+            [
+                *(preferred_titles or ()),
+                *(t for q in cleaned[:3] for t in extract_explicit_titles(q)),
+            ]
+        )
+    )
     for sub_q in cleaned[:3]:
         sub_tr: dict[str, Any] = {}
         sub_titles = extract_explicit_titles(sub_q)
@@ -715,7 +906,7 @@ def search_documents_multi(
             limit,
             hyde_vector=hyde_vector,
             trace_out=sub_tr,
-            preferred_titles=sub_titles or None,
+            preferred_titles=sub_titles or all_explicit_titles or None,
             metadata_filters=metadata_filters,
         )
         sub_results.append(rows)
@@ -778,7 +969,12 @@ def search_documents_multi(
         if doc["chunk_id"] not in keep_ids:
             continue
         did = str(doc["document_id"])
-        if per_doc.get(did, 0) >= cfg.max_chunks_per_doc:
+        doc_cap = (
+            _explicit_doc_cap(cfg.max_chunks_per_doc, len(all_explicit_titles))
+            if _title_matches_explicit(str(doc.get("title") or ""), all_explicit_titles)
+            else cfg.max_chunks_per_doc
+        )
+        if per_doc.get(did, 0) >= doc_cap:
             continue
         per_doc[did] = per_doc.get(did, 0) + 1
         merged.append(doc)
@@ -917,14 +1113,26 @@ def _search_authorized_documents(
         tr["ann_count"] = len(ann_rank or {})
         tr["hyde_count"] = len(hyde_rank or {})
 
-        if bm25_rank or ann_rank or hyde_rank:
+        codes, figures = extract_exact_identifiers(query)
+        exact_chunk_ids = _exact_identifier_chunk_ids(
+            conn,
+            p.tenant_id,
+            list(allowed),
+            codes,
+            figures,
+            figure_allowed_ids=explicit_ids or None,
+        )
+        exact_rank = {cid: rank for rank, cid in enumerate(exact_chunk_ids, 1)}
+
+        if bm25_rank or ann_rank or hyde_rank or exact_chunk_ids:
             entities = extract_entities(query)
             mention_ids = _mention_chunk_ids(
                 conn, p.tenant_id, list(allowed), entities, int(getattr(cfg, "entity_quota", 2))
             )
             ids = list(
                 dict.fromkeys(
-                    list(bm25_rank or {})
+                    exact_chunk_ids
+                    + list(bm25_rank or {})
                     + list(ann_rank or {})
                     + list(hyde_rank or {})
                     + mention_ids
@@ -949,7 +1157,8 @@ def _search_authorized_documents(
                 cfg.ann_max_distance,
                 hyde_vec=hyde_vector,
                 query=query,
-                lexical_keep_ids={str(cid) for cid in list(bm25_rank or ())[:20]},
+                lexical_keep_ids={str(cid) for cid in list(bm25_rank or ())[:20]}
+                | set(exact_chunk_ids),
             )
             if pre_gate_n > 0 and not chunks:
                 tr["ann_blocked"] = True
@@ -957,8 +1166,10 @@ def _search_authorized_documents(
             tr["fused_count"] = len(chunks)
             tfidf_cap = int(getattr(cfg, "tfidf_max_features", Config.tfidf_max_features))
             _, _, overlap, dense = _lexical_signals(query, chunks, tfidf_cap)
-            fused = _rrf_from_ranks(bm25_rank or {}, chunks) + _rrf_from_ranks(
-                ann_rank or {}, chunks
+            fused = (
+                2.0 * _rrf_from_ranks(exact_rank, chunks)
+                + _rrf_from_ranks(bm25_rank or {}, chunks)
+                + _rrf_from_ranks(ann_rank or {}, chunks)
             )
             signals = [overlap, dense]
             if hyde_rank:
@@ -977,7 +1188,16 @@ def _search_authorized_documents(
                 if np.max(s) > np.min(s):
                     fused += 1.0 / (RRF_K + _ranks(s))
             return _finalize(
-                query, chunks, fused, limit, allowed, p, trace_out=tr, cfg=cfg, conn=conn
+                query,
+                chunks,
+                fused,
+                limit,
+                allowed,
+                p,
+                trace_out=tr,
+                cfg=cfg,
+                conn=conn,
+                explicit_doc_ids=set(explicit_ids) if explicit_ids else None,
             )
 
         chunks = fetch_all(
@@ -1052,7 +1272,18 @@ def _search_authorized_documents(
         for s in signals:
             if np.max(s) > np.min(s):
                 fused += 1.0 / (RRF_K + _ranks(s))
-        return _finalize(query, chunks, fused, limit, allowed, p, trace_out=tr, cfg=cfg, conn=conn)
+        return _finalize(
+            query,
+            chunks,
+            fused,
+            limit,
+            allowed,
+            p,
+            trace_out=tr,
+            cfg=cfg,
+            conn=conn,
+            explicit_doc_ids=set(explicit_ids) if explicit_ids else None,
+        )
     finally:
         tr["total_ms"] = int((time.perf_counter() - t_total) * 1000)
         if trace_out is not None:

@@ -192,3 +192,199 @@ def test_multi_step_and_multi_question_enable_multi_hop(monkeypatch, question):
     )
     out = planner.plan_query({"job_id": "j-multi", "run_version": 1})
     assert out["query_plan"]["needs_multi_hop"] is True
+
+
+def test_rule_and_figure_query_adds_figure_subquery_and_generator_retries_before_first_token(
+    monkeypatch,
+):
+    """规则加图表复合问句应拆出定向图表子查询；生成首包前异常在富余预算下重试一次。"""
+    job = {
+        "id": "j-fig",
+        "question": "《库存盘点与差异处理制度》的批次核对业务评审需要同时说明适用条件，并根据图01给出第二组的数据复核。",
+        "input_level": 3,
+        "payload": {"allow_external": False},
+    }
+    monkeypatch.setattr(planner, "validate_task_execution", lambda *_: (None, job))
+    monkeypatch.setattr(
+        planner.taozhi_config, "get_settings", lambda: SimpleNamespace(has_llm=False)
+    )
+    planned = planner.plan_query({"job_id": "j-fig", "run_version": 1})
+    assert planned["query_plan"]["needs_multi_hop"] is True
+    assert len(planned["query_plan"]["sub_queries"]) == 2
+    assert "图01" in planned["query_plan"]["sub_queries"][1]
+
+    settings = SimpleNamespace(
+        has_llm=True,
+        api_key="fixture",
+        strong_model="",
+        context_evidence_budget_tokens=2000,
+        context_conversation_digest_tokens=400,
+        token_estimate_cjk_weight=1.0,
+        token_estimate_other_chars=3.5,
+    )
+    config = SimpleNamespace(max_model_calls=6, quote_max_chars=1200)
+    monkeypatch.setattr(generator.taozhi_config, "get_settings", lambda: settings)
+    monkeypatch.setattr(generator.taozhi_config, "load_config", lambda: config)
+    gen_job = {
+        "id": "j-gen",
+        "tenant_id": "t1",
+        "input_level": 1,
+        "created_at": datetime.now(timezone.utc),
+        "payload": {"allow_external": True},
+    }
+    monkeypatch.setattr(generator, "validate_task_execution", lambda *_: (None, gen_job))
+    monkeypatch.setattr(generator, "authorized_running_task", Mock())
+    monkeypatch.setattr(generator, "publish_answer_delta", Mock())
+
+    attempts = {"n": 0}
+
+    def _flaky_stream(*args, **kwargs):
+        """首次调用在首包前抛出异常，第二次正常产出正文。"""
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            raise TimeoutError("transient")
+        return iter(["结论正确 [1]。"])
+
+    tasks = Mock(
+        connection=nullcontext,
+        lock_running_job=Mock(return_value={"tenant_id": "t1"}),
+        count_model_calls=Mock(return_value=1),
+        insert_model_call=Mock(return_value="call-gen"),
+        update_model_call=Mock(),
+    )
+    client = SimpleNamespace(chat_stream=Mock(side_effect=_flaky_stream))
+    monkeypatch.setattr(
+        generator,
+        "get_rag_ports",
+        lambda: SimpleNamespace(tasks=tasks, model=client, services=None),
+    )
+    out = generator.generate_answer(
+        {
+            "job_id": "j-gen",
+            "run_version": 1,
+            "question": "规则是什么？",
+            "query_plan": {"standalone_query": "规则是什么？", "needs_multi_hop": False},
+            "evidence": [{"title": "手册", "version": 1, "page": 1, "quote": "规则正确"}],
+            "sources": [],
+            "hard_block": False,
+            "external_blocked": False,
+            "degraded": {},
+            "usage": [],
+            "model_calls": 0,
+        }
+    )
+    assert attempts["n"] == 2
+    assert out["draft_answer"] == "结论正确 [1]。"
+    assert not out.get("verification_issue")
+
+
+def _stream_test_setup(monkeypatch, chat_stream_impl):
+    """构造流式生成节点回归测试所需的最小配置、任务与端口桩对象。"""
+    settings = SimpleNamespace(
+        has_llm=True,
+        api_key="fixture",
+        strong_model="",
+        context_evidence_budget_tokens=2000,
+        context_conversation_digest_tokens=400,
+        token_estimate_cjk_weight=1.0,
+        token_estimate_other_chars=3.5,
+    )
+    config = SimpleNamespace(max_model_calls=6, quote_max_chars=1200)
+    monkeypatch.setattr(generator.taozhi_config, "get_settings", lambda: settings)
+    monkeypatch.setattr(generator.taozhi_config, "load_config", lambda: config)
+    gen_job = {
+        "id": "j-stream",
+        "tenant_id": "t1",
+        "input_level": 1,
+        "created_at": datetime.now(timezone.utc),
+        "payload": {"allow_external": True},
+    }
+    monkeypatch.setattr(generator, "validate_task_execution", lambda *_: (None, gen_job))
+    monkeypatch.setattr(generator, "authorized_running_task", Mock())
+    published_deltas: list[str] = []
+    publish_delta = Mock(side_effect=lambda _s, _j, _v, txt, _src: published_deltas.append(txt))
+    withdraw_delta = Mock()
+    monkeypatch.setattr(generator, "publish_answer_delta", publish_delta)
+    monkeypatch.setattr(generator, "publish_report_delta", withdraw_delta)
+    tasks = Mock(
+        connection=nullcontext,
+        lock_running_job=Mock(return_value={"tenant_id": "t1"}),
+        count_model_calls=Mock(return_value=1),
+        insert_model_call=Mock(return_value="call-stream"),
+        update_model_call=Mock(),
+    )
+    client = SimpleNamespace(chat_stream=Mock(side_effect=chat_stream_impl))
+    monkeypatch.setattr(
+        generator,
+        "get_rag_ports",
+        lambda: SimpleNamespace(tasks=tasks, model=client, services=None),
+    )
+    state = {
+        "job_id": "j-stream",
+        "run_version": 1,
+        "question": "规则是什么？",
+        "query_plan": {"standalone_query": "规则是什么？", "needs_multi_hop": False},
+        "evidence": [{"title": "手册", "version": 1, "page": 1, "quote": "规则正确"}],
+        "sources": [],
+        "hard_block": False,
+        "external_blocked": False,
+        "degraded": {},
+        "usage": [],
+        "model_calls": 0,
+    }
+    return state, client, publish_delta, withdraw_delta, published_deltas
+
+
+def test_generate_answer_coalesces_stream_deltas_while_flushing_first_token(monkeypatch):
+    """验证流式生成首包立即刷盘、后续短增量按批量合并提交，显著压降写库次数。"""
+    tokens = ["首"] + [f"片{i}" for i in range(1, 14)] + ["[1]"]
+
+    def _fast_tokens(*args, **kwargs):
+        """连续吐出 15 个短流式片段。"""
+        return iter(tokens)
+
+    state, _, publish_delta, withdraw_delta, published_deltas = _stream_test_setup(
+        monkeypatch, _fast_tokens
+    )
+    out = generator.generate_answer(state)
+    expected = "".join(tokens)
+    assert out["draft_answer"] == expected
+    assert out["draft_streamed"] is True
+    assert published_deltas[0] == "首"
+    assert "".join(published_deltas) == expected
+    assert publish_delta.call_count <= 3
+    withdraw_delta.assert_not_called()
+
+
+def test_generate_answer_does_not_retry_after_first_token_streamed(monkeypatch):
+    """验证流式输出首包后中途中断时立即撤回草稿且不再误触发二次重试。"""
+
+    def _midstream_fail(*args, **kwargs):
+        """吐出首段文本后在中途抛出超时异常。"""
+        yield "第一段"
+        raise TimeoutError("midstream")
+
+    state, client, publish_delta, withdraw_delta, _ = _stream_test_setup(
+        monkeypatch, _midstream_fail
+    )
+    out = generator.generate_answer(state)
+    assert client.chat_stream.call_count == 1
+    assert publish_delta.call_count == 1
+    withdraw_delta.assert_called_once_with(None, "j-stream", 1, None)
+    assert out["verification_issue"] == "model_unavailable"
+    assert out["draft_answer"] == ""
+
+
+def test_rag_diagnostic_codes_registered_in_catalog():
+    """验证 RAG 链路使用的全部分类诊断码均已登记在领域封闭目录中。"""
+    from taozhi.domain.trace_diagnostic import CATALOG
+
+    required = {
+        "context.plan_query",
+        "model.general_fallback",
+        "rag.planner",
+        "rag.generator",
+        "rag.repair",
+        "rag.general_knowledge",
+    }
+    assert required.issubset(CATALOG.keys())

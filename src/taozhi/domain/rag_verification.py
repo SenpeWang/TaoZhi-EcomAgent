@@ -39,7 +39,9 @@ _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3}(?!\d))")
 _DATE_TAIL_RE = re.compile(r"\b\d{4}-\d{1,2}-\d{1,2}\s*$")
 _RATIO_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[:：]\s*(\d+(?:\.\d+)?)")
 _VOLT_AMP_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[Vv]\s*(\d+(?:\.\d+)?)\s*[Aa]")
-_ARITH_UNIT_RE = re.compile(r"(?:个工作日|工作日|小时|元|块|天|台|件|W|w|g)")
+_ARITH_UNIT_RE = re.compile(
+    r"(?:个工作日|工作日|小时|分钟|元|块|天|台|件|条|个|组|人|次|笔|项|份|页|W|w|g)"
+)
 _PCT_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*%")
 _ZHE_TOKEN_RE = re.compile(r"(\d+(?:\.\d+)?)\s*[折成]")
 _CN_DAYS = (
@@ -69,7 +71,7 @@ _FACT_SUBJECTS = {
 _QUESTION_FILLER = re.compile(
     r"请注明出处|请提供来源|请问|请告诉我|我们(?:公司|店铺)?|本(?:公司|店)|关于|多少|什么|怎么|是否|能否|可以|这个|这款|资料|依据|来源|出处"
 )
-_FORMULA = re.compile(r"([\d.()+*/×÷\s-]+)[＝=]\s*(\d+(?:\.\d+)?)\s*(%?)")
+_FORMULA = re.compile(r"([\d.()+*/×÷−－\s-]+)[＝=≈]\s*(?:约(?:为|等于)?\s*)?(\d+(?:\.\d+)?)\s*(%?)")
 _CLAUSE_BOUNDARY = "。！？!?；;\n"
 _CONDITION = re.compile(r"不|未|须|需|仅|限|但|若|除|如|条件|情况下|前提")
 _SCOPE_NOTE = re.compile(
@@ -580,19 +582,36 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
                 }
             )
     pure_formula = _FORMULA.fullmatch(clean_claim) is not None
-    eq_parts = re.split(r"[=＝]", clean_claim)
-    for idx in range(len(eq_parts) - 1):
-        lhs_raw = eq_parts[idx]
+    eq_tokens = re.split(r"([=＝≈])", clean_claim)
+    for idx in range(0, len(eq_tokens) - 2, 2):
+        lhs_raw = eq_tokens[idx]
+        op_token = eq_tokens[idx + 1]
+        rhs_raw = eq_tokens[idx + 2]
         if _DATE_TAIL_RE.search(lhs_raw):
             continue
-        m_rhs = re.match(r"\s*(\d+(?:\.\d+)?)", eq_parts[idx + 1])
+        m_rhs = re.match(r"\s*(?:约(?:为|等于)?\s*)?(\d+(?:\.\d+)?)", rhs_raw)
         if not m_rhs:
             continue
-        expr = lhs_raw.replace("×", "*").replace("÷", "/").replace("（", "(").replace("）", ")")
+        expr = (
+            lhs_raw.replace("×", "*")
+            .replace("÷", "/")
+            .replace("−", "-")
+            .replace("－", "-")
+            .replace("（", "(")
+            .replace("）", ")")
+        )
         extra_factors: set[float] = set()
+        pct_in_rhs = rhs_raw[m_rhs.end() :].lstrip().startswith("%")
+        used_pct_scale = False
         if _PCT_TOKEN_RE.search(expr):
+            if re.search(r"100\s*%", expr):
+                extra_factors.add(100.0)
+                used_pct_scale = True
             expr = _PCT_TOKEN_RE.sub(r"(\1*0.01)", expr)
             extra_factors.add(0.01)
+        elif pct_in_rhs and re.search(r"[*]\s*100\s*$", expr.strip()):
+            extra_factors.add(100.0)
+            used_pct_scale = True
         if _ZHE_TOKEN_RE.search(expr):
             expr = _ZHE_TOKEN_RE.sub(r"(\1*0.1)", expr)
             extra_factors.add(0.1)
@@ -615,13 +634,25 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
         val = _eval_arith_ast(tree, grounded_vals | q_nums | extra_factors)
         if val is None:
             return False
-        rhs_val = float(m_rhs.group(1))
-        if eq_parts[idx + 1][m_rhs.end() :].lstrip().startswith("%"):
+        rhs_str = m_rhs.group(1)
+        rhs_val = float(rhs_str)
+        if pct_in_rhs and not re.search(r"[*]\s*100\s*$", expr):
             val *= 100.0
-        tolerance = 0.011 if "/" in expr else 1e-4
+        decimals = len(rhs_str.split(".")[1]) if "." in rhs_str else 0
+        is_approx = op_token == "≈" or "约" in rhs_raw[: m_rhs.start(1)]
+        if "/" in expr:
+            tolerance = (
+                max(0.011, 0.55 * (10.0**-decimals)) if (decimals >= 1 or is_approx) else 0.011
+            )
+        elif is_approx:
+            tolerance = 0.55 * (10.0**-decimals)
+        else:
+            tolerance = 1e-4
         if not math.isfinite(val) or not math.isfinite(rhs_val) or abs(val - rhs_val) >= tolerance:
             return False
         grounded_vals.update(operands)
+        if used_pct_scale:
+            grounded_vals.add(100.0)
         grounded_vals.add(rhs_val)
     for tok in claim_nums:
         if tok in src_tokens:

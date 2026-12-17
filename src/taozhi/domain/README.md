@@ -13,7 +13,7 @@
 | `context_budget.py` | 上下文预算规划与 Token 估算纯函数（`ContextBudget`、`plan_sections`） |
 | `disclosure_guard.py` | 越权信息外泄请求的领域拒绝策略（`refusal_for_disclosure_request`） |
 | `entities.py` | 领域核心主体实体 `Principal` 定义 |
-| `entity_extraction.py` | 商品型号与实体标识抽取纯规则（`extract_entities`） |
+| `entity_extraction.py` | 商品型号、业务编码（`YL-xx` / `GOV-xx`）与图表编号提取纯规则（`extract_entities`、`extract_exact_identifiers`） |
 | `errors.py` | 领域异常定义：`DomainError` 与 `Denied` |
 | `evaluation_comparison.py` | 按用例编号、定义摘要与分组归类两个评测批次的逐例差异（`pair_case_results`） |
 | `evaluation_metrics.py` | 评测指标目录、Schema 序列化与嵌套指标抽取（`MetricSpec`、`catalog`、`extract`） |
@@ -25,7 +25,7 @@
 | `privacy.py` | 个人信息最小化脱敏纯函数 `redact` |
 | `prompting.py` | 运行期与评测期共用的 Prompt 目录、模板渲染与变量校验（`PromptCatalog`、`PromptSpec`） |
 | `question_context.py` | 判定问答对会话上下文、追问指代与实时业务资源的依赖（`extract_search_keyword` 等） |
-| `rag_verification.py` | RAG 专家核验、引文逐字/省略号匹配、时点与四则推导及结构化标号兼容校验规则 |
+| `rag_verification.py` | RAG 专家核验、引文逐字/省略号匹配、时点与四则/近似百分比推导及结构化标号兼容校验规则 |
 | `ranking.py` | 中文分词、结构感知切分、RRF 多轮证据融合与版本时效重排算法 |
 | `research.py` | 市场调研多智能体状态枚举、来源工具集合（含文档与内部经营工具）、最小权限作用域、预算、任务规约与句中换行展开 |
 | `research_host.py` | 调研 Host 领域模型：`Mission`、`Run`、`MessageEnvelope` 及状态/策略枚举 |

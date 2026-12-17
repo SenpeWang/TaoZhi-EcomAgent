@@ -654,3 +654,213 @@ def test_merge_neighbor_context_does_not_prepend_unlabeled_previous_section():
         curr, prev_unlabeled, next_other_section, max_chars=800
     )
     assert "08 归档核验" not in merged_cross
+
+
+def test_extract_exact_identifiers_and_rerank_boost(monkeypatch):
+    """精确多段编码与图表编号应防误匹配并在达到精排门槛时稳定越过同模板干扰切片。"""
+    from taozhi.domain.entity_extraction import extract_exact_identifiers
+
+    codes, figures = extract_exact_identifiers(
+        "接手《客服认证与考核指南》演练 YL-040-03-A 后核对 图 01 与 图01 及 表01。"
+    )
+    assert codes == ["YL-040-03-A"]
+    assert len(figures) == 2
+
+    hit_code, hit_fig = ent_retriever._match_exact_identifiers(
+        codes, figures, "现场演练 YL-040-03-A 附表01"
+    )
+    assert hit_code and hit_fig
+    miss_code, miss_fig = ent_retriever._match_exact_identifiers(
+        codes, ["图01"], "现场演练 YL-040-06-A 图10"
+    )
+    assert not miss_code and not miss_fig
+
+    chunks = [
+        {"id": "c_other", "text": "现场演练 YL-040-06-A 演练日期 2026-11-09 复算本批记录"},
+        {"id": "c_target", "text": "现场演练 YL-040-03-A 演练日期 2026-10-12 复算本批记录"},
+        {"id": "c_low", "text": "现场演练 YL-040-03-A 噪声切片"},
+    ]
+    fused = np.array([0.05, 0.05, 0.04])
+    monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg())
+    monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.940, 0.637, 0.01])
+    ranked = ent_retriever._rerank_order("接手 YL-040-03-A 复算确认率", chunks, fused)
+    assert [idx for idx, _ in ranked] == [1, 0, 2]
+
+
+def test_explicit_title_scopes_figure_boost_and_relaxes_doc_cap(monkeypatch):
+    """显式点名文档时图表加权仅作用于目标文档，且定稿阶段点名文档配额放宽至 5 切片。"""
+    chunks = [
+        {"id": "c_other", "document_id": "d2", "ordinal": 0, "text": "其它制度 图01 汇总说明"},
+        {"id": "c_target", "document_id": "d1", "ordinal": 0, "text": "协议A 图01 汇总说明"},
+    ]
+    fused = np.array([0.05, 0.05])
+    monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg())
+    monkeypatch.setattr(ent_embedding, "rerank", lambda q, texts: [0.85, 0.80])
+    ranked = ent_retriever._rerank_order(
+        "复核《协议A》图01", chunks, fused, explicit_doc_ids={"d1"}
+    )
+    assert [idx for idx, _ in ranked] == [1, 0]
+
+    monkeypatch.setattr(ent_retriever, "_neighbor_context_map", lambda *_: {})
+    monkeypatch.setattr(ent_retriever, "dedup_chunks_by_text", lambda rows: rows)
+    allowed = {
+        "d1": {
+            "id": "d1",
+            "title": "协议A",
+            "current_version": 1,
+            "published_version": 1,
+            "acl_version": 1,
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
+        "d2": {
+            "id": "d2",
+            "title": "协议B",
+            "current_version": 1,
+            "published_version": 1,
+            "acl_version": 1,
+            "level": 1,
+            "node_id": "n1",
+            "ai_allowed": True,
+        },
+    }
+    many_chunks = [
+        {
+            "id": f"d1_{i}",
+            "document_id": "d1",
+            "ordinal": i,
+            "version": 1,
+            "page": i + 1,
+            "text": f"协议A 条款 {i}",
+        }
+        for i in range(9)
+    ] + [
+        {
+            "id": f"d2_{i}",
+            "document_id": "d2",
+            "ordinal": i,
+            "version": 1,
+            "page": i + 1,
+            "text": f"协议B 条款 {i}",
+        }
+        for i in range(6)
+    ]
+    many_fused = np.linspace(0.05, 0.04, len(many_chunks))
+    monkeypatch.setattr(
+        ent_embedding, "rerank", lambda q, texts: [0.9 - i * 0.01 for i in range(len(texts))]
+    )
+    principal = type("PrincipalStub", (), {"superuser": True, "tenant_id": "t1"})()
+    out_single = ent_retriever._finalize(
+        "复核《协议A》图01",
+        many_chunks,
+        many_fused,
+        12,
+        allowed,
+        principal,
+        cfg=_Cfg(max_chunks_per_doc=3),
+        explicit_doc_ids={"d1"},
+    )
+    assert sum(1 for item in out_single if item["document_id"] == "d1") == 8
+    assert sum(1 for item in out_single if item["document_id"] == "d2") == 3
+
+    out_multi = ent_retriever._finalize(
+        "对比《协议A》与《协议B》",
+        many_chunks,
+        many_fused,
+        12,
+        allowed,
+        principal,
+        cfg=_Cfg(max_chunks_per_doc=3),
+        explicit_doc_ids={"d1", "d2"},
+    )
+    assert sum(1 for item in out_multi if item["document_id"] == "d1") == 5
+    assert sum(1 for item in out_multi if item["document_id"] == "d2") == 5
+
+
+def test_multi_search_inherits_explicit_titles_and_es_bm25_scopes_figures(monkeypatch):
+    """多子查询应向下继承显式书名号标题且放宽目标文档上限，ES BM25 点名时不加全库图表词组权重。"""
+    from taozhi.infrastructure.knowledge import es_index
+
+    seen_preferred = []
+
+    def _fake_search(
+        conn,
+        p,
+        query,
+        limit=8,
+        *,
+        hyde_vector=None,
+        trace_out=None,
+        preferred_titles=None,
+        metadata_filters=None,
+    ):
+        """模拟单子查询检索并记录传入的 preferred_titles。"""
+        seen_preferred.append((query, list(preferred_titles or [])))
+        if "图01" in query:
+            return [
+                {
+                    "chunk_id": f"a_{i}",
+                    "document_id": "d1",
+                    "title": "《协议A》",
+                    "quote": f"A图{i}",
+                    "score": 0.9 - i * 0.01,
+                    "rerank_score": 0.9 - i * 0.01,
+                }
+                for i in range(9)
+            ]
+        return [
+            {
+                "chunk_id": f"b_{i}",
+                "document_id": "d2",
+                "title": "《协议B》",
+                "quote": f"B文{i}",
+                "score": 0.85 - i * 0.01,
+                "rerank_score": 0.85 - i * 0.01,
+            }
+            for i in range(4)
+        ]
+
+    monkeypatch.setattr(ent_retriever, "search_documents", _fake_search)
+    monkeypatch.setattr(ent_retriever, "load_config", lambda: _Cfg(max_chunks_per_doc=3))
+    merged = ent_retriever.search_documents_multi(
+        None,
+        None,
+        ["复核《协议A》条文", "图01 读数"],
+        limit=12,
+        preferred_titles=["协议A"],
+    )
+    assert seen_preferred == [
+        ("复核《协议A》条文", ["协议A"]),
+        ("图01 读数", ["协议A"]),
+    ]
+    assert sum(1 for item in merged if item["document_id"] == "d1") == 8
+    assert sum(1 for item in merged if item["document_id"] == "d2") == 3
+
+    captured_queries = []
+
+    class _FakeEs:
+        """捕获 Elasticsearch search 查询体的轻量替身。"""
+
+        def search(self, *, index, size, query, _source):
+            """记录查询体并返回空命中。"""
+            captured_queries.append(query)
+            return {"hits": {"hits": []}}
+
+    monkeypatch.setattr(es_index, "_client", lambda: (_FakeEs(), "chunks"))
+    es_index.search_bm25("t1", ["d1"], "《协议A》YL-010-01-A 图01 复核")
+    es_index.search_bm25("t1", ["d1"], "YL-010-01-A 图01 复核")
+    scoped_should = captured_queries[0]["bool"].get("should") or []
+    unscoped_should = captured_queries[1]["bool"].get("should") or []
+    assert any(
+        item.get("match_phrase", {}).get("text", {}).get("query") == "YL-010-01-A"
+        for item in scoped_should
+    )
+    assert not any(
+        "图" in str(item.get("match_phrase", {}).get("text", {}).get("query") or "")
+        for item in scoped_should
+    )
+    assert any(
+        item.get("match_phrase", {}).get("text", {}).get("query") == "图01"
+        for item in unscoped_should
+    )
