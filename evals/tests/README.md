@@ -18,6 +18,6 @@
 | `test_host_harness.py` | Host 全链路挂架（live 编排替身、观测投影与合成回放契约）测试 |
 | `test_metrics.py` | `evals/metrics.py` 指标计算口径单元测试 |
 | `test_rag_checkpoint.py` | RAG 评测断点续跑（`CheckpointStore`）、失败用例重跑提取与 `error_kind` 错误分类测试 |
-| `test_ragas_eval.py` | Ragas 生成质量评测适配器单元测试（`strictness=1`、百炼关闭思考链及 `ModelRuntime`/`get_settings` 解析通道凭据） |
+| `test_ragas_eval.py` | Ragas 生成质量评测适配器单元测试（`strictness=1`、百炼关闭思考链、`sensenova-6.9-flash` 回退基线及 `ModelRuntime`/`get_settings` 解析通道凭据） |
 | `test_research_runtime_contracts.py` | 调研运行时与评测中心契约回归（能力边界、Prompt 快照与任务板协议） |
 | `test_sync_phoenix.py` | Phoenix 逐例指标导出与幂等写入测试 |

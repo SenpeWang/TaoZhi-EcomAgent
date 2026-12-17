@@ -61,7 +61,7 @@ def _configured_endpoints(
     max_tokens = int(getattr(settings, "llm_max_tokens", 8192) or 8192)
     timeout = float(getattr(settings, "llm_timeout", 120.0) or 120.0)
     budget_seconds = float(getattr(settings, "llm_call_budget_seconds", 180.0) or 180.0)
-    base_target = str(getattr(settings, "model", "") or "sensenova-6.8-flash")
+    base_target = str(getattr(settings, "model", "") or "sensenova-6.9-flash")
     strong_override = str(getattr(settings, "strong_model", "") or "").strip()
     is_strong = str(tier).lower() == "strong" and bool(strong_override)
     target = strong_override if is_strong else base_target

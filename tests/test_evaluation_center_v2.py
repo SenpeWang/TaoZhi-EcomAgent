@@ -43,7 +43,7 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
     profile_payload = {
         "eval_kind": "agent",
         "version_tag": "v1-agent-baseline",
-        "tech_stack": {"model": "sensenova-6.8-flash", "orchestration": "langgraph"},
+        "tech_stack": {"model": "sensenova-6.9-flash", "orchestration": "langgraph"},
         "retrieval_params": {"max_turns": 5},
         "prompt_snapshots": {"orchestrator": "strict supervisor prompt v1"},
         "notes": "V1 基准配置",

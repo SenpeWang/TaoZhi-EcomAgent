@@ -226,7 +226,7 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
     from evals.rag_eval.ragas_eval import _select_llm_endpoint
 
     settings = SimpleNamespace(
-        model="sensenova-6.8-flash",
+        model="sensenova-6.9-flash",
         bailian_base_url="https://bailian.example/v1/",
         bailian_api_key="k-bailian",
         bailian_model="deepseek-v4.1-flash",
@@ -240,7 +240,7 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
     )
 
     fallback_settings = SimpleNamespace(
-        model="sensenova-6.8-flash",
+        model="sensenova-6.9-flash",
         bailian_base_url="https://bailian.example/v1",
         bailian_api_key="",
         base_url="https://cn.example/v1/",
@@ -249,7 +249,7 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
     assert _select_llm_endpoint(fallback_settings) == (
         "https://cn.example/v1",
         "k-cn",
-        "sensenova-6.8-flash",
+        "sensenova-6.9-flash",
     )
 
 
@@ -262,7 +262,7 @@ def test_build_ragas_llm_reads_settings_via_model_runtime(monkeypatch) -> None:
     from taozhi import config as taozhi_config
 
     fake_settings = SimpleNamespace(
-        model="sensenova-6.8-flash",
+        model="sensenova-6.9-flash",
         bailian_base_url="https://dashscope.aliyuncs.com/compatible-mode/v1/",
         bailian_api_key="ragas-live-key",
         bailian_model="deepseek-v4.1-flash",

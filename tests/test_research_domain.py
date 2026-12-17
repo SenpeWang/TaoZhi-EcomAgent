@@ -33,7 +33,7 @@ from taozhi.infrastructure.tools.outcome import execute_tool_with_outcome
 _LLM_DEFAULTS = {
     "base_url": "https://api.sensenova.cn/v1",
     "api_key": "test-key",
-    "model": "sensenova-6.8-flash",
+    "model": "sensenova-6.9-flash",
     "llm_max_tokens": 4096,
     "llm_timeout": 10,
     "llm_call_budget_seconds": 10,

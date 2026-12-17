@@ -81,7 +81,7 @@ class Settings(BaseSettings):
 
     base_url: str = Field(default="https://token.sensenova.cn/v1", alias="BASE_URL")
     api_key: str = Field(default="", alias="API_KEY")
-    model: str = Field(default="sensenova-6.8-flash", alias="MODEL")
+    model: str = Field(default="sensenova-6.9-flash", alias="MODEL")
 
     llm_max_tokens: int = 8192
     llm_timeout: int = 180
@@ -93,7 +93,7 @@ class Settings(BaseSettings):
     )
     sensenova_overseas_api_key: str = Field(default="", alias="SENSENOVA_OVERSEAS_API_KEY")
     sensenova_overseas_model: str = Field(
-        default="sensenova-6.8-flash", alias="SENSENOVA_OVERSEAS_MODEL"
+        default="sensenova-6.9-flash", alias="SENSENOVA_OVERSEAS_MODEL"
     )
     dots_base_url: str = Field(
         default="https://note3-prev-api.askdiandian.com/v1", alias="DOTS_BASE_URL"

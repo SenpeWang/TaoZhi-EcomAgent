@@ -138,7 +138,7 @@ const writeBusy = ref(false)
 const writeError = ref('')
 const profileForm = reactive({
   version_tag: '',
-  tech_stack_text: '{"model":"sensenova-6.8-flash","orchestration":"langgraph"}',
+  tech_stack_text: '{"model":"sensenova-6.9-flash","orchestration":"langgraph"}',
   retrieval_params_text: '{}',
   prompt_snapshots_text: '{"system":""}',
   notes: '',
