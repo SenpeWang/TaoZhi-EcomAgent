@@ -85,6 +85,7 @@
         :busy="trendsBusy"
         :error="trendsError"
         :window-size="trendWindow"
+        :eval-kind="evalKind"
         @open-run="openRunDetail"
         @retry="loadTrends"
       />
@@ -115,6 +116,7 @@
         :owner="owner"
         :gate-only="gateOnly"
         :baseline-pass-rate="baselinePassRate"
+        :eval-kind="evalKind"
         @turn="turnRuns"
         @open-run="openRunDetail"
         @set-baseline="openSetBaseline"
@@ -132,6 +134,7 @@
         :latest-run-id="latestRunId"
         :busy="baselinesBusy"
         :error="baselinesError"
+        :eval-kind="evalKind"
         @open-run="openRunDetail"
         @retry="loadBaselines"
         @retry-comparison="loadLatestComparison"

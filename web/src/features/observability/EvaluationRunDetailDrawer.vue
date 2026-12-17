@@ -34,7 +34,12 @@
           </dd>
         </div>
         <div>
-          <dt>门禁</dt>
+          <dt>
+            门禁
+            <el-tooltip :content="gateTooltip(runDetail.run.eval_kind)" placement="top">
+              <span class="evaluation-help">?</span>
+            </el-tooltip>
+          </dt>
           <dd>
             <el-tag :type="runDetail.run.gate_passed ? 'success' : 'danger'" size="small">
               {{ runDetail.run.gate_passed ? '通过' : '阻断' }}
@@ -359,6 +364,7 @@ import {
 } from './evaluationTypes'
 import {
   downloadRunReport,
+  gateTooltip,
   metricTooltip,
   selectCoreMetrics,
   shortMetricLabel,

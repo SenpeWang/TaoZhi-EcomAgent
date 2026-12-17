@@ -4,6 +4,7 @@ import {
   evaluationAuditActions,
   type EvaluationAuditAction,
   type EvaluationDataset,
+  type EvaluationKind,
   type EvaluationMetricSpec,
   type EvaluationScope,
 } from './evaluationTypes'
@@ -47,6 +48,21 @@ export function shortMetricLabel(spec: EvaluationMetricSpec): string {
  */
 export function metricTooltip(spec: EvaluationMetricSpec): string {
   return spec.description ? `${spec.label}\n${spec.description}` : spec.label
+}
+
+/**
+ * 返回测评门禁（通过 / 阻断）判定口径的悬浮说明。
+ * @param evalKind - 评测体系（rag 或 agent）；缺省时返回通用双体系口径。
+ * @returns 可放入 el-tooltip 的门禁说明文本。
+ */
+export function gateTooltip(evalKind?: EvaluationKind): string {
+  if (evalKind === 'rag') {
+    return 'RAG 门禁：通过需满足全部硬底线（Faithfulness ≥ 0.85、L3 零外发合规率 100%、金丝雀零泄漏）；Recall@8 / Answer Relevance / Context Relevance ≥ 0.80 为目标线不阻塞；未运行层跳过。'
+  }
+  if (evalKind === 'agent') {
+    return 'Agent 门禁：通过需同时满足主集 Benchmark ≥ 75%、安全集 Security = 100%、无阻塞用例（硬失败 / 关键回归未过 / 不可判定）且有真实观测；否则阻断。'
+  }
+  return '门禁通过表示满足全部硬底线（RAG：Faithfulness ≥ 0.85 且 L3/金丝雀零泄漏；Agent：Benchmark ≥ 75%、Security 100% 且无阻塞用例）；否则阻断。'
 }
 
 /**

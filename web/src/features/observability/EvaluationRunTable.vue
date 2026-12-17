@@ -71,7 +71,13 @@
           }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" min-width="90">
+      <el-table-column min-width="96">
+        <template #header>
+          <span>门禁</span>
+          <el-tooltip :content="gateTooltip(evalKind)" placement="top">
+            <span class="evaluation-help">?</span>
+          </el-tooltip>
+        </template>
         <template #default="{ row }">
           <el-tag :type="row.gate_passed ? 'success' : 'danger'" size="small">
             {{ row.gate_passed ? '通过' : '阻断' }}
@@ -102,9 +108,9 @@
 import type { ApiClient } from '../../shared/apiTypes'
 import { traceTime } from '../../shared/labels'
 import { deltaTone, formatPointDelta } from './evaluationDashboard'
-import type { EvaluationMetricSpec, EvaluationRun } from './evaluationTypes'
+import type { EvaluationKind, EvaluationMetricSpec, EvaluationRun } from './evaluationTypes'
 import { formatMetricValue } from './evaluationTypes'
-import { metricTooltip, shortMetricLabel } from './evaluationHelpers'
+import { gateTooltip, metricTooltip, shortMetricLabel } from './evaluationHelpers'
 import TenantOwnerSelect from './TenantOwnerSelect.vue'
 import './evaluations.css'
 
@@ -121,6 +127,7 @@ const props = defineProps<{
   owner: string
   gateOnly: boolean
   baselinePassRate: number | null
+  evalKind?: EvaluationKind
 }>()
 const emit = defineEmits<{
   (e: 'turn', forward: boolean): void

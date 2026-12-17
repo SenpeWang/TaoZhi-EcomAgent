@@ -57,7 +57,13 @@
       <el-table-column label="通过 / 总数" width="110">
         <template #default="{ row }">{{ row.passed_cases }} / {{ row.total_cases }}</template>
       </el-table-column>
-      <el-table-column label="门禁" width="78">
+      <el-table-column width="92">
+        <template #header>
+          <span>门禁</span>
+          <el-tooltip :content="gateTooltip(kind)" placement="top">
+            <span class="evaluation-help">?</span>
+          </el-tooltip>
+        </template>
         <template #default="{ row }">
           <el-tag :type="row.gate_passed ? 'success' : 'danger'" size="small">
             {{ row.gate_passed ? '通过' : '阻断' }}
@@ -85,6 +91,7 @@ import { computed, ref, watch } from 'vue'
 import type { ApiClient } from '../../shared/apiTypes'
 import { traceTime } from '../../shared/labels'
 import { useCursorPage } from '../../shared/useCursorPage'
+import { gateTooltip } from './evaluationHelpers'
 import {
   USAGE_PAGE_SIZE,
   suiteLabel,
@@ -97,6 +104,7 @@ import {
   type EvaluationKind,
   type EvaluationRun,
 } from './evaluationTypes'
+import './evaluations.css'
 
 const props = defineProps<{
   api: ApiClient

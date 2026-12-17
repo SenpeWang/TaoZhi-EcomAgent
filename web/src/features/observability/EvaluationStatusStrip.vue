@@ -36,7 +36,12 @@
           >
         </div>
         <div class="evaluation-status-tile">
-          <span class="evaluation-status-label">门禁</span>
+          <span class="evaluation-status-label">
+            门禁
+            <el-tooltip :content="gateTooltip(evalKind)" placement="top">
+              <span class="evaluation-help">?</span>
+            </el-tooltip>
+          </span>
           <strong
             class="evaluation-status-value"
             :class="latest && !latest.gate_passed ? 'tone-down' : 'tone-up'"
@@ -85,7 +90,8 @@ import {
   latestTrendItem,
   trendWindowItems,
 } from './evaluationDashboard'
-import type { EvaluationTrends } from './evaluationTypes'
+import { gateTooltip } from './evaluationHelpers'
+import type { EvaluationKind, EvaluationTrends } from './evaluationTypes'
 import './evaluations.css'
 
 const props = defineProps<{
@@ -93,6 +99,7 @@ const props = defineProps<{
   busy: boolean
   error: string
   windowSize: number
+  evalKind?: EvaluationKind
 }>()
 const emit = defineEmits<{
   (e: 'openRun', runId: string): void

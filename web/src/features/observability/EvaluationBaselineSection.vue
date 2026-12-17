@@ -19,7 +19,12 @@
             <dd>—</dd>
           </div>
           <div>
-            <dt>门禁</dt>
+            <dt>
+              门禁
+              <el-tooltip :content="gateTooltip(evalKind)" placement="top">
+                <span class="evaluation-help">?</span>
+              </el-tooltip>
+            </dt>
             <dd>—</dd>
           </div>
           <div>
@@ -55,7 +60,12 @@
               <dd>{{ formatPassRate(activeBaseline.run_pass_rate) }}</dd>
             </div>
             <div>
-              <dt>门禁</dt>
+              <dt>
+                门禁
+                <el-tooltip :content="gateTooltip(evalKind)" placement="top">
+                  <span class="evaluation-help">?</span>
+                </el-tooltip>
+              </dt>
               <dd>{{ activeBaseline.run_gate_passed ? '通过' : '阻断' }}</dd>
             </div>
             <div>
@@ -106,7 +116,13 @@
             <el-table-column label="通过率" width="90">
               <template #default="{ row }">{{ formatPassRate(row.run_pass_rate) }}</template>
             </el-table-column>
-            <el-table-column label="门禁" width="80">
+            <el-table-column width="92">
+              <template #header>
+                <span>门禁</span>
+                <el-tooltip :content="gateTooltip(evalKind)" placement="top">
+                  <span class="evaluation-help">?</span>
+                </el-tooltip>
+              </template>
               <template #default="{ row }">{{ row.run_gate_passed ? '通过' : '阻断' }}</template>
             </el-table-column>
             <el-table-column label="备注" min-width="160">
@@ -122,7 +138,8 @@
 <script setup lang="ts">
 import { traceTime } from '../../shared/labels'
 import { formatPassRate } from './evaluationDashboard'
-import type { EvaluationBaseline, EvaluationComparison } from './evaluationTypes'
+import { gateTooltip } from './evaluationHelpers'
+import type { EvaluationBaseline, EvaluationComparison, EvaluationKind } from './evaluationTypes'
 import EvaluationComparisonSummary from './EvaluationComparisonSummary.vue'
 import './evaluations.css'
 
@@ -135,6 +152,7 @@ defineProps<{
   latestRunId: string | null
   busy: boolean
   error: string
+  evalKind?: EvaluationKind
 }>()
 const emit = defineEmits<{
   (e: 'openRun', runId: string): void
