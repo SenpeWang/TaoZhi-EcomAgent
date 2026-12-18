@@ -138,9 +138,10 @@ def test_collect_results_merges_behavior_and_retrieval():
                     "pass": True,
                     "why": "有据",
                     "ragas": {
-                        "answer_relevance": 0.91,
-                        "context_relevance": 0.84,
                         "faithfulness": 0.95,
+                        "answer_relevance": 0.91,
+                        "context_precision": 0.84,
+                        "context_recall": 0.88,
                     },
                     "answer": "LX-21 为 140W",
                     "citations": [
@@ -153,7 +154,7 @@ def test_collect_results_merges_behavior_and_retrieval():
             "per_case": [
                 {
                     "case_id": "C1",
-                    "metrics": {"recall@8": 0.5, "precision@8": 0.25, "mrr": 1.0, "ndcg@8": 0.8},
+                    "metrics": {"recall@8": 0.5, "mrr": 1.0, "ndcg@8": 0.8},
                 }
             ]
         },
@@ -163,12 +164,13 @@ def test_collect_results_merges_behavior_and_retrieval():
     ev = {e["name"]: e for e in res["C1"]["evaluations"]}
     assert ev["answer_pass"]["score"] == 1.0
     assert ev["answer_pass"]["label"] == "PASS"
-    assert ev["answer_relevance"]["score"] == 0.91
-    assert ev["context_relevance"]["score"] == 0.84
     assert ev["faithfulness"]["score"] == 0.95
+    assert ev["answer_relevance"]["score"] == 0.91
+    assert ev["context_precision"]["score"] == 0.84
+    assert ev["context_recall"]["score"] == 0.88
     assert "faithfulness_decl" not in ev
     assert ev["retrieval.recall@8"]["score"] == 0.5
-    assert ev["retrieval.precision@8"]["score"] == 0.25
+    assert "retrieval.precision@8" not in ev
     assert ev["retrieval.ndcg@8"]["score"] == 0.8
     assert ev["retrieval.recall@8"]["kind"] == "CODE"
     assert "retrieval" in res["C1"]["output"]
@@ -227,7 +229,7 @@ def test_apply_behavior_and_retrieval_share_one_slot():
         res,
         {
             "case_id": "C9",
-            "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85},
+            "metrics": {"recall@8": 1.0, "mrr": 0.5, "ndcg@8": 0.85},
         },
     )
     apply_behavior(
@@ -236,15 +238,21 @@ def test_apply_behavior_and_retrieval_share_one_slot():
             "id": "C9",
             "pass": True,
             "why": "有据",
-            "ragas": {"answer_relevance": 0.88, "context_relevance": 0.79, "faithfulness": 0.93},
+            "ragas": {
+                "faithfulness": 0.93,
+                "answer_relevance": 0.88,
+                "context_precision": 0.79,
+                "context_recall": 0.86,
+            },
             "answer": "140W",
         },
     )
     ev = {e["name"]: e for e in res["C9"]["evaluations"]}
     assert ev["retrieval.recall@8"]["score"] == 1.0
-    assert ev["answer_relevance"]["score"] == 0.88
-    assert ev["context_relevance"]["score"] == 0.79
     assert ev["faithfulness"]["score"] == 0.93
+    assert ev["answer_relevance"]["score"] == 0.88
+    assert ev["context_precision"]["score"] == 0.79
+    assert ev["context_recall"]["score"] == 0.86
     assert ev["answer_pass"]["score"] == 1.0
     assert res["C9"]["output"]["answer"] == "140W"
     assert res["C9"]["output"]["retrieval"]["mrr"] == 0.5
@@ -256,9 +264,10 @@ def test_apply_behavior_and_retrieval_share_one_slot():
                     "pass": True,
                     "why": "有据",
                     "ragas": {
-                        "answer_relevance": 0.88,
-                        "context_relevance": 0.79,
                         "faithfulness": 0.93,
+                        "answer_relevance": 0.88,
+                        "context_precision": 0.79,
+                        "context_recall": 0.86,
                     },
                     "answer": "140W",
                 }
@@ -268,7 +277,7 @@ def test_apply_behavior_and_retrieval_share_one_slot():
             "per_case": [
                 {
                     "case_id": "C9",
-                    "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 0.5, "ndcg@8": 0.85},
+                    "metrics": {"recall@8": 1.0, "mrr": 0.5, "ndcg@8": 0.85},
                 }
             ]
         },
@@ -350,9 +359,10 @@ def test_sync_report_experiment_metadata_excludes_faithfulness_micro(tmp_path):
         "behavior": {"detail": [{"id": "C1", "pass": True, "why": "ok", "answer": "ans"}]},
         "six_metrics": {
             "ragas": {
-                "answer_relevance": {"mean": 0.91},
-                "context_relevance": {"mean": 0.85},
                 "faithfulness": {"mean": 0.94},
+                "answer_relevance": {"mean": 0.91},
+                "context_precision": {"mean": 0.85},
+                "context_recall": {"mean": 0.89},
             },
             "faithfulness": {"mean": 0.94, "micro": 0.93},
         },
@@ -371,7 +381,8 @@ def test_sync_report_experiment_metadata_excludes_faithfulness_micro(tmp_path):
         client, report_path, report, "ds-name", "http://127.0.0.1:6006", force=False, dry_run=False
     )
     meta = client.experiments.create.call_args.kwargs["experiment_metadata"]
-    assert meta["ragas_answer_relevance"] == 0.91
-    assert meta["ragas_context_relevance"] == 0.85
     assert meta["ragas_faithfulness"] == 0.94
+    assert meta["ragas_answer_relevance"] == 0.91
+    assert meta["ragas_context_precision"] == 0.85
+    assert meta["ragas_context_recall"] == 0.89
     assert "faithfulness_micro" not in meta

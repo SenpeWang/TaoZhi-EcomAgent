@@ -1,4 +1,4 @@
-"""RAG 检索层评测：加载用例、执行 HyDE/混合检索并汇总 Recall/Precision/MRR/nDCG 与延迟成本。"""
+"""RAG 检索层评测：加载用例、执行 HyDE/混合检索并汇总 Recall/MRR/nDCG 与延迟成本。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ def retrieval_evidence(
     exp_ids = set(case.get("expected_documents") or [])
     case_metrics = {
         "recall@8": metrics.recall_at_k(ranked, expected, 8),
-        "precision@8": metrics.precision_at_k(ranked, expected, 8),
         "mrr": metrics.reciprocal_rank(ranked, expected),
         "ndcg@8": metrics.ndcg_at_k(ranked, expected, 8),
     }

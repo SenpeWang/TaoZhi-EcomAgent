@@ -16,7 +16,7 @@
 | `test_eval_v1.py` | v1 数据集规模、能力标签与实际证据回归 |
 | `test_history_log.py` | `evals/history_log.py` 报告指纹去重增量追加与技术栈/指标记录测试 |
 | `test_host_harness.py` | Host 全链路挂架（live 编排替身、观测投影与合成回放契约）测试 |
-| `test_metrics.py` | `evals/metrics.py` 指标计算口径单元测试 |
+| `test_metrics.py` | `evals/metrics.py` 指标计算口径单元测试（检索层仅保留 Recall@K、MRR、nDCG@K） |
 | `test_rag_checkpoint.py` | RAG 评测断点续跑（`CheckpointStore`）、失败用例重跑提取与 `error_kind` 错误分类测试 |
 | `test_rag_concurrency.py` | RAG 评测 1/2/4/8 自适应并发阶梯升降档、背压退避与保序并发池单元测试（含工作函数 docstring 规范） |
 | `test_ragas_eval.py` | Ragas 生成质量评测适配器单元测试（`strictness=1`、百炼关闭思考链、`sensenova-6.9-flash` 回退基线及 `ModelRuntime`/`get_settings` 解析通道凭据） |

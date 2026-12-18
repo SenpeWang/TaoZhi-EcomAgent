@@ -16,7 +16,7 @@
 | `entity_extraction.py` | 商品型号、业务编码（`YL-xx` / `GOV-xx`）与图表编号提取纯规则（`extract_entities`、`extract_exact_identifiers`） |
 | `errors.py` | 领域异常定义：`DomainError` 与 `Denied` |
 | `evaluation_comparison.py` | 按用例编号、定义摘要与分组归类两个评测批次的逐例差异（`pair_case_results`） |
-| `evaluation_metrics.py` | 评测指标目录、Schema 序列化与嵌套指标抽取（`MetricSpec`、`catalog`、`extract`） |
+| `evaluation_metrics.py` | 评测指标目录、Schema 序列化与嵌套指标抽取（`MetricSpec`、`catalog`、`extract`，RAG 检索仅含 Recall@8、MRR、nDCG@8） |
 | `evaluation_modes.py` | 定义评测中心唯一允许的真实执行方式清单 `REAL_EVAL_MODES` |
 | `knowledge_answer.py` | 内部证据不足时的通用术语有出处释义与业务凭据缺口提示（`resolve_evidence_gap`） |
 | `memory.py` | 长期事实衰减评分排序（`rank_facts`）与会话摘要合并（`merge_digest`） |

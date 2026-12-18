@@ -203,7 +203,7 @@ def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
                     "question": sample_row["question"],
                     "category": sample_row["category"],
                     "expected_document_ids": sample_row["expected_documents"],
-                    "metrics": {"recall@8": 1.0, "precision@8": 0.5, "mrr": 1.0, "ndcg@8": 0.9},
+                    "metrics": {"recall@8": 1.0, "mrr": 1.0, "ndcg@8": 0.9},
                     "retrieved": [],
                 }
             ],
@@ -216,9 +216,10 @@ def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
                     "pass": True,
                     "why": "ok",
                     "ragas": {
-                        "answer_relevance": 0.91,
-                        "context_relevance": 0.85,
                         "faithfulness": 0.94,
+                        "answer_relevance": 0.91,
+                        "context_precision": 0.85,
+                        "context_recall": 0.89,
                     },
                 }
             ],
@@ -244,14 +245,14 @@ def test_publish_populates_schema_version_facets_and_metric_scores() -> None:
     assert rag_rows[0]["track"] == sample_row["track"]
     assert rag_rows[0]["metric_scores"] == {
         "recall@8": 1.0,
-        "precision@8": 0.5,
         "mrr": 1.0,
         "ndcg@8": 0.9,
     }
     assert rag_rows[1]["metric_scores"] == {
-        "answer_relevance": 0.91,
-        "context_relevance": 0.85,
         "faithfulness": 0.94,
+        "answer_relevance": 0.91,
+        "context_precision": 0.85,
+        "context_recall": 0.89,
     }
 
     agent_ver = runtime_snapshot.current_dataset_version("agent")

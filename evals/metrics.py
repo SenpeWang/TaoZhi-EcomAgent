@@ -12,17 +12,6 @@ DEFAULT_BOOTSTRAP = 1000
 DEFAULT_SEED = 20261016
 
 
-def precision_at_k(ranked: Sequence[str], relevant: Iterable[str], k: int) -> float:
-    """前 k 个槽位中的相关项占比（固定以 k 为分母，避免返回条数不足时虚高）。"""
-    if k <= 0:
-        return 0.0
-    exp = set(relevant)
-    top = ranked[:k]
-    if not top:
-        return 0.0
-    return sum(1 for t in top if t in exp) / k
-
-
 def recall_at_k(ranked: Sequence[str], relevant: Iterable[str], k: int) -> float:
     """前 k 条覆盖了全部相关项的比例。"""
     exp = set(relevant)
@@ -147,7 +136,7 @@ def retrieval_report(
 ) -> dict:
     """给定 [(ranked_titles, expected_titles)] 计算整套检索指标。
 
-    返回每个 k 的 precision / recall / ndcg，外加 MRR 与各自置信区间。
+    返回每个 k 的 recall / ndcg，外加 MRR 与各自置信区间。
     """
     out: dict = {"n": len(cases), "ks": list(ks), "per_k": {}}
     if not cases:
@@ -155,9 +144,6 @@ def retrieval_report(
     for k in ks:
         if k > max_k:
             continue
-        out["per_k"][f"precision@{k}"] = summarize(
-            [precision_at_k(r, e, k) for r, e in cases], bootstrap
-        )
         out["per_k"][f"recall@{k}"] = summarize([recall_at_k(r, e, k) for r, e in cases], bootstrap)
         out["per_k"][f"ndcg@{k}"] = summarize([ndcg_at_k(r, e, k) for r, e in cases], bootstrap)
     out["mrr"] = summarize([reciprocal_rank(r, e) for r, e in cases], bootstrap)

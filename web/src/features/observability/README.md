@@ -61,7 +61,7 @@
 | `evaluationDashboard.ts` | 计算结果页首屏健康结论与状态色 |
 | `evaluationDatasetHelpers.ts` | 数据集分组聚合、分布统计、状态映射与原始用例表格列构建辅助函数 |
 | `evaluationDatasetLabels.ts` | 数据集能力、用途、子类编码的中文标签映射及语义版本号比较 |
-| `evaluationHelpers.ts` | 核心指标挑选、指标数值格式化、门禁悬浮口径说明（`gateTooltip`）与审计动作文案映射 |
+| `evaluationHelpers.ts` | 核心指标挑选、指标数值格式化、门禁悬浮口径说明（`gateTooltip`，覆盖 Ragas 四指标目标线）与审计动作文案映射 |
 | `evaluationKindMeta.ts` | Agent 与 RAG 评测体系标题、短标题与说明文案常量 |
 | `traceActivity.ts` | 诊断分类、处理结果文案及时间线行动条目构建辅助函数 |
 | `traceWaterfall.ts` | 节点状态/类型中文标签及瀑布图缩进与时间轴计算 |

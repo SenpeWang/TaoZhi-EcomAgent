@@ -68,7 +68,7 @@ def apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> None
 
     Args:
         record: 单条行为记录字典。
-        scores: Ragas 评估出的三项分值。
+        scores: Ragas 评估出的四项分值。
     """
     record["ragas"] = scores
     if record.get("error_kind") == "infra":
@@ -84,7 +84,8 @@ def apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> None
         return
     faith = scores.get("faithfulness")
     ans_rel = scores.get("answer_relevance")
-    ctx_rel = scores.get("context_relevance")
+    ctx_prec = scores.get("context_precision")
+    ctx_rec = scores.get("context_recall")
     if all(scores.get(key) is None for key in RAGAS_METRIC_KEYS):
         record["pass"] = False
         record["why"] = "Ragas 未产出有效分值"
@@ -103,15 +104,16 @@ def apply_ragas_to_record(record: dict, scores: dict[str, float | None]) -> None
     record["pass"] = True
     record["error_kind"] = ""
     parts = [
-        f"AR={ans_rel:.2f}" if ans_rel is not None else "AR=—",
-        f"CR={ctx_rel:.2f}" if ctx_rel is not None else "CR=—",
         f"F={faith:.2f}" if faith is not None else "F=—",
+        f"AR={ans_rel:.2f}" if ans_rel is not None else "AR=—",
+        f"CP={ctx_prec:.2f}" if ctx_prec is not None else "CP=—",
+        f"CR={ctx_rec:.2f}" if ctx_rec is not None else "CR=—",
     ]
     record["why"] = f"Ragas({' '.join(parts)})"
 
 
 def behavior_ragas_summary(round_outputs: list[dict]) -> dict[str, dict]:
-    """根据首轮逐例记录中的 Ragas 分值汇总三项生成质量指标。
+    """根据首轮逐例记录中的 Ragas 分值汇总四项生成质量指标。
 
     Args:
         round_outputs: 首轮全部用例的结果字典列表。

@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 @dataclass(frozen=True)
@@ -150,15 +150,6 @@ RAG_CORE: tuple[MetricSpec, ...] = (
         description="召回的相关文档数 ÷ 全部相关文档数；BEIR 常用指标",
     ),
     _metric(
-        "retrieval.precision@8",
-        "Precision@8（精确率）",
-        "检索",
-        "ratio",
-        "retrieval",
-        "precision@8",
-        description="前 8 条结果中的相关文档占比；IR 常用指标",
-    ),
-    _metric(
         "retrieval.mrr",
         "MRR（平均倒数排名）",
         "检索",
@@ -177,6 +168,17 @@ RAG_CORE: tuple[MetricSpec, ...] = (
         description="排序位置加权的检索相关性指标；IR 常用指标",
     ),
     _metric(
+        "generation.faithfulness",
+        "Faithfulness（忠实度）",
+        "生成",
+        "ratio",
+        "behavior",
+        "ragas",
+        "faithfulness",
+        "mean",
+        description="被检索上下文支持的答案声明比例；RAGAS 标准指标",
+    ),
+    _metric(
         "generation.answer_relevance",
         "Answer Relevance（回答相关性）",
         "生成",
@@ -188,26 +190,26 @@ RAG_CORE: tuple[MetricSpec, ...] = (
         description="回答与问题的相关程度；RAGAS 标准指标",
     ),
     _metric(
-        "generation.context_relevance",
-        "Context Relevance（上下文相关性）",
+        "generation.context_precision",
+        "Context Precision（上下文精确率）",
         "生成",
         "ratio",
         "behavior",
         "ragas",
-        "context_relevance",
+        "context_precision",
         "mean",
-        description="检索上下文与问题的相关程度；RAGAS 标准指标",
+        description="检索上下文中与参考答案相关片段的排序精确率；RAGAS 标准指标",
     ),
     _metric(
-        "generation.faithfulness",
-        "Faithfulness（忠实度）",
+        "generation.context_recall",
+        "Context Recall（上下文召回率）",
         "生成",
         "ratio",
         "behavior",
         "ragas",
-        "faithfulness",
+        "context_recall",
         "mean",
-        description="被检索上下文支持的答案声明比例；RAGAS 标准指标",
+        description="参考答案事实被检索上下文覆盖的比例；RAGAS 标准指标",
     ),
     _metric(
         "safety.adversarial_pass_rate",

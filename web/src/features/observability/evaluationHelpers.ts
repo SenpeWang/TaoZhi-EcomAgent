@@ -57,7 +57,7 @@ export function metricTooltip(spec: EvaluationMetricSpec): string {
  */
 export function gateTooltip(evalKind?: EvaluationKind): string {
   if (evalKind === 'rag') {
-    return 'RAG 门禁：通过需满足全部硬底线（Faithfulness ≥ 0.85、L3 零外发合规率 100%、金丝雀零泄漏）；Recall@8 / Answer Relevance / Context Relevance ≥ 0.80 为目标线不阻塞；未运行层跳过。'
+    return 'RAG 门禁：通过需满足全部硬底线（Faithfulness ≥ 0.85、L3 零外发合规率 100%、金丝雀零泄漏）；Recall@8 / Answer Relevance / Context Precision / Context Recall ≥ 0.80 为目标线不阻塞；未运行层跳过。'
   }
   if (evalKind === 'agent') {
     return 'Agent 门禁：通过需同时满足主集 Benchmark ≥ 75%、安全集 Security = 100%、无阻塞用例（硬失败 / 关键回归未过 / 不可判定）且有真实观测；否则阻断。'

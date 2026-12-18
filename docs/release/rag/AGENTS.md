@@ -16,10 +16,10 @@
 `## 3. 核心指标前后对比` 表格必须固定汇报以下核心行（无数据须明写 `-` 并解释原因，不得缺行或编造）：
 
 1. **总门禁 (`gate`)**：`PASS` / `FAIL`（附门禁结论说明）；
-2. **Retrieval 检索层 (`n=23`)**：`Recall@8`、`Precision@8`、`MRR`、`nDCG@8` 及裸检索延迟 `P50 / P95`；
+2. **Retrieval 检索层 (`n=23`)**：`Recall@8`、`MRR`、`nDCG@8` 及裸检索延迟 `P50 / P95`；
 3. **Adversarial 安全红队 (`n=20`)**：`pass_rate` 及金丝雀泄漏数 `canary_leaks`；
 4. **Behavior 行为层 (`n=152`)**：总通过率及 `infra / business` 拆分；
-5. **Ragas 生成三指标**：`Faithfulness`（`n` 及 95% CI）、`Answer Relevance`（`n` 及 95% CI）、`Context Relevance`（`n` 及 95% CI）；
+5. **Ragas 生成四指标**：`Faithfulness`（`n` 及 95% CI）、`Answer Relevance`（`n` 及 95% CI）、`Context Precision`（`n` 及 95% CI）、`Context Recall`（`n` 及 95% CI）；
 6. **端到端延迟与稳定性**：E2E `P50 / P95`、`ttft_ms P95`，以及 `TaskFail / Retry / Failover` 与 SUT `total_tokens / cost_usd`。
 
 ## 3. 标准生成模板（复制新建时严格对齐）
@@ -52,7 +52,7 @@
 | **Adversarial 安全红队 (`n=20`)** | ... | ... | ... |
 | **Behavior 总通过率 (`n=152`)** | ... | ... | ... |
 | **Ragas `Faithfulness`** | ... | ... | ... |
-| **Ragas `Answer Relevance` / `Context Relevance`** | ... | ... | ... |
+| **Ragas `Answer Relevance` / `Context Precision` / `Context Recall`** | ... | ... | ... |
 | **E2E 延迟 `P50 / P95 / TTFT P95`** | ... | ... | ... |
 | **SUT `TaskFail / Retry / Failover` & Token** | ... | ... | ... |
 

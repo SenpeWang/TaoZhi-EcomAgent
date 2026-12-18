@@ -175,7 +175,6 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
         case_id = str(item.get("case_id") or "")
         metrics = item.get("metrics") if isinstance(item.get("metrics"), dict) else {}
         recall8 = to_number(metrics.get("recall@8"))
-        precision8 = to_number(metrics.get("precision@8"))
         mrr = to_number(metrics.get("mrr"))
         ndcg8 = to_number(metrics.get("ndcg@8"))
         status = "passed" if (recall8 or 0.0) > 0 else "failed"
@@ -211,13 +210,13 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
                 "hard_failure": False,
                 "trace_id": None,
                 **_case_facets(definition, item, case_id, status=status),
-                "metric_scores": _numeric_scores(
-                    metrics, ("recall@8", "precision@8", "mrr", "ndcg@8")
-                ),
+                "metric_scores": _numeric_scores(metrics, ("recall@8", "mrr", "ndcg@8")),
                 "expected": item.get("expected_document_ids") or [],
                 "observed": {
                     "retrieved": retrieved,
-                    "metrics": metrics,
+                    "metrics": {
+                        k: v for k, v in metrics.items() if k in ("recall@8", "mrr", "ndcg@8")
+                    },
                     "timing": item.get("timing") or {},
                 },
                 "steps_complete": None,
@@ -226,7 +225,7 @@ def _rag_retrieval_rows(raw: dict, cases_index: dict) -> list[dict]:
                         "judge": "RetrievalKPI",
                         "dimension": "recall",
                         "status": status,
-                        "reason": f"recall@8={recall8} precision@8={precision8} mrr={mrr} ndcg@8={ndcg8}",
+                        "reason": f"recall@8={recall8} mrr={mrr} ndcg@8={ndcg8}",
                         "issues": [],
                     }
                 ],
@@ -263,7 +262,7 @@ def _rag_behavior_rows(raw: dict, cases_index: dict) -> list[dict]:
                 **_case_facets(definition, item, case_id, status=status),
                 "metric_scores": _numeric_scores(
                     item.get("ragas"),
-                    ("answer_relevance", "context_relevance", "faithfulness"),
+                    ("faithfulness", "answer_relevance", "context_precision", "context_recall"),
                 ),
                 "expected": [],
                 "observed": observed_payload,

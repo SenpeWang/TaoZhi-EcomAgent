@@ -1,7 +1,7 @@
 """基于 Ragas 框架的 RAG 生成质量评测适配器。
 
 输入标准四元组（question、contexts、answer、ground_truth），通过 ``ragas.evaluate``
-计算三项生成指标：``answer_relevance``、``context_relevance``、``faithfulness``。
+计算四项生成指标：``faithfulness``、``answer_relevance``、``context_precision``、``context_recall``。
 """
 
 from __future__ import annotations
@@ -21,8 +21,9 @@ from ragas import evaluate as ragas_evaluate
 from ragas.embeddings.base import LangchainEmbeddingsWrapper
 from ragas.llms.base import LangchainLLMWrapper
 from ragas.metrics._answer_relevance import ResponseRelevancy
+from ragas.metrics._context_precision import LLMContextPrecisionWithReference
+from ragas.metrics._context_recall import LLMContextRecall
 from ragas.metrics._faithfulness import Faithfulness
-from ragas.metrics._nv_metrics import ContextRelevance
 
 from taozhi.domain import observability as obs_metrics
 from taozhi.domain.interfaces.model_runtime import ModelEndpoint, get_model_runtime
@@ -30,15 +31,17 @@ from taozhi.infrastructure.ai.runtime import AiModelRuntime
 from taozhi.infrastructure.knowledge.embedding import encode_passages, encode_query
 
 RAGAS_METRIC_KEYS: tuple[str, ...] = (
-    "answer_relevance",
-    "context_relevance",
     "faithfulness",
+    "answer_relevance",
+    "context_precision",
+    "context_recall",
 )
 
 _RAGAS_OUTPUT_MAP: dict[str, str] = {
-    "answer_relevancy": "answer_relevance",
-    "nv_context_relevance": "context_relevance",
     "faithfulness": "faithfulness",
+    "answer_relevancy": "answer_relevance",
+    "llm_context_precision_with_reference": "context_precision",
+    "context_recall": "context_recall",
 }
 
 
@@ -133,11 +136,12 @@ def build_ragas_embeddings() -> LangchainEmbeddingsWrapper:
 
 
 def build_ragas_metrics() -> list[Any]:
-    """构造 Ragas 生成层三项标准指标实例（适配单生成通道约束 strictness=1）。"""
+    """构造 Ragas 生成层四项标准指标实例（适配单生成通道约束 strictness=1）。"""
     return [
-        ResponseRelevancy(strictness=1),
-        ContextRelevance(),
         Faithfulness(),
+        ResponseRelevancy(strictness=1),
+        LLMContextPrecisionWithReference(),
+        LLMContextRecall(),
     ]
 
 
@@ -307,7 +311,7 @@ def evaluate_with_ragas(
         evaluate_fn: 可选的评估函数替身（测试注入用，默认为 ``ragas.evaluate``）。
         llm: 可选 Ragas LLM 包装器（缺省时按当前配置自动构造）。
         embeddings: 可选 Ragas Embeddings 包装器（缺省时复用本地向量服务）。
-        metrics_list: 可选指标实例列表（缺省为 ResponseRelevancy/ContextRelevance/Faithfulness）。
+        metrics_list: 可选指标实例列表（缺省为 Faithfulness/ResponseRelevancy/LLMContextPrecisionWithReference/LLMContextRecall）。
 
     Returns:
         含 ``n``、``per_case`` 与 ``summary``（每项均带 mean 与 95% CI）的字典。

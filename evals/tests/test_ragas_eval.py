@@ -64,14 +64,16 @@ def test_evaluate_with_ragas_normalizes_columns_and_ignores_nan() -> None:
         return _StubResult(
             [
                 {
-                    "answer_relevancy": 0.9,
-                    "nv_context_relevance": 0.8,
                     "faithfulness": 0.95,
+                    "answer_relevancy": 0.9,
+                    "llm_context_precision_with_reference": 0.8,
+                    "context_recall": 0.88,
                 },
                 {
-                    "answer_relevancy": 0.7,
-                    "nv_context_relevance": float("nan"),
                     "faithfulness": 0.85,
+                    "answer_relevancy": 0.7,
+                    "llm_context_precision_with_reference": float("nan"),
+                    "context_recall": 0.72,
                 },
             ]
         )
@@ -95,24 +97,28 @@ def test_evaluate_with_ragas_normalizes_columns_and_ignores_nan() -> None:
     )
 
     assert set(captured["columns"]) == {"question", "contexts", "answer", "ground_truth"}
-    assert captured["metric_count"] == 3
+    assert captured["metric_count"] == 4
     assert out["n"] == 2
     assert out["per_case"][0] == {
-        "answer_relevance": 0.9,
-        "context_relevance": 0.8,
         "faithfulness": 0.95,
+        "answer_relevance": 0.9,
+        "context_precision": 0.8,
+        "context_recall": 0.88,
     }
-    assert out["per_case"][1]["answer_relevance"] == 0.7
-    assert out["per_case"][1]["context_relevance"] is None
     assert out["per_case"][1]["faithfulness"] == 0.85
+    assert out["per_case"][1]["answer_relevance"] == 0.7
+    assert out["per_case"][1]["context_precision"] is None
+    assert out["per_case"][1]["context_recall"] == 0.72
 
-    assert out["summary"]["answer_relevance"]["n"] == 2
-    assert out["summary"]["answer_relevance"]["mean"] == pytest.approx(0.8)
-    assert out["summary"]["context_relevance"]["n"] == 1
-    assert out["summary"]["context_relevance"]["mean"] == pytest.approx(0.8)
     assert out["summary"]["faithfulness"]["n"] == 2
     assert out["summary"]["faithfulness"]["mean"] == pytest.approx(0.9)
-    assert not math.isnan(out["summary"]["context_relevance"]["mean"])
+    assert out["summary"]["answer_relevance"]["n"] == 2
+    assert out["summary"]["answer_relevance"]["mean"] == pytest.approx(0.8)
+    assert out["summary"]["context_precision"]["n"] == 1
+    assert out["summary"]["context_precision"]["mean"] == pytest.approx(0.8)
+    assert out["summary"]["context_recall"]["n"] == 2
+    assert out["summary"]["context_recall"]["mean"] == pytest.approx(0.8)
+    assert not math.isnan(out["summary"]["context_precision"]["mean"])
 
 
 def test_build_ragas_metrics_passes_ragas_dataset_validation() -> None:
@@ -132,8 +138,8 @@ def test_build_ragas_metrics_passes_ragas_dataset_validation() -> None:
         ]
     )
     ragas_metrics = build_ragas_metrics()
-    assert len(ragas_metrics) == 3
-    assert ragas_metrics[0].strictness == 1
+    assert len(ragas_metrics) == 4
+    assert ragas_metrics[1].strictness == 1
     eval_ds = EvaluationDataset.from_list(convert_v1_to_v2_dataset(dataset).to_list())
     validate_required_columns(eval_ds, ragas_metrics)
     validate_supported_metrics(eval_ds, ragas_metrics)
@@ -193,7 +199,14 @@ def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> N
     class _StubResult:
         """模拟带评分列表的评估结果。"""
 
-        scores = [{"answer_relevancy": 0.9, "nv_context_relevance": 0.85, "faithfulness": 0.92}]
+        scores = [
+            {
+                "faithfulness": 0.92,
+                "answer_relevancy": 0.9,
+                "llm_context_precision_with_reference": 0.85,
+                "context_recall": 0.88,
+            }
+        ]
 
     def _stub_ragas_evaluate(
         *, dataset, metrics, llm=None, embeddings=None, callbacks=None, show_progress=False

@@ -138,7 +138,12 @@ def apply_behavior(results: dict, d: dict) -> None:
             "explanation": (d.get("why") or "")[:500],
         }
     )
-    for metric_key in ("answer_relevance", "context_relevance", "faithfulness"):
+    for metric_key in (
+        "faithfulness",
+        "answer_relevance",
+        "context_precision",
+        "context_recall",
+    ):
         val = ragas_scores.get(metric_key)
         if isinstance(val, (int, float)) and not isinstance(val, bool):
             fval = float(val)
@@ -390,9 +395,10 @@ def sync_report(
             "git": report.get("git"),
             "at": at,
             "report": report_path.name,
-            "ragas_answer_relevance": (ragas_meta.get("answer_relevance") or {}).get("mean"),
-            "ragas_context_relevance": (ragas_meta.get("context_relevance") or {}).get("mean"),
             "ragas_faithfulness": (ragas_meta.get("faithfulness") or {}).get("mean"),
+            "ragas_answer_relevance": (ragas_meta.get("answer_relevance") or {}).get("mean"),
+            "ragas_context_precision": (ragas_meta.get("context_precision") or {}).get("mean"),
+            "ragas_context_recall": (ragas_meta.get("context_recall") or {}).get("mean"),
         },
         timeout=HTTP_TIMEOUT,
     )

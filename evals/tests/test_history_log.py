@@ -24,7 +24,6 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
         "retrieval": {
             "n": 112,
             "recall@8": 0.888,
-            "precision@8": 0.425,
             "mrr": 0.828,
             "ndcg@8": 0.861,
             "latency": {"p50_s": 4.03, "p95_s": 15.77},
@@ -33,9 +32,10 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
         "behavior": {
             "n": 177,
             "ragas": {
-                "answer_relevance": {"mean": 0.904, "n": 177},
-                "context_relevance": {"mean": 0.875, "n": 177},
                 "faithfulness": {"mean": 0.924, "n": 177},
+                "answer_relevance": {"mean": 0.904, "n": 177},
+                "context_precision": {"mean": 0.875, "n": 177},
+                "context_recall": {"mean": 0.891, "n": 177},
             },
         },
         "six_metrics": {"sut_token_cost": {"total_tokens": 12345, "cost_usd": 0.0123}},
@@ -46,14 +46,16 @@ def test_append_rag_eval_record_preserves_existing_content(tmp_path: Path) -> No
     assert content.startswith(original)
     assert "Git `abc1234`" in content
     assert "编排与存储栈" in content
-    assert "Recall@8" in content and "Precision@8" in content and "nDCG@8" in content
-    assert "0.888" in content and "0.425" in content and "0.861" in content
+    assert "Recall@8" in content and "MRR" in content and "nDCG@8" in content
+    assert "Precision@8" not in content
+    assert "0.888" in content and "0.828" in content and "0.861" in content
     assert (
-        "Answer Relevance" in content
-        and "Context Relevance" in content
-        and "Faithfulness" in content
+        "Faithfulness" in content
+        and "Answer Relevance" in content
+        and "Context Precision" in content
+        and "Context Recall" in content
     )
-    assert "0.904" in content and "0.875" in content and "0.924" in content
+    assert "0.924" in content and "0.904" in content and "0.875" in content and "0.891" in content
 
 
 def test_append_agent_eval_record_accumulates_multiple_runs(tmp_path: Path) -> None:
@@ -108,7 +110,6 @@ def test_append_eval_records_are_idempotent(tmp_path: Path) -> None:
         "retrieval": {
             "n": 10,
             "recall@8": 0.9,
-            "precision@8": 0.4,
             "mrr": 0.85,
             "ndcg@8": 0.88,
             "latency": {"p50_s": 1.0, "p95_s": 2.0},

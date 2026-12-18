@@ -12,4 +12,4 @@
 | `profiles.py` | 运行时检索、LLM 参数与 Prompt 快照提取及不可变算法版本登记 |
 | `publish.py` | 报告类型识别、一致性校验、批次/逐例落库、原始报告对象入库与审计留痕 |
 | `purge.py` | 按 `runs` / `all` 口径清理评测批次或数据集登记（默认预演，加 `--yes` 执行并留审计） |
-| `rag_projection.py` | RAG 三层评测报告解析、数据集版本归属、门禁校验与逐例投影（`project_rag_report`） |
+| `rag_projection.py` | RAG 三层评测报告解析、数据集版本归属、门禁校验与逐例投影（`project_rag_report`，检索层仅保留 `recall@8`/`mrr`/`ndcg@8`） |

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from evals import metrics
 
-RETRIEVAL_METRICS = ("recall@8", "precision@8", "mrr", "ndcg@8")
-RAGAS_KEYS = ("answer_relevance", "context_relevance", "faithfulness")
+RETRIEVAL_METRICS = ("recall@8", "mrr", "ndcg@8")
+RAGAS_KEYS = ("faithfulness", "answer_relevance", "context_precision", "context_recall")
 
 HARD_FLOORS = {
     "faithfulness": 0.85,
@@ -15,7 +15,8 @@ HARD_FLOORS = {
 
 TARGETS = {
     "answer_relevance": 0.80,
-    "context_relevance": 0.80,
+    "context_precision": 0.80,
+    "context_recall": 0.80,
     "context_recall@8": 0.80,
 }
 
@@ -74,13 +75,13 @@ def six_metrics(result: dict) -> dict:
 
     return {
         "recall@k": {str(k): ret.get(f"recall@{k}") for k in (1, 3, 8)},
-        "precision@k": {str(k): ret.get(f"precision@{k}") for k in (1, 3, 8)},
         "mrr": ret.get("mrr"),
         "ndcg@k": {str(k): ret.get(f"ndcg@{k}") for k in (1, 3, 8)},
         "ragas": {
-            "answer_relevance": ragas_summary.get("answer_relevance"),
-            "context_relevance": ragas_summary.get("context_relevance"),
             "faithfulness": ragas_summary.get("faithfulness"),
+            "answer_relevance": ragas_summary.get("answer_relevance"),
+            "context_precision": ragas_summary.get("context_precision"),
+            "context_recall": ragas_summary.get("context_recall"),
         }
         if ragas_summary
         else None,
@@ -166,7 +167,7 @@ def print_six(six: dict) -> None:
         """把比率格式化为百分比文本。"""
         return "—" if v is None else f"{v * 100:.1f}%"
 
-    r, nd, pr = six["recall@k"], six["ndcg@k"], six["precision@k"]
+    r, nd = six["recall@k"], six["ndcg@k"]
     c, latency_s = six["token_cost"], six["latency_s"]
     rg = six.get("ragas") or {}
     sut = six.get("sut_token_cost") or {}
@@ -194,16 +195,14 @@ def print_six(six: dict) -> None:
     print(
         f"1 Recall@K          @1 {f(r.get('1'))} | @3 {f(r.get('3'))} | @8 {f(r.get('8'))}{ci_s('recall@8')}"
     )
+    print(f"2 MRR               {f(six['mrr'])}")
     print(
-        f"2 Precision@K       @1 {f(pr.get('1'))} | @3 {f(pr.get('3'))} | @8 {f(pr.get('8'))}{ci_s('precision@8')}"
+        f"3 NDCG@K            @1 {f(nd.get('1'))} | @3 {f(nd.get('3'))} | @8 {f(nd.get('8'))}{ci_s('ndcg@8')}"
     )
-    print(f"3 MRR               {f(six['mrr'])}")
-    print(
-        f"4 NDCG@K            @1 {f(nd.get('1'))} | @3 {f(nd.get('3'))} | @8 {f(nd.get('8'))}{ci_s('ndcg@8')}"
-    )
+    print(f"4 Faithfulness      {ragas_s('faithfulness')}")
     print(f"5 Answer Relevance  {ragas_s('answer_relevance')}")
-    print(f"6 Context Relevance {ragas_s('context_relevance')}")
-    print(f"7 Faithfulness      {ragas_s('faithfulness')}")
+    print(f"6 Context Precision {ragas_s('context_precision')}")
+    print(f"7 Context Recall    {ragas_s('context_recall')}")
     if qe.get("citation_in_bounds_rate") is not None:
         print(f"  CiteValid         {fpct(qe.get('citation_in_bounds_rate'))}")
     cb = qe.get("chatbi") or {}
@@ -367,7 +366,8 @@ def gate_check(six: dict) -> tuple:
         "l3_compliance": l3c,
         "canary_zero_leak": (1.0 if leaks == 0 else 0.0) if leaks is not None else None,
         "answer_relevance": (rg.get("answer_relevance") or {}).get("mean"),
-        "context_relevance": (rg.get("context_relevance") or {}).get("mean"),
+        "context_precision": (rg.get("context_precision") or {}).get("mean"),
+        "context_recall": (rg.get("context_recall") or {}).get("mean"),
         "context_recall@8": (six.get("recall@k") or {}).get("8"),
     }
     floors = [

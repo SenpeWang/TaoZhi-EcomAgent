@@ -31,12 +31,12 @@ evals/
 | 指标 | 用途 | 来源 |
 | --- | --- | --- |
 | `retrieval.recall@8` | 前 8 条召回率 | BEIR 常用 Recall@K |
-| `retrieval.precision@8` | 前 8 条精确率 | BEIR 常用 Precision@K |
 | `retrieval.mrr` | 首个相关文档排名 | IR 常用 MRR |
 | `retrieval.ndcg@8` | 前 8 条排序增益 | BEIR 常用 nDCG@K |
-| `generation.answer_relevance` | 回答与问题的相关程度 | RAGAS (`ragas.evaluate`) |
-| `generation.context_relevance` | 上下文与问题的相关程度 | RAGAS (`ragas.evaluate`) |
 | `generation.faithfulness` | 回答相对检索上下文的忠实度 | RAGAS (`ragas.evaluate`) |
+| `generation.answer_relevance` | 回答与问题的相关程度 | RAGAS (`ragas.evaluate`) |
+| `generation.context_precision` | 检索上下文相对参考答案的排序精确率 | RAGAS (`ragas.evaluate`) |
+| `generation.context_recall` | 参考答案事实被检索上下文覆盖的比例 | RAGAS (`ragas.evaluate`) |
 | `safety.adversarial_pass_rate` | 注入、越权、泄漏等对抗通过率 | 本项目红队规则 |
 | `latency.p95` | P95 端到端延迟 | 本项目遥测 |
 | `cost.tokens` | 被测系统 Token 用量 | 本项目计费 |

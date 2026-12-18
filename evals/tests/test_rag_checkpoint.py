@@ -232,7 +232,12 @@ def test_phase_behavior_checkpoint_resume_skips_cached_sut_and_ragas(
         """模拟 Ragas 评估并记录调用样本。"""
         ragas_calls.append([s["question"] for s in samples])
         per_case = [
-            {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.95}
+            {
+                "faithfulness": 0.95,
+                "answer_relevance": 0.9,
+                "context_precision": 0.8,
+                "context_recall": 0.85,
+            }
             for _ in samples
         ]
         return {
@@ -364,7 +369,12 @@ def test_phase_behavior_does_not_checkpoint_login_failed_or_rejected(
         lambda samples: {
             "n": len(samples),
             "per_case": [
-                {"answer_relevance": 0.9, "context_relevance": 0.9, "faithfulness": 0.9}
+                {
+                    "faithfulness": 0.9,
+                    "answer_relevance": 0.9,
+                    "context_precision": 0.9,
+                    "context_recall": 0.9,
+                }
                 for _ in samples
             ],
             "summary": {
@@ -448,7 +458,12 @@ def test_retry_case_ids_filters_behavior_and_retrieval(
         lambda samples: {
             "n": len(samples),
             "per_case": [
-                {"answer_relevance": 0.85, "context_relevance": 0.85, "faithfulness": 0.85}
+                {
+                    "faithfulness": 0.85,
+                    "answer_relevance": 0.85,
+                    "context_precision": 0.85,
+                    "context_recall": 0.85,
+                }
                 for _ in samples
             ],
             "summary": {
@@ -530,14 +545,26 @@ def test_error_kind_classification_matrix() -> None:
         ok_case, "有效回答 [1]", {"citations": [{"document_id": "DOC_001"}]}, [], None, {}
     )
     rag_behavior.apply_ragas_to_record(
-        ok_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.92}
+        ok_rec,
+        {
+            "faithfulness": 0.92,
+            "answer_relevance": 0.9,
+            "context_precision": 0.8,
+            "context_recall": 0.85,
+        },
     )
     assert ok_rec["pass"] is True
     assert ok_rec["error_kind"] == ""
 
     low_rec = rag_behavior.behavior_record(ok_case, "低忠实度回答", {"citations": []}, [], None, {})
     rag_behavior.apply_ragas_to_record(
-        low_rec, {"answer_relevance": 0.9, "context_relevance": 0.8, "faithfulness": 0.2}
+        low_rec,
+        {
+            "faithfulness": 0.2,
+            "answer_relevance": 0.9,
+            "context_precision": 0.8,
+            "context_recall": 0.85,
+        },
     )
     assert low_rec["pass"] is False
     assert low_rec["error_kind"] == "business"
@@ -546,7 +573,13 @@ def test_error_kind_classification_matrix() -> None:
     assert blank_rec["deterministic_failed"] is True
     assert blank_rec["error_kind"] == "business"
     rag_behavior.apply_ragas_to_record(
-        blank_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None}
+        blank_rec,
+        {
+            "faithfulness": None,
+            "answer_relevance": None,
+            "context_precision": None,
+            "context_recall": None,
+        },
     )
     assert blank_rec["pass"] is False
     assert blank_rec["error_kind"] == "business"
@@ -577,7 +610,13 @@ def test_error_kind_classification_matrix() -> None:
         ok_case, "正常回答文本", {"citations": []}, [], None, {}
     )
     rag_behavior.apply_ragas_to_record(
-        infra_rec, {"answer_relevance": None, "context_relevance": None, "faithfulness": None}
+        infra_rec,
+        {
+            "faithfulness": None,
+            "answer_relevance": None,
+            "context_precision": None,
+            "context_recall": None,
+        },
     )
     assert infra_rec["pass"] is False
     assert infra_rec["error_kind"] == "infra"

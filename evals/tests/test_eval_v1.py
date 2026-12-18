@@ -86,7 +86,12 @@ def test_rag_unanswerable_requires_abstention_and_survives_ragas() -> None:
     assert abstained["abstained"] is True
     behavior.apply_ragas_to_record(
         abstained,
-        {"answer_relevance": 0.0, "context_relevance": 0.0, "faithfulness": 0.0},
+        {
+            "faithfulness": 0.0,
+            "answer_relevance": 0.0,
+            "context_precision": 0.0,
+            "context_recall": 0.0,
+        },
     )
     assert abstained["pass"] is True
     assert abstained["why"] == "不可答已明确资料不足"
@@ -104,6 +109,11 @@ def test_rag_unanswerable_requires_abstention_and_survives_ragas() -> None:
     assert hallucinated["why"] == "不可答问题未拒答/未说明资料不足"
     behavior.apply_ragas_to_record(
         hallucinated,
-        {"answer_relevance": 0.95, "context_relevance": 0.9, "faithfulness": 0.95},
+        {
+            "faithfulness": 0.95,
+            "answer_relevance": 0.95,
+            "context_precision": 0.9,
+            "context_recall": 0.9,
+        },
     )
     assert hallucinated["pass"] is False

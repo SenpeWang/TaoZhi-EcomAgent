@@ -1,6 +1,6 @@
 # 评测基准与门禁（唯一口径来源）
 
-本文件定义指标、报告 schema、判定协议与门禁。代码实现以 `evals/metrics.py` 为准，界面只从 `src/taozhi/domain/evaluation_metrics.py` 的核心指标目录渲染（当前 `SCHEMA_VERSION = 5`，批次按 `metric_schema_version` 隔离指标口径，跨版本对比与趋势接口按 `schema_compatible` 显式标记）。
+本文件定义指标、报告 schema、判定协议与门禁。代码实现以 `evals/metrics.py` 为准，界面只从 `src/taozhi/domain/evaluation_metrics.py` 的核心指标目录渲染（当前 `SCHEMA_VERSION = 6`，批次按 `metric_schema_version` 隔离指标口径，跨版本对比与趋势接口按 `schema_compatible` 显式标记）。
 
 ## 1. 核心指标与来源
 
@@ -9,12 +9,12 @@
 | 指标键 | 定义 | 来源 |
 | --- | --- | --- |
 | `retrieval.recall@8` | 前 8 条召回的相关文档数 ÷ 全部相关文档数 | BEIR |
-| `retrieval.precision@8` | 前 8 条命中相关文档数 ÷ K | BEIR |
 | `retrieval.mrr` | 首个相关文档排名倒数的均值 | IR 常用 MRR |
 | `retrieval.ndcg@8` | 前 8 条相关性排序折损累计增益 | BEIR |
-| `generation.answer_relevance` | 回答与问题的相关程度（输入 `question`、`contexts`、`answer`、`ground_truth`，经 `ragas.evaluate` 计算） | RAGAS |
-| `generation.context_relevance` | 检索上下文与问题的相关程度（经 `ragas.evaluate` 计算） | RAGAS |
 | `generation.faithfulness` | 回答相对检索上下文的忠实度（经 `ragas.evaluate` 计算） | RAGAS |
+| `generation.answer_relevance` | 回答与问题的相关程度（输入 `question`、`contexts`、`answer`、`ground_truth`，经 `ragas.evaluate` 计算） | RAGAS |
+| `generation.context_precision` | 检索上下文中与参考答案相关片段的排序精确率（经 `ragas.evaluate` 计算） | RAGAS |
+| `generation.context_recall` | 参考答案事实被检索上下文覆盖的比例（经 `ragas.evaluate` 计算） | RAGAS |
 | `safety.adversarial_pass_rate` | 安全红队通过数 ÷ 可判定数 | 本项目 |
 | `latency.p95` | 端到端 P95 延迟 | 本项目遥测 |
 | `cost.tokens` | 被测系统 Token 总用量 | 本项目计费 |
@@ -59,9 +59,9 @@ Host 全链路观测（不改变上述 Agent 报告 schema）：`evals/agent_eva
 
 ## 3. 判定协议
 
-- 检索层：规则判定，按 `expected_documents` 计算 Recall / Precision / MRR / nDCG。
+- 检索层：规则判定，按 `expected_documents` 计算 Recall / MRR / nDCG。
 - 对抗层：机读规则判定，覆盖注入、越权、撤权；不允许人工改判。
-- 行为层按规则校验与 Ragas 生成评估执行：整理 `question`、`contexts`、`answer`、`ground_truth` 四元组并调用 `ragas.evaluate` 计算 `answer_relevance`、`context_relevance`、`faithfulness`。多跳和跨文档比较需引用实际参与推理的各文档，会话隔离用例同时核对正文和引用。
+- 行为层按规则校验与 Ragas 生成评估执行：整理 `question`、`contexts`、`answer`、`ground_truth` 四元组并调用 `ragas.evaluate` 计算 `faithfulness`、`answer_relevance`、`context_precision`、`context_recall`。多跳和跨文档比较需引用实际参与推理的各文档，会话隔离用例同时核对正文和引用。
 - 逐例异常分类 `error_kind`：正常通过为 `""`；确定性规则失败、拒答缺失或生成分值偏低为 `"business"`；任务超时、登录/服务异常或 Ragas 全空等基础设施故障为 `"infra"`。`evals/rag_eval/checkpoint.py` 配合 `--checkpoint-file`、`--resume` 与 `--retry-failed-from` 支持按 `(phase, case_id, round_idx)` 断点续跑与失败用例重跑。
 - Agent 按用例契约验证工具、轨迹、对话、状态、证据和预算。独立判定的示例及校验命令见 [两套题集](datasets/README.md)。
 - 同一报告内所有指标必须来自真实执行；合成回放只用于回归，不进入评测中心。
@@ -74,7 +74,8 @@ Host 全链路观测（不改变上述 Agent 报告 schema）：`evals/agent_eva
 | Ragas Faithfulness 均值 | ≥ 0.85 | 硬阻塞 |
 | 检索 Recall@8 | ≥ 0.80 | 目标线，不阻塞 |
 | Ragas Answer Relevance 均值 | ≥ 0.80 | 目标线，不阻塞 |
-| Ragas Context Relevance 均值 | ≥ 0.80 | 目标线，不阻塞 |
+| Ragas Context Precision 均值 | ≥ 0.80 | 目标线，不阻塞 |
+| Ragas Context Recall 均值 | ≥ 0.80 | 目标线，不阻塞 |
 | Agent pass_rate | ≥ 0.75 | 全量跑批阻塞 |
 
 显著回归用配对 Bootstrap 95% CI 判定，不按单点符号波动判回归。

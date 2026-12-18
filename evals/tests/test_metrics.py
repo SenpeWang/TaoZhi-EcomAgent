@@ -21,7 +21,6 @@ from metrics import (
     ndcg_at_k,
     paired_delta,
     pass_pow_k,
-    precision_at_k,
     recall_at_k,
     reciprocal_rank,
     retrieval_report,
@@ -31,12 +30,10 @@ from metrics import (
 )
 
 
-def test_precision_and_recall_are_not_the_same_number():
-    """验证精确率与召回率计算口径不同且分母正确。"""
+def test_recall_at_k_uses_total_relevant_as_denominator():
+    """验证召回率以全部相关文档数为分母且只统计前 k 条命中。"""
     ranked = ["相关X", "无关A", "相关Y", "无关B"]
     relevant = {"相关X", "相关Y", "相关Z"}
-    assert precision_at_k(ranked, relevant, 2) == pytest.approx(0.5)
-    assert precision_at_k(["相关X"], relevant, 8) == pytest.approx(1 / 8)
     assert recall_at_k(ranked, relevant, 2) == pytest.approx(1 / 3)
     assert recall_at_k(ranked, relevant, 4) == pytest.approx(2 / 3)
 
@@ -89,7 +86,7 @@ def test_summarize_ci_brackets_mean_and_shrinks_with_sample_size():
 
 
 def test_retrieval_report_aggregates_all_ks():
-    """验证检索报告汇总 recall、precision、ndcg 与平均倒数排名，且不再生成 hit@k。"""
+    """验证检索报告汇总 recall、ndcg 与平均倒数排名，且不再生成 hit@k 与 precision@k。"""
     cases = [
         (["相关X", "无关"], {"相关X"}),
         (["无关", "相关Y"], {"相关Y"}),
@@ -99,16 +96,16 @@ def test_retrieval_report_aggregates_all_ks():
     assert report["n"] == 3
     assert "hit@1" not in report["per_k"]
     assert "hit@3" not in report["per_k"]
+    assert "precision@1" not in report["per_k"]
+    assert "precision@3" not in report["per_k"]
     assert report["per_k"]["recall@1"]["mean"] == pytest.approx(1 / 3)
     assert report["per_k"]["recall@3"]["mean"] == pytest.approx(2 / 3)
-    assert report["per_k"]["precision@1"]["mean"] == pytest.approx(1 / 3)
-    assert report["per_k"]["precision@3"]["mean"] == pytest.approx(2 / 9)
     assert report["per_k"]["ndcg@3"]["mean"] > 0.0
     assert report["mrr"]["mean"] == pytest.approx((1.0 + 0.5 + 0.0) / 3)
     flat = flat_means(report)
     assert "hit@1" not in flat
+    assert "precision@1" not in flat
     assert flat["recall@1"] == pytest.approx(1 / 3)
-    assert flat["precision@1"] == pytest.approx(1 / 3)
     assert flat["mrr"] == pytest.approx(0.5)
 
 

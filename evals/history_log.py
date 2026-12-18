@@ -168,9 +168,9 @@ def append_rag_eval_record(
     if ret:
         lat = ret.get("latency") or {}
         lines.append(
-            f"| **检索层 (`n={ret.get('n', '-')}`)** | `Recall@8` · `Precision@8` · `MRR` · `nDCG@8` | "
-            f"`{_fmt_num(ret.get('recall@8'))}` · `{_fmt_num(ret.get('precision@8'))}` · "
-            f"`{_fmt_num(ret.get('mrr'))}` · `{_fmt_num(ret.get('ndcg@8'))}` "
+            f"| **检索层 (`n={ret.get('n', '-')}`)** | `Recall@8` · `MRR` · `nDCG@8` | "
+            f"`{_fmt_num(ret.get('recall@8'))}` · `{_fmt_num(ret.get('mrr'))}` · "
+            f"`{_fmt_num(ret.get('ndcg@8'))}` "
             f"(`p50={_fmt_num(lat.get('p50_s'), 2)}s`, `p95={_fmt_num(lat.get('p95_s'), 2)}s`) |"
         )
     if adv:
@@ -181,12 +181,15 @@ def append_rag_eval_record(
         )
     if beh:
         ragas = beh.get("ragas") or {}
-        ans_rel = (ragas.get("answer_relevance") or {}).get("mean")
-        ctx_rel = (ragas.get("context_relevance") or {}).get("mean")
         faith = (ragas.get("faithfulness") or {}).get("mean")
+        ans_rel = (ragas.get("answer_relevance") or {}).get("mean")
+        ctx_prec = (ragas.get("context_precision") or {}).get("mean")
+        ctx_rec = (ragas.get("context_recall") or {}).get("mean")
         lines.append(
-            f"| **行为层 (`n={beh.get('n', '-')}`)** | `Answer Relevance` · `Context Relevance` · `Faithfulness` | "
-            f"`{_fmt_num(ans_rel)}` · `{_fmt_num(ctx_rel)}` · `{_fmt_num(faith)}` |"
+            f"| **行为层 (`n={beh.get('n', '-')}`)** | "
+            "`Faithfulness` · `Answer Relevance` · `Context Precision` · `Context Recall` | "
+            f"`{_fmt_num(faith)}` · `{_fmt_num(ans_rel)}` · "
+            f"`{_fmt_num(ctx_prec)}` · `{_fmt_num(ctx_rec)}` |"
         )
     sut_cost = (six.get("sut_token_cost") or {}) if isinstance(six, dict) else {}
     if sut_cost:
