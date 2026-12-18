@@ -18,6 +18,9 @@ services:
   embedding:
     ports: !reset []
 
+  parser:
+    ports: !reset []
+
   migrate:
     network_mode: !reset null
     networks:
@@ -55,6 +58,7 @@ services:
       ECOM_KAFKA_BROKERS: kafka:9092
       ECOM_ES_URL: http://elasticsearch:9200
       ECOM_EMBED_SERVICE_URL: http://embedding:18555
+      ECOM_PARSER_SERVICE_URL: http://parser:18560
       HTTP_PROXY: ""
       HTTPS_PROXY: ""
       NO_PROXY: ""
@@ -69,6 +73,7 @@ services:
       ECOM_KAFKA_BROKERS: kafka:9092
       ECOM_ES_URL: http://elasticsearch:9200
       ECOM_EMBED_SERVICE_URL: http://embedding:18555
+      ECOM_PARSER_SERVICE_URL: http://parser:18560
       HTTP_PROXY: ""
       HTTPS_PROXY: ""
       NO_PROXY: ""

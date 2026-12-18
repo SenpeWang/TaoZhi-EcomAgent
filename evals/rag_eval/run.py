@@ -12,6 +12,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 for _entry in (str(ROOT / "src"), str(ROOT)):
@@ -34,9 +35,14 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--repeat", type=int, default=1, help="多轮重复次数，>1 时计算稳定性 pass^k")
     ap.add_argument(
         "--concurrency",
+        default="auto",
+        help="HTTP 用例并发度：auto 启用 1/2/4/8 自适应退避升降档，或指定正整数固定并发",
+    )
+    ap.add_argument(
+        "--max-concurrency",
         type=int,
-        default=1,
-        help="HTTP 用例并发数，>1 时测试并发吞吐 QPS 与 p95 退化",
+        default=8,
+        help="自适应并发上限（按 2 的幂阶梯探测，默认 8）",
     )
     ap.add_argument(
         "--corpus-scope",
@@ -84,6 +90,21 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _resolve_concurrency(raw: Any, max_concurrency: int) -> tuple[bool, int, int]:
+    """解析并发模式与上限：``auto`` 走自适应阶梯，正整数走固定并发。"""
+    cap = max(1, int(max_concurrency or 8))
+    text = str(raw if raw is not None else "auto").strip().lower()
+    if text in {"", "auto"}:
+        return True, min(2, cap), cap
+    try:
+        fixed = int(text)
+    except ValueError as exc:
+        raise SystemExit(f"无效的 --concurrency 参数：{raw!r}（仅支持 auto 或正整数）") from exc
+    if fixed < 1:
+        raise SystemExit(f"无效的 --concurrency 参数：{raw!r}（必须 >= 1）")
+    return False, fixed, max(fixed, cap)
+
+
 def _judges_sha256() -> str:
     """计算 RAG 评测运行器、判定与指标实现文件摘要。"""
     files = (
@@ -119,12 +140,17 @@ def main(argv: list[str] | None = None) -> None:
         args.progress_jsonl.write_text("", encoding="utf-8")
         os.environ["ECOM_EVAL_PROGRESS_FILE"] = str(args.progress_jsonl)
 
+    adaptive_conc, initial_conc, max_conc = _resolve_concurrency(
+        args.concurrency, args.max_concurrency
+    )
     cfg = client.build_eval_config(
         dataset_version=args.dataset_version,
         progress_file=os.environ.get("ECOM_EVAL_PROGRESS_FILE") or "",
         only_cats={x.strip() for x in (args.only or "").split(",") if x.strip()},
         repeat_count=args.repeat,
-        concurrency=args.concurrency,
+        concurrency=initial_conc,
+        adaptive_concurrency=adaptive_conc,
+        max_concurrency=max_conc,
         corpus_scope=args.corpus_scope,
         api_base_url=args.api_url,
         sla_simple_s=args.sla_simple_s,
@@ -159,6 +185,8 @@ def main(argv: list[str] | None = None) -> None:
         "config": {
             "repeat": cfg.repeat_count,
             "concurrency": cfg.concurrency,
+            "concurrency_mode": "adaptive" if cfg.adaptive_concurrency else "fixed",
+            "max_concurrency": cfg.max_concurrency,
             "corpus_scope": cfg.corpus_scope,
         },
     }

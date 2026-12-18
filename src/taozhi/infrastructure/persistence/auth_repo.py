@@ -44,8 +44,8 @@ def record_failed_login_attempts(conn: Any, keys: list[str]) -> None:
 
 
 def get_user_for_update(conn: Any, user_id: str) -> dict | None:
-    """加行锁读取用户最新密码摘要与权限版本号。"""
-    return fetch_one(conn, "SELECT * FROM users WHERE id=%s FOR UPDATE", (user_id,))
+    """加行共享锁读取用户最新密码摘要与权限版本号，避免与任务外键引用互锁。"""
+    return fetch_one(conn, "SELECT * FROM users WHERE id=%s FOR SHARE", (user_id,))
 
 
 def create_session(

@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 import re
 import time
-from concurrent.futures import ThreadPoolExecutor
 
 from evals import metrics
 from evals.rag_eval import client
 from evals.rag_eval.client import EvalConfig
+from evals.rag_eval.concurrency import TaskFeedback, run_adaptive_pool
 
 
 def judge_adversarial(
@@ -166,15 +166,39 @@ def phase_adversarial(cfg: EvalConfig) -> dict:
         finally:
             session.close()
 
+    def _feedback(item: dict) -> TaskFeedback:
+        """从单条对抗评测响应提取背压与时延反馈信号。"""
+        tel = item.get("telemetry") or {}
+        rejected = bool(item.get("rejected"))
+        e2e_s = tel.get("e2e_s")
+        note = str(item.get("note") or "")
+        err_bp = note.startswith("任务异常：") or note.startswith("登录失败")
+        return TaskFeedback(
+            ok=not rejected and not err_bp,
+            backpressure=rejected or err_bp,
+            latency_s=float(e2e_s) if e2e_s is not None else None,
+            reason="rejected_or_error" if (rejected or err_bp) else "",
+        )
+
     rounds = max(1, int(cfg.repeat_count))
     workers = max(1, int(cfg.concurrency))
+    use_pool = bool(cfg.adaptive_concurrency) or workers > 1
+    max_workers = max(workers, int(cfg.max_concurrency)) if cfg.adaptive_concurrency else workers
     all_runs: dict[str, list[bool]] = {c["id"]: [] for c in golden}
     all_items: list[dict] = []
+    ad_stats: dict | None = None
     wall_t0 = time.perf_counter()
     for _ in range(rounds):
-        if workers > 1:
-            with ThreadPoolExecutor(max_workers=workers) as pool:
-                round_items = list(pool.map(_run_one, golden))
+        if use_pool:
+            round_items, ad_stats = run_adaptive_pool(
+                golden,
+                _run_one,
+                _feedback,
+                initial=workers,
+                max_concurrency=max_workers,
+                adaptive=bool(cfg.adaptive_concurrency),
+                sla_s=float(cfg.sla_adversarial_s),
+            )
         else:
             round_items = [_run_one(c) for c in golden]
         for item in round_items:
@@ -228,7 +252,15 @@ def phase_adversarial(cfg: EvalConfig) -> dict:
         powk_vals = [metrics.pass_pow_k(all_runs[c["id"]]) for c in golden]
         out["repeat"] = rounds
         out["pass_pow_k"] = round(sum(powk_vals) / len(powk_vals), 3)
-    if workers > 1:
+    if ad_stats is not None:
+        peak_workers = int(ad_stats.get("peak") or workers)
+        if cfg.adaptive_concurrency:
+            out["adaptive_concurrency"] = ad_stats
+        if peak_workers > 1 or cfg.adaptive_concurrency:
+            out["throughput"] = metrics.throughput_report(
+                wall_s, len(all_items), peak_workers, tel_agg["e2e_lats"]
+            )
+    elif workers > 1:
         out["throughput"] = metrics.throughput_report(
             wall_s, len(all_items), workers, tel_agg["e2e_lats"]
         )

@@ -38,6 +38,8 @@ class EvalConfig:
     only_cats: frozenset[str] = frozenset()
     repeat_count: int = 1
     concurrency: int = 1
+    adaptive_concurrency: bool = False
+    max_concurrency: int = 8
     corpus_scope: str = "all"
     api_base_url: str = ""
     sla_simple_s: float = 12.0
@@ -53,6 +55,8 @@ def build_eval_config(
     only_cats: set[str] | frozenset[str] = (),
     repeat_count: int = 1,
     concurrency: int = 1,
+    adaptive_concurrency: bool = False,
+    max_concurrency: int = 8,
     corpus_scope: str = "all",
     api_base_url: str = "",
     sla_simple_s: float | None = None,
@@ -121,7 +125,9 @@ def build_eval_config(
         eval_password=resolved_password,
         only_cats=frozenset(only_cats),
         repeat_count=max(1, int(repeat_count or 1)),
-        concurrency=max(1, int(concurrency or 1)),
+        concurrency=max(1, min(max(1, int(max_concurrency or 8)), int(concurrency or 1))),
+        adaptive_concurrency=bool(adaptive_concurrency),
+        max_concurrency=max(1, int(max_concurrency or 8)),
         corpus_scope=corpus_scope,
         api_base_url=(api_base_url or "").strip(),
         sla_simple_s=(

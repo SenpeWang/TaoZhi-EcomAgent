@@ -20,6 +20,8 @@ x-app-common: &app-common
     ECOM_ES_ENABLED: ${ECOM_ES_ENABLED:-true}
     ECOM_ES_URL: http://127.0.0.1:19200
     ECOM_EMBED_SERVICE_URL: http://127.0.0.1:18555
+    ECOM_PARSER_SERVICE_URL: http://127.0.0.1:18560
+    ECOM_WORKER_CONCURRENCY: ${ECOM_WORKER_CONCURRENCY:-8}
     ECOM_RUNTIME_DIR: /app/data/runtime
     HTTP_PROXY: ${DOCKER_HTTP_PROXY:-http://127.0.0.1:7890}
     HTTPS_PROXY: ${DOCKER_HTTPS_PROXY:-http://127.0.0.1:7890}
@@ -186,6 +188,12 @@ services:
       EMBED_HOST: 0.0.0.0
       EMBED_PORT: 18555
       EMBED_DEVICE: ${EMBED_DEVICE:-cpu}
+      EMBED_GPU_BOOT_GRACE_SECONDS: ${EMBED_GPU_BOOT_GRACE_SECONDS:-180}
+      EMBED_WEIGHT_DTYPE: ${EMBED_WEIGHT_DTYPE:-auto}
+      EMBED_RERANK_BATCH_SIZE: ${EMBED_RERANK_BATCH_SIZE:-8}
+      EMBED_EMPTY_CACHE_AFTER_REQUEST: ${EMBED_EMPTY_CACHE_AFTER_REQUEST:-true}
+      EMBED_CACHE_FLUSH_MB: ${EMBED_CACHE_FLUSH_MB:-2048}
+      EMBED_IDLE_UNLOAD_SECONDS: ${EMBED_IDLE_UNLOAD_SECONDS:-120}
       EMBED_MODEL_PATH: /models/bge-small-zh-v1.5
       RERANK_MODEL_PATH: /models/bge-reranker-v2-m3
     ports:
@@ -194,6 +202,50 @@ services:
       - ${ECOM_MODELS_DIR:-../models}:/models:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18555/health | grep -q '\"ok\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 300s
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    logging: *default-logging
+    networks:
+      - ecom-net
+
+  parser:
+    image: taozhi-ecomagent/parser:latest
+    mem_limit: ${ECOM_PARSER_MEM_LIMIT:-6144m}
+    stop_grace_period: 30s
+    cap_drop:
+      - ALL
+    pids_limit: 256
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,size=1024m
+    build:
+      context: .
+      target: parser
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-}
+        APT_MIRROR: ${APT_MIRROR:-}
+      network: host
+    environment:
+      PARSER_HOST: 0.0.0.0
+      PARSER_PORT: 18560
+      PARSER_DEVICE: ${PARSER_DEVICE:-cpu}
+      PARSER_IDLE_UNLOAD_SECONDS: ${PARSER_IDLE_UNLOAD_SECONDS:-60}
+      PARSER_GPU_BOOT_GRACE_SECONDS: ${PARSER_GPU_BOOT_GRACE_SECONDS:-180}
+      PARSER_MAX_PAGES: ${PARSER_MAX_PAGES:-200}
+      MINERU_MODEL_SOURCE: ${MINERU_MODEL_SOURCE:-modelscope}
+      ECOM_PARSER_BACKEND: ${ECOM_PARSER_BACKEND:-pipeline}
+      ECOM_PARSER_TIMEOUT: ${ECOM_PARSER_TIMEOUT:-300}
+    ports:
+      - "127.0.0.1:18560:18560"
+    volumes:
+      - mineru_models:/home/appuser/.cache
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18560/health | grep -q '\"ok\"'"]
       interval: 10s
       timeout: 5s
       retries: 18
@@ -264,6 +316,8 @@ services:
         condition: service_healthy
       embedding:
         condition: service_healthy
+      parser:
+        condition: service_healthy
 
   worker:
     <<: *app-common
@@ -293,12 +347,15 @@ services:
         condition: service_healthy
       embedding:
         condition: service_healthy
+      parser:
+        condition: service_healthy
 
 volumes:
   pg_data:
   minio_data:
   kafka_data:
   es_data:
+  mineru_models:
 
 networks:
   ecom-net:

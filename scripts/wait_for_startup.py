@@ -97,6 +97,14 @@ def _probe_embedding(cfg) -> None:
         raise NotReady("向量服务未就绪（健康接口未返回 ok）")
 
 
+def _probe_parser(cfg) -> None:
+    """探测 MinerU 文档解析服务健康接口。"""
+    from taozhi.infrastructure.knowledge import ingest
+
+    if not ingest.parser_available(cfg):
+        raise NotReady("解析服务未就绪（健康接口未返回 ok）")
+
+
 def build_dependencies(cfg) -> list[Dependency]:
     """按配置开关组装依赖探测列表，顺序与 compose 的启动依赖一致。"""
     dependencies: list[Dependency] = [("数据库", lambda: _probe_database(cfg))]
@@ -107,6 +115,7 @@ def build_dependencies(cfg) -> list[Dependency]:
     if cfg.es_enabled:
         dependencies.append(("Elasticsearch", lambda: _probe_elasticsearch(cfg)))
     dependencies.append(("向量服务", lambda: _probe_embedding(cfg)))
+    dependencies.append(("解析服务", lambda: _probe_parser(cfg)))
     return dependencies
 
 

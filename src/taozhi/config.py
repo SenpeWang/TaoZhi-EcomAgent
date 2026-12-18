@@ -151,7 +151,15 @@ class Settings(BaseSettings):
     amazon_search_url: str = Field(default="", alias="ECOM_AMAZON_SEARCH_URL")
     amazon_search_key: str = Field(default="", alias="ECOM_AMAZON_SEARCH_KEY")
     fx_api_url: str = Field(default="", alias="ECOM_FX_API_URL")
-    ocr_enabled: bool = Field(default=True, alias="ECOM_OCR_ENABLED")
+    parser_service_url: str = Field(
+        default="http://127.0.0.1:18560", alias="ECOM_PARSER_SERVICE_URL"
+    )
+    parser_timeout: float = Field(default=300.0, gt=0.0, le=3600.0, alias="ECOM_PARSER_TIMEOUT")
+    parser_backend: str = Field(default="pipeline", alias="ECOM_PARSER_BACKEND")
+    parser_lang: str = Field(default="ch", alias="ECOM_PARSER_LANG")
+    parser_formula_enable: bool = Field(default=True, alias="ECOM_PARSER_FORMULA_ENABLE")
+    parser_table_enable: bool = Field(default=True, alias="ECOM_PARSER_TABLE_ENABLE")
+    worker_concurrency: int = Field(default=8, ge=1, le=32, alias="ECOM_WORKER_CONCURRENCY")
     memory_dir: str = Field(default="", alias="ECOM_MEMORY_DIR")
     tracing_enabled: bool = Field(default=True, alias="TAOZHI_TRACING")
     llm_price_fast_in_1k: float = Field(default=0.002, alias="ECOM_LLM_PRICE_FAST_IN_1K")
@@ -233,6 +241,12 @@ class Config:
     max_model_calls: int = 6
     max_pending: int = 50
     embed_service_url: str = "http://127.0.0.1:18555"
+    parser_service_url: str = "http://127.0.0.1:18560"
+    parser_timeout: float = 300.0
+    parser_backend: str = "pipeline"
+    parser_lang: str = "ch"
+    parser_formula_enable: bool = True
+    parser_table_enable: bool = True
     hyde_enabled: bool = True
     minio_enabled: bool = False
     minio_endpoint: str = "127.0.0.1:19000"
@@ -275,6 +289,7 @@ class Config:
     semantic_cache_ttl: int = 3600
     semantic_cache_max_entries: int = 10000
     specialist_concurrency: int = 2
+    worker_concurrency: int = 8
     api_base_url: str = "http://127.0.0.1:18080"
     quick_login: bool = False
     quick_login_passwords: bool = False
@@ -358,6 +373,12 @@ def load_config() -> Config:
         max_model_calls=int(values.get("ECOM_MAX_MODEL_CALLS", "6")),
         max_pending=int(values.get("ECOM_MAX_PENDING", "50")),
         embed_service_url=values.get("ECOM_EMBED_SERVICE_URL", "http://127.0.0.1:18555"),
+        parser_service_url=values.get("ECOM_PARSER_SERVICE_URL", "http://127.0.0.1:18560").strip(),
+        parser_timeout=float(values.get("ECOM_PARSER_TIMEOUT", "300")),
+        parser_backend=values.get("ECOM_PARSER_BACKEND", "pipeline").strip() or "pipeline",
+        parser_lang=values.get("ECOM_PARSER_LANG", "ch").strip() or "ch",
+        parser_formula_enable=_parse_bool(values.get("ECOM_PARSER_FORMULA_ENABLE"), True),
+        parser_table_enable=_parse_bool(values.get("ECOM_PARSER_TABLE_ENABLE"), True),
         hyde_enabled=_parse_bool(values.get("ECOM_HYDE_ENABLED"), True),
         minio_enabled=_parse_bool(values.get("ECOM_MINIO_ENABLED"), False),
         minio_endpoint=minio_ep,
@@ -401,6 +422,7 @@ def load_config() -> Config:
         semantic_cache_ttl=int(values.get("ECOM_SEMANTIC_CACHE_TTL", "3600")),
         semantic_cache_max_entries=int(values.get("ECOM_SEMANTIC_CACHE_MAX_ENTRIES", "10000")),
         specialist_concurrency=int(values.get("ECOM_SPECIALIST_CONCURRENCY", "2")),
+        worker_concurrency=max(1, int(values.get("ECOM_WORKER_CONCURRENCY", "8"))),
         api_base_url=values.get("ECOM_API_BASE_URL", "http://127.0.0.1:18080"),
         quick_login=_parse_bool(values.get("ECOM_QUICK_LOGIN"), False),
         quick_login_passwords=_parse_bool(values.get("ECOM_QUICK_LOGIN_PASSWORDS"), False),

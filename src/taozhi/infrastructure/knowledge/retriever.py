@@ -373,8 +373,16 @@ def _split_section_prefix(text: str) -> tuple[str, str]:
     return matched.group(1).strip(), text[matched.end() :]
 
 
-def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_chars: int) -> str:
-    """按同章节边界拼合相邻切片上下文，去除重叠段落/重叠句并控制总长度。"""
+def _merge_neighbor_context(
+    raw_text: str,
+    prev_txt: str,
+    next_txt: str,
+    max_chars: int,
+    *,
+    allow_prev_cross_section: bool = False,
+    allow_next_cross_section: bool = False,
+) -> str:
+    """按同章节或同物理页边界拼合相邻切片上下文，去除重叠段落/重叠句并控制总长度。"""
     curr_sec, curr_body = _split_section_prefix(raw_text)
     curr_first = curr_body.strip().splitlines()[0].strip() if curr_body.strip() else ""
     curr_last = curr_body.strip().splitlines()[-1].strip() if curr_body.strip() else ""
@@ -384,7 +392,7 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
     parts: list[str] = []
     if prev_txt:
         prev_sec, prev_body = _split_section_prefix(prev_txt)
-        same_section = not curr_sec or prev_sec == curr_sec
+        same_section = allow_prev_cross_section or not curr_sec or prev_sec == curr_sec
         if same_section and prev_body.strip() and prev_body.strip() not in raw_text:
             lines = [
                 ln for ln in prev_body.splitlines() if ln.strip() and ln.strip() not in raw_text
@@ -400,7 +408,7 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
     parts.append(raw_text)
     if next_txt and budget_left >= 40:
         next_sec, next_body = _split_section_prefix(next_txt)
-        same_section = not next_sec or curr_sec == next_sec
+        same_section = allow_next_cross_section or not next_sec or curr_sec == next_sec
         if same_section and next_body.strip() and next_body.strip() not in raw_text:
             lines = [
                 ln for ln in next_body.splitlines() if ln.strip() and ln.strip() not in raw_text
@@ -417,8 +425,8 @@ def _merge_neighbor_context(raw_text: str, prev_txt: str, next_txt: str, max_cha
 
 def _neighbor_context_map(
     conn: Any, tenant_id: str, selected_chunks: list[dict]
-) -> dict[str, tuple[str, str]]:
-    """为高分命中切片读取同文档同版本相邻序号（ordinal ± 1）片段，用于上下文补全。"""
+) -> dict[str, tuple[str, str, bool, bool]]:
+    """为高分命中切片读取同文档同版本相邻序号（ordinal ± 1）片段及同页标记。"""
     if conn is None or not selected_chunks:
         return {}
     targets: dict[tuple[str, int], set[int]] = {}
@@ -432,16 +440,17 @@ def _neighbor_context_map(
         if ordinal > 0:
             bucket.add(ordinal - 1)
         bucket.add(ordinal + 1)
+        bucket.add(ordinal + 2)
     if not targets:
         return {}
-    by_coord: dict[tuple[str, int, int], str] = {}
+    by_coord: dict[tuple[str, int, int], tuple[str, int]] = {}
     doc_ids = list({doc_id for doc_id, _ in targets})
     ordinals = sorted({ord_val for s in targets.values() for ord_val in s})
     try:
         with conn.transaction():
             rows = fetch_all(
                 conn,
-                "SELECT document_id,version,ordinal,text FROM chunks "
+                "SELECT document_id,version,ordinal,page,text FROM chunks "
                 "WHERE tenant_id=%s AND document_id=ANY(%s) AND ordinal=ANY(%s)",
                 (tenant_id, doc_ids, ordinals),
             )
@@ -455,21 +464,35 @@ def _neighbor_context_map(
             coord = (str(row.get("document_id")), ver, ord_val)
             if coord in by_coord or not row.get("text"):
                 continue
-            by_coord[coord] = str(row["text"])
+            by_coord[coord] = (str(row["text"]), int(row.get("page") or 0))
     except Exception as exc:
         record_diagnostic("retrieval.search", "skipped", exc)
         return {}
-    out: dict[str, tuple[str, str]] = {}
+    out: dict[str, tuple[str, str, bool, bool]] = {}
     for c in selected_chunks:
         ordinal = c.get("ordinal")
         if not isinstance(ordinal, int):
             continue
         doc_id = str(c["document_id"])
         version = int(c["version"])
-        prev_txt = by_coord.get((doc_id, version, ordinal - 1), "") if ordinal > 0 else ""
-        next_txt = by_coord.get((doc_id, version, ordinal + 1), "")
+        curr_page = int(c.get("page") or 0)
+        prev_txt, prev_page = (
+            by_coord.get((doc_id, version, ordinal - 1), ("", 0)) if ordinal > 0 else ("", 0)
+        )
+        next_txt, next_page = by_coord.get((doc_id, version, ordinal + 1), ("", 0))
+        next2_txt, next2_page = by_coord.get((doc_id, version, ordinal + 2), ("", 0))
+        if curr_page > 0 and next_page == curr_page and next2_page == curr_page and next2_txt:
+            _, next2_body = _split_section_prefix(next2_txt)
+            next2_clean = next2_body.strip()
+            if next2_clean and next2_clean not in next_txt:
+                next_txt = f"{next_txt}\n\n{next2_clean}" if next_txt else next2_clean
         if prev_txt or next_txt:
-            out[str(c["id"])] = (prev_txt, next_txt)
+            out[str(c["id"])] = (
+                prev_txt,
+                next_txt,
+                bool(curr_page > 0 and prev_page == curr_page),
+                bool(curr_page > 0 and next_page == curr_page),
+            )
     return out
 
 
@@ -546,9 +569,18 @@ def _finalize(
     for c, score, fused_score in picked:
         d = allowed[c["document_id"]]
         raw_text = c["text"]
-        prev_txt, next_txt = neighbor_map.get(str(c["id"]), ("", ""))
+        prev_txt, next_txt, prev_same_page, next_same_page = neighbor_map.get(
+            str(c["id"]), ("", "", False, False)
+        )
         if prev_txt or next_txt:
-            raw_text = _merge_neighbor_context(raw_text, prev_txt, next_txt, cfg.quote_max_chars)
+            raw_text = _merge_neighbor_context(
+                raw_text,
+                prev_txt,
+                next_txt,
+                cfg.quote_max_chars,
+                allow_prev_cross_section=prev_same_page,
+                allow_next_cross_section=next_same_page,
+            )
         text = raw_text if p.superuser else redact(raw_text)
         truncated = len(text) > cfg.quote_max_chars
         if truncated:

@@ -192,7 +192,7 @@ def create_job(
             if existing["fingerprint"] != fingerprint:
                 raise Denied("重复提交标识对应不同内容", "IDEMPOTENCY_CONFLICT", 409)
             return existing
-    conn.execute("SELECT id FROM tenants WHERE id=%s FOR UPDATE", (p.tenant_id,))
+    conn.execute("SELECT id FROM tenants WHERE id=%s FOR NO KEY UPDATE", (p.tenant_id,))
     if key:
         existing = fetch_one(
             conn,

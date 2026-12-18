@@ -63,6 +63,7 @@ def test_healthcheck_startup_grace_covers_recovery_windows() -> None:
         "kafka": "120s",
         "elasticsearch": "180s",
         "embedding": "300s",
+        "parser": "300s",
         "api": "600s",
         "worker": "600s",
     }
@@ -76,6 +77,7 @@ def test_restart_policy_keeps_single_container_self_healing() -> None:
         "kafka": "unless-stopped",
         "elasticsearch": "unless-stopped",
         "embedding": "unless-stopped",
+        "parser": "unless-stopped",
         "migrate": "no",
         "api": "unless-stopped",
         "worker": "unless-stopped",
@@ -87,7 +89,7 @@ def test_compose_up_keeps_migration_and_middleware_conditions() -> None:
     for name in ("api", "worker"):
         depends = SERVICES[name]["depends_on"]
         assert depends["migrate"]["condition"] == "service_completed_successfully"
-        for middleware in ("minio", "kafka", "elasticsearch", "embedding"):
+        for middleware in ("minio", "kafka", "elasticsearch", "embedding", "parser"):
             assert depends[middleware]["condition"] == "service_healthy"
 
 
@@ -114,6 +116,7 @@ def test_production_hardening_limits_and_security_options() -> None:
     """校验单一镜像构建、全容器日志轮转、内存限制、安全选项与容器资源边界。"""
     assert SERVICES["migrate"]["build"]["target"] == "app"
     assert SERVICES["embedding"]["build"]["target"] == "embedding"
+    assert SERVICES["parser"]["build"]["target"] == "parser"
     assert SERVICES["elasticsearch"]["build"]["dockerfile"] == "Dockerfile.elasticsearch"
     assert "build" not in SERVICES["api"] and "build" not in SERVICES["worker"]
     for name, service in SERVICES.items():
@@ -123,7 +126,7 @@ def test_production_hardening_limits_and_security_options() -> None:
         assert "mem_limit" in service, name
         assert "stop_grace_period" in service, name
         assert "no-new-privileges:true" in service.get("security_opt", []), name
-    for name in ("migrate", "api", "worker", "embedding"):
+    for name in ("migrate", "api", "worker", "embedding", "parser"):
         service = SERVICES[name]
         assert service.get("init") is True, name
         assert service.get("cap_drop") == ["ALL"], name
@@ -137,7 +140,7 @@ def test_prod_override_isolates_network_and_binds_api_for_bridge_proxy() -> None
         (PROJECT / "docker-compose.prod.yml").read_text(encoding="utf-8"), Loader=_ProdComposeLoader
     )
     services = prod["services"]
-    for middleware in ("postgres", "minio", "kafka", "elasticsearch", "embedding"):
+    for middleware in ("postgres", "minio", "kafka", "elasticsearch", "embedding", "parser"):
         assert services[middleware]["ports"] == [], middleware
     for app_svc in ("migrate", "api", "worker"):
         assert services[app_svc]["network_mode"] is None, app_svc

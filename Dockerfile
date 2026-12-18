@@ -94,3 +94,48 @@ EXPOSE 18555
 HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=18 \
     CMD curl -fsS http://127.0.0.1:18555/health | grep -q '"ok"' || exit 1
 CMD ["python", "scripts/embedding_server.py"]
+
+FROM python:3.10-slim AS parser
+
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL=""
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    HOME=/home/appuser \
+    PATH="/home/appuser/.local/bin:${PATH}"
+
+WORKDIR /app
+
+RUN if [ -n "${APT_MIRROR}" ]; then \
+        find /etc/apt -name '*.sources' -o -name '*.list' | xargs -r sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g"; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends curl libglib2.0-0 libgl1 libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system appuser && useradd --system --gid appuser --create-home --home-dir /home/appuser appuser \
+    && mkdir -p /home/appuser/.cache
+
+RUN pip install --no-cache-dir --timeout 60 --retries 10 \
+        --index-url "${PIP_INDEX_URL:-https://pypi.org/simple}" \
+        --extra-index-url https://download.pytorch.org/whl/cu124 \
+        "torch==2.6.0+cu124" \
+        "torchvision==0.21.0+cu124"
+
+RUN pip install --no-cache-dir --timeout 60 --retries 10 \
+        --index-url "${PIP_INDEX_URL:-https://pypi.org/simple}" \
+        --extra-index-url https://download.pytorch.org/whl/cu124 \
+        "mineru[pipeline]==2.7.6" \
+        "fastapi>=0.115.0" \
+        "uvicorn[standard]>=0.34.0" \
+        "python-multipart>=0.0.20" \
+        "pypdfium2>=4.30.0"
+
+COPY scripts/parser_server.py /app/scripts/parser_server.py
+RUN chown -R appuser:appuser /app /home/appuser
+
+EXPOSE 18560
+USER appuser
+STOPSIGNAL SIGTERM
+
+CMD ["python", "scripts/parser_server.py"]

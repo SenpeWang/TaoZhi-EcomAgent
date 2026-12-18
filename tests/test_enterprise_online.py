@@ -2306,13 +2306,14 @@ def test_ann_distance_gate_blocks_irrelevant():
     assert empty == []
 
 
-def test_docx_header_footer_and_pdf_upload_ingestion_and_search(clients):
+def test_docx_header_footer_and_pdf_upload_ingestion_and_search(clients, monkeypatch):
     """上传真实带页眉页脚/表格的 DOCX 与 PDF 后，Worker 入库保留页眉信息且短型号 C5 可被提及索引并检索命中。"""
     import io
 
     import pymupdf
     from docx import Document
 
+    from taozhi.infrastructure.knowledge import ingest
     from taozhi.infrastructure.knowledge.retriever import search_documents
 
     boss = clients["boss"]
@@ -2347,6 +2348,12 @@ def test_docx_header_footer_and_pdf_upload_ingestion_and_search(clients):
     page.insert_text((60, 80), "PDFSpec LX-99 Output 180W", fontsize=12)
     pdf_bytes = pdf.tobytes()
     pdf.close()
+
+    monkeypatch.setattr(
+        ingest,
+        "_post_mineru_parse",
+        lambda data: [{"type": "text", "text": "PDFSpec LX-99 Output 180W", "page_idx": 0}],
+    )
 
     r_pdf = boss.post(
         "/api/documents/upload",

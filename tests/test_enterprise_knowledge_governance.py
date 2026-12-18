@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import importlib.util
+import sys
+import threading
 from contextlib import nullcontext
 from datetime import date, datetime, timezone
-from types import SimpleNamespace
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
 
-import fitz
 import pytest
 
 from taozhi.application.services import knowledge_ops_service, task_service
@@ -14,7 +17,11 @@ from taozhi.domain.entities import Principal
 from taozhi.domain.errors import Denied
 from taozhi.domain.question_context import extract_metadata_filters
 from taozhi.domain.ranking import split_document_chunks
-from taozhi.infrastructure.knowledge.ingest import extract_pdf_pages_bytes
+from taozhi.infrastructure.knowledge.ingest import (
+    extract_pdf_pages_bytes,
+    parser_available,
+    render_mineru_content_list_pages,
+)
 from taozhi.infrastructure.knowledge.retriever import (
     _filter_documents_by_metadata,
     _split_section_prefix,
@@ -43,65 +50,92 @@ def _principal(
     )
 
 
-def _draw_table(
-    page,
-    top_y: float,
-    rows: list[list[str]],
-    col_widths: list[float],
-    row_height: float = 28.0,
-    x_start: float = 72.0,
-    fontname: str = "helv",
-) -> None:
-    """在 PyMuPDF 页面绘制带网格线的真实表格并填入单元格文本。"""
-    total_w = sum(col_widths)
-    total_h = row_height * len(rows)
-    page.draw_rect(fitz.Rect(x_start, top_y, x_start + total_w, top_y + total_h))
-    x_cursor = x_start
-    for width in col_widths[:-1]:
-        x_cursor += width
-        page.draw_line((x_cursor, top_y), (x_cursor, top_y + total_h))
-    for r_idx in range(1, len(rows)):
-        y_line = top_y + r_idx * row_height
-        page.draw_line((x_start, y_line), (x_start + total_w, y_line))
-    for r_idx, row in enumerate(rows):
-        x_cursor = x_start
-        for c_idx, cell in enumerate(row):
-            page.insert_text(
-                (x_cursor + 6.0, top_y + r_idx * row_height + 18.0), cell, fontname=fontname
-            )
-            x_cursor += col_widths[c_idx]
+def test_mineru_content_list_rendering_and_http_client(monkeypatch):
+    """MinerU content_list 正确还原标题层级与合并单元格表格，并通过解析服务契约过滤异常 PDF。"""
+    import httpx
 
-
-def test_pdf_layout_table_extraction_and_cross_page_continuation():
-    """PDF 版面提取保留正文阅读顺序，自动为跨页续表补齐首行表头并去重表内文字。"""
-    doc = fitz.open()
-    p1 = doc.new_page()
-    p1.insert_text((72, 60), "Specification Section One")
-    _draw_table(
-        p1, 90.0, [["Model", "Width", "LeadTime"], ["MC-500", "500mm", "3d"]], [110.0, 110.0, 110.0]
-    )
-
-    p2 = doc.new_page()
-    _draw_table(
-        p2, 60.0, [["MC-600", "600mm", "5d"], ["MC-700", "700mm", "7d"]], [110.0, 110.0, 110.0]
-    )
-    p2.insert_text((72, 180), "Summary Page Two")
-
-    pages = extract_pdf_pages_bytes(doc.tobytes(), enforce_limits=False)
-    assert len(pages) == 2
+    content_list = [
+        {"type": "header", "text": "DOC_999 / L1", "page_idx": 0},
+        {"type": "text", "text": "产品技术规范", "text_level": 1, "page_idx": 0},
+        {"type": "text", "text": "电芯参数", "text_level": 2, "page_idx": 0},
+        {
+            "type": "text",
+            "text": r"新批确认率约为 $9 0 . 9 \%$ ，功率关系为 $\frac{P}{U} = I$ 。",
+            "page_idx": 0,
+        },
+        {
+            "type": "table",
+            "table_caption": ["表 1 规格对比"],
+            "table_body": (
+                "<table>"
+                "<tr><th>系列</th><th>型号</th><th>功率</th></tr>"
+                "<tr><td rowspan='2'>快充</td><td>MC-500</td><td>65W</td></tr>"
+                "<tr><td>MC-600</td><td>100W</td></tr>"
+                "<tr><td colspan='2'>合计测试机型</td><td>2款</td></tr>"
+                "</table>"
+            ),
+            "table_footnote": ["注：室温 25℃ 测试"],
+            "page_idx": 1,
+        },
+        {"type": "image", "image_caption": ["图 1 接口尺寸图"], "page_idx": 1},
+        {"type": "footer", "text": "第 2 页", "page_idx": 1},
+    ]
+    pages = render_mineru_content_list_pages(content_list)
     assert pages[0][0] == 1 and pages[1][0] == 2
+    assert "# 产品技术规范" in pages[0][1]
+    assert "## 电芯参数" in pages[0][1]
+    assert "90.9%" in pages[0][1]
+    assert "$9 0 . 9" not in pages[0][1]
+    assert r"$\frac{P}{U} = I$" in pages[0][1]
+    assert "DOC_999" not in pages[0][1]
+    assert "表 1 规格对比" in pages[1][1]
+    assert "| 系列 | 型号 | 功率 |" in pages[1][1]
+    assert "| 快充 | MC-500 | 65W |" in pages[1][1]
+    assert "| 快充 | MC-600 | 100W |" in pages[1][1]
+    assert "| 合计测试机型 |  | 2款 |" in pages[1][1]
+    assert "注：室温 25℃ 测试" in pages[1][1]
+    assert "图 1 接口尺寸图" in pages[1][1]
+    assert "第 2 页" not in pages[1][1]
 
-    page1_text = pages[0][1]
-    assert "Specification Section One" in page1_text
-    assert "| Model | Width | LeadTime |" in page1_text
-    assert "| MC-500 | 500mm | 3d |" in page1_text
-    assert page1_text.count("MC-500") == 1
+    chunks = split_document_chunks(pages, "doc_mineru", 1, max_tokens=384, overlap_tokens=64)
+    assert any("MC-600" in c["text"] for c in chunks)
 
-    page2_text = pages[1][1]
-    assert "| Model | Width | LeadTime |" in page2_text
-    assert "| MC-600 | 600mm | 5d |" in page2_text
-    assert "| MC-700 | 700mm | 7d |" in page2_text
-    assert "Summary Page Two" in page2_text
+    monkeypatch.setattr(
+        httpx,
+        "get",
+        lambda url, timeout=2.0: SimpleNamespace(status_code=200, json=lambda: {"status": "ok"}),
+    )
+    assert parser_available() is True
+
+    captured: dict[str, object] = {}
+
+    def fake_post(url, files=None, data=None, timeout=300.0):
+        """记录上传参数并返回结构化 MinerU 响应。"""
+        captured["url"] = url
+        captured["data"] = data
+        return SimpleNamespace(
+            status_code=200,
+            json=lambda: {"content_list": content_list},
+            raise_for_status=lambda: None,
+        )
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    parsed_pages = extract_pdf_pages_bytes(b"%PDF-1.4\n%%EOF")
+    assert len(parsed_pages) == 2
+    assert str(captured["url"]).endswith("/parse/pdf")
+    assert captured["data"]["backend"] == "pipeline"
+    assert captured["data"]["formula_enable"] == "true"
+
+    monkeypatch.setattr(
+        httpx,
+        "post",
+        lambda url, files=None, data=None, timeout=300.0: SimpleNamespace(
+            status_code=400, json=lambda: {"detail": "PDF 页数超限"}
+        ),
+    )
+    with pytest.raises(Denied) as err:
+        extract_pdf_pages_bytes(b"%PDF-1.4\n%%EOF")
+    assert err.value.code == "PARSE_LIMIT"
 
 
 def test_contextual_chunking_injects_metadata_and_keeps_section_prefix():
@@ -362,66 +396,359 @@ def test_task_thread_feedback_and_gap_ops_flow():
     assert draft["expected_behavior"] == "answer_with_verified_citation"
 
 
-def test_pdf_purification_strips_nested_fake_tables_margins_and_cjk_wraps():
-    """PDF 净化过滤嵌套单字假表、单行图框、跨页页眉页脚，并修复中文断行。"""
-    from pathlib import Path
+def test_parser_server_validation_and_idle_unload(monkeypatch):
+    """MinerU 解析服务校验非法 PDF 并验证懒启动、空闲销毁与按需重启闭环。"""
+    root = Path(__file__).resolve().parents[1]
+    monkeypatch.setenv("PARSER_DEVICE", "cpu")
+    spec = importlib.util.spec_from_file_location(
+        "test_parser_server", root / "scripts/parser_server.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
 
-    doc = fitz.open()
-    for page_no in range(1, 5):
-        page = doc.new_page(width=595, height=842)
-        page.insert_text((46, 35), f"PRD-999 · 第{page_no}章 · 规范", fontname="china-s")
-        page.insert_text(
-            (46, 120), "本示例展示同一段正文在版面末尾位置发生强制折断的结", fontname="china-s"
-        )
-        page.insert_text((46, 134), "果，应当被自动无缝拼合。", fontname="china-s")
-        if page_no == 1:
-            _draw_table(
-                page,
-                200.0,
-                [["组别", "指标", "数值"], ["A组", "良率", "98%"], ["B组", "不良", "2%"]],
-                [120.0, 120.0, 120.0],
-                fontname="china-s",
-            )
-            _draw_table(
-                page,
-                320.0,
-                [["复", "核", "组", "别"]],
-                [30.0, 30.0, 30.0, 30.0],
-                row_height=22.0,
-                fontname="china-s",
-            )
-            _draw_table(
-                page,
-                400.0,
-                [["步骤一 接收。", "", "步骤二 复核。", "", "步骤三 归档。"]],
-                [100.0, 20.0, 100.0, 20.0, 100.0],
-                fontname="china-s",
-            )
-        page.insert_text((46, 818), f"DOC_999 / L1\n0{page_no}", fontname="china-s")
+    with pytest.raises(ValueError):
+        mod.validate_pdf_bytes(b"not-a-pdf")
 
-    pages = extract_pdf_pages_bytes(doc.tobytes(), enforce_limits=False)
-    p1 = pages[0][1]
-    assert "| 组别 | 指标 | 数值 |" in p1
-    assert "| 复 | 核 | 组 | 别 |" not in p1
-    assert "| 步骤一 接收" not in p1
-    assert "步骤一 接收。" in p1
-    assert "PRD-999" not in p1
-    assert "DOC_999" not in p1
-    assert "强制折断的结果，应当被自动无缝拼合。" in p1
+    import queue
+
+    calls: list[str] = []
+
+    class _QueueConn:
+        """内存双向队列通道：避免线程替身与主线程共享 OS Pipe 文件描述符导致提前关闭。"""
+
+        def __init__(
+            self, rx: queue.Queue, tx: queue.Queue, ignore_first_close: bool = False
+        ) -> None:
+            self._rx = rx
+            self._tx = tx
+            self._closed = False
+            self._ignore_first_close = ignore_first_close
+
+        def send(self, item) -> None:
+            """向对端发送消息对象。"""
+            if self._closed:
+                raise EOFError("channel closed")
+            self._tx.put(item)
+
+        def poll(self, timeout: float = 0.0) -> bool:
+            """等待接收队列出现可读消息或超时。"""
+            if not self._rx.empty():
+                return True
+            deadline = mod.time.monotonic() + max(0.0, timeout)
+            while self._rx.empty():
+                if self._closed or mod.time.monotonic() >= deadline:
+                    return not self._rx.empty()
+                mod.time.sleep(0.005)
+            return True
+
+        def recv(self):
+            """从接收队列取出下一条消息；若通道闭合则返回 EOFError。"""
+            item = self._rx.get()
+            if item is _QueueConn:
+                raise EOFError("channel closed")
+            return item
+
+        def close(self) -> None:
+            """标记本地通道已关闭并唤醒阻塞读端（首次忽略主线程启动后清理）。"""
+            if self._ignore_first_close:
+                self._ignore_first_close = False
+                return
+            self._closed = True
+            self._tx.put(_QueueConn)
+
+    def fake_pipe():
+        """构造一对线程安全内存双向通道。"""
+        a_to_b: queue.Queue = queue.Queue()
+        b_to_a: queue.Queue = queue.Queue()
+        return _QueueConn(b_to_a, a_to_b), _QueueConn(a_to_b, b_to_a, ignore_first_close=True)
+
+    def fake_worker(conn, device, model_source):
+        """模拟子进程管道协议，支持多次解析与空哨兵退出。"""
+        calls.append(f"spawn:{device}:{model_source}")
+        conn.send({"ready": True})
+        while True:
+            try:
+                task = conn.recv()
+            except EOFError:
+                break
+            if task is None:
+                break
+            conn.send({"ok": True, "content_list": [{"type": "text", "text": "ok", "page_idx": 0}]})
+        conn.close()
+
+    class _ThreadProcess:
+        """线程替身：复现子进程存活/退出语义，避免离线测试跨进程导入测试模块。"""
+
+        pid = 1001
+
+        def __init__(self, target, args, daemon=True):
+            self._alive = False
+            self._thread = threading.Thread(target=self._run, args=(target, args), daemon=daemon)
+
+        def _run(self, target, args):
+            self._alive = True
+            try:
+                target(*args)
+            finally:
+                self._alive = False
+
+        def start(self):
+            self._alive = True
+            self._thread.start()
+
+        def is_alive(self):
+            return self._alive or self._thread.is_alive()
+
+        def join(self, timeout=None):
+            self._thread.join(timeout=timeout)
+
+        def terminate(self):
+            self._alive = False
+
+        def kill(self):
+            self._alive = False
+
+    manager = mod.ParserWorkerManager(
+        device="cuda:0",
+        model_source="modelscope",
+        idle_unload_seconds=10.0,
+        worker_target=fake_worker,
+    )
+    monkeypatch.setattr(manager, "_ctx", SimpleNamespace(Pipe=fake_pipe, Process=_ThreadProcess))
+
+    assert manager.is_active() is False
+    blocks = manager.parse(
+        b"%PDF-1.4\n%%EOF",
+        backend="pipeline",
+        lang="ch",
+        formula_enable=True,
+        table_enable=True,
+        timeout_seconds=5.0,
+    )
+    assert blocks[0]["text"] == "ok"
+    assert manager.is_active() is True
+    assert manager.unload("idle") is False
+
+    manager._last_used -= 20.0
+    assert manager.unload("idle") is True
+    assert manager.is_active() is False
+
+    blocks_again = manager.parse(
+        b"%PDF-1.4\n%%EOF",
+        backend="pipeline",
+        lang="ch",
+        formula_enable=True,
+        table_enable=True,
+        timeout_seconds=5.0,
+    )
+    assert blocks_again[0]["text"] == "ok"
+    assert len(calls) == 2
+    assert manager.unload("manual") is True
+
+
+def test_embedding_server_dynamic_vram_policy_and_idle_unload(monkeypatch):
+    """嵌入/精排服务针对 GTX 1060(6GB, sm_61) 自动选用 FP16 权重、跳过无效 autocast 并按时卸载。"""
+    root = Path(__file__).resolve().parents[1]
+    fake_torch = ModuleType("torch")
+    fake_torch.dtype = object
+    fake_torch.float32 = "float32"
+    fake_torch.float16 = "float16"
+    fake_torch.bfloat16 = "bfloat16"
+    fake_torch.inference_mode = lambda: lambda fn: fn
+    fake_torch.cuda = SimpleNamespace(
+        is_available=lambda: False,
+        is_bf16_supported=lambda: False,
+        synchronize=lambda *_args, **_kw: None,
+        empty_cache=lambda: None,
+    )
+    fake_transformers = ModuleType("transformers")
+    fake_transformers.AutoModel = object
+    fake_transformers.AutoModelForSequenceClassification = object
+    fake_transformers.AutoTokenizer = object
+
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    monkeypatch.setenv("EMBED_DEVICE", "cpu")
+
+    spec = importlib.util.spec_from_file_location(
+        "test_embedding_server", root / "scripts/embedding_server.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod._resolve_weight_dtype("auto", "cuda:0", 6144, False) == "float16"
+    assert mod._resolve_weight_dtype("auto", "cuda:0", 24576, False) == "float32"
+    assert mod._resolve_weight_dtype("auto", "cpu", None, False) == "float32"
+    assert mod._resolve_weight_dtype("fp32", "cuda:0", 6144, False) == "float32"
+    assert mod._should_autocast("cuda:0", False, 6) is False
+    assert mod._should_autocast("cuda:0", False, 8) is True
+
+    mod._rerank_model = object()
+    mod._rerank_tokenizer = object()
+    mod._rerank_dtype = "float16"
+    mod.IDLE_UNLOAD_SECONDS = 10.0
+    mod._last_rerank_used = mod.time.monotonic()
+    assert mod.unload_reranker("idle") is False
+
+    mod._last_rerank_used -= 20.0
+    assert mod.unload_reranker("idle") is True
+    assert mod._rerank_model is None
+    assert mod._rerank_dtype is None
+
+
+def test_task_queue_consume_forever_concurrent_backpressure(monkeypatch):
+    """Kafka 消费者启用 worker_concurrency > 1 时并发执行多个任务并在停机前完整排空。"""
+    from types import SimpleNamespace as _NS
+
+    from taozhi.infrastructure import task_queue
+
+    class _Msg:
+        def __init__(self, job_id: str) -> None:
+            self.value = {"job_id": job_id}
+
+    class _FakeConsumer:
+        def __init__(self, *args, **kwargs) -> None:
+            self._items = iter([_Msg("job_1"), _Msg("job_2")])
+            self.commits = 0
+
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            try:
+                return next(self._items)
+            except StopIteration:
+                raise
+
+        def commit(self) -> None:
+            self.commits += 1
+
+        def close(self) -> None:
+            return None
+
+    stop = threading.Event()
+    started = threading.Barrier(2, timeout=3.0)
+    finished: list[str] = []
+    lock = threading.Lock()
+
+    def fake_run_job(job: dict) -> None:
+        started.wait()
+        with lock:
+            finished.append(job["id"])
+            if len(finished) == 2:
+                stop.set()
+
+    monkeypatch.setattr("kafka.KafkaConsumer", _FakeConsumer)
+    monkeypatch.setattr(
+        task_queue,
+        "load_config",
+        lambda: _NS(kafka_topic="ecom.tasks", kafka_brokers="127.0.0.1:9092", worker_concurrency=2),
+    )
+    monkeypatch.setattr(
+        task_queue.job_repo,
+        "claim_job_by_id",
+        lambda job_id, worker_id: {"id": job_id, "worker_id": worker_id},
+    )
+
+    task_queue.consume_forever(fake_run_job, lambda: None, worker_id="w_test", stop_event=stop)
+    assert sorted(finished) == ["job_1", "job_2"]
+
+
+def test_merge_neighbor_context_allows_same_page_cross_section_only_when_flagged():
+    """同物理页不同小节在开启同页合并标记时拼合，跨页不同章节仍保持隔离。"""
+    from taozhi.infrastructure.knowledge.retriever import _merge_neighbor_context
+
+    curr = "[《无线指南》 | 现场演练 YL-001]\n# 现场演练 YL-001\n耗时 57 分钟。"
+    nxt = "[《无线指南》 | 复算本批记录]\n# 复算本批记录\n确认率 90.9%。"
+    blocked = _merge_neighbor_context(curr, "", nxt, max_chars=500)
+    assert "90.9%" not in blocked
+    merged = _merge_neighbor_context(curr, "", nxt, max_chars=500, allow_next_cross_section=True)
+    assert "90.9%" in merged
+
+
+def test_bf16_hardware_gate_and_same_page_ordinal_plus_two(monkeypatch):
+    """Pascal(sm_61) 禁用软件模拟 bf16，且检索同页合并涵盖 ordinal + 2 续段并隔离跨页段落。"""
+    from taozhi.infrastructure.knowledge import retriever
 
     root = Path(__file__).resolve().parents[1]
-    prd10 = root / "data/documents/PRD-010.pdf"
-    sop006 = root / "data/documents/SOP-006.pdf"
-    if prd10.is_file() and sop006.is_file():
-        prd_pages = dict(extract_pdf_pages_bytes(prd10.read_bytes(), enforce_limits=False))
-        p6 = prd_pages[6]
-        assert "| 复核组别 | 统计主题 | 演练记录件数 |" in p6
-        assert "| 复 | 核 | 组 | 别 |" not in p6
-        assert "DOC_038" not in p6
-        assert "新的合计。" in p6
+    fake_torch = ModuleType("torch")
+    fake_torch.dtype = object
+    fake_torch.float32 = "float32"
+    fake_torch.float16 = "float16"
+    fake_torch.bfloat16 = "bfloat16"
+    fake_torch.inference_mode = lambda: lambda fn: fn
+    fake_torch.cuda = SimpleNamespace(
+        is_available=lambda: True,
+        is_bf16_supported=lambda: True,
+        get_device_capability=lambda _d: (6, 1),
+        synchronize=lambda *_args, **_kw: None,
+        empty_cache=lambda: None,
+    )
+    fake_transformers = ModuleType("transformers")
+    fake_transformers.AutoModel = object
+    fake_transformers.AutoModelForSequenceClassification = object
+    fake_transformers.AutoTokenizer = object
 
-        sop_pages = dict(extract_pdf_pages_bytes(sop006.read_bytes(), enforce_limits=False))
-        p16 = sop_pages[16]
-        assert "| 客服协调岗" not in p16
-        assert "承运已受理损失赔偿" in p16
-        assert "DOC_016" not in p16
+    monkeypatch.setitem(sys.modules, "torch", fake_torch)
+    monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
+    monkeypatch.setenv("EMBED_DEVICE", "cpu")
+
+    spec = importlib.util.spec_from_file_location(
+        "test_embedding_bf16_gate", root / "scripts/embedding_server.py"
+    )
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    monkeypatch.setattr(mod, "_cuda_cc_major", lambda _d: 6)
+    assert mod._bf16_hardware_supported("cuda:0") is False
+    monkeypatch.setattr(mod, "_cuda_cc_major", lambda _d: 8)
+    assert mod._bf16_hardware_supported("cuda:0") is True
+
+    class _FakeConn:
+        def transaction(self):
+            return nullcontext()
+
+    sample_rows = [
+        {
+            "document_id": "d1",
+            "version": 1,
+            "ordinal": 1,
+            "page": 6,
+            "text": "[doc | s2]\n中间观察判定段落。",
+        },
+        {
+            "document_id": "d1",
+            "version": 1,
+            "ordinal": 2,
+            "page": 6,
+            "text": "[doc | s3]\n# 复算本批记录\n确认率 90.9%。",
+        },
+        {
+            "document_id": "d2",
+            "version": 1,
+            "ordinal": 1,
+            "page": 6,
+            "text": "[doc | s2]\n同页第2段。",
+        },
+        {
+            "document_id": "d2",
+            "version": 1,
+            "ordinal": 2,
+            "page": 7,
+            "text": "[doc | s3]\n跨页无关内容。",
+        },
+    ]
+    monkeypatch.setattr(retriever, "fetch_all", lambda *_args, **_kw: sample_rows)
+    nmap = retriever._neighbor_context_map(
+        _FakeConn(),
+        "t1",
+        [
+            {"id": "c1", "document_id": "d1", "version": 1, "ordinal": 0, "page": 6},
+            {"id": "c2", "document_id": "d2", "version": 1, "ordinal": 0, "page": 6},
+        ],
+    )
+    assert "90.9%" in nmap["c1"][1]
+    assert "跨页无关内容" not in nmap["c2"][1]

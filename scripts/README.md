@@ -12,8 +12,9 @@
 | `provision_accounts.py` | 按企业规格初始化账号与任职 |
 | `seed_business_data.py`、`seed_metrics.py` | 灌入业务夹具与运营/业务指标口径（`seed_metrics.py --scope ops\|business\|all`） |
 | `backfill_embeddings.py` | 回填缺失向量 |
-| `embedding_server.py` | 本地向量推理服务，供 embedding 容器调用 |
-| `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件与向量服务可用后再启动目标进程 |
+| `embedding_server.py` | 本地向量与精排推理服务（支持小显存 FP16 自适应、推理后清缓存与精排空闲自动卸载） |
+| `parser_server.py` | MinerU `pipeline` GPU PDF 解析微服务（懒启动工作子进程、空闲自动销毁归零显存） |
+| `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件、向量与解析服务可用后再启动目标进程 |
 | `check_repository.py` | 敏感文件、秘密、`STRUCTURE.md` 目录登记及全目录 `README.md` / `AGENTS.md` 文档门禁检查 |
 | `check_docs.py` | 公开文档（含 `docs/`）相对链接、反引号源码路径存活性（忽略 `docs/private/`）、已删除层禁引与 `--diff` / `--working-tree` 零豁免文档同步检查 |
 | `check_comments.py` | 仓库注释策略检查（仅允许规范 docstring / JSDoc 与脚本 shebang） |

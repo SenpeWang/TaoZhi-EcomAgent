@@ -53,10 +53,14 @@ def _get_pool(dsn: str, *, autocommit: bool = False, dict_rows: bool = True) -> 
             if autocommit:
                 kwargs["autocommit"] = True
                 kwargs["prepare_threshold"] = 0
+            worker_n = max(1, int(load_config().worker_concurrency))
+            pool_max_size = (
+                max(12, worker_n * 2) if (autocommit or not dict_rows) else max(16, worker_n * 3)
+            )
             pool = ConnectionPool(
                 dsn,
                 min_size=0 if (autocommit or not dict_rows) else 1,
-                max_size=6 if (autocommit or not dict_rows) else 12,
+                max_size=pool_max_size,
                 timeout=8.0,
                 max_idle=300.0,
                 max_lifetime=1800.0,

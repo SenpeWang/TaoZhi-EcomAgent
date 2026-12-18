@@ -15,9 +15,13 @@ spec.loader.exec_module(gate)
 
 
 def test_dependencies_follow_enabled_switches() -> None:
-    """只探测已启用的中间件，数据库与向量服务始终在列。"""
+    """只探测已启用的中间件，数据库、向量服务与解析服务始终在列。"""
     disabled = SimpleNamespace(minio_enabled=False, kafka_enabled=False, es_enabled=False)
-    assert [name for name, _ in gate.build_dependencies(disabled)] == ["数据库", "向量服务"]
+    assert [name for name, _ in gate.build_dependencies(disabled)] == [
+        "数据库",
+        "向量服务",
+        "解析服务",
+    ]
 
     enabled = SimpleNamespace(minio_enabled=True, kafka_enabled=True, es_enabled=True)
     assert [name for name, _ in gate.build_dependencies(enabled)] == [
@@ -26,6 +30,7 @@ def test_dependencies_follow_enabled_switches() -> None:
         "Kafka",
         "Elasticsearch",
         "向量服务",
+        "解析服务",
     ]
 
 

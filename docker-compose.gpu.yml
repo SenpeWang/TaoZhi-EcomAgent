@@ -11,3 +11,15 @@ services:
             - driver: nvidia
               count: 1
               capabilities: [gpu]
+
+  parser:
+    environment:
+      PARSER_DEVICE: cuda:0
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]

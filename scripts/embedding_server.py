@@ -3,21 +3,22 @@
 职责：加载本地嵌入模型，对文本批次返回 L2 归一化向量；提供 /rerank 交叉编码器精排。
 - 默认监听 127.0.0.1，容器部署可通过 EMBED_HOST=0.0.0.0 暴露给内部编排网络。
 - 嵌入模型或权重缺失时启动失败退出，交由容器编排或守护进程重启；业务侧按服务不可用自动降级为词法检索。
-- 精排模型惰性加载：权重缺失或加载失败不影响嵌入功能，/rerank 返回 503 由业务侧回落融合序。
-- 显式指定 cuda 时不做 CPU 降级（降级会让时延失真、掩盖真实故障）；宿主机重启后 GPU 直通可能晚到，
-  启动宽限期内重试，超过宽限期才按启动失败退出；运行中 GPU 掉线由看门狗探测后退出重启。
+- 精排模型惰性加载并支持空闲自动卸载与请求后 CUDA 缓存回收，适配 6GB 级（sm_61）小显存 GPU。
+- 显式指定 cuda 时不做 CPU 降级；启动宽限期内重试，运行中 GPU 掉线由看门狗探测后退出重启。
 - 与在线 API/Worker 进程隔离：重依赖（torch/transformers）只存在于本服务。
 
-配置：EMBED_HOST（默认 127.0.0.1）、EMBED_PORT（默认 18555）、
-      EMBED_MODEL_PATH、RERANK_MODEL_PATH、
-      EMBED_DEVICE（默认优先 GPU cuda:0，无可用 GPU 时回退 cpu）。
+配置：EMBED_HOST、EMBED_PORT、EMBED_MODEL_PATH、RERANK_MODEL_PATH、EMBED_DEVICE、
+      EMBED_WEIGHT_DTYPE（auto|fp16|bf16|fp32）、EMBED_RERANK_BATCH_SIZE（默认 8）、
+      EMBED_EMPTY_CACHE_AFTER_REQUEST（默认 true）、EMBED_IDLE_UNLOAD_SECONDS（默认 120）。
 """
 
+import gc
 import os
 import shutil
 import subprocess
 import threading
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,13 @@ QUERY_INSTRUCTION = "为这个句子生成表示以用于检索相关文章："
 GPU_WATCHDOG_INTERVAL = 30.0
 GPU_BOOT_GRACE_SECONDS = float(os.environ.get("EMBED_GPU_BOOT_GRACE_SECONDS", "180"))
 GPU_BOOT_RETRY_SECONDS = 10.0
+WEIGHT_DTYPE = os.environ.get("EMBED_WEIGHT_DTYPE", "auto").strip().lower()
+RERANK_BATCH_SIZE = max(1, int(os.environ.get("EMBED_RERANK_BATCH_SIZE", "8")))
+EMPTY_CACHE_AFTER_REQUEST = os.environ.get(
+    "EMBED_EMPTY_CACHE_AFTER_REQUEST", "true"
+).strip().lower() not in {"0", "false", "no"}
+VRAM_CACHE_FLUSH_MB = max(0.0, float(os.environ.get("EMBED_CACHE_FLUSH_MB", "2048")))
+IDLE_UNLOAD_SECONDS = max(0.0, float(os.environ.get("EMBED_IDLE_UNLOAD_SECONDS", "120")))
 
 
 def _gpu_probe() -> None:
@@ -142,19 +150,114 @@ _model = None
 _dim = 0
 _rerank_tokenizer = None
 _rerank_model = None
+_rerank_dtype: torch.dtype | None = None
 _rerank_failed = False
+_last_rerank_used = 0.0
 _MODEL_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 
 
-def _autocast_context():
-    """CUDA 设备上启用 fp16/bf16 自动混合精度以提升吞吐。"""
-    if DEVICE.startswith("cuda") and torch.cuda.is_available():
-        dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-        return torch.amp.autocast("cuda", dtype=dtype)
-    from contextlib import nullcontext
+def _resolve_weight_dtype(
+    setting: str,
+    device: str,
+    total_vram_mb: int | None,
+    bf16_supported: bool,
+) -> torch.dtype:
+    """根据显存容量与设备能力解析模型权重精度，小显存 GPU 自动降为 FP16/BF16。
 
+    Args:
+        setting: 精度配置，支持 auto / fp16 / bf16 / fp32。
+        device: 推理设备字符串。
+        total_vram_mb: GPU 总显存（MiB），CPU 或未知时为 None。
+        bf16_supported: 当前 CUDA 设备是否原生支持 bfloat16。
+
+    Returns:
+        目标 PyTorch 权重精度。
+    """
+    normalized = (setting or "auto").strip().lower()
+    if not str(device).startswith("cuda"):
+        return torch.float32
+    if normalized in {"fp32", "float32"}:
+        return torch.float32
+    if normalized in {"fp16", "float16"}:
+        return torch.float16
+    if normalized in {"bf16", "bfloat16"}:
+        return torch.bfloat16 if bf16_supported else torch.float16
+    if total_vram_mb is not None and total_vram_mb <= 8192:
+        return torch.bfloat16 if bf16_supported else torch.float16
+    return torch.float32
+
+
+def _should_autocast(device: str, bf16_supported: bool, cc_major: int | None) -> bool:
+    """判断推理阶段是否值得启用 autocast；Pascal(sm_61) 无 Tensor Core 时跳过冗余转换。
+
+    Args:
+        device: 推理设备字符串。
+        bf16_supported: 是否原生支持 bfloat16。
+        cc_major: CUDA 主计算能力版本。
+
+    Returns:
+        是否开启 torch.amp.autocast。
+    """
+    if not str(device).startswith("cuda"):
+        return False
+    return bf16_supported or (cc_major is not None and cc_major >= 7)
+
+
+def _total_vram_mb(device: str) -> int | None:
+    """读取 CUDA 设备物理总显存（MiB）。"""
+    if not str(device).startswith("cuda") or not torch.cuda.is_available():
+        return None
+    props = torch.cuda.get_device_properties(device)
+    return int(props.total_memory // (1024 * 1024))
+
+
+def _cuda_cc_major(device: str) -> int | None:
+    """读取 CUDA 设备主计算能力版本。"""
+    if not str(device).startswith("cuda") or not torch.cuda.is_available():
+        return None
+    major, _ = torch.cuda.get_device_capability(device)
+    return int(major)
+
+
+def _bf16_hardware_supported(device: str) -> bool:
+    """仅当 GPU 具备 Ampere(sm_80) 以上原生 bf16 硬件单元时返回 True，避免 Pascal 软件模拟降速。"""
+    if not str(device).startswith("cuda") or not torch.cuda.is_available():
+        return False
+    major = _cuda_cc_major(device)
+    return (major is not None and major >= 8) and bool(torch.cuda.is_bf16_supported())
+
+
+def _autocast_context():
+    """在具备 Tensor Core 的 CUDA 设备上启用 bf16/fp16 自动混合精度。"""
+    bf16_ok = _bf16_hardware_supported(DEVICE)
+    cc_major = _cuda_cc_major(DEVICE)
+    if _should_autocast(DEVICE, bf16_ok, cc_major):
+        dtype = torch.bfloat16 if bf16_ok else torch.float16
+        return torch.amp.autocast("cuda", dtype=dtype)
     return nullcontext()
+
+
+def _release_cuda_cache() -> None:
+    """触发垃圾回收并清理未引用的 CUDA 缓存与 IPC 句柄。"""
+    gc.collect()
+    if DEVICE.startswith("cuda") and torch.cuda.is_available():
+        torch.cuda.synchronize(DEVICE)
+        torch.cuda.empty_cache()
+        if hasattr(torch.cuda, "ipc_collect"):
+            torch.cuda.ipc_collect()
+
+
+def _maybe_trim_cuda_cache() -> None:
+    """仅当保留显存达到水位阈值时轻量回收 CUDA 碎片缓存，避免推理热路径全量 GC 锁护送。"""
+    if (
+        not EMPTY_CACHE_AFTER_REQUEST
+        or not DEVICE.startswith("cuda")
+        or not torch.cuda.is_available()
+    ):
+        return
+    if torch.cuda.memory_reserved(DEVICE) >= VRAM_CACHE_FLUSH_MB * 1024 * 1024:
+        torch.cuda.empty_cache()
 
 
 def load_model():
@@ -179,17 +282,22 @@ def encode(texts: list[str], instruct: bool) -> list[list[float]]:
     """分批编码文本并返回 L2 归一化向量。"""
     prepared = [(QUERY_INSTRUCTION + t) if instruct else t for t in texts]
     out = []
-    with _INFER_LOCK, _autocast_context():
-        for start in range(0, len(prepared), 32):
-            batch = prepared[start : start + 32]
-            enc = _tokenizer(
-                batch, padding=True, truncation=True, max_length=512, return_tensors="pt"
-            ).to(DEVICE)
-            hidden = _model(**enc).last_hidden_state
-            mask = enc["attention_mask"].unsqueeze(-1).to(hidden.dtype)
-            pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
-            pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
-            out.extend(pooled.cpu().float().tolist())
+    with _INFER_LOCK:
+        try:
+            with _autocast_context():
+                for start in range(0, len(prepared), 32):
+                    batch = prepared[start : start + 32]
+                    enc = _tokenizer(
+                        batch, padding=True, truncation=True, max_length=512, return_tensors="pt"
+                    ).to(DEVICE)
+                    hidden = _model(**enc).last_hidden_state
+                    mask = enc["attention_mask"].unsqueeze(-1).to(hidden.dtype)
+                    pooled = (hidden * mask).sum(1) / mask.sum(1).clamp(min=1e-9)
+                    pooled = torch.nn.functional.normalize(pooled, p=2, dim=1)
+                    out.extend(pooled.cpu().float().tolist())
+                    del enc, hidden, mask, pooled
+        finally:
+            _maybe_trim_cuda_cache()
     return out
 
 
@@ -202,59 +310,141 @@ class EmbedRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    """健康检查接口：返回模型名称、推理设备、向量维度与精排可用状态。
+    """健康检查接口：返回模型名称、设备、精排状态与显存占用观测指标。
 
     Returns:
         健康状态字典。
     """
+    cuda_active = DEVICE.startswith("cuda") and torch.cuda.is_available()
+    vram_allocated_mb = (
+        round(torch.cuda.memory_allocated(DEVICE) / (1024 * 1024), 1) if cuda_active else 0.0
+    )
+    vram_reserved_mb = (
+        round(torch.cuda.memory_reserved(DEVICE) / (1024 * 1024), 1) if cuda_active else 0.0
+    )
     return {
         "status": "ok",
         "model": MODEL_PATH.name,
         "device": DEVICE,
         "dim": _dim,
         "rerank": RERANK_MODEL_PATH.name if _rerank_model is not None else None,
+        "rerank_loaded": _rerank_model is not None,
+        "rerank_available": (RERANK_MODEL_PATH / "config.json").is_file(),
+        "rerank_dtype": str(_rerank_dtype).replace("torch.", "")
+        if _rerank_dtype is not None
+        else None,
+        "vram_allocated_mb": vram_allocated_mb,
+        "vram_reserved_mb": vram_reserved_mb,
+        "idle_unload_seconds": IDLE_UNLOAD_SECONDS,
     }
 
 
 def load_reranker():
-    """线程安全惰性加载精排模型；权重缺失或加载失败时置失败标记，后续请求返回 503。"""
-    global _rerank_tokenizer, _rerank_model, _rerank_failed
+    """线程安全惰性加载精排模型；按显存自适应权重精度，失败时置失败标记。"""
+    global _rerank_tokenizer, _rerank_model, _rerank_dtype, _rerank_failed
     with _MODEL_LOCK:
         if _rerank_model is not None or _rerank_failed:
             return
         try:
             if not (RERANK_MODEL_PATH / "config.json").is_file():
                 raise RuntimeError(f"精排模型权重不存在：{RERANK_MODEL_PATH}")
+            bf16_ok = _bf16_hardware_supported(DEVICE)
+            dtype = _resolve_weight_dtype(WEIGHT_DTYPE, DEVICE, _total_vram_mb(DEVICE), bf16_ok)
             _rerank_tokenizer = AutoTokenizer.from_pretrained(str(RERANK_MODEL_PATH))
             _rerank_model = (
-                AutoModelForSequenceClassification.from_pretrained(str(RERANK_MODEL_PATH))
+                AutoModelForSequenceClassification.from_pretrained(
+                    str(RERANK_MODEL_PATH), torch_dtype=dtype
+                )
                 .to(DEVICE)
                 .eval()
             )
+            _rerank_dtype = dtype
         except Exception as exc:
             print(f"[embed] 精排模型不可用（{type(exc).__name__}: {exc}）", flush=True)
             _rerank_failed = True
             _rerank_tokenizer = None
+            _rerank_dtype = None
+
+
+def unload_reranker(reason: str = "idle") -> bool:
+    """卸载已加载的精排模型并立即释放 CUDA 缓存；保持嵌入模型常驻以响应低延迟检索。
+
+    Args:
+        reason: 触发卸载原因（如 idle 或 manual）。
+
+    Returns:
+        本次是否实际执行了卸载。
+    """
+    global _rerank_tokenizer, _rerank_model, _rerank_dtype
+    with _INFER_LOCK, _MODEL_LOCK:
+        if _rerank_model is None:
+            return False
+        if (
+            reason == "idle"
+            and IDLE_UNLOAD_SECONDS > 0
+            and (time.monotonic() - _last_rerank_used) < IDLE_UNLOAD_SECONDS
+        ):
+            return False
+        _rerank_model = None
+        _rerank_tokenizer = None
+        _rerank_dtype = None
+        _release_cuda_cache()
+    print(f"[embed] 精排模型已卸载（{reason}），已回收 CUDA 缓存", flush=True)
+    return True
+
+
+def _idle_unload_loop() -> None:
+    """后台守护线程：精排模型空闲超时后自动释放显存。"""
+    poll_interval = min(15.0, max(1.0, IDLE_UNLOAD_SECONDS / 4.0))
+    while True:
+        time.sleep(poll_interval)
+        if _rerank_model is None or IDLE_UNLOAD_SECONDS <= 0:
+            continue
+        if (time.monotonic() - _last_rerank_used) >= IDLE_UNLOAD_SECONDS:
+            try:
+                unload_reranker("idle")
+            except Exception as exc:
+                print(
+                    f"[embed] 精排模型空闲卸载异常（{type(exc).__name__}: {exc}）",
+                    flush=True,
+                )
 
 
 @torch.inference_mode()
-def rerank_scores(query: str, texts: list[str]) -> list[float]:
-    """交叉编码器打分：sigmoid(单 logit) 相关性概率，支持 1024 上下文长度与 CUDA 推理锁保护。"""
+def _rerank_scores_locked(query: str, texts: list[str]) -> list[float]:
+    """在已持有 _INFER_LOCK 的前提下执行交叉编码器打分并在结束后回收显存碎片。"""
     out = []
-    with _INFER_LOCK, _autocast_context():
-        for start in range(0, len(texts), 16):
-            batch = texts[start : start + 16]
-            enc = _rerank_tokenizer(
-                [query] * len(batch),
-                batch,
-                padding=True,
-                truncation=True,
-                max_length=1024,
-                return_tensors="pt",
-            ).to(DEVICE)
-            logits = _rerank_model(**enc).logits.reshape(-1)
-            out.extend(torch.sigmoid(logits.float()).cpu().tolist())
+    try:
+        with _autocast_context():
+            for start in range(0, len(texts), RERANK_BATCH_SIZE):
+                batch = texts[start : start + RERANK_BATCH_SIZE]
+                enc = _rerank_tokenizer(
+                    [query] * len(batch),
+                    batch,
+                    padding=True,
+                    truncation=True,
+                    max_length=1024,
+                    return_tensors="pt",
+                ).to(DEVICE)
+                logits = _rerank_model(**enc).logits.reshape(-1)
+                out.extend(torch.sigmoid(logits.float()).cpu().tolist())
+                del enc, logits
+    finally:
+        _maybe_trim_cuda_cache()
     return out
+
+
+def rerank_scores(query: str, texts: list[str]) -> list[float]:
+    """交叉编码器打分：sigmoid(单 logit) 相关性概率，支持 CUDA 推理锁与批大小控制。"""
+    global _last_rerank_used
+    with _INFER_LOCK:
+        load_reranker()
+        if _rerank_model is None:
+            raise RuntimeError("精排模型不可用")
+        _last_rerank_used = time.monotonic()
+        scores = _rerank_scores_locked(query, texts)
+        _last_rerank_used = time.monotonic()
+        return scores
 
 
 class RerankRequest(BaseModel):
@@ -278,15 +468,15 @@ def rerank(req: RerankRequest):
     Raises:
         HTTPException: 精排模型不可用或输入非法时抛出。
     """
-    load_reranker()
-    if _rerank_model is None:
-        raise HTTPException(status_code=503, detail="精排模型不可用")
     texts = req.texts
     if not req.query.strip() or not texts or len(texts) > RERANK_MAX_BATCH:
         raise HTTPException(status_code=400, detail="query 非空且 texts 须为 1 至 64 条")
     if any(not isinstance(t, str) or not t.strip() or len(t) > RERANK_MAX_CHARS for t in texts):
         raise HTTPException(status_code=400, detail="单条文本须为非空且不超过 4000 字符")
-    scores = rerank_scores(req.query, texts)
+    try:
+        scores = rerank_scores(req.query, texts)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
     if req.top_n is not None:
         order = np.argsort(-np.asarray(scores, dtype="float32"))[: req.top_n]
         return {
@@ -321,7 +511,10 @@ def embed(req: EmbedRequest):
 if __name__ == "__main__":
     load_model()
     encode(["预热"], instruct=False)
-    load_reranker()
+    if IDLE_UNLOAD_SECONDS <= 0:
+        load_reranker()
+    else:
+        threading.Thread(target=_idle_unload_loop, daemon=True).start()
     if DEVICE.startswith("cuda"):
         threading.Thread(target=gpu_watchdog, daemon=True).start()
         print(

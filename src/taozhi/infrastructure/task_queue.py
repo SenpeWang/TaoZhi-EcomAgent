@@ -14,6 +14,7 @@ import secrets
 import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from taozhi.config import load_config
@@ -155,6 +156,84 @@ def relay_loop(stop_event: threading.Event | None = None) -> None:
             _LOG.debug("停机关闭 KafkaProducer 异常: %s", exc)
 
 
+def _drain_one_sync(
+    consumer: Any,
+    sweep: Callable[[], None],
+    run_job: Callable[[dict[str, Any]], None],
+    wid: str,
+    stop: threading.Event,
+) -> None:
+    """单线程顺序消费 Kafka 消息并执行周期对账。"""
+    it = iter(consumer)
+    last_sweep = 0.0
+    while not stop.is_set():
+        try:
+            msg = next(it)
+        except StopIteration:
+            if time.time() - last_sweep >= 5:
+                sweep()
+                last_sweep = time.time()
+            continue
+        job_id = (msg.value or {}).get("job_id", "")
+        job = job_repo.claim_job_by_id(job_id, worker_id=wid) if job_id else None
+        consumer.commit()
+        if job:
+            run_job(job)
+        if time.time() - last_sweep >= 5:
+            sweep()
+            last_sweep = time.time()
+
+
+def _drain_concurrent(
+    consumer: Any,
+    sweep: Callable[[], None],
+    run_job: Callable[[dict[str, Any]], None],
+    wid: str,
+    stop: threading.Event,
+    max_workers: int,
+) -> None:
+    """按上限并发消费 Kafka 任务，信号量背压防过载并在退出前优雅排空在途任务。"""
+    sem = threading.BoundedSemaphore(max_workers)
+    last_sweep = 0.0
+
+    def _run_and_release(claimed_job: dict[str, Any]) -> None:
+        """执行单条任务并在收尾时归还并发信号量。"""
+        try:
+            run_job(claimed_job)
+        finally:
+            sem.release()
+
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        it = iter(consumer)
+        while not stop.is_set():
+            if not sem.acquire(timeout=0.5):
+                if time.time() - last_sweep >= 5:
+                    sweep()
+                    last_sweep = time.time()
+                continue
+            submitted = False
+            try:
+                try:
+                    msg = next(it)
+                except StopIteration:
+                    if time.time() - last_sweep >= 5:
+                        sweep()
+                        last_sweep = time.time()
+                    continue
+                job_id = (msg.value or {}).get("job_id", "")
+                job = job_repo.claim_job_by_id(job_id, worker_id=wid) if job_id else None
+                consumer.commit()
+                if job:
+                    pool.submit(_run_and_release, job)
+                    submitted = True
+                if time.time() - last_sweep >= 5:
+                    sweep()
+                    last_sweep = time.time()
+            finally:
+                if not submitted:
+                    sem.release()
+
+
 def consume_forever(
     run_job: Callable[[dict[str, Any]], None],
     sweep: Callable[[], None],
@@ -175,6 +254,7 @@ def consume_forever(
     cfg = load_config()
     wid = worker_id or f"worker_{secrets.token_hex(8)}"
     stop = stop_event or threading.Event()
+    max_workers = max(1, int(cfg.worker_concurrency))
     while not stop.is_set():
         try:
             consumer = KafkaConsumer(
@@ -191,24 +271,10 @@ def consume_forever(
             stop.wait(3)
             continue
         try:
-            it = iter(consumer)
-            last_sweep = 0.0
-            while not stop.is_set():
-                try:
-                    msg = next(it)
-                except StopIteration:
-                    if time.time() - last_sweep >= 5:
-                        sweep()
-                        last_sweep = time.time()
-                    continue
-                job_id = (msg.value or {}).get("job_id", "")
-                job = job_repo.claim_job_by_id(job_id, worker_id=wid) if job_id else None
-                consumer.commit()
-                if job:
-                    run_job(job)
-                if time.time() - last_sweep >= 5:
-                    sweep()
-                    last_sweep = time.time()
+            if max_workers <= 1:
+                _drain_one_sync(consumer, sweep, run_job, wid, stop)
+            else:
+                _drain_concurrent(consumer, sweep, run_job, wid, stop, max_workers)
         except Exception as exc:
             _LOG.warning("Kafka 消费循环重连 (%s): %s", type(exc).__name__, exc)
             stop.wait(3)

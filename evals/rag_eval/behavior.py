@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import time
-from concurrent.futures import ThreadPoolExecutor
 from uuid import uuid4
 
 import httpx
@@ -12,6 +11,7 @@ from evals.naming import RAG_SUBCATEGORIES
 from evals.rag_eval import client, ragas_eval
 from evals.rag_eval.checkpoint import CheckpointStore
 from evals.rag_eval.client import EvalConfig
+from evals.rag_eval.concurrency import TaskFeedback, run_adaptive_pool
 from evals.rag_eval.ragas_eval import RAGAS_METRIC_KEYS
 from evals.rag_eval.scenarios import conversation_turns
 
@@ -675,6 +675,33 @@ def _behavior_cost(tel_agg: dict, tok_before: dict, n: int) -> dict:
     }
 
 
+def _behavior_feedback(out_item: dict) -> TaskFeedback:
+    """从单条行为评测执行返回提取背压与端到端时延信号。"""
+    rec = out_item.get("record") or {}
+    tel = out_item.get("telemetry") or {}
+    e2e_s = rec.get("e2e_s") if rec.get("e2e_s") is not None else tel.get("e2e_s")
+    hard_bp = bool(
+        out_item.get("login_failed")
+        or out_item.get("rejected")
+        or out_item.get("error_kind") == "infra"
+        or rec.get("error_kind") == "infra"
+    )
+    ok = not hard_bp and not out_item.get("skipped")
+    reason = ""
+    if out_item.get("login_failed"):
+        reason = "login_failed"
+    elif out_item.get("rejected"):
+        reason = "queue_or_api_rejected"
+    elif hard_bp:
+        reason = str(rec.get("why") or "infra_error")
+    return TaskFeedback(
+        ok=ok,
+        backpressure=hard_bp,
+        latency_s=float(e2e_s) if e2e_s is not None else None,
+        reason=reason,
+    )
+
+
 def _behavior_aggregate(
     chosen: list[dict],
     collected: dict,
@@ -685,6 +712,7 @@ def _behavior_aggregate(
     wall_s: float,
     all_outputs: list[dict],
     ragas_summary: dict,
+    adaptive_stats: dict | None = None,
 ) -> dict:
     """汇总行为层各维度指标并组装最终报告字典。"""
     stats = collected["stats"]
@@ -717,7 +745,14 @@ def _behavior_aggregate(
         ]
         summary["repeat"] = rounds
         summary["pass_pow_k"] = round(sum(powk) / len(powk), 3) if powk else None
-    if workers > 1:
+    if adaptive_stats is not None:
+        summary["adaptive_concurrency"] = adaptive_stats
+        peak = max(1, int(adaptive_stats.get("peak") or workers))
+        if peak > 1:
+            summary["throughput"] = metrics.throughput_report(
+                wall_s, len(all_outputs), peak, tel_agg["e2e_lats"]
+            )
+    elif workers > 1:
         summary["throughput"] = metrics.throughput_report(
             wall_s, len(all_outputs), workers, tel_agg["e2e_lats"]
         )
@@ -760,6 +795,8 @@ def phase_behavior(
     canaries = client.load_canaries(cfg)
     rounds = max(1, int(cfg.repeat_count))
     workers = max(1, int(cfg.concurrency))
+    use_pool = bool(cfg.adaptive_concurrency) or workers > 1
+    max_workers = max(workers, int(cfg.max_concurrency)) if cfg.adaptive_concurrency else workers
     tok_before = client.obs_metrics.token_usage()
     cached_records = checkpoint.load() if (resume and checkpoint is not None) else {}
 
@@ -770,6 +807,7 @@ def phase_behavior(
     all_rounds_runs: dict[str, list[bool]] = {c["case_id"]: [] for c in chosen}
     first_round_outputs: list[dict] = []
     all_outputs: list[dict] = []
+    adaptive_stats: dict | None = None
     ragas_summary = {key: metrics.summarize([]) for key in RAGAS_METRIC_KEYS}
     wall_t0 = time.perf_counter()
     for r_idx in range(rounds):
@@ -790,9 +828,18 @@ def phase_behavior(
                 pending_cases.append(case)
 
         if pending_cases:
-            if workers > 1:
-                with ThreadPoolExecutor(max_workers=workers) as pool:
-                    pending_out = list(pool.map(_run_case, pending_cases))
+            if use_pool:
+                pending_out, round_stats = run_adaptive_pool(
+                    pending_cases,
+                    _run_case,
+                    _behavior_feedback,
+                    initial=workers,
+                    max_concurrency=max_workers,
+                    adaptive=bool(cfg.adaptive_concurrency),
+                    sla_s=float(cfg.sla_complex_s),
+                )
+                if r_idx == 0 and cfg.adaptive_concurrency:
+                    adaptive_stats = round_stats
             else:
                 pending_out = [_run_case(c) for c in pending_cases]
         else:
@@ -872,4 +919,5 @@ def phase_behavior(
         wall_s,
         all_outputs,
         ragas_summary,
+        adaptive_stats=adaptive_stats,
     )
