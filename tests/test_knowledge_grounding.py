@@ -361,7 +361,7 @@ def test_numbers_supported_handles_negative_bold_chained_latex_and_chinese_ops()
     from taozhi.application.rag.prompts import RAG_PROMPT_VERSION, RAG_PROMPTS
     from taozhi.domain.rag_verification import numbers_supported, verify_grounded_answer
 
-    assert RAG_PROMPT_VERSION == "v6"
+    assert RAG_PROMPT_VERSION == "v7"
     rendered, _ = RAG_PROMPTS.render("rag.answer.grounded", {})
     assert rendered
 

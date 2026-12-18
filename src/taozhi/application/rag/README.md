@@ -8,7 +8,7 @@
 | `execution.py` | RAG 问答总入口 `execute_rag_question`，负责权限隔离语义缓存、`single-flight` 合并、会话摘要沉淀与发布复核 |
 | `planner.py` | 查询规划节点 `plan_query`，承担指代消解、复合/多跳与规则图表子查询拆解（快路径 0 LLM / 复杂路径轻量规划）与《书名号》标题识别 |
 | `phases.py` | 定义 v4 四节点 `RagNode`、阶段 `RagPhase` 及合法状态转移规则 |
-| `prompts.py` | 定义 RAG v6 运行期 Prompt 模板（`rag.query.plan`、`rag.hyde`、`rag.answer.grounded`、`rag.answer.repair`、`rag.general.fallback`） |
+| `prompts.py` | 定义 RAG v7 运行期通用角色化 Prompt 模板（`rag.query.plan`、`rag.hyde`、`rag.answer.grounded`、`rag.answer.repair`、`rag.general.fallback`） |
 | `query_expansion.py` | 按外发许可与预算生成 HyDE 检索向量（`build_hyde_vector`、`HydePassage`） |
 | `retrieval.py` | 多子查询混合检索、自适应缺口补查（弱证据/实体漏检/低精排分）与权限/外发/财务门禁节点 `retrieve_evidence` |
 | `generator.py` | 按文档多样性轮转选中编号授权证据，在 Token 预算内执行单次受控流式生成（合并增量写盘与首包前瞬时抖动重试） `generate_answer` |
