@@ -67,6 +67,7 @@ def test_run_adaptive_pool_preserves_order_and_ramps_concurrency() -> None:
     max_active = 0
 
     def worker(item: int) -> int:
+        """模拟并发执行单条任务并统计最大在途并发度。"""
         nonlocal active, max_active
         with lock:
             active += 1

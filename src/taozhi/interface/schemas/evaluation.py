@@ -85,6 +85,7 @@ class EvaluationRun(BaseModel):
     run_id: str
     owner_id: str
     owner_name: str
+    owner_username: str | None = None
     created_at: datetime
     mode: EvaluationMode
     scope: EvaluationScope = "full"
@@ -217,6 +218,8 @@ class EvaluationProfile(BaseModel):
     prompt_sha256: str
     notes: str
     created_by: str
+    created_by_name: str | None = None
+    created_by_username: str | None = None
     created_at: datetime
     created: bool = False
     batch_count: int = 0
@@ -257,6 +260,8 @@ class EvaluationBaseline(BaseModel):
     run_id: str
     note: str
     created_by: str
+    created_by_name: str | None = None
+    created_by_username: str | None = None
     created_at: datetime
     active: bool
     superseded_at: datetime | None = None
@@ -325,6 +330,8 @@ class EvaluationAuditLog(BaseModel):
     audit_id: str
     tenant_id: str
     actor_id: str
+    actor_name: str | None = None
+    actor_username: str | None = None
     action: EvaluationAuditAction
     target_id: str
     git_sha: str | None = None

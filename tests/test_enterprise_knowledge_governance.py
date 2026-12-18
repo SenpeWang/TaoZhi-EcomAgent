@@ -487,6 +487,7 @@ def test_parser_server_validation_and_idle_unload(monkeypatch):
             self._thread = threading.Thread(target=self._run, args=(target, args), daemon=daemon)
 
         def _run(self, target, args):
+            """在线程中执行目标函数并维护存活状态标记。"""
             self._alive = True
             try:
                 target(*args)
@@ -494,19 +495,24 @@ def test_parser_server_validation_and_idle_unload(monkeypatch):
                 self._alive = False
 
         def start(self):
+            """启动替身工作线程。"""
             self._alive = True
             self._thread.start()
 
         def is_alive(self):
+            """返回替身线程是否仍在运行。"""
             return self._alive or self._thread.is_alive()
 
         def join(self, timeout=None):
+            """等待替身线程结束。"""
             self._thread.join(timeout=timeout)
 
         def terminate(self):
+            """标记终止替身线程状态。"""
             self._alive = False
 
         def kill(self):
+            """强制标记替身线程已结束。"""
             self._alive = False
 
     manager = mod.ParserWorkerManager(
@@ -605,27 +611,37 @@ def test_task_queue_consume_forever_concurrent_backpressure(monkeypatch):
     from taozhi.infrastructure import task_queue
 
     class _Msg:
+        """模拟 Kafka 消费消息对象。"""
+
         def __init__(self, job_id: str) -> None:
+            """保存消息携带的任务编号载荷。"""
             self.value = {"job_id": job_id}
 
     class _FakeConsumer:
+        """模拟分批产出两条消息的 KafkaConsumer。"""
+
         def __init__(self, *args, **kwargs) -> None:
+            """初始化消息迭代器与提交计数。"""
             self._items = iter([_Msg("job_1"), _Msg("job_2")])
             self.commits = 0
 
         def __iter__(self):
+            """返回迭代器自身。"""
             return self
 
         def __next__(self):
+            """产出下一条模拟消息。"""
             try:
                 return next(self._items)
             except StopIteration:
                 raise
 
         def commit(self) -> None:
+            """记录消费位点提交次数。"""
             self.commits += 1
 
         def close(self) -> None:
+            """关闭模拟消费者。"""
             return None
 
     stop = threading.Event()
@@ -634,6 +650,7 @@ def test_task_queue_consume_forever_concurrent_backpressure(monkeypatch):
     lock = threading.Lock()
 
     def fake_run_job(job: dict) -> None:
+        """同步两路并发任务并记录完成任务编号。"""
         started.wait()
         with lock:
             finished.append(job["id"])
@@ -708,7 +725,10 @@ def test_bf16_hardware_gate_and_same_page_ordinal_plus_two(monkeypatch):
     assert mod._bf16_hardware_supported("cuda:0") is True
 
     class _FakeConn:
+        """模拟数据库连接及上下文事务接口。"""
+
         def transaction(self):
+            """返回空上下文管理器以替代真实数据库事务。"""
             return nullcontext()
 
     sample_rows = [
