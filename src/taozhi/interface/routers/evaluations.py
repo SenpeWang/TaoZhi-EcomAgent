@@ -15,6 +15,7 @@ from taozhi.interface.auth import identity
 from taozhi.interface.schemas.evaluation import (
     CreateEvalProfileInput,
     EvaluationAuditPage,
+    EvaluationBaseline,
     EvaluationBaselinePage,
     EvaluationCaseDetail,
     EvaluationCasePage,
@@ -223,7 +224,7 @@ def baselines(
     )
 
 
-@catalog.post("/baselines", status_code=201)
+@catalog.post("/baselines", response_model=EvaluationBaseline, status_code=201)
 def set_baseline(body: SetBaselineInput, p=Depends(identity), store=Depends(get_evaluation_store)):
     """把指定批次设为该口径的 active 基线。"""
     return evaluation_commands.set_baseline(store, p, body.run_id, body.note)

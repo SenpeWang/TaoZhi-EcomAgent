@@ -148,7 +148,7 @@ def test_evaluation_center_wide_read_narrow_write_and_immutable_profiles(monkeyp
         "/api/evaluations/baselines",
         json={"run_id": "run_agent_v1_001", "note": "基线校验"},
     )
-    assert baseline_resp.status_code == 200, baseline_resp.text
+    assert baseline_resp.status_code == 201, baseline_resp.text
     assert baseline_resp.json()["created_by_name"] == "系统管理员"
     assert baseline_resp.json()["created_by_username"] == "admin"
     baselines_list = staff.get("/api/evaluations/baselines?eval_kind=agent").json()["items"]
