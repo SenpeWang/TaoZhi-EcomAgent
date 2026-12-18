@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import ast
 import importlib.util
 import io
-import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from scripts.check_comments import frontend_missing_jsdoc, python_missing_docstrings
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "scripts"))
@@ -144,29 +143,10 @@ def test_python_modules_have_docstrings():
     for name in tracked:
         if not name or name.startswith("data/") or not (PROJECT / name).is_file():
             continue
-        try:
-            tree = ast.parse((PROJECT / name).read_text(encoding="utf-8"))
-        except SyntaxError:
-            missing.append(name)
-            continue
-        if not ast.get_docstring(tree):
+        source = (PROJECT / name).read_text(encoding="utf-8")
+        if python_missing_docstrings(name, source, include_members=False):
             missing.append(name)
     assert not missing, "Python 模块缺少 docstring：" + "、".join(missing)
-
-
-def _missing_docstrings(name: str, tree: ast.AST) -> list[str]:
-    """返回文件内缺 docstring 的类与函数位置。"""
-    missing = []
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if node.name.startswith("__") and node.name.endswith("__"):
-                continue
-            if not ast.get_docstring(node):
-                missing.append(f"{name}:{node.lineno}:{node.name}")
-        elif isinstance(node, ast.ClassDef):
-            if not ast.get_docstring(node):
-                missing.append(f"{name}:{node.lineno}:{node.name}")
-    return missing
 
 
 def test_python_class_and_function_docstrings():
@@ -183,21 +163,10 @@ def test_python_class_and_function_docstrings():
     for name in tracked:
         if not name or name.startswith("data/") or not (PROJECT / name).is_file():
             continue
-        try:
-            tree = ast.parse((PROJECT / name).read_text(encoding="utf-8"))
-        except SyntaxError:
-            missing.append(f"{name}:语法错误")
-            continue
-        missing.extend(_missing_docstrings(name, tree))
+        source = (PROJECT / name).read_text(encoding="utf-8")
+        for violation in python_missing_docstrings(name, source, include_module=False):
+            missing.append(f"{violation.file}:{violation.line}:{violation.detail}")
     assert not missing, "Python 类/函数缺少 docstring：" + "、".join(missing[:20])
-
-
-def _jsdoc_precedes(lines: list[str], index: int) -> bool:
-    """判断某行声明前最近的空行/属性之间是否有 JSDoc 结束标记。"""
-    cursor = index - 1
-    while cursor >= 0 and not lines[cursor].strip():
-        cursor -= 1
-    return cursor >= 0 and lines[cursor].strip().endswith("*/")
 
 
 def test_frontend_exports_have_jsdoc():
@@ -211,19 +180,13 @@ def test_frontend_exports_have_jsdoc():
         .split("\0")
     )
     suffixes = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
-    pattern = re.compile(
-        r"^\s*export\s+(?:async\s+)?(?:default\s+)?(?:function|const|class|interface|type)\s+"
-        r"([A-Za-z0-9_$]+)"
-    )
     missing = []
     for name in tracked:
         if not name or not name.endswith(suffixes) or not (PROJECT / name).is_file():
             continue
-        lines = (PROJECT / name).read_text(encoding="utf-8").splitlines()
-        for index, line in enumerate(lines):
-            match = pattern.match(line)
-            if match and not _jsdoc_precedes(lines, index):
-                missing.append(f"{name}:{index + 1}:{match.group(1)}")
+        source = (PROJECT / name).read_text(encoding="utf-8")
+        for violation in frontend_missing_jsdoc(name, source):
+            missing.append(f"{violation.file}:{violation.line}:{violation.detail}")
     assert not missing, "前端导出缺少 JSDoc：" + "、".join(missing[:20])
 
 

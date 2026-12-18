@@ -1,9 +1,11 @@
-"""仓库注释策略检查：只允许 docstring，禁止其他任何注释。
+"""仓库注释与文档字符串策略检查：只允许 docstring/JSDoc，并强制 Python 与前端导出完整书写。
 
 规则：
 - Python 仅允许模块/类/函数 docstring（STRING token），拒绝全部 COMMENT token；
   唯一例外是可执行脚本首行的 shebang。
-- TS/JS/Vue 脚本仅允许 JSDoc（``/** ... */``），拒绝 ``//`` 与普通 ``/* ... */``。
+- 除 ``data/`` 外的所有 Python 模块、类与函数（双下划线魔法方法除外）必须写 docstring。
+- TS/JS/Vue 脚本仅允许 JSDoc（``/** ... */``），拒绝 ``//`` 与普通 ``/* ... */``；
+  ``web/`` 顶层与 ``web/src/`` 下导出的声明前必须有 JSDoc。
 - Vue/HTML 拒绝 ``<!-- ... -->``。
 - CSS/SCSS 无 docstring 概念，拒绝全部注释。
 - YAML/TOML/INI/CFG/CONF/ENV/Dockerfile/Makefile/gitignore 系列拒绝整行 ``#``；
@@ -13,6 +15,7 @@
 
 from __future__ import annotations
 
+import ast
 import io
 import re
 import subprocess
@@ -66,6 +69,11 @@ SHELL_SUFFIXES = {".sh", ".bash"}
 SQL_SUFFIXES = {".sql"}
 JS_SCRIPT = re.compile(r"(?is)<script[^>]*>(.*?)</script>")
 HTML_COMMENT = re.compile(r"(?s)<!--.*?-->")
+FRONTEND_JSDOC_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue"}
+FRONTEND_EXPORT = re.compile(
+    r"^\s*export\s+(?:async\s+)?(?:default\s+)?(?:function|const|class|interface|type)\s+"
+    r"([A-Za-z0-9_$]+)"
+)
 
 
 @dataclass(frozen=True)
@@ -144,16 +152,75 @@ def _js_violations(text: str, base_line: int = 1) -> Iterator[tuple[int, str]]:
         index += 1
 
 
-def _check_python(path: Path, name: str) -> Iterator[Violation]:
-    """检查 Python 文件是否只剩 docstring。"""
+def _check_python(path: Path, name: str, text: str | None = None) -> Iterator[Violation]:
+    """检查 Python 文件是否只含 docstring（含首行可执行 shebang 例外）。"""
     executable = bool(path.stat().st_mode & 0o111)
-    text = _read_text(path) or ""
-    for token in tokenize.generate_tokens(io.StringIO(text).readline):
+    source = _read_text(path) if text is None else text
+    for token in tokenize.generate_tokens(io.StringIO(source or "").readline):
         if token.type != tokenize.COMMENT:
             continue
         if token.start == (1, 0) and token.string.startswith("#!") and executable:
             continue
         yield Violation(name, token.start[0], f"Python 注释 {token.string[:80]}")
+
+
+def python_missing_docstrings(
+    name: str,
+    text: str,
+    *,
+    include_module: bool = True,
+    include_members: bool = True,
+) -> list[Violation]:
+    """检查 Python 文件是否缺失模块、类或函数 docstring。"""
+    if not name or name.startswith("data/"):
+        return []
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return [Violation(name, 1, "Python 语法错误，无法校验 docstring")]
+    found: list[Violation] = []
+    if include_module and not ast.get_docstring(tree):
+        found.append(Violation(name, 1, "Python 模块缺少 docstring"))
+    if include_members:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                if node.name.startswith("__") and node.name.endswith("__"):
+                    continue
+                if not ast.get_docstring(node):
+                    found.append(
+                        Violation(name, node.lineno, f"Python 函数缺少 docstring: {node.name}")
+                    )
+            elif isinstance(node, ast.ClassDef):
+                if not ast.get_docstring(node):
+                    found.append(
+                        Violation(name, node.lineno, f"Python 类缺少 docstring: {node.name}")
+                    )
+    return found
+
+
+def _jsdoc_precedes(lines: list[str], index: int) -> bool:
+    """判断导出声明上方最近非空行是否以 JSDoc 结束标记结尾。"""
+    cursor = index - 1
+    while cursor >= 0 and not lines[cursor].strip():
+        cursor -= 1
+    return cursor >= 0 and lines[cursor].strip().endswith("*/")
+
+
+def frontend_missing_jsdoc(name: str, text: str) -> list[Violation]:
+    """检查前端 ``web/src/`` 与 ``web/`` 顶层脚本导出是否带有 JSDoc。"""
+    suffix = Path(name).suffix.lower()
+    if suffix not in FRONTEND_JSDOC_SUFFIXES:
+        return []
+    in_scope = name.startswith("web/src/") or (name.startswith("web/") and name.count("/") == 1)
+    if not in_scope:
+        return []
+    found: list[Violation] = []
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        match = FRONTEND_EXPORT.match(line)
+        if match and not _jsdoc_precedes(lines, index):
+            found.append(Violation(name, index + 1, f"前端导出缺少 JSDoc: {match.group(1)}"))
+    return found
 
 
 def _check_js(name: str, text: str) -> Iterator[Violation]:
@@ -254,35 +321,47 @@ def violations(root: Path = ROOT) -> list[Violation]:
             continue
         executable = bool(path.stat().st_mode & 0o111)
         if kind == "python":
-            found.extend(_check_python(path, name))
+            found.extend(_check_python(path, name, text))
+            found.extend(python_missing_docstrings(name, text))
         elif kind == "js":
             found.extend(_check_js(name, text))
+            found.extend(frontend_missing_jsdoc(name, text))
         elif kind == "css":
             found.extend(_check_css(name, text))
         elif kind == "html":
             found.extend(_check_vue(name, text) if suffix == ".vue" else _check_html(name, text))
+            if suffix == ".vue":
+                found.extend(frontend_missing_jsdoc(name, text))
         elif kind == "sql":
             found.extend(_check_sql(name, text))
         elif kind == "shell":
             found.extend(_check_hash_lines(name, text, executable=executable))
         elif kind == "hash":
             found.extend(_check_hash_lines(name, text, executable=executable, semicolon=True))
-    return sorted(found, key=lambda item: (item.file, item.line))
+    return sorted(found, key=lambda item: (item.file, item.line, item.detail))
 
 
 def main() -> int:
     """命令行入口：输出违规列表并返回非零状态码。"""
     found = violations()
     if not found:
-        print("注释策略检查通过：仅保留 docstring 与必要 shebang")
+        print("注释与文档字符串策略检查通过：仅保留 docstring/JSDoc 且无缺漏")
         return 0
-    print(f"注释策略检查失败：发现 {len(found)} 处非 docstring 注释")
+    print(f"注释与文档字符串策略检查失败：发现 {len(found)} 处违规")
     for violation in found:
         print(f"  {violation.render()}")
     return 1
 
 
-__all__ = ["ROOT", "Violation", "main", "tracked_files", "violations"]
+__all__ = [
+    "ROOT",
+    "Violation",
+    "frontend_missing_jsdoc",
+    "main",
+    "python_missing_docstrings",
+    "tracked_files",
+    "violations",
+]
 
 if __name__ == "__main__":
     raise SystemExit(main())
