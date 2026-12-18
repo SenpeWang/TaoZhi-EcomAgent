@@ -10,13 +10,24 @@
     >
       <el-button link type="primary" @click="emit('retry')">重试</el-button>
     </el-alert>
-    <el-skeleton v-else-if="!trends && busy" :rows="1" animated />
+    <el-skeleton v-else-if="!trends && busy" :rows="2" animated />
     <template v-else>
       <div class="evaluation-status-headline" :class="'tone-' + headline.tone">
-        <span class="evaluation-status-dot" aria-hidden="true"></span>
-        <strong>{{ headline.label }}</strong>
-        <span class="evaluation-status-detail">{{ headline.detail }}</span>
+        <div class="evaluation-status-headline-main">
+          <span class="evaluation-status-dot" aria-hidden="true"></span>
+          <strong>{{ headline.label }}</strong>
+          <span class="evaluation-status-detail">{{ headline.detail }}</span>
+        </div>
+        <el-button
+          v-if="latest"
+          size="small"
+          plain
+          type="primary"
+          @click="emit('openRun', latest.run_id)"
+          >查看最新批次详情</el-button
+        >
       </div>
+
       <div class="evaluation-status-grid">
         <div class="evaluation-status-tile">
           <span class="evaluation-status-label">最新批次</span>
@@ -26,18 +37,10 @@
           <span class="evaluation-status-meta">{{
             latest?.algorithm_version || '未绑定算法版本'
           }}</span>
-          <el-button
-            v-if="latest"
-            link
-            type="primary"
-            class="evaluation-status-link"
-            @click="emit('openRun', latest.run_id)"
-            >查看批次</el-button
-          >
         </div>
         <div class="evaluation-status-tile">
           <span class="evaluation-status-label">
-            门禁
+            质量门禁
             <el-tooltip :content="gateTooltip(evalKind)" placement="top">
               <span class="evaluation-help">?</span>
             </el-tooltip>
@@ -53,7 +56,7 @@
           >
         </div>
         <div class="evaluation-status-tile">
-          <span class="evaluation-status-label">相对基线</span>
+          <span class="evaluation-status-label">相对基线变化</span>
           <strong class="evaluation-status-value" :class="'tone-' + deltaTone(delta)">
             {{ latest && latest.is_baseline ? '当前基线' : formatPointDelta(delta) }}
           </strong>
@@ -67,12 +70,70 @@
           </span>
         </div>
         <div class="evaluation-status-tile">
-          <span class="evaluation-status-label">近期批次</span>
-          <strong class="evaluation-status-value">{{ windowItems.length }} 批</strong>
+          <span class="evaluation-status-label">
+            P95 响应延迟
+            <el-tooltip content="95% 的请求在该耗时内完成，反映长尾响应体验" placement="top">
+              <span class="evaluation-help">?</span>
+            </el-tooltip>
+          </span>
+          <strong class="evaluation-status-value" :class="'metric-tone-' + p95Tone">
+            {{ p95Display }}
+          </strong>
           <span class="evaluation-status-meta"
-            >平均 {{ formatPassRate(aggregate.avg_pass_rate) }} · 最佳
-            {{ formatPassRate(aggregate.best_pass_rate) }}</span
+            >近 {{ windowItems.length }} 批平均通过率
+            {{ formatPassRate(aggregate.avg_pass_rate) }}</span
           >
+        </div>
+      </div>
+
+      <div v-if="groupedHighlights.length" class="evaluation-overview-groups">
+        <div
+          v-for="section in groupedHighlights"
+          :key="section.group"
+          class="evaluation-overview-group"
+        >
+          <div class="evaluation-overview-group-head">
+            <span>{{ section.group }}</span>
+            <small>{{ section.items.length }} 项</small>
+          </div>
+          <div class="evaluation-overview-cards">
+            <el-tooltip
+              v-for="card in section.items"
+              :key="card.spec.key"
+              placement="top"
+              :content="metricTooltip(card.spec)"
+            >
+              <div
+                class="evaluation-kpi-card"
+                :class="'metric-card-' + metricStatusTone(card.spec, card.value)"
+              >
+                <div class="evaluation-kpi-head">
+                  <span class="evaluation-kpi-title">{{ metricPrimaryLabel(card.spec) }}</span>
+                  <span
+                    v-if="metricStatusText(card.spec, card.value)"
+                    class="evaluation-kpi-badge"
+                    :class="'badge-' + metricStatusTone(card.spec, card.value)"
+                    >{{ metricStatusText(card.spec, card.value) }}</span
+                  >
+                </div>
+                <strong class="evaluation-kpi-value">{{
+                  formatMetricValue(card.spec, card.value)
+                }}</strong>
+                <span v-if="metricSubLabel(card.spec)" class="evaluation-kpi-sub">{{
+                  metricSubLabel(card.spec)
+                }}</span>
+                <div
+                  v-if="metricBarPercent(card.spec, card.value) !== null"
+                  class="evaluation-kpi-bar"
+                >
+                  <span
+                    :class="'bar-' + metricStatusTone(card.spec, card.value)"
+                    :style="{ width: `${metricBarPercent(card.spec, card.value)}%` }"
+                  ></span>
+                </div>
+              </div>
+            </el-tooltip>
+          </div>
         </div>
       </div>
     </template>
@@ -90,8 +151,23 @@ import {
   latestTrendItem,
   trendWindowItems,
 } from './evaluationDashboard'
-import { gateTooltip } from './evaluationHelpers'
-import type { EvaluationKind, EvaluationTrends } from './evaluationTypes'
+import {
+  gateTooltip,
+  groupMetricCards,
+  metricBarPercent,
+  metricPrimaryLabel,
+  metricStatusText,
+  metricStatusTone,
+  metricSubLabel,
+  metricTooltip,
+  type RunMetricCard,
+} from './evaluationHelpers'
+import {
+  formatMetricValue,
+  type EvaluationKind,
+  type EvaluationMetricSpec,
+  type EvaluationTrends,
+} from './evaluationTypes'
 import './evaluations.css'
 
 const props = defineProps<{
@@ -100,6 +176,8 @@ const props = defineProps<{
   error: string
   windowSize: number
   evalKind?: EvaluationKind
+  metrics?: EvaluationMetricSpec[]
+  latestSummary?: Record<string, number | null> | null
 }>()
 const emit = defineEmits<{
   (e: 'openRun', runId: string): void
@@ -121,6 +199,36 @@ const baselinePassRate = computed(() => props.trends?.baseline?.pass_rate ?? nul
 const blockedBatches = computed(() => windowItems.value.filter((item) => !item.gate_passed).length)
 const delta = computed(() => latest.value?.pass_rate_delta ?? null)
 const headline = computed(() => dashboardHeadline(latest.value))
+
+const activeSummary = computed<Record<string, number | null>>(
+  () => props.latestSummary ?? latest.value?.summary ?? {},
+)
+
+const p95Spec = computed<EvaluationMetricSpec | null>(() => {
+  const list = props.metrics ?? []
+  return list.find((spec) => spec.key === 'latency.p95' || spec.key === 'latency_p95_ms') ?? null
+})
+const p95Value = computed<number | null>(() =>
+  p95Spec.value ? (activeSummary.value[p95Spec.value.key] ?? null) : null,
+)
+const p95Display = computed(() =>
+  p95Spec.value ? formatMetricValue(p95Spec.value, p95Value.value) : '—',
+)
+const p95Tone = computed(() =>
+  p95Spec.value ? metricStatusTone(p95Spec.value, p95Value.value) : 'neutral',
+)
+
+const groupedHighlights = computed(() => {
+  const specs = props.metrics ?? []
+  if (!specs.length || !latest.value) return []
+  const cards: RunMetricCard[] = specs
+    .filter((spec) => spec.key !== 'latency.p95' && spec.key !== 'latency_p95_ms')
+    .map((spec) => ({
+      spec,
+      value: activeSummary.value[spec.key] ?? null,
+    }))
+  return groupMetricCards(cards)
+})
 </script>
 
 <style scoped>

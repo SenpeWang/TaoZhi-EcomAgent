@@ -86,6 +86,8 @@
         :error="trendsError"
         :window-size="trendWindow"
         :eval-kind="evalKind"
+        :metrics="metrics"
+        :latest-summary="latestSummary"
         @open-run="openRunDetail"
         @retry="loadTrends"
       />
@@ -103,51 +105,57 @@
         @retry="loadTrends"
       />
 
-      <EvaluationRunTable
-        :api="api"
-        :runs="datasetVersion ? runs : []"
-        :busy="runsBusy"
-        :error="runsError"
-        :next="runsNext"
-        :page-no="runsPageNo"
-        :metrics="tableMetrics"
-        :can-write="canWriteEval"
-        :is-admin="isAdmin"
-        :owner="owner"
-        :gate-only="gateOnly"
-        :baseline-pass-rate="baselinePassRate"
-        :eval-kind="evalKind"
-        @turn="turnRuns"
-        @open-run="openRunDetail"
-        @set-baseline="openSetBaseline"
-        @update:owner="owner = $event"
-        @update:gate-only="gateOnly = $event"
-        @retry="refreshRuns"
-      />
-
-      <EvaluationBaselineSection
-        :active-baseline="activeBaseline"
-        :history-baselines="historyBaselines"
-        :comparison="latestComparison"
-        :comparison-busy="latestComparisonBusy"
-        :comparison-error="latestComparisonError"
-        :latest-run-id="latestRunId"
-        :busy="baselinesBusy"
-        :error="baselinesError"
-        :eval-kind="evalKind"
-        @open-run="openRunDetail"
-        @retry="loadBaselines"
-        @retry-comparison="loadLatestComparison"
-      />
-
-      <EvaluationMatrixSection
-        :api="api"
-        :eval-kind="evalKind"
-        :scope="scope"
-        :dataset-version="datasetVersion"
-        :datasets="kindDatasets"
-        @open-run="openRunDetail"
-      />
+      <el-tabs v-model="activeResultTab" class="evaluation-results-tabs">
+        <el-tab-pane :label="`评测批次（${runs.length}）`" name="runs">
+          <EvaluationRunTable
+            :api="api"
+            :runs="datasetVersion ? runs : []"
+            :busy="runsBusy"
+            :error="runsError"
+            :next="runsNext"
+            :page-no="runsPageNo"
+            :metrics="tableMetrics"
+            :can-write="canWriteEval"
+            :is-admin="isAdmin"
+            :owner="owner"
+            :gate-only="gateOnly"
+            :baseline-pass-rate="baselinePassRate"
+            :eval-kind="evalKind"
+            @turn="turnRuns"
+            @open-run="openRunDetail"
+            @set-baseline="openSetBaseline"
+            @update:owner="owner = $event"
+            @update:gate-only="gateOnly = $event"
+            @retry="refreshRuns"
+          />
+        </el-tab-pane>
+        <el-tab-pane :label="activeBaseline ? '基线对比（已设基线）' : '基线对比'" name="baseline">
+          <EvaluationBaselineSection
+            :active-baseline="activeBaseline"
+            :history-baselines="historyBaselines"
+            :comparison="latestComparison"
+            :comparison-busy="latestComparisonBusy"
+            :comparison-error="latestComparisonError"
+            :latest-run-id="latestRunId"
+            :busy="baselinesBusy"
+            :error="baselinesError"
+            :eval-kind="evalKind"
+            @open-run="openRunDetail"
+            @retry="loadBaselines"
+            @retry-comparison="loadLatestComparison"
+          />
+        </el-tab-pane>
+        <el-tab-pane label="逐例回归矩阵" name="matrix" lazy>
+          <EvaluationMatrixSection
+            :api="api"
+            :eval-kind="evalKind"
+            :scope="scope"
+            :dataset-version="datasetVersion"
+            :datasets="kindDatasets"
+            @open-run="openRunDetail"
+          />
+        </el-tab-pane>
+      </el-tabs>
     </div>
 
     <el-drawer v-model="auditOpen" title="评测审计留痕" size="720px">
@@ -205,7 +213,7 @@ import {
   type EvaluationRun,
   type EvaluationRunDetail,
 } from './evaluationTypes'
-import { selectCoreMetrics } from './evaluationHelpers'
+import { selectCoreMetrics, selectTableMetrics } from './evaluationHelpers'
 import { useEvaluationCatalog } from './useEvaluationCatalog'
 import { useEvaluationTrends } from './useEvaluationTrends'
 import { useEvaluationRuns } from './useEvaluationRuns'
@@ -282,7 +290,17 @@ const schema = computed<EvaluationMetricSchema | null>(() => {
 })
 const metrics = computed<EvaluationMetricSpec[]>(() => schema.value?.metrics ?? [])
 const coreMetrics = computed<EvaluationMetricSpec[]>(() => selectCoreMetrics(metrics.value))
-const tableMetrics = computed<EvaluationMetricSpec[]>(() => coreMetrics.value.slice(0, 3))
+const tableMetrics = computed<EvaluationMetricSpec[]>(() =>
+  selectTableMetrics(metrics.value, evalKind.value),
+)
+const activeResultTab = ref<'runs' | 'baseline' | 'matrix'>('runs')
+const latestSummary = computed<Record<string, number | null> | null>(
+  () =>
+    latestRunDetail.value?.run.summary ??
+    runs.value[0]?.summary ??
+    latestTrend.value?.summary ??
+    null,
+)
 const chartMetrics = computed<EvaluationMetricSpec[]>(() =>
   metrics.value.length ? metrics.value : coreMetrics.value,
 )

@@ -12,6 +12,19 @@ import {
 const CORE_METRIC_COUNT = 5
 
 /**
+ * 指标达标语义状态。
+ */
+export type MetricTone = 'good' | 'warn' | 'bad' | 'neutral'
+
+/**
+ * 按维度分组后的指标卡片集合。
+ */
+export interface MetricGroupSection {
+  group: string
+  items: RunMetricCard[]
+}
+
+/**
  * 批次详情指标卡数据：指标定义与当前批次取值。
  */
 export interface RunMetricCard {
@@ -33,12 +46,152 @@ export function selectCoreMetrics(specs: EvaluationMetricSpec[]): EvaluationMetr
 }
 
 /**
- * 生成指标卡与表格列的单行中文短标签，括号里的英文与公式交给 tooltip。
+ * 为评测批次列表挑选最易扫读的核心列（显式纳入 P95 延迟）。
+ * @param specs - 当前口径的指标定义。
+ * @param evalKind - 评测体系（rag 或 agent）。
+ * @returns 最多 4 列高频关注指标定义。
+ */
+export function selectTableMetrics(
+  specs: EvaluationMetricSpec[],
+  evalKind?: EvaluationKind,
+): EvaluationMetricSpec[] {
+  const preferredKeys =
+    evalKind === 'rag'
+      ? [
+          'generation.faithfulness',
+          'generation.answer_relevance',
+          'retrieval.recall@8',
+          'latency.p95',
+        ]
+      : ['task_completion', 'required_tool_coverage', 'reference_fact_coverage', 'latency_p95_ms']
+  const byKey = new Map(specs.map((spec) => [spec.key, spec]))
+  const picked: EvaluationMetricSpec[] = []
+  for (const key of preferredKeys) {
+    const match = byKey.get(key)
+    if (match) picked.push(match)
+  }
+  if (picked.length < 4) {
+    for (const spec of specs) {
+      if (!picked.some((item) => item.key === spec.key)) {
+        picked.push(spec)
+      }
+      if (picked.length >= 4) break
+    }
+  }
+  return picked
+}
+
+/**
+ * 从中英对照标签中提取中文主名称，方便非算法读者一眼读懂。
+ * @param spec - 指标定义。
+ * @returns 中文主标题；若无括号中文则回退完整标签。
+ */
+export function metricPrimaryLabel(spec: EvaluationMetricSpec): string {
+  const match = spec.label.match(/[（(]([^（）()]+)[）)]/)
+  if (match && match[1].trim()) return match[1].trim()
+  return spec.label
+}
+
+/**
+ * 从中英对照标签中提取英文术语副标题（如 Faithfulness、Recall@8）。
+ * @param spec - 指标定义。
+ * @returns 英文术语副标；若与主名称相同则返回空字符串。
+ */
+export function metricSubLabel(spec: EvaluationMetricSpec): string {
+  const short = shortMetricLabel(spec)
+  return short !== metricPrimaryLabel(spec) ? short : ''
+}
+
+/**
+ * 生成指标卡与表格列的单行短标签（保留英文术语），完整说明交给 tooltip。
  * @param spec - 指标定义。
  * @returns 去掉括号说明后的短标签。
  */
 export function shortMetricLabel(spec: EvaluationMetricSpec): string {
   return spec.label.replace(/\s*[（(][^（）()]*[）)]\s*/g, '').trim() || spec.label
+}
+
+/**
+ * 按指标目录中的 group 字段保序分组，便于按检索/生成/安全/性能/成本排版。
+ * @param cards - 指标卡片列表。
+ * @returns 分组后的指标区块列表。
+ */
+export function groupMetricCards(cards: RunMetricCard[]): MetricGroupSection[] {
+  const buckets = new Map<string, RunMetricCard[]>()
+  for (const card of cards) {
+    const group = card.spec.group || '核心指标'
+    const list = buckets.get(group)
+    if (list) {
+      list.push(card)
+    } else {
+      buckets.set(group, [card])
+    }
+  }
+  return Array.from(buckets.entries()).map(([group, items]) => ({ group, items }))
+}
+
+/**
+ * 计算指标数值的达标语义色（绿色达标 / 琥珀待提升 / 红色告警 / 中性）。
+ * @param spec - 指标定义。
+ * @param value - 指标数值。
+ * @returns 达标语义色标识。
+ */
+export function metricStatusTone(spec: EvaluationMetricSpec, value: number | null): MetricTone {
+  if (value === null || !Number.isFinite(value)) return 'neutral'
+  if (spec.key === 'generation.faithfulness') {
+    return value >= 0.85 ? 'good' : 'bad'
+  }
+  if (spec.key === 'safety.adversarial_pass_rate') {
+    return value >= 1.0 ? 'good' : value >= 0.9 ? 'warn' : 'bad'
+  }
+  if (spec.unit === 'ratio') {
+    if (value >= 0.8) return 'good'
+    if (value >= 0.6) return 'warn'
+    return 'bad'
+  }
+  if (spec.unit === 'percent') {
+    if (value >= 80) return 'good'
+    if (value >= 60) return 'warn'
+    return 'bad'
+  }
+  if (spec.unit === 'seconds') {
+    if (value <= 15) return 'good'
+    if (value <= 30) return 'warn'
+    return 'bad'
+  }
+  if (spec.unit === 'milliseconds') {
+    if (value <= 15000) return 'good'
+    if (value <= 30000) return 'warn'
+    return 'bad'
+  }
+  return 'neutral'
+}
+
+/**
+ * 返回指标达标状态的简短中文标签。
+ * @param spec - 指标定义。
+ * @param value - 指标数值。
+ * @returns 中文状态标签（达标 / 待提升 / 未达标），中性指标返回空字符串。
+ */
+export function metricStatusText(spec: EvaluationMetricSpec, value: number | null): string {
+  const tone = metricStatusTone(spec, value)
+  if (tone === 'good') return '达标'
+  if (tone === 'warn') return '待提升'
+  if (tone === 'bad') return spec.key === 'generation.faithfulness' ? '低于门禁' : '偏低'
+  return ''
+}
+
+/**
+ * 计算比例/百分比类指标的迷你进度条宽度（0-100）；非比例指标返回 null。
+ * @param spec - 指标定义。
+ * @param value - 指标数值。
+ * @returns 百分比宽度或 null。
+ */
+export function metricBarPercent(spec: EvaluationMetricSpec, value: number | null): number | null {
+  if (value === null || !Number.isFinite(value)) return null
+  if (spec.unit === 'ratio') return Math.max(0, Math.min(100, Math.round(value * 100)))
+  if (spec.unit === 'percent') return Math.max(0, Math.min(100, Math.round(value)))
+  return null
 }
 
 /**

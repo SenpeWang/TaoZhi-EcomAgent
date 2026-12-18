@@ -29,7 +29,7 @@
       size="small"
       empty-text="当前筛选范围内没有评测批次"
     >
-      <el-table-column label="批次时间" min-width="150">
+      <el-table-column label="批次与版本" min-width="175">
         <template #default="{ row }">
           <button
             class="evaluation-link"
@@ -39,28 +39,42 @@
           >
             {{ traceTime(row.created_at) }}
           </button>
-          <small v-if="row.run_seq" class="evaluation-meta">第 {{ row.run_seq }} 次运行</small>
+          <div class="evaluation-run-sub">
+            <el-tag v-if="row.run_seq" size="small" effect="plain" type="info"
+              >第 {{ row.run_seq }} 次</el-tag
+            >
+            <el-tag size="small" effect="plain">{{
+              row.profile_version_tag || '未绑定版本'
+            }}</el-tag>
+          </div>
         </template>
       </el-table-column>
-      <el-table-column label="算法版本" min-width="100">
-        <template #default="{ row }">{{ row.profile_version_tag || '未绑定' }}</template>
-      </el-table-column>
-      <el-table-column
-        v-for="spec in metrics"
-        :key="spec.key"
-        :label="shortMetricLabel(spec)"
-        min-width="96"
-      >
+      <el-table-column v-for="spec in metrics" :key="spec.key" min-width="112">
+        <template #header>
+          <el-tooltip :content="metricTooltip(spec)" placement="top">
+            <div class="evaluation-col-head">
+              <span>{{ metricPrimaryLabel(spec) }}</span>
+              <small v-if="metricSubLabel(spec)">{{ metricSubLabel(spec) }}</small>
+            </div>
+          </el-tooltip>
+        </template>
         <template #default="{ row }">
           <el-tooltip :content="metricTooltip(spec)" placement="top">
-            <span class="evaluation-run-metric">{{
-              formatMetricValue(spec, row.summary?.[spec.key] ?? null)
-            }}</span>
+            <span
+              class="evaluation-run-metric"
+              :class="'metric-tone-' + metricStatusTone(spec, row.summary?.[spec.key] ?? null)"
+              >{{ formatMetricValue(spec, row.summary?.[spec.key] ?? null) }}</span
+            >
           </el-tooltip>
         </template>
       </el-table-column>
-      <el-table-column label="用例" min-width="90">
-        <template #default="{ row }">{{ `${row.passed_cases} / ${row.total_cases}` }}</template>
+      <el-table-column label="用例通过" min-width="110">
+        <template #default="{ row }">
+          <div class="evaluation-run-cases">
+            <strong>{{ formatCaseRate(row.passed_cases, row.total_cases) }}</strong>
+            <small class="evaluation-meta">{{ `${row.passed_cases} / ${row.total_cases}` }}</small>
+          </div>
+        </template>
       </el-table-column>
       <el-table-column label="基线" min-width="120">
         <template #default="{ row }">
@@ -110,7 +124,13 @@ import { traceTime } from '../../shared/labels'
 import { deltaTone, formatPointDelta } from './evaluationDashboard'
 import type { EvaluationKind, EvaluationMetricSpec, EvaluationRun } from './evaluationTypes'
 import { formatMetricValue } from './evaluationTypes'
-import { gateTooltip, metricTooltip, shortMetricLabel } from './evaluationHelpers'
+import {
+  gateTooltip,
+  metricPrimaryLabel,
+  metricStatusTone,
+  metricSubLabel,
+  metricTooltip,
+} from './evaluationHelpers'
 import TenantOwnerSelect from './TenantOwnerSelect.vue'
 import './evaluations.css'
 
@@ -146,6 +166,17 @@ const emit = defineEmits<{
 function rowDelta(run: EvaluationRun): number | null {
   if (props.baselinePassRate === null || run.pass_rate === null) return null
   return run.pass_rate - props.baselinePassRate
+}
+
+/**
+ * 计算用例通过率百分比文本。
+ * @param passed - 通过用例数。
+ * @param total - 总用例数。
+ * @returns 百分比文本或占位符。
+ */
+function formatCaseRate(passed: number, total: number): string {
+  if (!total) return '—'
+  return `${((passed / total) * 100).toFixed(1)}%`
 }
 </script>
 

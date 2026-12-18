@@ -110,31 +110,58 @@
         该批次没有数据集内容快照（历史批次未登记快照），无法查看本次运行使用的原始用例。
       </p>
       <div class="evaluation-detail-metrics-head">
-        <h4>核心指标</h4>
-        <el-button
-          v-if="runMetricCards.length > detailMetricCards.length || showAllDetailMetrics"
-          link
-          type="primary"
-          @click="showAllDetailMetrics = !showAllDetailMetrics"
-          >{{
-            showAllDetailMetrics ? '收起指标' : `展开全部指标（${runMetricCards.length} 项）`
-          }}</el-button
-        >
+        <h4>核心指标（按维度分组）</h4>
+        <span class="evaluation-meta">共 {{ runMetricCards.length }} 项指标，悬停查看计算口径</span>
       </div>
-      <div class="evaluation-metric-grid evaluation-metric-grid-detail">
-        <el-tooltip
-          v-for="card in detailMetricCards"
-          :key="card.spec.key"
-          placement="top"
-          :content="metricTooltip(card.spec)"
+      <div class="evaluation-detail-groups">
+        <div
+          v-for="section in groupedDetailCards"
+          :key="section.group"
+          class="evaluation-detail-group"
         >
-          <div class="evaluation-metric-card evaluation-metric-card-compact">
-            <span class="evaluation-card-label">{{ shortMetricLabel(card.spec) }}</span>
-            <strong class="evaluation-metric-value">{{
-              formatMetricValue(card.spec, card.value)
-            }}</strong>
+          <div class="evaluation-overview-group-head">
+            <span>{{ section.group }}</span>
+            <small>{{ section.items.length }} 项</small>
           </div>
-        </el-tooltip>
+          <div class="evaluation-metric-grid evaluation-metric-grid-detail">
+            <el-tooltip
+              v-for="card in section.items"
+              :key="card.spec.key"
+              placement="top"
+              :content="metricTooltip(card.spec)"
+            >
+              <div
+                class="evaluation-kpi-card"
+                :class="'metric-card-' + metricStatusTone(card.spec, card.value)"
+              >
+                <div class="evaluation-kpi-head">
+                  <span class="evaluation-kpi-title">{{ metricPrimaryLabel(card.spec) }}</span>
+                  <span
+                    v-if="metricStatusText(card.spec, card.value)"
+                    class="evaluation-kpi-badge"
+                    :class="'badge-' + metricStatusTone(card.spec, card.value)"
+                    >{{ metricStatusText(card.spec, card.value) }}</span
+                  >
+                </div>
+                <strong class="evaluation-kpi-value">{{
+                  formatMetricValue(card.spec, card.value)
+                }}</strong>
+                <span v-if="metricSubLabel(card.spec)" class="evaluation-kpi-sub">{{
+                  metricSubLabel(card.spec)
+                }}</span>
+                <div
+                  v-if="metricBarPercent(card.spec, card.value) !== null"
+                  class="evaluation-kpi-bar"
+                >
+                  <span
+                    :class="'bar-' + metricStatusTone(card.spec, card.value)"
+                    :style="{ width: `${metricBarPercent(card.spec, card.value)}%` }"
+                  ></span>
+                </div>
+              </div>
+            </el-tooltip>
+          </div>
+        </div>
       </div>
       <el-collapse v-model="detailTechOpen" class="evaluation-tech-collapse">
         <el-collapse-item title="技术信息" name="tech">
@@ -378,9 +405,13 @@ import {
 import {
   downloadRunReport,
   gateTooltip,
+  groupMetricCards,
+  metricBarPercent,
+  metricPrimaryLabel,
+  metricStatusText,
+  metricStatusTone,
+  metricSubLabel,
   metricTooltip,
-  selectCoreMetrics,
-  shortMetricLabel,
   shortSha,
   type RunMetricCard,
 } from './evaluationHelpers'
@@ -443,7 +474,6 @@ const {
   turnRunCase,
 } = useRunDetail(props.api)
 
-const showAllDetailMetrics = ref(false)
 const detailTechOpen = ref<string[]>([])
 
 const runMetricCards = computed<RunMetricCard[]>(() => {
@@ -453,14 +483,7 @@ const runMetricCards = computed<RunMetricCard[]>(() => {
     value: runDetail.value?.run.summary?.[spec.key] ?? null,
   }))
 })
-const detailCoreCards = computed<RunMetricCard[]>(() => {
-  const core = selectCoreMetrics(runMetricCards.value.map((card) => card.spec))
-  const keys = new Set(core.map((spec) => spec.key))
-  return runMetricCards.value.filter((card) => keys.has(card.spec.key))
-})
-const detailMetricCards = computed<RunMetricCard[]>(() =>
-  showAllDetailMetrics.value ? runMetricCards.value : detailCoreCards.value,
-)
+const groupedDetailCards = computed(() => groupMetricCards(runMetricCards.value))
 
 /** 关闭用例 JSON 弹窗并跳转关联执行轨迹。 */
 function inspectCaseTrace(): void {
@@ -475,7 +498,6 @@ function inspectCaseTrace(): void {
  * @param runId - 批次编号。
  */
 async function openRun(runId: string): Promise<void> {
-  showAllDetailMetrics.value = false
   detailTechOpen.value = []
   await openRunDetail(runId)
 }

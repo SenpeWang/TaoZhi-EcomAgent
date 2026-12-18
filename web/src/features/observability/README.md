@@ -17,7 +17,7 @@
 | --- | --- |
 | `EvaluationCenter.vue` | 评测中心路由外壳，在 `EvaluationResultsView` 与 `EvaluationLaunchView` 之间切换 |
 | `EvaluationLaunchView.vue` | 测评启动视图，选择数据集版本、评测口径、算法版本并发起评测任务 |
-| `EvaluationResultsView.vue` | 测评结果主视图，整合体系切换、状态条、趋势图、基线对比、回归矩阵、批次列表、详情抽屉与审计面板 |
+| `EvaluationResultsView.vue` | 测评结果主视图，整合体系切换、顶部体检总览（含 P95 与分组指标卡）、趋势图以及页签化的批次列表、基线对比、回归矩阵与详情抽屉 |
 | `EvaluationDatasets.vue` | 测评数据集主视图，协调版本列表、构成概览与页签切换 |
 | `EvaluationDatasetUsageTab.vue` | 数据集批次使用页签，支持套件筛选、使用批次表格与游标分页 |
 | `EvaluationDatasetRawPanel.vue` | 数据集原始文件清单、原始用例折叠面板、用例 JSON 弹窗与状态更新弹窗 |
