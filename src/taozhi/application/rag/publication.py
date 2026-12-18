@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 
 from taozhi import config as taozhi_config
@@ -211,6 +212,33 @@ def _repair_grounded_answer(
     return (repaired if outcome == "ok" else ""), usage_totals, record
 
 
+_REPAIR_CITE_RE = re.compile(r"\[(\d+)\]")
+
+
+def _compact_cited_evidence(
+    answer: str, evidence: list[dict], cited_indices: list[int], *, top_slots: int = 5
+) -> tuple[str, list[dict], list[int], bool]:
+    """当引用落入 ``top_slots`` 之外时前置引用并重排 ``[1]..[N]`` 编号，保证高价值引用不被截断。"""
+    ordered_cited = [i for i in dict.fromkeys(cited_indices) if 0 <= i < len(evidence)]
+    if not ordered_cited or max(ordered_cited) < top_slots:
+        return answer, evidence, ordered_cited, False
+    cited_set = set(ordered_cited)
+    uncited = [i for i in range(len(evidence)) if i not in cited_set]
+    new_order = ordered_cited + uncited
+    if new_order == list(range(len(evidence))):
+        return answer, evidence, ordered_cited, False
+    index_map = {old_idx: new_idx for new_idx, old_idx in enumerate(new_order)}
+    remapped = _REPAIR_CITE_RE.sub(
+        lambda m: (
+            f"[{index_map[int(m.group(1)) - 1] + 1}]"
+            if (int(m.group(1)) - 1) in index_map
+            else m.group(0)
+        ),
+        answer,
+    )
+    return remapped, [evidence[i] for i in new_order], list(range(len(ordered_cited))), True
+
+
 def _withdraw_draft_if_streamed(state: State, can_stream: bool, was_streamed: bool) -> bool:
     """若先前已对外流式推送草稿，则下发空值事件清稿。"""
     if was_streamed and can_stream:
@@ -299,6 +327,11 @@ def verify_and_finalize(state: State) -> dict:
             answer = active_answer
             used_indices = list(report["used_indices"])
             missing.extend(report["missing"])
+            answer, evidence, used_indices, reordered = _compact_cited_evidence(
+                answer, evidence, used_indices
+            )
+            if reordered and can_stream:
+                was_streamed = _withdraw_draft_if_streamed(state, can_stream, was_streamed)
             if not was_streamed and can_stream:
                 publish_answer_delta(
                     get_rag_ports().services,
@@ -340,6 +373,9 @@ def verify_and_finalize(state: State) -> dict:
                 lead
                 + "以下为授权原文片段，请人工核验。\n\n"
                 + "\n\n".join(f"{evidence[i]['quote']} [{i + 1}]" for i in excerpt_indices)
+            )
+            answer, evidence, excerpt_indices, _ = _compact_cited_evidence(
+                answer, evidence, excerpt_indices
             )
             guidance = "请打开对应版本的原文，核对适用商品、条件和生效时间。"
             if verification_issue and verification_issue in _VERIFICATION_ACTIONS:
@@ -395,6 +431,7 @@ def verify_and_finalize(state: State) -> dict:
     )
     out: dict = {
         "answer": answer,
+        "evidence": evidence,
         "input_level": max(levels),
         "answer_basis": basis,
         "guidance": guidance,

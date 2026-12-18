@@ -72,6 +72,21 @@ _QUESTION_FILLER = re.compile(
     r"请注明出处|请提供来源|请问|请告诉我|我们(?:公司|店铺)?|本(?:公司|店)|关于|多少|什么|怎么|是否|能否|可以|这个|这款|资料|依据|来源|出处"
 )
 _FORMULA = re.compile(r"([\d.()+*/×÷−－\s-]+)[＝=≈]\s*(?:约(?:为|等于)?\s*)?(\d+(?:\.\d+)?)\s*(%?)")
+_CN_MATH_LEFT = r"[\d)%件条个组人次笔项份页天月年元块Ww]"
+_CN_MATH_RIGHT = r"(?=\s*[(\（\d\-−－])"
+_LATEX_FRAC_RE = re.compile(r"\\d?frac\s*\{([^{}]+)\}\s*\{([^{}]+)\}")
+_CN_ARITH_OP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(rf"({_CN_MATH_LEFT})\s*(?:除以|除){_CN_MATH_RIGHT}"), r"\1 / "),
+    (re.compile(rf"({_CN_MATH_LEFT})\s*(?:乘以|乘){_CN_MATH_RIGHT}"), r"\1 * "),
+    (re.compile(rf"({_CN_MATH_LEFT})\s*(?:减去|减){_CN_MATH_RIGHT}"), r"\1 - "),
+    (re.compile(rf"({_CN_MATH_LEFT})\s*(?:加上|加){_CN_MATH_RIGHT}"), r"\1 + "),
+)
+_CN_EQ_AFTER_EXPR_RE = re.compile(
+    rf"({_CN_MATH_LEFT}\s*[+\-*/×÷]\s*[^\n=＝≈。！？；;]*?{_CN_MATH_LEFT})\s*[，,]?\s*(?:约为|约等于|大约为|大约是)\s*(?=[+\-−－]?\s*\d)"
+)
+_CN_EXACT_EQ_AFTER_EXPR_RE = re.compile(
+    rf"({_CN_MATH_LEFT}\s*[+\-*/×÷]\s*[^\n=＝≈。！？；;]*?{_CN_MATH_LEFT})\s*[，,]?\s*(?:等于|即)\s*(?=[+\-−－]?\s*\d)"
+)
 _CLAUSE_BOUNDARY = "。！？!?；;\n"
 _CONDITION = re.compile(r"不|未|须|需|仅|限|但|若|除|如|条件|情况下|前提")
 _SCOPE_NOTE = re.compile(
@@ -536,14 +551,103 @@ def _extract_numbers(text: str) -> list[str]:
     return [g1 or g2 for g1, g2 in _NUM_RE.findall(normalized)]
 
 
-def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") -> bool:
-    """数字与算式只在当前引用范围内核验，问题中的数字仅能用作复述与运算输入。"""
+def _normalize_claim_math(text: str) -> str:
+    """归一化 Markdown 强调符、LaTeX 算式与数字相邻中文四则运算符。"""
+    normalized = (text or "").replace("**", "").replace("__", "").replace("`", "").replace("$", "")
+    for latex_cmd, repl in (
+        ("\\times", "*"),
+        ("\\div", "/"),
+        ("\\approx", "≈"),
+        ("\\%", "%"),
+        ("\\left", ""),
+        ("\\right", ""),
+    ):
+        normalized = normalized.replace(latex_cmd, repl)
+    for _ in range(3):
+        updated = _LATEX_FRAC_RE.sub(r"((\1)/(\2))", normalized)
+        if updated == normalized:
+            break
+        normalized = updated
+    for pattern, repl in _CN_ARITH_OP_PATTERNS:
+        normalized = pattern.sub(repl, normalized)
+    normalized = _CN_EQ_AFTER_EXPR_RE.sub(r"\1 ≈ ", normalized)
+    return _CN_EXACT_EQ_AFTER_EXPR_RE.sub(r"\1 = ", normalized)
+
+
+def _collect_ast_subvalues(node: ast.AST, grounded_vals: set[float]) -> set[float]:
+    """收集算式 AST 中所有合法二元子表达式的中间结果，用于连等核验。"""
+    collected: set[float] = set()
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.BinOp):
+            val = _eval_arith_ast(sub, grounded_vals)
+            if val is not None and math.isfinite(val):
+                collected.add(val)
+    return collected
+
+
+def _balance_tail_expr(expr: str) -> str:
+    """裁掉前缀中未闭合左括号之前的描述性数字（如 ``合计89(27+27+35`` -> ``27+27+35``）。"""
+    stack: list[int] = []
+    for idx, ch in enumerate(expr):
+        if ch == "(":
+            stack.append(idx)
+        elif ch == ")" and stack:
+            stack.pop()
+    if stack:
+        return expr[stack[-1] + 1 :]
+    return expr
+
+
+def _strip_trailing_unmatched_rparen(expr: str) -> str:
+    """裁掉右侧尾部多余的未闭合右括号，避免干扰连等右式解析。"""
+    depth = 0
+    end = len(expr)
+    for idx, ch in enumerate(expr):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            if depth == 0:
+                end = idx
+                break
+            depth -= 1
+    return expr[:end]
+
+
+def _prepare_arith_expr(raw_fragment: str) -> tuple[str, set[float], bool]:
+    """将文本算式片段规整为可执行 AST 的纯表达式，并返回额外缩放因子与百分号标记。"""
+    expr = (
+        (raw_fragment or "")
+        .replace("×", "*")
+        .replace("÷", "/")
+        .replace("−", "-")
+        .replace("－", "-")
+        .replace("（", "(")
+        .replace("）", ")")
+    )
+    extra_factors: set[float] = set()
+    used_pct_scale = False
+    if _PCT_TOKEN_RE.search(expr):
+        if re.search(r"100\s*%", expr):
+            extra_factors.add(100.0)
+            used_pct_scale = True
+        expr = _PCT_TOKEN_RE.sub(r"(\1*0.01)", expr)
+        extra_factors.add(0.01)
+    if _ZHE_TOKEN_RE.search(expr):
+        expr = _ZHE_TOKEN_RE.sub(r"(\1*0.1)", expr)
+        extra_factors.add(0.1)
+    expr = "".join(_ARITH_UNIT_RE.sub("", expr).split())
+    return expr, extra_factors, used_pct_scale
+
+
+def ungrounded_numbers(claim: str, allowed_doc_text: str, *, question: str = "") -> list[str]:
+    """返回答复中未由引用原文或问题及可验证算式推导支撑的数字列表。"""
     clean_claim = _THOUSANDS_RE.sub("", claim or "")
+    normalized_claim = _normalize_claim_math(clean_claim)
     clean_doc = _THOUSANDS_RE.sub("", allowed_doc_text or "")
     clean_question = _THOUSANDS_RE.sub("", question or "")
-    claim_nums = _extract_numbers(_strip_structural_markers(clean_claim))
+    claim_nums = _extract_numbers(_strip_structural_markers(normalized_claim))
     if not claim_nums:
-        return True
+        return []
     q_tokens = set(_extract_numbers(clean_question))
     src_tokens = set(_extract_numbers(clean_doc)) | q_tokens
     grounded_vals = {float(x) for x in src_tokens}
@@ -581,66 +685,81 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
                     100.0 * b_val / total,
                 }
             )
-    pure_formula = _FORMULA.fullmatch(clean_claim) is not None
-    eq_tokens = re.split(r"([=＝≈])", clean_claim)
+    pure_formula = _FORMULA.fullmatch(normalized_claim) is not None
+    eq_tokens = re.split(r"([=＝≈])", normalized_claim)
+    q_nums = {float(tok) for tok in _extract_numbers(clean_question)}
     for idx in range(0, len(eq_tokens) - 2, 2):
         lhs_raw = eq_tokens[idx]
         op_token = eq_tokens[idx + 1]
         rhs_raw = eq_tokens[idx + 2]
         if _DATE_TAIL_RE.search(lhs_raw):
             continue
-        m_rhs = re.match(r"\s*(?:约(?:为|等于)?\s*)?(\d+(?:\.\d+)?)", rhs_raw)
+        rhs_head = re.split(r"[,，。！？!?；;\n]", rhs_raw, maxsplit=1)[0]
+        m_rhs = re.match(r"\s*(?:约(?:为|等于)?\s*)?([+\-−－]?)\s*(\d+(?:\.\d+)?)", rhs_head)
         if not m_rhs:
             continue
-        expr = (
-            lhs_raw.replace("×", "*")
-            .replace("÷", "/")
-            .replace("−", "-")
-            .replace("－", "-")
-            .replace("（", "(")
-            .replace("）", ")")
-        )
-        extra_factors: set[float] = set()
-        pct_in_rhs = rhs_raw[m_rhs.end() :].lstrip().startswith("%")
-        used_pct_scale = False
-        if _PCT_TOKEN_RE.search(expr):
-            if re.search(r"100\s*%", expr):
-                extra_factors.add(100.0)
-                used_pct_scale = True
-            expr = _PCT_TOKEN_RE.sub(r"(\1*0.01)", expr)
-            extra_factors.add(0.01)
-        elif pct_in_rhs and re.search(r"[*]\s*100\s*$", expr.strip()):
+        expr, extra_factors, used_pct_scale = _prepare_arith_expr(lhs_raw)
+        pct_in_rhs = rhs_head[m_rhs.end() :].lstrip().startswith("%")
+        if pct_in_rhs and re.search(r"[*]\s*100\s*$", expr.strip()):
             extra_factors.add(100.0)
             used_pct_scale = True
-        if _ZHE_TOKEN_RE.search(expr):
-            expr = _ZHE_TOKEN_RE.sub(r"(\1*0.1)", expr)
-            extra_factors.add(0.1)
-        expr = "".join(_ARITH_UNIT_RE.sub("", expr).split())
         if not pure_formula:
             m_tail = re.search(r"([(\d][0-9+\-*/().]*)$", expr)
             if not m_tail:
                 continue
-            expr = m_tail.group(1)
-        if not re.search(r"[+\-*/]", expr):
+            expr = _balance_tail_expr(m_tail.group(1))
+        has_bin_op = bool(re.search(r"[+\-*/]", expr))
+        scalar_chain_pct = (
+            (not has_bin_op) and pct_in_rhs and bool(re.fullmatch(r"\d+(?:\.\d+)?", expr))
+        )
+        if not has_bin_op and not scalar_chain_pct:
             continue
         try:
             tree = ast.parse(expr, mode="eval")
         except (SyntaxError, ValueError, RecursionError):
-            return False
+            return [rhs_head.strip() or m_rhs.group(2)]
         operands = {float(tok) for tok in _PLAIN_NUM_RE.findall(expr)} - extra_factors
+        allowed_pool = grounded_vals | q_nums | extra_factors
         if not operands.intersection(grounded_vals):
-            return False
-        q_nums = {float(tok) for tok in _extract_numbers(clean_question)}
-        val = _eval_arith_ast(tree, grounded_vals | q_nums | extra_factors)
+            return [m_rhs.group(2)]
+        val = _eval_arith_ast(tree, allowed_pool)
         if val is None:
-            return False
-        rhs_str = m_rhs.group(1)
-        rhs_val = float(rhs_str)
+            return [m_rhs.group(2)]
+        grounded_vals.update(_collect_ast_subvalues(tree, allowed_pool))
+        rhs_plain_ops = re.sub(r"^\s*[+\-−－]", "", rhs_head.strip())
+        if re.search(r"[+\-*/×÷−－]", rhs_plain_ops):
+            rhs_expr_cand, rhs_extra, _ = _prepare_arith_expr(rhs_head)
+            m_rhs_expr = re.match(r"^([+\-(]?\d[0-9+\-*/().]*)", rhs_expr_cand)
+            if m_rhs_expr:
+                rhs_expr = _strip_trailing_unmatched_rparen(m_rhs_expr.group(1))
+                rhs_inner = rhs_expr.lstrip("+-")
+                if re.search(r"[+\-*/]", rhs_inner):
+                    try:
+                        rhs_tree = ast.parse(rhs_expr, mode="eval")
+                    except (SyntaxError, ValueError, RecursionError):
+                        return [m_rhs.group(2)]
+                    rhs_eval = _eval_arith_ast(rhs_tree, grounded_vals | q_nums | rhs_extra)
+                    if rhs_eval is None or not math.isfinite(rhs_eval):
+                        return [m_rhs.group(2)]
+                    if pct_in_rhs and not re.search(r"[*]\s*100\s*$", expr):
+                        val *= 100.0
+                    is_approx = op_token == "≈" or "约" in rhs_head[: m_rhs.start(1)]
+                    tol = 0.055 if ("/" in expr or "/" in rhs_expr or is_approx) else 1e-4
+                    if abs(val - rhs_eval) >= tol:
+                        return [m_rhs.group(2)]
+                    grounded_vals.update(operands)
+                    if used_pct_scale:
+                        grounded_vals.add(100.0)
+                    grounded_vals.update({val, abs(val), rhs_eval, abs(rhs_eval)})
+                    continue
+        rhs_sign = m_rhs.group(1)
+        rhs_str = m_rhs.group(2)
+        rhs_val = -float(rhs_str) if rhs_sign in {"-", "−", "－"} else float(rhs_str)
         if pct_in_rhs and not re.search(r"[*]\s*100\s*$", expr):
             val *= 100.0
         decimals = len(rhs_str.split(".")[1]) if "." in rhs_str else 0
-        is_approx = op_token == "≈" or "约" in rhs_raw[: m_rhs.start(1)]
-        if "/" in expr:
+        is_approx = op_token == "≈" or "约" in rhs_head[: m_rhs.start(1)]
+        if "/" in expr or scalar_chain_pct:
             tolerance = (
                 max(0.011, 0.55 * (10.0**-decimals)) if (decimals >= 1 or is_approx) else 0.011
             )
@@ -649,18 +768,25 @@ def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") 
         else:
             tolerance = 1e-4
         if not math.isfinite(val) or not math.isfinite(rhs_val) or abs(val - rhs_val) >= tolerance:
-            return False
+            return [f"{rhs_sign}{rhs_str}" if rhs_sign else rhs_str]
         grounded_vals.update(operands)
         if used_pct_scale:
             grounded_vals.add(100.0)
-        grounded_vals.add(rhs_val)
+        grounded_vals.update({rhs_val, abs(rhs_val)})
+    bad: list[str] = []
     for tok in claim_nums:
         if tok in src_tokens:
             continue
         tv = float(tok)
         if not any(abs(tv - gv) < 1e-4 for gv in grounded_vals):
-            return False
-    return True
+            if tok not in bad:
+                bad.append(tok)
+    return bad
+
+
+def numbers_supported(claim: str, allowed_doc_text: str, *, question: str = "") -> bool:
+    """数字与算式只在当前引用范围内核验，问题中的数字仅能用作复述与运算输入。"""
+    return not ungrounded_numbers(claim, allowed_doc_text, question=question)
 
 
 def supported_finding_text(
@@ -747,8 +873,11 @@ def verify_grounded_answer(question: str, answer: str, evidence: list[dict]) -> 
     else:
         allowed_text = "\n".join(_evidence_text(item) for item in evidence)
     prose_for_numbers = _CITATION_MARKER_RE.sub(" ", cleaned)
-    if not numbers_supported(prose_for_numbers, allowed_text, question=question):
-        issues.append("答复中存在未由已引用原文支撑的数字或算式")
+    bad_nums = ungrounded_numbers(prose_for_numbers, allowed_text, question=question)
+    if bad_nums:
+        issues.append(
+            f"答复中存在未由已引用原文支撑的数字或算式（未核验值：{'、'.join(bad_nums[:8])}）"
+        )
 
     synthetic = [
         {

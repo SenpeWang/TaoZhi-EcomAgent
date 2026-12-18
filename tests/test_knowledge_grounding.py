@@ -354,3 +354,63 @@ def test_numbers_supported_handles_unicode_minus_approx_units_and_percentage_sca
     assert numbers_supported("第三组占比：27 ÷ 101 × 100 = 26.7%。", doc)
     assert not numbers_supported("第二组占比 = 27 ÷ 101 × 100% = 35.0%。", doc)
     assert not numbers_supported("虚构总额 74 − 27 = 99。", doc)
+
+
+def test_numbers_supported_handles_negative_bold_chained_latex_and_chinese_ops():
+    """验证负数结果、加粗数字、连等换算、LaTeX 分式与中文运算符的校验与错误数字定位。"""
+    from taozhi.application.rag.prompts import RAG_PROMPT_VERSION, RAG_PROMPTS
+    from taozhi.domain.rag_verification import numbers_supported, verify_grounded_answer
+
+    assert RAG_PROMPT_VERSION == "v6"
+    rendered, _ = RAG_PROMPTS.render("rag.answer.grounded", {})
+    assert rendered
+
+    doc = "图01读数：第一组27件、第二组25件、第三组27件、第四组35件，四组共114件。"
+    valid_claims = (
+        "第二组与其余各组的总量差为 -64 件。计算式：25 - (27 + 27 + 35) = 25 - 89 = -64 件。",
+        "其余各组合计：27 + 27 + 35 = **89** 件；总量差：89 - 25 = **64** 件。",
+        "其余三组合计89件（27+27+35=89），与第二组25件相差64件（25-89=-64）。",
+        "第一组占比为 23.7%。计算式：27 ÷ 114 = 0.2368 ≈ 23.7%。",
+        "第一组占整册合成台账的比重为 **23.7%**。计算式：27 ÷ 114 × 100% ≈ **23.7%**。",
+        "计算式：27除以114约为23.7%。",
+        r"第一组占比：$\frac{27}{114} \times 100\% \approx 23.7\%$。",
+    )
+    for claim in valid_claims:
+        assert numbers_supported(claim, doc), f"误杀合法算式: {claim}"
+
+    doc_comma = "前一批23条，新收到21条，其中4条尚未具备确认条件，两批共44条。"
+    assert numbers_supported(
+        "本次确认数量为21减4，即17条，新批的确认率是17除以21，约为81.0%。",
+        doc_comma,
+    )
+
+    assert not numbers_supported("总量差：25 - 89 = -50 件。", doc)
+    assert not numbers_supported("第一组占比：27 ÷ 114 = 0.2368 ≈ 30.0%。", doc)
+
+    verified = verify_grounded_answer(
+        "求第二组与其余各组的总量差。",
+        "第二组总量差为 99 件 [1]。",
+        [{"title": "台账说明", "version": 1, "page": 1, "quote": doc}],
+    )
+    assert not verified["ok"]
+    assert any("99" in issue for issue in verified["issues"])
+
+
+def test_compact_cited_evidence_moves_sparse_citations_to_front():
+    """验证高编号稀疏引用前置重排后 [6][8] 变为 [1][2]，已在前 5 槽位的引用保持原序号。"""
+    from taozhi.application.rag.publication import _compact_cited_evidence
+
+    evidence = [{"document_id": f"D{i}", "quote": f"q{i}"} for i in range(1, 9)]
+    ans, reordered, used, changed = _compact_cited_evidence(
+        "依据显示 [6][8]，其余参考 [6]。", evidence, [5, 7]
+    )
+    assert changed is True
+    assert ans == "依据显示 [1][2]，其余参考 [1]。"
+    assert used == [0, 1]
+    assert [item["document_id"] for item in reordered[:3]] == ["D6", "D8", "D1"]
+
+    ans2, reordered2, used2, changed2 = _compact_cited_evidence("结论见 [3]。", evidence, [2])
+    assert changed2 is False
+    assert ans2 == "结论见 [3]。"
+    assert used2 == [2]
+    assert [item["document_id"] for item in reordered2] == [f"D{i}" for i in range(1, 9)]
