@@ -6,10 +6,10 @@
 
 | 体系 | 发布记录目录 | 格式与生成约束 | 当前最新门禁通过版本 | 评测中心最新入库 |
 | --- | --- | --- | --- | --- |
-| **RAG 知识问答** | [rag/](rag/README.md) | [rag/AGENTS.md](rag/AGENTS.md) | `algo-v5`（[2026-12-18-rag-algo-v5.md](rag/2026-12-18-rag-algo-v5.md)） | `rag_20261217_234023_c17fa8bd` (`run_seq=5`, `PASS`) |
+| **RAG 知识问答** | [rag/](rag/README.md) | [rag/AGENTS.md](rag/AGENTS.md) | `algo-v6`（[2026-12-18-rag-algo-v6.md](rag/2026-12-18-rag-algo-v6.md)） | `rag_20261218_133449_4e241d47` (`run_seq=6`, `PASS`) |
 | **Agent 智能调研** | [agents/](agents/README.md) | [agents/AGENTS.md](agents/AGENTS.md) | `algo-v3`（[2026-12-16-agent-algo-v3.md](agents/2026-12-16-agent-algo-v3.md)） | `20261215_170351_219667_ecb9f9ce` (`run_seq=3`, `PASS`) |
 
-## 演进总览（`v1 → v2 → v3 → v4 → v5`）
+## 演进总览（`v1 → v2 → v3 → v4 → v5 → v6`）
 
 ### RAG 知识问答线
 
@@ -20,6 +20,7 @@
 | `algo-v3` | 2026-12-16 | `be4db6d` | **`PASS`** | 核验放行 + 轮转打包 + 多跳跨文档 + Prompt v5 + 关闭思考链；`Faithfulness=0.853`、P95 `-60%` | [2026-12-16-rag-algo-v3.md](rag/2026-12-16-rag-algo-v3.md) |
 | `algo-v4` | 2026-12-17 | `6939c99` | **`PASS`** | 编码/图表作用域收敛 + 单点名 8 切片 + 算式/舍入核验 + 流式合并写盘；Behavior `80.3%`、`AR=0.610`、P95 `15.28s` | [2026-12-17-rag-algo-v4.md](rag/2026-12-17-rag-algo-v4.md) |
 | `algo-v5` | 2026-12-18 | `bcf3c49` | **`PASS`** | MinerU GPU 解析与行内数值规整 + GTX 1060 FP16/空闲卸载 + 同页拼合 + 零死锁 8 并发；`Recall@8=0.978`、`F=0.852` | [2026-12-18-rag-algo-v5.md](rag/2026-12-18-rag-algo-v5.md) |
+| `algo-v6` | 2026-12-18 | `527e90f` | **`PASS`** | 算式规整与未核验数定位 + `Prompt v6` 聚焦直答 + 高编号引用前置重排；`AR=0.694`、`F=0.870`、Behavior `88.2%` | [2026-12-18-rag-algo-v6.md](rag/2026-12-18-rag-algo-v6.md) |
 
 ### Agent 智能调研线
 
