@@ -16,10 +16,10 @@ from taozhi.application.memory.context import token_profile
 from taozhi.application.memory.recall import render_digest
 from taozhi.application.services.task_output import publish_answer_delta, publish_report_delta
 from taozhi.domain import telemetry
-from taozhi.domain.context_budget import estimate_tokens
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
+from taozhi.domain.rag_strategies import DEFAULT_EVIDENCE_COMPRESSOR
 
 from .phases import RagPhase
 from .prompts import RAG_PROMPTS
@@ -27,50 +27,6 @@ from .state import State
 
 _STREAM_FLUSH_CHARS = 80
 _STREAM_FLUSH_INTERVAL_SEC = 0.25
-
-
-def format_evidence_blocks(
-    evidence: list[dict],
-    *,
-    quote_cap: int,
-    evidence_budget_tokens: int,
-    profile,
-) -> tuple[str, int, int]:
-    """按文档多样性轮转选中证据并维持原始 [1]..[N] 编号输出。"""
-    if not evidence:
-        return "", 0, 0
-    formatted: list[tuple[int, str, int, str]] = []
-    grouped: dict[str, list[int]] = {}
-    for idx, item in enumerate(evidence):
-        title = redact(str(item.get("title") or "授权文档"))
-        quote = redact(str(item.get("quote") or "")[:quote_cap])
-        version = item.get("version") or 1
-        page = item.get("page")
-        page_label = f" · 第{page}页" if page else ""
-        block = f"[{idx + 1}] 《{title}》（V{version}{page_label}）\n{quote}"
-        block_tokens = estimate_tokens(block, profile=profile)
-        doc_key = str(item.get("document_id") or f"__doc_{idx}")
-        formatted.append((idx, doc_key, block_tokens, block))
-        grouped.setdefault(doc_key, []).append(idx)
-
-    rr_indices: list[int] = []
-    max_depth = max(len(indices) for indices in grouped.values())
-    for depth in range(max_depth):
-        for indices in grouped.values():
-            if depth < len(indices):
-                rr_indices.append(indices[depth])
-
-    selected: list[int] = []
-    used_tokens = 0
-    for idx in rr_indices:
-        block_tokens = formatted[idx][2]
-        if selected and used_tokens + block_tokens > evidence_budget_tokens:
-            continue
-        selected.append(idx)
-        used_tokens += block_tokens
-
-    ordered_blocks = [formatted[idx][3] for idx in sorted(selected)]
-    return "\n\n".join(ordered_blocks), len(ordered_blocks), used_tokens
 
 
 def _merge_generation_usage(
@@ -187,12 +143,14 @@ def generate_answer(state: State) -> dict:
         }
 
     profile = token_profile(settings)
-    evidence_text, packed_count, used_tokens = format_evidence_blocks(
+    compressor = getattr(get_rag_ports(), "compressor", None) or DEFAULT_EVIDENCE_COMPRESSOR
+    packed = compressor.pack(
         evidence,
         quote_cap=int(config.quote_max_chars),
-        evidence_budget_tokens=int(settings.context_evidence_budget_tokens),
+        budget_tokens=int(settings.context_evidence_budget_tokens),
         profile=profile,
     )
+    evidence_text, packed_count, used_tokens = packed.text, packed.count, packed.tokens
     digest_text = render_digest(
         state.get("conversation_digest"),
         max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),

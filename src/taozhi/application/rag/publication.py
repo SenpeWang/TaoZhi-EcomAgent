@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import re
 import time
 
 from taozhi import config as taozhi_config
@@ -26,13 +25,13 @@ from taozhi.domain.knowledge_answer import (
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
-from taozhi.domain.rag_verification import (
-    cited_paragraphs,
-    document_addresses_question,
-    verify_grounded_answer,
+from taozhi.domain.rag_strategies import (
+    DEFAULT_ANSWER_VERIFIER,
+    DEFAULT_CITATION_COMPACTOR,
+    DEFAULT_EVIDENCE_COMPRESSOR,
 )
+from taozhi.domain.rag_verification import cited_paragraphs, document_addresses_question
 
-from .generator import format_evidence_blocks
 from .phases import RagPhase, is_external_llm_allowed
 from .prompts import RAG_PROMPTS
 from .state import State
@@ -118,7 +117,7 @@ def _answer_with_general_knowledge(question: str, state: State) -> tuple[str, di
 
 
 def _build_safe_fallback_answer(
-    question: str, evidence: list[dict], safe_limit: list[int]
+    question: str, evidence: list[dict], safe_limit: list[int], verifier
 ) -> tuple[str, dict]:
     """仅基于非冲突证据片段生成受控兜底答复并执行二次核验。"""
     safe_findings = [
@@ -130,7 +129,7 @@ def _build_safe_fallback_answer(
         for idx in safe_limit
     ]
     fallback = "".join(cited_paragraphs(question, evidence, safe_findings))
-    return fallback, verify_grounded_answer(question, fallback, evidence)
+    return fallback, verifier.verify(question, fallback, evidence)
 
 
 def _repair_grounded_answer(
@@ -160,12 +159,13 @@ def _repair_grounded_answer(
         return None
 
     profile = token_profile(settings)
-    evidence_text, _, _ = format_evidence_blocks(
+    compressor = getattr(get_rag_ports(), "compressor", None) or DEFAULT_EVIDENCE_COMPRESSOR
+    evidence_text = compressor.pack(
         state["evidence"],
         quote_cap=int(config.quote_max_chars),
-        evidence_budget_tokens=int(settings.context_evidence_budget_tokens),
+        budget_tokens=int(settings.context_evidence_budget_tokens),
         profile=profile,
-    )
+    ).text
     payload: dict = {
         "用户问题": redact(state["question"]),
         "待修正草稿": draft,
@@ -212,33 +212,6 @@ def _repair_grounded_answer(
     return (repaired if outcome == "ok" else ""), usage_totals, record
 
 
-_REPAIR_CITE_RE = re.compile(r"\[(\d+)\]")
-
-
-def _compact_cited_evidence(
-    answer: str, evidence: list[dict], cited_indices: list[int], *, top_slots: int = 5
-) -> tuple[str, list[dict], list[int], bool]:
-    """当引用落入 ``top_slots`` 之外时前置引用并重排 ``[1]..[N]`` 编号，保证高价值引用不被截断。"""
-    ordered_cited = [i for i in dict.fromkeys(cited_indices) if 0 <= i < len(evidence)]
-    if not ordered_cited or max(ordered_cited) < top_slots:
-        return answer, evidence, ordered_cited, False
-    cited_set = set(ordered_cited)
-    uncited = [i for i in range(len(evidence)) if i not in cited_set]
-    new_order = ordered_cited + uncited
-    if new_order == list(range(len(evidence))):
-        return answer, evidence, ordered_cited, False
-    index_map = {old_idx: new_idx for new_idx, old_idx in enumerate(new_order)}
-    remapped = _REPAIR_CITE_RE.sub(
-        lambda m: (
-            f"[{index_map[int(m.group(1)) - 1] + 1}]"
-            if (int(m.group(1)) - 1) in index_map
-            else m.group(0)
-        ),
-        answer,
-    )
-    return remapped, [evidence[i] for i in new_order], list(range(len(ordered_cited))), True
-
-
 def _withdraw_draft_if_streamed(state: State, can_stream: bool, was_streamed: bool) -> bool:
     """若先前已对外流式推送草稿，则下发空值事件清稿。"""
     if was_streamed and can_stream:
@@ -278,8 +251,12 @@ def verify_and_finalize(state: State) -> dict:
     conflict_blocked = False
     initial_conflicts: list[str] = []
 
+    ports = get_rag_ports()
+    verifier = getattr(ports, "verifier", None) or DEFAULT_ANSWER_VERIFIER
+    compactor = getattr(ports, "compactor", None) or DEFAULT_CITATION_COMPACTOR
+
     if draft_answer and not hard_block and not state.get("external_blocked"):
-        report = verify_grounded_answer(question, draft_answer, evidence)
+        report = verifier.verify(question, draft_answer, evidence)
         active_answer = draft_answer
 
         if not report["ok"] or report["conflict_indices"]:
@@ -303,19 +280,19 @@ def verify_and_finalize(state: State) -> dict:
                     extra_usage.append(u_rec)
                     token_usage = merge_token_usage(token_usage, "rag.repair", u_totals)
                 if repaired_text:
-                    re_report = verify_grounded_answer(question, repaired_text, evidence)
+                    re_report = verifier.verify(question, repaired_text, evidence)
                     if re_report["ok"] and not re_report["conflict_indices"]:
                         report = re_report
                         active_answer = repaired_text
                     elif safe_limit:
                         active_answer, report = _build_safe_fallback_answer(
-                            question, evidence, safe_limit
+                            question, evidence, safe_limit, verifier
                         )
                     else:
                         active_answer = ""
                 elif safe_limit:
                     active_answer, report = _build_safe_fallback_answer(
-                        question, evidence, safe_limit
+                        question, evidence, safe_limit, verifier
                     )
                 else:
                     active_answer = ""
@@ -327,7 +304,7 @@ def verify_and_finalize(state: State) -> dict:
             answer = active_answer
             used_indices = list(report["used_indices"])
             missing.extend(report["missing"])
-            answer, evidence, used_indices, reordered = _compact_cited_evidence(
+            answer, evidence, used_indices, reordered = compactor.compact(
                 answer, evidence, used_indices
             )
             if reordered and can_stream:
@@ -374,7 +351,7 @@ def verify_and_finalize(state: State) -> dict:
                 + "以下为授权原文片段，请人工核验。\n\n"
                 + "\n\n".join(f"{evidence[i]['quote']} [{i + 1}]" for i in excerpt_indices)
             )
-            answer, evidence, excerpt_indices, _ = _compact_cited_evidence(
+            answer, evidence, excerpt_indices, _ = compactor.compact(
                 answer, evidence, excerpt_indices
             )
             guidance = "请打开对应版本的原文，核对适用商品、条件和生效时间。"

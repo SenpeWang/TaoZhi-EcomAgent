@@ -113,7 +113,7 @@ def research_llm():
             无返回值，仅在 with 块内生效。
         """
         runtime = fake_model_runtime(mock_llm)
-        modules = ["lead_agent", "lead_context", "subagents", "quick_answer"]
+        modules = ["lead_agent", "strategies", "subagents", "quick_answer"]
         if reporter:
             modules.append("reporter")
         with ExitStack() as stack:

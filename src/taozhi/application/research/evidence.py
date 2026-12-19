@@ -6,10 +6,10 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from taozhi.domain.agent.contracts import ToolExecution
-from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort
+from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort, get_research_strategies
 from taozhi.domain.research import AgentTransition, EvidenceRecord, ToolAuditRecord
-from taozhi.domain.text_guard import sanitize_tool_preview
 
+from .strategies import DEFAULT_EVIDENCE_PROJECTOR, project_tool_audit
 from .task_board import current_task_board
 
 
@@ -31,23 +31,8 @@ def active_evidence(state: Mapping[str, Any]) -> list[EvidenceRecord]:
 
 
 def tool_audit_record(execution: ToolExecution) -> ToolAuditRecord:
-    """把一次工具执行转换为可入库的审计记录。
-
-    Args:
-        execution: Harness 工具账本中的执行记录。
-
-    Returns:
-        扁平的审计记录。
-    """
-    return {
-        "tool_name": execution.name,
-        "parameters": dict(execution.parameters),
-        "dispatched": execution.dispatched,
-        "status": execution.status,
-        "result_summary": execution.summary,
-        "data_count": execution.data_count,
-        "elapsed": execution.elapsed,
-    }
+    """把一次工具执行转换为可入库的审计记录。"""
+    return project_tool_audit(execution)
 
 
 def build_evidence(
@@ -65,42 +50,22 @@ def build_evidence(
     platform_items: Mapping[str, list[dict[str, Any]]] | None = None,
     time_references: Iterable[str] = (),
 ) -> EvidenceRecord:
-    """构建一次 Agent 运行的证据包。
-
-    Args:
-        evidence_id: 证据编号。
-        agent_id: 采集该证据的 Agent 标识。
-        role: 业务角色。
-        channel: 证据渠道（web/sourcing/clock/direct）。
-        goal: 该 Agent 的调查目标。
-        status: 证据状态（ok/empty/error）。
-        summary: 证据摘要。
-        ledger: 本次运行的工具账本。
-        elapsed: 本次运行耗时（秒）。
-        key_metrics: 从工具结果直接提取的关键数据事实。
-        platform_items: 按平台归集的原始条目。
-        time_references: 时间参照读数。
-
-    Returns:
-        可序列化并回写黑板的证据包。
-    """
-    return {
-        "evidence_id": evidence_id,
-        "agent_id": agent_id,
-        "role": role,
-        "channel": channel,
-        "goal": goal,
-        "status": status,
-        "summary": sanitize_tool_preview(summary)[0],
-        "key_metrics": [str(item) for item in key_metrics],
-        "gaps_or_errors": list(ledger.gaps),
-        "platform_items": {
-            key: list(value[:20]) for key, value in (platform_items or {}).items() if value
-        },
-        "time_references": list(time_references),
-        "tool_counts": ledger.counts(),
-        "elapsed": elapsed,
-    }
+    """通过已装配的证据投影策略构建一次 Agent 运行的黑板证据包。"""
+    projector = get_research_strategies().projector or DEFAULT_EVIDENCE_PROJECTOR
+    return projector.build_evidence(
+        evidence_id=evidence_id,
+        agent_id=agent_id,
+        role=role,
+        channel=channel,
+        goal=goal,
+        status=status,
+        summary=summary,
+        ledger=ledger,
+        elapsed=elapsed,
+        key_metrics=key_metrics,
+        platform_items=platform_items,
+        time_references=time_references,
+    )
 
 
 def build_transition(
@@ -116,35 +81,20 @@ def build_transition(
     elapsed: float,
     scratch_files: Iterable[str] = (),
 ) -> AgentTransition:
-    """构建一次 Agent 运行的生命周期审计跃迁。
-
-    Args:
-        agent_id: Agent 标识。
-        role: 业务角色。
-        task_id: 所属 Team 任务编号。
-        agent_type: Agent 类型（subagent/quick_answer/coordinator/synthesizer）。
-        state_from: 跃迁前状态。
-        state_to: 跃迁后状态。
-        decision_reason: 本次运行的决策依据。
-        ledger: 本次运行的工具账本。
-        elapsed: 本次运行耗时（秒）。
-        scratch_files: 本次运行落盘的 scratch 文件。
-
-    Returns:
-        可序列化并回写黑板的审计跃迁。
-    """
-    return {
-        "agent_id": agent_id,
-        "role": role,
-        "task_id": task_id,
-        "agent_type": agent_type,
-        "state_from": state_from,
-        "state_to": state_to,
-        "decision_reason": decision_reason,
-        "tools": [tool_audit_record(execution) for execution in ledger.executions],
-        "elapsed": elapsed,
-        "scratch_files": list(scratch_files),
-    }
+    """通过已装配的证据投影策略构建一次 Agent 运行的生命周期审计跃迁。"""
+    projector = get_research_strategies().projector or DEFAULT_EVIDENCE_PROJECTOR
+    return projector.build_transition(
+        agent_id=agent_id,
+        role=role,
+        task_id=task_id,
+        agent_type=agent_type,
+        state_from=state_from,
+        state_to=state_to,
+        decision_reason=decision_reason,
+        ledger=ledger,
+        elapsed=elapsed,
+        scratch_files=scratch_files,
+    )
 
 
 def publish_board(

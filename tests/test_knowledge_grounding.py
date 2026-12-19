@@ -301,8 +301,8 @@ def test_conflict_does_not_hide_an_independently_supported_fact(monkeypatch):
 
 def test_numbers_supported_accepts_list_markers_question_echo_and_time_arithmetic():
     """验证结构化列表序号、题设日期复述、HH:MM 时间加减及页码版本均可通过数字核验。"""
-    from taozhi.application.rag.generator import format_evidence_blocks
     from taozhi.domain.context_budget import TokenProfile
+    from taozhi.domain.rag_strategies import RoundRobinEvidenceCompressor
     from taozhi.domain.rag_verification import numbers_supported
 
     doc = "末班交接在 16:30，打包与交接共需要 45 分钟。"
@@ -327,14 +327,14 @@ def test_numbers_supported_accepts_list_markers_question_echo_and_time_arithmeti
         {"document_id": "D1", "title": "主手册", "version": 1, "page": 2, "quote": "主手册" * 40},
         {"document_id": "D2", "title": "制度", "version": 1, "page": 3, "quote": "版本留痕要求。"},
     ]
-    text, count, _ = format_evidence_blocks(
+    packed = RoundRobinEvidenceCompressor().pack(
         evidence,
         quote_cap=400,
-        evidence_budget_tokens=200,
+        budget_tokens=200,
         profile=TokenProfile(cjk_weight=1.0, other_chars_per_token=3.5),
     )
-    assert count >= 2
-    assert "[1] 《主手册》" in text and "[3] 《制度》" in text
+    assert packed.count >= 2
+    assert "[1] 《主手册》" in packed.text and "[3] 《制度》" in packed.text
 
 
 def test_numbers_supported_handles_unicode_minus_approx_units_and_percentage_scaling():
@@ -398,10 +398,11 @@ def test_numbers_supported_handles_negative_bold_chained_latex_and_chinese_ops()
 
 def test_compact_cited_evidence_moves_sparse_citations_to_front():
     """验证高编号稀疏引用前置重排后 [6][8] 变为 [1][2]，已在前 5 槽位的引用保持原序号。"""
-    from taozhi.application.rag.publication import _compact_cited_evidence
+    from taozhi.domain.rag_strategies import TopSlotCitationCompactor
 
+    compactor = TopSlotCitationCompactor()
     evidence = [{"document_id": f"D{i}", "quote": f"q{i}"} for i in range(1, 9)]
-    ans, reordered, used, changed = _compact_cited_evidence(
+    ans, reordered, used, changed = compactor.compact(
         "依据显示 [6][8]，其余参考 [6]。", evidence, [5, 7]
     )
     assert changed is True
@@ -409,7 +410,7 @@ def test_compact_cited_evidence_moves_sparse_citations_to_front():
     assert used == [0, 1]
     assert [item["document_id"] for item in reordered[:3]] == ["D6", "D8", "D1"]
 
-    ans2, reordered2, used2, changed2 = _compact_cited_evidence("结论见 [3]。", evidence, [2])
+    ans2, reordered2, used2, changed2 = compactor.compact("结论见 [3]。", evidence, [2])
     assert changed2 is False
     assert ans2 == "结论见 [3]。"
     assert used2 == [2]

@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -157,7 +158,105 @@ class AgentRuntime(Protocol):
         ...
 
 
+@runtime_checkable
+class ResearchContextCompressor(Protocol):
+    """调研 Lead 决策上下文压缩策略端口。"""
+
+    def compress(
+        self,
+        active_evidence: list[Any],
+        *,
+        working_block: str,
+        memory_block: str,
+        settings: Any,
+        hooks: Any,
+        profile: Any,
+    ) -> tuple[Any, dict[str, int], str]:
+        """按上下文预算压缩证据，返回压缩结果、分节用量与压缩说明。"""
+        ...
+
+
+@runtime_checkable
+class EvidenceProjector(Protocol):
+    """调研黑板证据与审计跃迁投影策略端口。"""
+
+    def build_evidence(
+        self,
+        *,
+        evidence_id: str,
+        agent_id: str,
+        role: str,
+        channel: str,
+        goal: str,
+        status: str,
+        summary: str,
+        ledger: ToolLedgerPort,
+        elapsed: float,
+        key_metrics: Iterable[str] = (),
+        platform_items: Mapping[str, list[dict[str, Any]]] | None = None,
+        time_references: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """构建可回写黑板的证据包。"""
+        ...
+
+    def build_transition(
+        self,
+        *,
+        agent_id: str,
+        role: str,
+        task_id: str,
+        agent_type: str,
+        state_from: str,
+        state_to: str,
+        decision_reason: str,
+        ledger: ToolLedgerPort,
+        elapsed: float,
+        scratch_files: Iterable[str] = (),
+    ) -> dict[str, Any]:
+        """构建 Agent 生命周期审计跃迁记录。"""
+        ...
+
+
+@runtime_checkable
+class ReportSynthesizer(Protocol):
+    """终审研报结构化载荷构建与降级渲染策略端口。"""
+
+    def build_evidence_payload(self, active_ev: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """将有效黑板证据整理为终审合成所需的结构化输入载荷。"""
+        ...
+
+    def render_fallback_report(
+        self,
+        keyword: str,
+        evidence: list[dict[str, Any]],
+        error_type: str,
+    ) -> Iterator[str]:
+        """在模型异常时按实测证据流式生成降级结构化研报。"""
+        ...
+
+
+@dataclass(frozen=True)
+class ResearchStrategies:
+    """调研多智能体可插拔策略集合。"""
+
+    compressor: ResearchContextCompressor | None = None
+    projector: EvidenceProjector | None = None
+    synthesizer: ReportSynthesizer | None = None
+
+
 _agent_runtime: AgentRuntime | None = None
+_research_strategies: ResearchStrategies = ResearchStrategies()
+
+
+def configure_research_strategies(strategies: ResearchStrategies) -> None:
+    """注入自定义调研压缩、证据投影与研报合成策略。"""
+    global _research_strategies
+    _research_strategies = strategies
+
+
+def get_research_strategies() -> ResearchStrategies:
+    """返回当前生效的调研可插拔策略集合。"""
+    return _research_strategies
 
 
 def configure_agent_runtime(runtime: AgentRuntime) -> None:

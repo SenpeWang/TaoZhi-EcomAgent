@@ -6,15 +6,13 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from taozhi.application.memory.compression import compact_evidence
-from taozhi.application.memory.context import ContextWindow, context_budget, token_profile
+from taozhi.application.memory.context import token_profile
 from taozhi.application.memory.recall import render_long_term
 from taozhi.application.memory.working import WorkingMemory
 from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.context_budget import plan_sections
+from taozhi.domain.interfaces.agent_runtime import get_research_strategies
 from taozhi.domain.interfaces.mcp import get_mcp_client
-from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import (
     ResearchBudget,
     ResearchScope,
@@ -26,7 +24,7 @@ from taozhi.domain.research import (
 from .hooks import RuntimeHooks, collect_new_steering, emit_progress
 from .lead_board import LeadBoard
 from .orchestration import build_lead_prompt
-from .prompts import RESEARCH_PROMPTS
+from .strategies import DEFAULT_RESEARCH_CONTEXT_COMPRESSOR
 
 
 @dataclass(frozen=True)
@@ -38,36 +36,6 @@ class LeadTurn:
     scope: ResearchScope
     working: WorkingMemory
     delta_texts: list[str]
-
-
-def summarize_context(hooks: RuntimeHooks, settings: Any, payload: str) -> str:
-    """用快模型压缩上下文摘要；失败返回空串，由调用方回退确定性结果。
-
-    Args:
-        hooks: 运行时回调。
-        settings: 运行配置。
-        payload: 待压缩上下文。
-
-    Returns:
-        压缩摘要；不可用时为空串。
-    """
-    system, prompt = RESEARCH_PROMPTS.render(
-        "research.context.compact",
-        {"max_tokens": int(settings.context_summary_max_tokens), "payload": payload},
-    )
-    try:
-        with get_model_runtime().client(
-            on_attempt=hooks.model_call_observer("memory.compact")
-        ) as llm:
-            return llm.chat(
-                prompt or "",
-                tier=ModelTier.FAST,
-                system=system or "",
-                max_tokens=int(settings.context_summary_max_tokens),
-            ).strip()
-    except Exception as exc:
-        telemetry.record_diagnostic("context.compact", "fallback", exc)
-        return ""
 
 
 def collect_board_steering(board: LeadBoard, hooks: RuntimeHooks) -> tuple[list[str], list[str]]:
@@ -99,37 +67,16 @@ def _compact_evidence(
     hooks: RuntimeHooks,
     profile: Any,
 ) -> tuple[Any, dict[str, int], str]:
-    """按上下文预算压缩证据，返回压缩结果、分节用量与压缩说明。"""
-    window = ContextWindow(
-        sections={
-            "working": working_block,
-            "long_term": memory_block,
-            "short_term": "".join(str(item.get("summary") or "") for item in active_evidence),
-        }
-    )
-    section_tokens = window.tokens(profile=profile)
-    should_summarize = settings.context_compression_enabled and bool(
-        plan_sections(section_tokens, context_budget(settings))
-    )
-    compaction = compact_evidence(
+    """委托已装配的上下文压缩策略按预算压缩证据。"""
+    compressor = get_research_strategies().compressor or DEFAULT_RESEARCH_CONTEXT_COMPRESSOR
+    return compressor.compress(
         active_evidence,
-        budget_tokens=int(settings.context_evidence_budget_tokens),
-        keep_recent=int(settings.context_keep_recent_items),
-        excerpt_chars=int(settings.memory_evidence_excerpt_chars),
+        working_block=working_block,
+        memory_block=memory_block,
+        settings=settings,
+        hooks=hooks,
         profile=profile,
-        summarizer=(
-            (lambda payload: summarize_context(hooks, settings, payload))
-            if should_summarize
-            else None
-        ),
     )
-    context_note = ""
-    if compaction.dropped_ids:
-        context_note = (
-            "较早证据压缩摘要（原文以证据编号保存在操作账本，禁止改写其中数字）：\n"
-            + compaction.summary
-        )
-    return compaction, section_tokens, context_note
 
 
 def _team_board_lines(team_tasks: dict[str, Any]) -> list[str]:
@@ -293,4 +240,4 @@ def prepare_lead_turn(
     )
 
 
-__all__ = ["LeadTurn", "collect_board_steering", "prepare_lead_turn", "summarize_context"]
+__all__ = ["LeadTurn", "collect_board_steering", "prepare_lead_turn"]

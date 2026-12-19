@@ -25,6 +25,11 @@ from taozhi.domain.interfaces.rag import (
     configure_rag_ports,
 )
 from taozhi.domain.observability import get_active_usage
+from taozhi.domain.rag_strategies import (
+    DEFAULT_ANSWER_VERIFIER,
+    DEFAULT_CITATION_COMPACTOR,
+    DEFAULT_EVIDENCE_COMPRESSOR,
+)
 from taozhi.infrastructure.ai.runtime import (
     record_llm_span,
     resolve_default_model,
@@ -416,6 +421,9 @@ def build_rag_ports() -> RagPorts:
         tasks=JobTaskExecutionStore(),
         data=RagDataStoreAdapter(),
         execution=RagExecutionStoreAdapter(),
+        compressor=DEFAULT_EVIDENCE_COMPRESSOR,
+        verifier=DEFAULT_ANSWER_VERIFIER,
+        compactor=DEFAULT_CITATION_COMPACTOR,
     )
 
 

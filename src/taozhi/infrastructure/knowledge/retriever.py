@@ -297,6 +297,19 @@ def _rerank_text(title: str, text: str, max_chars: int) -> str:
     return f"{text[: max_chars - len(suffix)]}{suffix}"
 
 
+class BgeRerankStrategy:
+    """基于本地 BGE 交叉编码服务的默认检索精排策略。"""
+
+    def score(self, query: str, passages: list[str]) -> list[float]:
+        """调用本地精排客户端为候选片段计算相关性分值。"""
+        from taozhi.infrastructure.knowledge.embedding import rerank as rerank_client
+
+        return [float(val) for val in rerank_client(query, passages)]
+
+
+DEFAULT_RERANK_STRATEGY = BgeRerankStrategy()
+
+
 def _rerank_order(
     query,
     chunks,
@@ -306,6 +319,7 @@ def _rerank_order(
     *,
     cfg: Config | None = None,
     explicit_doc_ids: set[str] | None = None,
+    rerank_strategy: Any = None,
 ):
     """RRF 融合后的候选精排，返回 [(下标, 精排分或 None)]，输入附带文档标题以消除盲区。"""
     cfg = cfg or load_config()
@@ -319,13 +333,12 @@ def _rerank_order(
     cand = fused_order[: cfg.rerank_candidates]
     t0 = time.perf_counter()
     try:
-        from taozhi.infrastructure.knowledge.embedding import rerank as rerank_client
-
+        strategy = rerank_strategy or DEFAULT_RERANK_STRATEGY
         rerank_texts = [
             _rerank_text(chunk_title(chunks[i], allowed), chunks[i]["text"], cfg.rerank_chars)
             for i in cand
         ]
-        scores = np.asarray(rerank_client(query, rerank_texts), dtype="float32")
+        scores = np.asarray(strategy.score(query, rerank_texts), dtype="float32")
         adjusted = scores.astype(np.float64).copy()
         codes, figures = extract_exact_identifiers(query)
         unique_codes = [code for code in codes if code.count("-") >= 2]

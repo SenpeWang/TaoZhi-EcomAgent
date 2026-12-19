@@ -21,6 +21,7 @@
 | `quick_answer.py` | 实现速答 Worker 节点 `quick_answer_worker_node`，最多执行一次原生工具调用 |
 | `reporter.py` | 实现终审研报合成节点 `synthesizer_node` 与长效知识归档 `archive_research` |
 | `schemas.py` | 定义市场调研多智能体结构化输出 Schema 与 Lead 工具参数契约 |
+| `strategies.py` | 提供调研默认可插拔策略实现：`BudgetResearchContextCompressor`（上下文预算压缩）、`DefaultEvidenceProjector`（证据与审计投影）与 `StructuredReportSynthesizer`（结构化研报合成） |
 | `subagents.py` | 实现专职子智能体 ReAct 节点 `subagent_worker_node`，按工具作用域接入 Agent Harness 工具账本 |
 | `task_board.py` | 提供调研任务板应用服务 `TaskBoard` 及上下文绑定工具，同步持久化子任务状态 |
 

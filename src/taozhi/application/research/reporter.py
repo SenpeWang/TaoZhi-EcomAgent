@@ -4,42 +4,27 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterator
 from typing import Any
 
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
 from taozhi.domain.agent.contracts import ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
-from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
+from taozhi.domain.interfaces.agent_runtime import get_agent_runtime, get_research_strategies
 from taozhi.domain.interfaces.memory import get_conversation_memory
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import (
     AgentRunState,
     ResearchStatus,
     StopReason,
-    report_document_excerpts,
 )
 
 from .evidence import active_evidence, build_transition
 from .hooks import emit_progress, get_hooks
 from .prompts import RESEARCH_PROMPTS
 from .schemas import AutonomousAgentState
+from .strategies import DEFAULT_REPORT_SYNTHESIZER
 from .task_board import current_task_board
-
-
-def _evidence_report(keyword: str, evidence: list, error_type: str) -> Iterator[str]:
-    """按现有证据逐节生成降级报告，供实时交付与归档共用。"""
-    yield (
-        f"# 【{keyword}】电商市场调研报告（降级结构化汇总）\n\n"
-        f"> 注：终审大模型生成阶段发生异常（{error_type}），以下内容严格由各子智能体实测证据直接汇总，未作二次推演。"
-    )
-    if not evidence:
-        yield "\n\n本次暂无可用实测证据。"
-    for ev in evidence:
-        yield f"\n\n### {agent_display_name(ev['role'])}（{ev.get('status')}）\n{ev.get('summary', '')}"
-        if ev.get("channel") != "clock" and ev.get("time_references"):
-            yield "\n\n时间参照：" + "、".join(ev["time_references"])
 
 
 def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
@@ -59,28 +44,11 @@ def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
         role=agent_display_name("research.synthesizer"),
     )
 
+    synthesizer = get_research_strategies().synthesizer or DEFAULT_REPORT_SYNTHESIZER
     with telemetry.node_span(
         "context.prepare_report", "CHAIN", {"context.evidence_count": len(active_ev)}
     ) as span:
-        evidence_payload = [
-            {
-                "evidence_id": ev.get("evidence_id"),
-                "role": agent_display_name(ev["role"]),
-                "channel": ev.get("channel"),
-                "status": ev.get("status"),
-                "goal": ev.get("goal"),
-                "summary": ev.get("summary"),
-                "key_metrics": ev.get("key_metrics"),
-                "gaps_or_errors": ev.get("gaps_or_errors"),
-                "tool_counts": ev.get("tool_counts"),
-                "time_references": ev.get("time_references", []),
-            }
-            for ev in active_ev
-        ]
-        for evidence, payload in zip(active_ev, evidence_payload):
-            excerpts = report_document_excerpts(evidence)
-            if excerpts:
-                payload["document_excerpts"] = excerpts
+        evidence_payload = synthesizer.build_evidence_payload(active_ev)
 
         steer_block = (
             f"\n【运行期动态干预要求（必须显式回应落地）】：{'；'.join(inbox)}\n" if inbox else ""
@@ -118,7 +86,9 @@ def synthesizer_node(state: AutonomousAgentState) -> dict[str, Any]:
             except Exception as exc:
                 telemetry.record_diagnostic("workflow.report", "fallback", exc)
                 parts: list[str] = []
-                for section in _evidence_report(keyword, active_ev, type(exc).__name__):
+                for section in synthesizer.render_fallback_report(
+                    keyword, active_ev, type(exc).__name__
+                ):
                     parts.append(section)
                     if hooks.result_delta_fn:
                         hooks.result_delta_fn(section)

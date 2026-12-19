@@ -5,4 +5,4 @@
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 标识 RAG 运行时适配器包 |
-| `adapters.py` | 实现 `RagExecutionStoreAdapter`、`RagDataStoreAdapter`、`JobTaskExecutionStore` 等适配器及 `configure_default_rag_ports` 装配入口 |
+| `adapters.py` | 实现 `RagExecutionStoreAdapter`、`RagDataStoreAdapter`、`JobTaskExecutionStore` 等适配器，并在 `build_rag_ports` 中统一装配压缩/核验/引用重排默认策略 |

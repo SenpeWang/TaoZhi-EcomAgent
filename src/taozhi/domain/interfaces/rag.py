@@ -119,6 +119,66 @@ class TaskExecutionStore(Protocol):
 
 
 @dataclass(frozen=True)
+class PackedEvidence:
+    """证据压缩与预算打包后的输出值对象。"""
+
+    text: str
+    count: int
+    tokens: int
+
+
+@runtime_checkable
+class EvidenceCompressor(Protocol):
+    """上下文压缩与证据打包策略端口。"""
+
+    def pack(
+        self,
+        evidence: list[dict[str, Any]],
+        *,
+        quote_cap: int,
+        budget_tokens: int,
+        profile: Any,
+    ) -> PackedEvidence:
+        """在 Token 预算内挑选并格式化编号证据。"""
+
+
+@runtime_checkable
+class AnswerVerifier(Protocol):
+    """生成答案的结构化/确定性核验策略端口。"""
+
+    def verify(
+        self,
+        question: str,
+        answer: str,
+        evidence: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """校验答案引文、数值、算式与冲突并返回核验报告。"""
+
+
+@runtime_checkable
+class CitationCompactor(Protocol):
+    """引用槽位压缩与标号重排策略端口。"""
+
+    def compact(
+        self,
+        answer: str,
+        evidence: list[dict[str, Any]],
+        cited_indices: list[int],
+        *,
+        top_slots: int = 5,
+    ) -> tuple[str, list[dict[str, Any]], list[int], bool]:
+        """将高编号稀疏引用前置重排并同步重映射正文标号。"""
+
+
+@runtime_checkable
+class RerankStrategy(Protocol):
+    """检索候选精排策略端口。"""
+
+    def score(self, query: str, passages: list[str]) -> list[float]:
+        """对候选片段列表计算与查询的相关性精排分。"""
+
+
+@dataclass(frozen=True)
 class HydeSettings:
     """HyDE 生成参数。"""
 
@@ -129,7 +189,7 @@ class HydeSettings:
 
 @dataclass(frozen=True)
 class RagPorts:
-    """RAG 应用服务运行期依赖。"""
+    """RAG 应用服务运行期依赖与可插拔策略集合。"""
 
     hyde: HydeSettings
     model: ModelGateway
@@ -139,6 +199,9 @@ class RagPorts:
     data: RagDataStore
     execution: RagExecutionStore
     services: Any = None
+    compressor: EvidenceCompressor | None = None
+    verifier: AnswerVerifier | None = None
+    compactor: CitationCompactor | None = None
 
 
 _ports: RagPorts | None = None
