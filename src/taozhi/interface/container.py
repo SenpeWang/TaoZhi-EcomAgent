@@ -241,6 +241,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
                 consume_forever=task_queue.consume_forever,
             )
         )
+        from taozhi.application.memory.system import configure_default_memory_system
         from taozhi.infrastructure.agent.runtime import configure_default_agent_runtime
         from taozhi.infrastructure.ai.runtime import configure_default_model_runtime
         from taozhi.infrastructure.mcp.runtime import configure_default_mcp_client
@@ -249,6 +250,7 @@ def bootstrap_runtime(*, worker: bool = False) -> None:
 
         configure_default_rag_ports()
         configure_default_conversation_memory()
+        configure_default_memory_system()
         configure_default_agent_runtime()
         configure_default_model_runtime()
         configure_default_mcp_client()

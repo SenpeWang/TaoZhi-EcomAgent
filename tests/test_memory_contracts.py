@@ -85,11 +85,14 @@ class _Memory:
 
 def test_recall_long_term_is_single_entry_and_honors_switch(monkeypatch):
     """召回只在执行入口统一发生：关闭时不读库，开启时返回事实。"""
+    from taozhi.application.memory.system import DefaultMemorySystem
     from taozhi.application.research import graph
 
     calls: list = []
-    memory = _Memory(_Store([{"subject": "保温杯", "predicate": "出厂价"}], calls), calls)
-    monkeypatch.setattr(graph, "get_conversation_memory", lambda: memory)
+    memory = DefaultMemorySystem(
+        _Memory(_Store([{"subject": "保温杯", "predicate": "出厂价"}], calls), calls)
+    )
+    monkeypatch.setattr(graph, "get_memory_system", lambda: memory)
 
     assert graph._recall_long_term(tenant_id="t", keyword="保温杯", memory_recall=False) == []
     assert calls == []
@@ -101,6 +104,7 @@ def test_recall_long_term_is_single_entry_and_honors_switch(monkeypatch):
 
 def test_recall_long_term_degrades_when_store_raises(monkeypatch):
     """记忆库异常时召回降级为空列表，不阻断调研。"""
+    from taozhi.application.memory.system import DefaultMemorySystem
     from taozhi.application.research import graph
 
     class _Broken:
@@ -110,7 +114,7 @@ def test_recall_long_term_degrades_when_store_raises(monkeypatch):
             """模拟记忆库不可用。"""
             raise RuntimeError("memory down")
 
-    monkeypatch.setattr(graph, "get_conversation_memory", lambda: _Broken())
+    monkeypatch.setattr(graph, "get_memory_system", lambda: DefaultMemorySystem(_Broken()))
     assert graph._recall_long_term(tenant_id="t", keyword="保温杯", memory_recall=True) == []
 
 

@@ -8,11 +8,11 @@ from typing import Any
 
 from pydantic import BaseModel, ValidationError
 
-from taozhi.application.memory.working import normalize_working_steps
 from taozhi.domain import telemetry
 from taozhi.domain.agent.contracts import AgentTool
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.ai.types import Tool
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.research import (
     ResearchBudget,
     ResearchScope,
@@ -272,7 +272,7 @@ class TeamActions:
             ]
         if arguments.working_steps:
             turn_view = self._require_turn()
-            normalized, dropped = normalize_working_steps(
+            normalized, dropped = get_memory_system().normalize_working_steps(
                 [step.model_dump() for step in arguments.working_steps],
                 turn_view.working.steps,
                 max_steps=int(self.settings.research_task_max_steps),

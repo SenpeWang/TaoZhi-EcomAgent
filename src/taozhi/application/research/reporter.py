@@ -11,7 +11,7 @@ from taozhi.domain import telemetry
 from taozhi.domain.agent.contracts import ArtifactMetadata
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.interfaces.agent_runtime import get_agent_runtime, get_research_strategies
-from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import (
     AgentRunState,
@@ -158,9 +158,10 @@ def archive_research(state: AutonomousAgentState) -> dict[str, Any]:
     settings = get_settings()
     refs = [str(ev.get("evidence_id") or "") for ev in evidence if ev.get("evidence_id")]
     try:
-        mem = get_conversation_memory().store(tenant_id=tenant_id)
+        mem = get_memory_system()
         if keyword and outline:
             mem.remember_fact(
+                tenant_id=tenant_id,
                 subject=keyword,
                 predicate="全景调研大纲",
                 object_val="；".join(outline),
@@ -170,6 +171,7 @@ def archive_research(state: AutonomousAgentState) -> dict[str, Any]:
             )
         if keyword and report:
             mem.remember_fact(
+                tenant_id=tenant_id,
                 subject=keyword,
                 predicate="全景调研报告摘要",
                 object_val=report[: int(settings.memory_report_excerpt_chars)],

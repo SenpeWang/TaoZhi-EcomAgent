@@ -175,3 +175,105 @@ def test_research_pluggable_strategy_protocols():
         assert get_research_strategies() is custom
     finally:
         configure_research_strategies(prev)
+
+
+def test_memory_system_protocol_and_swappable_stub():
+    """DefaultMemorySystem 与无继承记忆替身桩均满足 MemorySystem 统一大类门面协议。"""
+    from taozhi.application.memory.system import DefaultMemorySystem
+    from taozhi.domain.interfaces.memory import (
+        MemorySystem,
+        configure_memory_system,
+        get_memory_system,
+    )
+
+    class _StubMemorySystem:
+        """最小记忆大类替身桩，验证无继承即可热替换底层实现。"""
+
+        def recall_long_term(self, *, tenant_id, query, limit, min_confidence, half_life_days):
+            """返回空长期事实列表。"""
+            return []
+
+        def remember_fact(
+            self,
+            *,
+            tenant_id,
+            subject,
+            predicate,
+            object_val,
+            confidence=0.8,
+            source="",
+            source_refs=(),
+        ):
+            """空实现写入长期事实。"""
+
+        def render_long_term(self, facts, *, max_chars):
+            """返回空长期记忆渲染块。"""
+            return ""
+
+        def get_followup_context(
+            self, conn, principal, question, input_level, conversation_id, *, before
+        ):
+            """返回空追问上下文。"""
+            return [], []
+
+        def load_digest(self, conn, principal, conversation_id):
+            """返回空会话摘要。"""
+            return None
+
+        def save_digest(self, conn, principal, conversation_id, digest, covered_job_ids):
+            """空实现写入会话摘要。"""
+
+        def render_digest(self, digest, *, max_chars):
+            """返回空会话摘要渲染块。"""
+            return ""
+
+        def digest_claims(self, findings, evidence):
+            """返回空摘要条目列表。"""
+            return []
+
+        def load_working_memory(self, raw):
+            """返回原始工作记忆字典。"""
+            return dict(raw or {})
+
+        def normalize_working_steps(
+            self, raw_steps, previous, *, max_steps, title_chars, notes_chars
+        ):
+            """返回空步骤列表。"""
+            return [], 0
+
+        def token_profile(self, settings):
+            """返回空 Token 参数。"""
+            return None
+
+        def context_budget(self, settings):
+            """返回空上下文预算。"""
+            return None
+
+        def measure_window(self, sections, *, profile):
+            """返回零 Token 统计。"""
+            return dict.fromkeys(sections, 0)
+
+        def compact_evidence(
+            self,
+            evidence,
+            *,
+            budget_tokens,
+            keep_recent,
+            excerpt_chars,
+            profile,
+            summarizer=None,
+        ):
+            """返回空压缩结果。"""
+            return None
+
+    default_system = DefaultMemorySystem()
+    stub_system = _StubMemorySystem()
+    assert isinstance(default_system, MemorySystem)
+    assert isinstance(stub_system, MemorySystem)
+
+    prev = get_memory_system()
+    try:
+        configure_memory_system(stub_system)
+        assert get_memory_system() is stub_system
+    finally:
+        configure_memory_system(prev)

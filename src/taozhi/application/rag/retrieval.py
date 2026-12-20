@@ -7,7 +7,7 @@ from taozhi.application.orchestration.controller import detect_rewrite_deadlock
 from taozhi.config import load_config
 from taozhi.domain import telemetry
 from taozhi.domain.entities import Principal
-from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.question_context import extract_search_keyword, refers_to_previous_question
 from taozhi.domain.rag_verification import RetrievalDecision, is_finance_evidence
@@ -189,7 +189,7 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
     with get_rag_ports().data.connection() as conn:
         with telemetry.node_span("rag.retrieve.gate", "CHAIN"):
             with telemetry.node_span("context.recall_conversation", "CHAIN") as span:
-                recalled, recalled_sources = get_conversation_memory().get_followup_context(
+                recalled, recalled_sources = get_memory_system().get_followup_context(
                     conn,
                     principal,
                     question,
@@ -203,7 +203,7 @@ def _gate_context(state: State, principal: Principal, job: dict, evidence: list[
             if job.get("conversation_id"):
                 try:
                     digest = (
-                        get_conversation_memory().load_digest(
+                        get_memory_system().load_digest(
                             conn, principal, str(job["conversation_id"])
                         )
                         or {}

@@ -16,11 +16,9 @@ from taozhi.application.common.task_guard import (
     merge_token_usage,
     validate_task_execution,
 )
-from taozhi.application.memory.context import token_profile
-from taozhi.application.memory.recall import render_digest
 from taozhi.domain import telemetry
 from taozhi.domain.entity_extraction import extract_entities
-from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
@@ -157,10 +155,11 @@ def plan_query(state: State) -> dict:
                     ):
                         prior_text = str(prev["question"])
                 if conversation_id:
-                    digest = get_conversation_memory().load_digest(conn, principal, conversation_id)
+                    memory = get_memory_system()
+                    digest = memory.load_digest(conn, principal, conversation_id)
                     if digest:
-                        profile = token_profile(settings)
-                        digest_text = render_digest(
+                        profile = memory.token_profile(settings)
+                        digest_text = memory.render_digest(
                             digest,
                             max_chars=int(
                                 settings.context_conversation_digest_tokens

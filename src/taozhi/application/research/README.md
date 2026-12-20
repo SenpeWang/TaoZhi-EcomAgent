@@ -14,7 +14,7 @@
 | `lead_actions.py` | 定义 Lead 的原生 Team 工具动作集合 `TeamActions` 及其 JSON Schema 规约（收敛前先检查并吸收新到运行期干预 `collect_board_steering`） |
 | `lead_agent.py` | 实现调研 Lead Agent 原生工具调用循环（`lead_agent_node`、`_LeadLoop`） |
 | `lead_board.py` | 管理 Lead 黑板状态 `LeadBoard`、证据、Team 任务与在跑子智能体预算 |
-| `lead_context.py` | 准备 Lead 每轮决策上下文 `LeadTurn`：运行期干预吸收 `collect_board_steering`、证据压缩、工作记忆与提示渲染 |
+| `lead_context.py` | 通过统一 `MemorySystem` 门面准备 Lead 每轮决策上下文 `LeadTurn`：运行期干预吸收 `collect_board_steering`、证据压缩、工作记忆与提示渲染 |
 | `orchestration.py` | 提供 Lead 编排辅助：任务规约序列化、兜底任务与提示词渲染 |
 | `progress.py` | 统一调研 Agent 启动、结束与工具调用进度信标文案 |
 | `prompts.py` | 定义调研智能体 v5 运行期 Prompt 模板目录（含单文档轻量派发、精确 `query`/`limit` 原样复刻、逐字条款引用与运行期干预显式落地规范） |

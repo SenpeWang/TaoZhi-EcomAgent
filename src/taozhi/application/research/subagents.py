@@ -9,8 +9,6 @@ from collections.abc import Mapping
 from contextlib import ExitStack
 from typing import Any
 
-from taozhi.application.memory.context import token_profile
-from taozhi.application.memory.recall import render_long_term
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
 from taozhi.domain.agent.contracts import AgentStop, AgentTool
@@ -19,6 +17,7 @@ from taozhi.domain.ai.types import Tool, ToolCall
 from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.agent_runtime import get_agent_runtime
 from taozhi.domain.interfaces.mcp import MCPClient, get_mcp_client
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.model_runtime import get_model_runtime
 from taozhi.domain.research import (
     CLOCK_TOOL,
@@ -427,9 +426,10 @@ def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
 
     scope = classify_research_scope(query, steering)
     settings = get_settings()
-    profile = token_profile(settings)
+    memory = get_memory_system()
+    profile = memory.token_profile(settings)
     max_memory_chars = int(settings.memory_context_budget_tokens / max(profile.cjk_weight, 0.01))
-    memory_block = render_long_term(
+    memory_block = memory.render_long_term(
         state["long_term_memory"],
         max_chars=max_memory_chars,
     )

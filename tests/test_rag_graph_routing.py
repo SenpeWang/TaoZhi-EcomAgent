@@ -107,7 +107,7 @@ def rag(monkeypatch):
     monkeypatch.setattr(retrieval, "build_hyde_vector", hyde)
     monkeypatch.setattr(
         retrieval,
-        "get_conversation_memory",
+        "get_memory_system",
         lambda: SimpleNamespace(
             get_followup_context=lambda *_, **kw: ([], []), load_digest=lambda *_: {}
         ),
@@ -338,7 +338,7 @@ def test_retained_conversation_source_checks_external_permission(rag, monkeypatc
     previous = {"kind": "metric", "metric_id": "internal", "tenant_id": "tenant"}
     monkeypatch.setattr(
         retrieval,
-        "get_conversation_memory",
+        "get_memory_system",
         lambda: SimpleNamespace(
             get_followup_context=lambda *_, **kw: ([], [previous]), load_digest=lambda *_: {}
         ),

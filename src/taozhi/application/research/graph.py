@@ -10,12 +10,11 @@ from typing import Any
 
 from langgraph.graph import END, START, StateGraph
 
-from taozhi.application.memory.recall import recall_long_term
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.interfaces.agent_runtime import AgentSessionPort, get_agent_runtime
-from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.research import ResearchStatus, StopReason
 from taozhi.domain.tool_context import use_tool_principal
 
@@ -44,19 +43,18 @@ def _recall_long_term(*, tenant_id: str, keyword: str, memory_recall: bool) -> l
     """
     if not memory_recall:
         return []
+    settings = get_settings()
     try:
-        store = get_conversation_memory().store(tenant_id=tenant_id)
+        return get_memory_system().recall_long_term(
+            tenant_id=tenant_id,
+            query=keyword,
+            limit=int(settings.memory_long_term_limit),
+            min_confidence=float(settings.memory_min_confidence),
+            half_life_days=float(settings.memory_recency_half_life_days),
+        )
     except Exception as exc:
         telemetry.record_diagnostic("storage.memory", "skipped", exc)
         return []
-    settings = get_settings()
-    return recall_long_term(
-        store=store,
-        query=keyword,
-        limit=int(settings.memory_long_term_limit),
-        min_confidence=float(settings.memory_min_confidence),
-        half_life_days=float(settings.memory_recency_half_life_days),
-    )
 
 
 def build_autonomous_agent_graph(

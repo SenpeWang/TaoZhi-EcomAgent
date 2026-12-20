@@ -11,9 +11,9 @@ from taozhi.application.common.task_guard import (
     merge_token_usage,
     validate_task_execution,
 )
-from taozhi.application.memory.context import token_profile
 from taozhi.application.services.task_output import publish_answer_delta, publish_report_delta
 from taozhi.domain import telemetry
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.knowledge_answer import (
     AnswerBasis,
@@ -158,7 +158,7 @@ def _repair_grounded_answer(
         telemetry.record_diagnostic("rag.repair", "skipped", exc)
         return None
 
-    profile = token_profile(settings)
+    profile = get_memory_system().token_profile(settings)
     compressor = getattr(get_rag_ports(), "compressor", None) or DEFAULT_EVIDENCE_COMPRESSOR
     evidence_text = compressor.pack(
         state["evidence"],

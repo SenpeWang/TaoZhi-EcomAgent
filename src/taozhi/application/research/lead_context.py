@@ -6,13 +6,11 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from taozhi.application.memory.context import token_profile
-from taozhi.application.memory.recall import render_long_term
-from taozhi.application.memory.working import WorkingMemory
 from taozhi.domain import telemetry
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.interfaces.agent_runtime import get_research_strategies
 from taozhi.domain.interfaces.mcp import get_mcp_client
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.research import (
     ResearchBudget,
     ResearchScope,
@@ -34,7 +32,7 @@ class LeadTurn:
     system: str
     prompt: str
     scope: ResearchScope
-    working: WorkingMemory
+    working: Any
     delta_texts: list[str]
 
 
@@ -131,7 +129,8 @@ def prepare_lead_turn(
     mcp_specs = get_mcp_client().list_tool_specs(tools_for_caller(ToolCaller.ORCHESTRATOR, scope))
 
     active = board.active_evidence()
-    working = WorkingMemory.from_dict(work["working_memory"])
+    memory = get_memory_system()
+    working = memory.load_working_memory(work["working_memory"])
     working.goal = query or keyword
     working.update_from_turn(
         decision_reason=str(work.get("decision_reason") or ""),
@@ -153,10 +152,10 @@ def prepare_lead_turn(
         open_questions=board.guard_rejections,
     )
     work["working_memory"] = working.to_dict()
-    profile = token_profile(settings)
+    profile = memory.token_profile(settings)
     max_memory_chars = int(settings.memory_context_budget_tokens / max(profile.cjk_weight, 0.01))
     working_block = working.render(max_chars=max_memory_chars)
-    memory_block = render_long_term(
+    memory_block = memory.render_long_term(
         work["long_term_memory"],
         max_chars=max_memory_chars,
     )

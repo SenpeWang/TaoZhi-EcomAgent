@@ -12,10 +12,9 @@ from taozhi.application.common.task_guard import (
     merge_token_usage,
     validate_task_execution,
 )
-from taozhi.application.memory.context import token_profile
-from taozhi.application.memory.recall import render_digest
 from taozhi.application.services.task_output import publish_answer_delta, publish_report_delta
 from taozhi.domain import telemetry
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
 from taozhi.domain.privacy import redact
@@ -142,7 +141,8 @@ def generate_answer(state: State) -> dict:
             "phase": RagPhase.ANSWER_GENERATED.value,
         }
 
-    profile = token_profile(settings)
+    memory = get_memory_system()
+    profile = memory.token_profile(settings)
     compressor = getattr(get_rag_ports(), "compressor", None) or DEFAULT_EVIDENCE_COMPRESSOR
     packed = compressor.pack(
         evidence,
@@ -151,7 +151,7 @@ def generate_answer(state: State) -> dict:
         profile=profile,
     )
     evidence_text, packed_count, used_tokens = packed.text, packed.count, packed.tokens
-    digest_text = render_digest(
+    digest_text = memory.render_digest(
         state.get("conversation_digest"),
         max_chars=int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01)),
     )

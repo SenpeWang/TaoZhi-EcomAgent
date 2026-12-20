@@ -11,14 +11,12 @@ from taozhi.application.common.task_guard import (
     empty_token_usage,
     validate_task_execution,
 )
-from taozhi.application.memory.context import token_profile
-from taozhi.application.memory.recall import digest_claims
 from taozhi.application.rag.phases import RAG_GRAPH_VERSION, is_external_llm_allowed
 from taozhi.application.rag.workflow import build_rag_workflow
 from taozhi.config import get_settings
 from taozhi.domain import telemetry
 from taozhi.domain.errors import Denied
-from taozhi.domain.interfaces.memory import get_conversation_memory
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.memory import merge_digest
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
@@ -30,7 +28,7 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
         return
     try:
         settings = get_settings()
-        memory = get_conversation_memory()
+        memory = get_memory_system()
         conversation_id = str(job["conversation_id"])
         existing = memory.load_digest(conn, principal, conversation_id) or {}
         evidence = state.get("evidence") or []
@@ -40,10 +38,10 @@ def _remember_digest(conn: Any, principal: Any, job: dict[str, Any], state: dict
             for idx in used
             if isinstance(idx, int) and 0 <= idx < len(evidence)
         ]
-        claims = digest_claims(raw_claims, evidence)
+        claims = memory.digest_claims(raw_claims, evidence)
         if not claims:
             return
-        profile = token_profile(settings)
+        profile = memory.token_profile(settings)
         goal_cap = int(settings.context_conversation_digest_tokens / max(profile.cjk_weight, 0.01))
         digest = merge_digest(
             existing,

@@ -5,13 +5,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator, Mapping
 from typing import Any
 
-from taozhi.application.memory.compression import compact_evidence
-from taozhi.application.memory.context import ContextWindow, context_budget
 from taozhi.domain import telemetry
 from taozhi.domain.agent.contracts import ToolExecution
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.context_budget import plan_sections
 from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort
+from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import (
     AgentTransition,
@@ -59,18 +58,19 @@ class BudgetResearchContextCompressor:
         profile: Any,
     ) -> tuple[Any, dict[str, int], str]:
         """按上下文预算压缩证据，返回压缩结果、分节用量与压缩说明。"""
-        window = ContextWindow(
-            sections={
+        memory = get_memory_system()
+        section_tokens = memory.measure_window(
+            {
                 "working": working_block,
                 "long_term": memory_block,
                 "short_term": "".join(str(item.get("summary") or "") for item in active_evidence),
-            }
+            },
+            profile=profile,
         )
-        section_tokens = window.tokens(profile=profile)
         should_summarize = settings.context_compression_enabled and bool(
-            plan_sections(section_tokens, context_budget(settings))
+            plan_sections(section_tokens, memory.context_budget(settings))
         )
-        compaction = compact_evidence(
+        compaction = memory.compact_evidence(
             active_evidence,
             budget_tokens=int(settings.context_evidence_budget_tokens),
             keep_recent=int(settings.context_keep_recent_items),
