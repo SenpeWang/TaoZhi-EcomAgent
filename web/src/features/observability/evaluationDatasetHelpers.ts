@@ -56,7 +56,7 @@ export interface DatasetSuiteGroup {
 /**
  * 数据集构成分布统计条目。
  */
-export interface CompositionItem {
+interface CompositionItem {
   label: string
   count: number
   ratio: number

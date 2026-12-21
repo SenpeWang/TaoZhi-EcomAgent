@@ -14,12 +14,12 @@ const CORE_METRIC_COUNT = 5
 /**
  * 指标达标语义状态。
  */
-export type MetricTone = 'good' | 'warn' | 'bad' | 'neutral'
+type MetricTone = 'good' | 'warn' | 'bad' | 'neutral'
 
 /**
  * 按维度分组后的指标卡片集合。
  */
-export interface MetricGroupSection {
+interface MetricGroupSection {
   group: string
   items: RunMetricCard[]
 }

@@ -14,7 +14,7 @@ export type BiMetricBlock = MetricBlock & {
 /**
  * 品类经营贡献汇总条目。
  */
-export type CategorySummaryItem = {
+type CategorySummaryItem = {
   category: string
   gsv: number
   gross_profit: number | null
@@ -73,7 +73,7 @@ export interface BiKpiCard {
 /**
  * 指标查询结果原始列名到企业中文标题的映射表。
  */
-export const COLUMN_LABEL_MAP: Record<string, string> = {
+const COLUMN_LABEL_MAP: Record<string, string> = {
   channel_name: '销售渠道',
   category: '商品品类',
   status: '订单状态',

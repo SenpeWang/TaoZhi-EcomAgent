@@ -6,9 +6,9 @@
 
 | 文件 | 用途 |
 | --- | --- |
-| `evaluationTypes.ts` | 评测体系（`EvaluationKind`）、固定执行方式（`EVAL_MODE`）、口径、批次、数据集、快照、基线、趋势与审计（含人员展示名字段）等类型定义 |
+| `evaluationTypes.ts` | 评测体系（`EvaluationKind`）、固定执行方式（`EVAL_MODE`）、口径、批次、数据集、快照、基线、趋势与审计（含人员展示名字段）等对外类型定义（仅内部复用的矩阵子类型已收窄作用域） |
 | `evaluationResponse.ts` | 校验评测目录、趋势、算法版本、基线、任务、审计、批次、回归矩阵、分面聚合、逐例详情、数据集及快照等接口响应结构的 `validateEvaluationResponse` |
-| `types.ts` | 轨迹列表摘要、执行版本（`TraceRun`）、调用节点（`TraceSpan`）、行动条目与诊断记录类型定义 |
+| `types.ts` | 轨迹列表摘要、执行版本（`TraceRun`）、调用节点（`TraceSpan`）、行动条目与诊断记录对外类型定义 |
 | `traceResponse.ts` | 校验轨迹详情、调用节点分页与诊断记录结构的 `validateTraceResponse` |
 
 ## 评测中心组件
@@ -59,9 +59,9 @@
 | `useEvaluationAudit.ts` | 管理评测审计留痕游标分页与动作筛选（仅具备评测写入权限时加载） |
 | `useRunDetail.ts` | 管理批次详情抽屉、分面聚合、逐例结果分页、用例原始判定与数据集快照分页 |
 | `evaluationDashboard.ts` | 计算结果页首屏健康结论与状态色 |
-| `evaluationDatasetHelpers.ts` | 数据集分组聚合、分布统计、状态映射与原始用例表格列构建辅助函数 |
+| `evaluationDatasetHelpers.ts` | 数据集分组聚合、分布统计、状态映射与原始用例表格列构建辅助函数（仅内部复用的类型已收窄作用域） |
 | `evaluationDatasetLabels.ts` | 数据集能力、用途、子类编码的中文标签映射及语义版本号比较 |
-| `evaluationHelpers.ts` | 核心指标挑选、指标数值格式化、门禁悬浮口径说明（`gateTooltip`，覆盖 Ragas 四指标目标线）与审计动作文案映射 |
+| `evaluationHelpers.ts` | 核心指标挑选、指标数值格式化、门禁悬浮口径说明（`gateTooltip`，覆盖 Ragas 四指标目标线）与审计动作文案映射（仅内部复用的类型已收窄作用域） |
 | `evaluationKindMeta.ts` | Agent 与 RAG 评测体系标题、短标题与说明文案常量 |
 | `traceActivity.ts` | 诊断分类、处理结果文案及时间线行动条目构建辅助函数 |
 | `traceWaterfall.ts` | 节点状态/类型中文标签及瀑布图缩进与时间轴计算 |

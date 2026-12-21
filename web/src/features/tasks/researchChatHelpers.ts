@@ -52,7 +52,7 @@ export interface PendingTurn {
 }
 
 /** 会话详情投影：turns 为按时间正序的 Mission 卡。 */
-export interface ConversationProjection {
+interface ConversationProjection {
   turns: ResearchTurn[]
   title: string
   routerThreadId: string
@@ -374,7 +374,7 @@ function initialProgress(mission: ResearchMission, latest?: ResearchRun): number
  * @param previous - 刷新前同一 Mission 的卡片（可选）。
  * @returns 新的 Mission 卡片。
  */
-export function missionTurn(view: ResearchMissionView, previous?: ResearchTurn): ResearchTurn {
+function missionTurn(view: ResearchMissionView, previous?: ResearchTurn): ResearchTurn {
   const mission = view.mission
   const runs = Array.isArray(view.runs) ? view.runs : []
   const latest = runs[0]

@@ -536,7 +536,7 @@ export interface EvaluationRunDetail {
 /**
  * 回归矩阵中的单批次列头摘要。
  */
-export interface EvaluationMatrixRun {
+interface EvaluationMatrixRun {
   run_id: string
   created_at: string
   eval_kind: EvaluationKind
@@ -564,7 +564,7 @@ export interface EvaluationMatrixCell {
 /**
  * 回归矩阵中的单条用例行，含跨批次通过率、抖动标记与各批次单元格。
  */
-export interface EvaluationMatrixCase {
+interface EvaluationMatrixCase {
   case_id: string
   canonical_case_id: string
   name: string

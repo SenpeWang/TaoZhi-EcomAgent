@@ -14,9 +14,9 @@
 | `TaskCenter.vue`               | 我的任务 / 团队审核任务列表，支持按类型与状态卡片筛选任务                                                    |
 | `TaskTimeline.vue`             | 任务详情与审核抽屉，支持查看执行阶段、重试、取消、审核驳回/通过与打开引用文档                                |
 | `knowledgeAnswers.ts`          | 控制答复在完成或审核权限下的可见性（`visibleTaskResult`）并映射依据类型文案                                  |
-| `researchChatHelpers.ts`       | 选品调研对话视图纯类型与格式化工具，负责状态文案/标签映射、对话投影、工作记忆解析与报告导出                  |
+| `researchChatHelpers.ts`       | 选品调研对话视图纯类型与格式化工具，负责状态文案/标签映射、对话投影、工作记忆解析与报告导出（仅内部复用的投影辅助已收窄作用域）                  |
 | `useResearchChat.ts`           | 选品调研对话工作区组合式函数，维护会话列表、轮询、消息发送与任务干预操作                                     |
-| `useResearchStreams.ts`        | 选品调研 SSE 事件流组合式函数，管理 Router 与 Mission Worker 线程订阅及游标续读                              |
+| `useResearchStreams.ts`        | 选品调研 SSE 事件流组合式函数，管理 Router 与 Mission Worker 线程订阅及游标续读（选项接口已收窄为内部类型）                              |
 | `useTaskWorkspace.ts`          | 任务工作区组合式函数，维护当前选中任务、SSE 实时进度与提交/审核操作                                          |
 | `types.ts`                     | 定义 `KnowledgeQuestion`、`TaskResult`、`Task`、`ResearchConversationDetail`、`ResearchWorkingMemory` 等类型 |
 | `knowledge.css`                | 知识问答与任务中心布局样式                                                                                   |

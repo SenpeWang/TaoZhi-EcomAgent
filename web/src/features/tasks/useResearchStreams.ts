@@ -14,7 +14,7 @@ import {
 } from './researchChatHelpers'
 
 /** 调研会话 SSE 订阅管理所需的外部上下文。 */
-export interface ResearchStreamsOptions {
+interface ResearchStreamsOptions {
   turns: Ref<ResearchTurn[]>
   pendingTurn: Ref<PendingTurn | null>
   getConversationVersion: () => number
