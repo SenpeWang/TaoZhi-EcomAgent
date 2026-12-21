@@ -355,11 +355,9 @@ def main() -> int:
 
 __all__ = [
     "ROOT",
-    "Violation",
     "frontend_missing_jsdoc",
     "main",
     "python_missing_docstrings",
-    "tracked_files",
     "violations",
 ]
 

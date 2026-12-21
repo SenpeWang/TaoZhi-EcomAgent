@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src/taozhi"
-STORE_BINDING_ADAPTER_NAMES = {"store_bindings.py", "worker_runtime.py"}
+STORE_BINDING_ADAPTER_NAMES = {"worker_runtime.py"}
 
 
 def _lines(paths) -> int:
