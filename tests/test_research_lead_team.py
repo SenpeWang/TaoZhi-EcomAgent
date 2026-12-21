@@ -58,6 +58,10 @@ class _Board:
         """记录取消未完成子任务。"""
         self.cancelled += 1
 
+    def find_completed_artifact(self, signature: str):
+        """测试桩默认无历史步骤工件。"""
+        return None
+
 
 def _subtask(goal: str = "采集保温杯评价") -> LeadSubtaskSchema:
     """构造一个 Team 子任务提案。"""
