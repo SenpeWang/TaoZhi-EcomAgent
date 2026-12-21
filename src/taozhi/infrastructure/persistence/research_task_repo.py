@@ -99,3 +99,30 @@ def list_tasks(conn: Any, *, tenant_id: str, job_id: str, run_version: int) -> l
         "ORDER BY created_at, id",
         (tenant_id, job_id, run_version),
     )
+
+
+def find_completed_artifact(
+    conn: Any, *, tenant_id: str, job_id: str, signature: str
+) -> dict[str, Any] | None:
+    """按步骤签名查找同一调研任务已完成的最新步骤工件（支持跨 run_version 断点复用）。"""
+    row = fetch_one(
+        conn,
+        """
+        SELECT result
+        FROM research_subtasks
+        WHERE tenant_id=%s
+          AND job_id=%s
+          AND status='done'
+          AND result->'step_artifact'->>'signature'=%s
+        ORDER BY run_version DESC, finished_at DESC NULLS LAST, id DESC
+        LIMIT 1
+        """,
+        (tenant_id, job_id, signature),
+    )
+    if not row:
+        return None
+    result = row.get("result")
+    if not isinstance(result, dict):
+        return None
+    artifact = result.get("step_artifact")
+    return dict(artifact) if isinstance(artifact, dict) else None

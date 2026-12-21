@@ -24,10 +24,12 @@ from taozhi.domain.research import (
     SOURCING_TOOLS,
     AgentRunState,
     ResearchScope,
+    StepArtifact,
     SubagentTaskSpec,
     ToolCaller,
     classify_research_scope,
     enforce_tool_allowed,
+    step_signature,
     tools_for_caller,
 )
 from taozhi.domain.text_guard import sanitize_tool_preview
@@ -425,6 +427,58 @@ def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
     rationale = str(state.get("decision_reason") or "")
 
     scope = classify_research_scope(query, steering)
+    signature = step_signature(
+        role=task.role,
+        goal=task.goal,
+        seed_queries=task.seed_queries,
+        channel_hint=task.channel_hint,
+        allowed_tools=tools_for_caller(ToolCaller.RESEARCH_WORKER, scope),
+        context_brief=task.context_brief,
+    )
+    if board is not None:
+        cached = board.find_completed_artifact(signature)
+        if cached is not None and cached.evidence.get("status") != "error":
+            display_role = agent_display_name(task.role)
+            agent_started(hooks, display_role, goal=task.goal)
+            reused_evidence = {**cached.evidence, "evidence_id": task.task_id}
+            reused_transition = {
+                **cached.transition,
+                "task_id": task.task_id,
+                "decision_reason": (
+                    f"[artifact_reuse:{signature[:12]}] 复用已完成步骤工件，跳过重复执行"
+                ),
+                "elapsed": 0.0,
+            }
+            reused_artifact = StepArtifact(
+                signature=signature,
+                task_id=task.task_id,
+                role=task.role,
+                goal=task.goal,
+                seed_queries=task.seed_queries,
+                context_brief=task.context_brief,
+                evidence=reused_evidence,
+                transition=reused_transition,
+                metadata={**cached.metadata, "reused_from_task_id": cached.task_id},
+            )
+            board.complete(
+                task.task_id,
+                {
+                    "task_id": task.task_id,
+                    "role": task.role,
+                    "status": reused_evidence.get("status", "ok"),
+                    "summary": reused_evidence.get("summary", ""),
+                    "evidence_ids": [task.task_id],
+                    "tool_records": list(reused_transition.get("tools") or []),
+                    "gaps": list(reused_evidence.get("gaps_or_errors") or []),
+                    "elapsed": 0.0,
+                    "model_tier": task.model_tier,
+                    "step_signature": signature,
+                    "reused_from_artifact": True,
+                    "step_artifact": reused_artifact.to_dict(),
+                },
+            )
+            agent_finished(hooks, display_role, str(reused_evidence.get("status", "ok")), 0.0)
+            return {"evidence_pool": [reused_evidence], "audit_trail": [reused_transition]}
     settings = get_settings()
     memory = get_memory_system()
     profile = memory.token_profile(settings)
@@ -492,6 +546,10 @@ def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
             mission_bus.peer_digest(exclude_sender=task.task_id) if mission_bus is not None else ""
         )
         rendered_prompt = prompt or ""
+        if task.context_brief:
+            rendered_prompt += (
+                "\n\n【Lead 压缩上下文简报（已验证前置背景与约束）】\n" + task.context_brief
+            )
         if peer_digest:
             rendered_prompt += "\n\n【同伴已发现情报与共享工件（禁止重复采集）】\n" + peer_digest
         result = react.harness.run(
@@ -560,12 +618,34 @@ def subagent_worker_node(state: dict[str, Any]) -> dict[str, Any]:
             elapsed=elapsed,
             scratch_files=tuple(react.scratch_files),
         )
+        extra: dict[str, Any] = {
+            "model_tier": task.model_tier,
+            "step_signature": signature,
+            "reused_from_artifact": False,
+        }
+        if status != "error":
+            artifact = StepArtifact(
+                signature=signature,
+                task_id=task.task_id,
+                role=task.role,
+                goal=task.goal,
+                seed_queries=task.seed_queries,
+                context_brief=task.context_brief,
+                evidence=dict(evidence),
+                transition=dict(transition),
+                metadata={
+                    "model_tier": task.model_tier,
+                    "channel": channel,
+                    "elapsed": elapsed,
+                },
+            )
+            extra["step_artifact"] = artifact.to_dict()
         publish_board(
             task_key=task.task_id,
             role=task.role,
             evidence=evidence,
             ledger=react.ledger,
             elapsed=elapsed,
-            extra={"model_tier": task.model_tier},
+            extra=extra,
         )
         return {"evidence_pool": [evidence], "audit_trail": [transition]}

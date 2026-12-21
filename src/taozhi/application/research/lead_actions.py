@@ -132,6 +132,7 @@ def specs_from_decision(
             boundaries=sub.boundaries,
             expected_evidence=sub.expected_evidence,
             model_tier=sub.model_tier,
+            context_brief=sub.context_brief,
         )
         for index, sub in enumerate(arguments.subtasks)
     ]

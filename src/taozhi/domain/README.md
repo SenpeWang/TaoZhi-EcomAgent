@@ -28,7 +28,7 @@
 | `rag_strategies.py` | RAG 可插拔默认领域策略：`RoundRobinEvidenceCompressor`（证据压缩打包）、`DeterministicAnswerVerifier`（确定性事实核验）与 `TopSlotCitationCompactor`（稀疏高编号引用前置重排） |
 | `rag_verification.py` | RAG 专家核验、引文逐字/省略号匹配、时点与四则（含负数/连等/Markdown/LaTeX/中文运算符归一化）及未核验数字反馈校验规则 |
 | `ranking.py` | 中文分词、结构感知切分、RRF 多轮证据融合与版本时效重排算法 |
-| `research.py` | 市场调研多智能体状态枚举、来源工具集合（含文档与内部经营工具）、最小权限作用域、预算、任务规约与句中换行展开 |
+| `research.py` | 市场调研多智能体状态枚举、来源工具集合（含文档与内部经营工具）、最小权限作用域、预算、任务规约（含 `context_brief`）、步骤签名与持久化工件（`step_signature`/`StepArtifact`）及句中换行展开 |
 | `research_host.py` | 调研 Host 领域模型：`Mission`、`Run`、`MessageEnvelope` 及状态/策略枚举 |
 | `roles.py` | 统一角色层级比较与系统管理员判定（`derive_role_level`、`is_system_admin`） |
 | `telemetry.py` | 可配置遥测代理模块，解耦应用层与 `observability` 具体实现 |

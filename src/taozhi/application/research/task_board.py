@@ -8,7 +8,7 @@ from contextvars import ContextVar
 from dataclasses import asdict
 from typing import Any
 
-from taozhi.domain.research import SubagentTaskSpec
+from taozhi.domain.research import StepArtifact, SubagentTaskSpec
 
 _CURRENT: ContextVar[TaskBoard | None] = ContextVar("research_task_board", default=None)
 
@@ -28,6 +28,7 @@ def _brief(spec: SubagentTaskSpec) -> dict[str, Any]:
         "boundaries": payload.get("boundaries"),
         "expected_evidence": payload.get("expected_evidence"),
         "model_tier": payload.get("model_tier") or "fast",
+        "context_brief": payload.get("context_brief") or "",
         "write_scopes": [],
     }
 
@@ -143,6 +144,18 @@ class TaskBoard:
             return self._store.research_task_repo.list_tasks(
                 conn, tenant_id=self.tenant_id, job_id=self.job_id, run_version=self.run_version
             )
+
+    def find_completed_artifact(self, signature: str) -> StepArtifact | None:
+        """按步骤签名查询同一任务已完成的步骤工件；未命中返回 None。"""
+        if not signature:
+            return None
+        with self._store.connection() as conn:
+            raw = self._store.research_task_repo.find_completed_artifact(
+                conn, tenant_id=self.tenant_id, job_id=self.job_id, signature=signature
+            )
+        if not raw:
+            return None
+        return StepArtifact.from_dict(raw)
 
 
 def current_task_board() -> TaskBoard | None:

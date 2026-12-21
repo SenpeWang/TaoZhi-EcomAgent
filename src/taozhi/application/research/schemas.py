@@ -52,6 +52,10 @@ class LeadSubtaskSchema(BaseModel):
         default="fast",
         description="该子任务使用的模型层级：fast（常规信息采集，默认）或 strong（复杂交叉分析）",
     )
+    context_brief: str = Field(
+        default="",
+        description="Lead 为本子任务压缩后的前置背景、已有关键发现与执行约束简报（避免子智能体重复探索或上下文膨胀）",
+    )
 
 
 class LeadTaskStepSchema(BaseModel):

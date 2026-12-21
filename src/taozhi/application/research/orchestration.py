@@ -70,6 +70,7 @@ def serialize_task(spec: SubagentTaskSpec) -> dict[str, Any]:
         "boundaries": spec.boundaries,
         "expected_evidence": spec.expected_evidence,
         "model_tier": spec.model_tier,
+        "context_brief": spec.context_brief,
     }
 
 
@@ -91,6 +92,7 @@ def deserialize_task(raw: dict[str, Any]) -> SubagentTaskSpec:
         boundaries=str(raw.get("boundaries") or "只覆盖本目标，不重复其他子任务，不补充未授权渠道"),
         expected_evidence=str(raw.get("expected_evidence") or "可核对的来源、关键数字与缺口"),
         model_tier=str(raw.get("model_tier") or "fast"),
+        context_brief=str(raw.get("context_brief") or ""),
     )
 
 

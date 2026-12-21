@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator, Mapping
+import hashlib
+import json
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
 from taozhi.domain import telemetry
 from taozhi.domain.agent.contracts import ToolExecution
 from taozhi.domain.agent_catalog import agent_display_name
 from taozhi.domain.context_budget import plan_sections
-from taozhi.domain.interfaces.agent_runtime import ToolLedgerPort
+from taozhi.domain.interfaces.agent_runtime import ReportSynthesizer, ToolLedgerPort
 from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
 from taozhi.domain.research import (
     AgentTransition,
     EvidenceRecord,
+    StepArtifact,
     ToolAuditRecord,
     report_document_excerpts,
 )
@@ -222,3 +225,37 @@ class StructuredReportSynthesizer:
 DEFAULT_RESEARCH_CONTEXT_COMPRESSOR = BudgetResearchContextCompressor()
 DEFAULT_EVIDENCE_PROJECTOR = DefaultEvidenceProjector()
 DEFAULT_REPORT_SYNTHESIZER = StructuredReportSynthesizer()
+
+
+def replay_step_artifacts(
+    keyword: str,
+    artifacts: Sequence[StepArtifact | Mapping[str, Any]],
+    *,
+    synthesizer: ReportSynthesizer | None = None,
+) -> dict[str, Any]:
+    """基于持久化步骤工件执行离线确定性重放，输出结构化证据载荷、降级报告与内容摘要哈希。"""
+    active_synthesizer = synthesizer or DEFAULT_REPORT_SYNTHESIZER
+    normalized = [
+        item if isinstance(item, StepArtifact) else StepArtifact.from_dict(item)
+        for item in artifacts
+    ]
+    evidences = [dict(item.evidence) for item in normalized if item.evidence]
+    evidence_payload = active_synthesizer.build_evidence_payload(evidences)
+    fallback_report = "".join(
+        active_synthesizer.render_fallback_report(keyword, evidences, "replay_verification")
+    )
+    canonical = json.dumps(
+        {"evidence_payload": evidence_payload, "fallback_report": fallback_report},
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    digest = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    return {
+        "keyword": keyword,
+        "artifact_count": len(normalized),
+        "signatures": [item.signature for item in normalized],
+        "evidence_payload": evidence_payload,
+        "fallback_report": fallback_report,
+        "sha256": digest,
+    }

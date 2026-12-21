@@ -24,6 +24,6 @@
 | `maintenance_repo.py` | 数据库建库、隔离恢复、快照导出及测试夹具初始化 SQL 适配 |
 | `metric_execution.py` | 指标语义层受控执行引擎，校验参数模板并安全执行指标 SQL |
 | `research_host_repo.py` | 实现 `ResearchHostRepository`，持久化调研 Host 的 Thread/Mission/Run/收件箱/交付/检查/验收与账本，并按租户编码查询启用评测账号（`active_user_id`） |
-| `research_task_repo.py` | 调研子任务板（`research_subtasks` 等）的创建、认领、完成与取消 SQL 访问 |
+| `research_task_repo.py` | 调研子任务板（`research_subtasks` 等）的创建、认领、完成、取消与跨版本已完成步骤工件查询（`find_completed_artifact`）SQL 访问 |
 | `span_repo.py` | 批量写入任务执行中的 OpenTelemetry Span（`write_spans`） |
 | `trace_repo.py` | 读取租户可见的问答/调研任务轨迹、执行 Run、Span 列表与活动流 |

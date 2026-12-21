@@ -11,8 +11,10 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
+import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any, TypedDict
@@ -168,6 +170,75 @@ class SubagentTaskSpec:
     boundaries: str = DEFAULT_TASK_BOUNDARIES
     expected_evidence: str = "可核对的来源、关键数字与缺口"
     model_tier: str = "fast"
+    context_brief: str = ""
+
+
+def step_signature(
+    *,
+    role: str,
+    goal: str,
+    seed_queries: Sequence[str] = (),
+    channel_hint: str = "auto",
+    allowed_tools: Sequence[str] = (),
+    context_brief: str = "",
+) -> str:
+    """基于子任务核心契约生成确定性 SHA-256 步骤签名，用于断点续跑与幂等工件复用。"""
+    canonical = {
+        "role": (role or "").strip(),
+        "goal": re.sub(r"\s+", " ", (goal or "").strip()),
+        "seed_queries": sorted(
+            {re.sub(r"\s+", " ", str(q).strip()) for q in seed_queries if str(q).strip()}
+        ),
+        "channel_hint": (channel_hint or "auto").strip(),
+        "allowed_tools": sorted({str(t).strip() for t in allowed_tools if str(t).strip()}),
+        "context_brief": re.sub(r"\s+", " ", (context_brief or "").strip()),
+    }
+    encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+@dataclass(frozen=True)
+class StepArtifact:
+    """可持久化的原子调研步骤工件，支持失败恢复复用与离线确定性重放验证。"""
+
+    signature: str
+    task_id: str
+    role: str
+    goal: str
+    seed_queries: tuple[str, ...]
+    context_brief: str
+    evidence: dict[str, Any]
+    transition: dict[str, Any]
+    metadata: dict[str, Any]
+
+    def to_dict(self) -> dict[str, Any]:
+        """将步骤工件序列化为可入库 JSON 字典。"""
+        return {
+            "signature": self.signature,
+            "task_id": self.task_id,
+            "role": self.role,
+            "goal": self.goal,
+            "seed_queries": list(self.seed_queries),
+            "context_brief": self.context_brief,
+            "evidence": dict(self.evidence),
+            "transition": dict(self.transition),
+            "metadata": dict(self.metadata),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> StepArtifact:
+        """从持久化字典还原步骤工件。"""
+        return cls(
+            signature=str(raw.get("signature") or ""),
+            task_id=str(raw.get("task_id") or ""),
+            role=str(raw.get("role") or ""),
+            goal=str(raw.get("goal") or ""),
+            seed_queries=tuple(str(q) for q in (raw.get("seed_queries") or [])),
+            context_brief=str(raw.get("context_brief") or ""),
+            evidence=dict(raw.get("evidence") or {}),
+            transition=dict(raw.get("transition") or {}),
+            metadata=dict(raw.get("metadata") or {}),
+        )
 
 
 @dataclass(frozen=True)
@@ -379,6 +450,7 @@ def authorize_subagent_tasks(
                 boundaries=task.boundaries or DEFAULT_TASK_BOUNDARIES,
                 expected_evidence=task.expected_evidence or "可核对的来源、关键数字与缺口",
                 model_tier=tier,
+                context_brief=(task.context_brief or "").strip(),
             )
         )
 

@@ -29,5 +29,6 @@
 | `algo-v1` | 2026-12-14 | `c837456` | `FAIL` | `MissionBus` 协同 + TDQS v1.3 14 工具 + Harness 硬化；安全 `20/20`，主集因缺主体上下文 403 | [2026-12-14-agent-algo-v1.md](agents/2026-12-14-agent-algo-v1.md) |
 | `algo-v2` | 2026-12-15 | `429af29` | `FAIL` | Pi 3 层下沉 + 挂架主体绑定修复；`search_documents` 零 403，`fact=51.4%`，暴露 `239` 次越权工具 | [2026-12-15-agent-algo-v2.md](agents/2026-12-15-agent-algo-v2.md) |
 | `algo-v3` | 2026-12-16 | `0171467` | **`PASS`** | 最小权限 + 精确短语闸门 + 收敛前干预吸收 + Prompt v5；主集 `88.37%`、安全 `100%`、越权 `0` | [2026-12-16-agent-algo-v3.md](agents/2026-12-16-agent-algo-v3.md) |
+| `algo-v4` | 2026-12-21 | `2b6fc8e` / `ef5cef4` / durable-exec | `OFFLINE PASS` | 可插拔策略与 `MemorySystem` 门面 + 两部分编排 `context_brief` + `StepArtifact` 幂等断点复用与离线重放 | [2026-12-21-agent-algo-v4.md](agents/2026-12-21-agent-algo-v4.md) |
 
 返回统一文档总目录：[docs/README.md](../README.md)。
