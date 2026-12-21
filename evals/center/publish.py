@@ -278,20 +278,6 @@ def _store_report_object(
     )
 
 
-def ensure_report_object(
-    tx: Any, tenant_id: str, run_id: str, *, eval_kind: str, dataset_id: str | None, payload: bytes
-) -> bool:
-    """幂等补写原始报告对象：已登记且摘要一致时跳过，不一致时拒绝。"""
-    recorded = get_evaluation_store().evaluation_center.run_report(tx, tenant_id, run_id)
-    if recorded is not None:
-        if recorded["sha256"] != sha256(payload).hexdigest():
-            raise ValueError(f"同一批次的原始报告内容不一致：{run_id}")
-        return False
-    return _store_report_object(
-        tx, tenant_id, run_id, eval_kind=eval_kind, dataset_id=dataset_id, payload=payload
-    )
-
-
 def _snapshot_suite_metadata(snapshot: dict, dataset_id: str) -> dict:
     """读取快照元数据中本次数据集所属套件的登记信息。
 

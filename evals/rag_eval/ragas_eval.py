@@ -86,25 +86,6 @@ def _resolve_endpoint(settings: Any = None) -> ModelEndpoint:
         return AiModelRuntime().resolve_endpoint()
 
 
-def _select_llm_endpoint(settings: Any = None) -> tuple[str, str, str]:
-    """按项目通道优先级选择可用的 OpenAI-compatible 端点。
-
-    Args:
-        settings: 可选运行配置对象。
-
-    Returns:
-        (base_url, api_key, model_id) 三元组。
-
-    Raises:
-        RuntimeError: 未配置任何有效模型通道密钥时抛出。
-    """
-    try:
-        endpoint = _resolve_endpoint(settings)
-    except RuntimeError as exc:
-        raise RuntimeError("未配置可用的大模型通道，无法运行 Ragas 生成质量评测") from exc
-    return endpoint.base_url, endpoint.api_key, endpoint.model_id
-
-
 def build_ragas_llm(settings: Any = None) -> LangchainLLMWrapper:
     """构造供 Ragas 使用的评估 LLM 包装器。
 

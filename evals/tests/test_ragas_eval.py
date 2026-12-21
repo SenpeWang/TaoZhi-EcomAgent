@@ -232,11 +232,11 @@ def test_evaluate_with_ragas_invokes_ragas_with_token_callback(monkeypatch) -> N
     assert out["summary"]["faithfulness"]["mean"] == pytest.approx(0.92)
 
 
-def test_select_llm_endpoint_uses_catalog_priority() -> None:
-    """验证 _select_llm_endpoint 按 catalog 优先级挑选首个可用端点。"""
+def test_resolve_endpoint_uses_catalog_priority() -> None:
+    """验证 _resolve_endpoint 按 catalog 优先级挑选首个可用端点。"""
     from types import SimpleNamespace
 
-    from evals.rag_eval.ragas_eval import _select_llm_endpoint
+    from evals.rag_eval.ragas_eval import _resolve_endpoint
 
     settings = SimpleNamespace(
         model="sensenova-6.9-flash",
@@ -246,7 +246,8 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
         base_url="https://cn.example/v1",
         api_key="k-cn",
     )
-    assert _select_llm_endpoint(settings) == (
+    endpoint = _resolve_endpoint(settings)
+    assert (endpoint.base_url, endpoint.api_key, endpoint.model_id) == (
         "https://bailian.example/v1",
         "k-bailian",
         "deepseek-v4.1-flash",
@@ -259,7 +260,8 @@ def test_select_llm_endpoint_uses_catalog_priority() -> None:
         base_url="https://cn.example/v1/",
         api_key="k-cn",
     )
-    assert _select_llm_endpoint(fallback_settings) == (
+    fallback = _resolve_endpoint(fallback_settings)
+    assert (fallback.base_url, fallback.api_key, fallback.model_id) == (
         "https://cn.example/v1",
         "k-cn",
         "sensenova-6.9-flash",

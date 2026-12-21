@@ -5,7 +5,7 @@
 - 测试环境只有一份定义：仓库内 `config/test.env`，`ECOM_MODE=test` 时由配置层自动解析，`make test` 会带上该模式；
 - 测试库固定为 `ecom_test`，连接串不含口令；口令由宿主的 `PGPASSWORD` 注入，本地取 `.env`，远端 CI 用服务占位符；
 - 首次使用或结构变更后先执行 `make migrate-test` 迁移测试库；集成测试会清空该库的租户与业务数据；
-- 用例自行构造事实，不读取 `data/` 下的企业资料；
+- 用例自行构造事实，不读取 `data/` 下的企业资料（`conftest.py` 保留 `reset_and_seed_test_db` 通用入口，已移除未使用的 `seed_test_database_fixture`）；
 - `slow` 标记用例默认排除，由 `-m 'not slow'` 控制；
 - 分层与仓库守卫分别由 `test_layering.py`、`test_repository_guard.py`、`test_rag_legacy_removed.py`、`test_comment_policy.py`（注释、Python docstring 与前端导出 JSDoc 统一检查）、`test_development_checks.py` 与 `test_docs_checks.py`（公开文档链接、路径与零豁免变更同步门禁）约束；
 - `test_ports_contracts.py` 约束领域端口（含 `AgentRuntime`、`ModelRuntime.resolve_endpoint`、`MemorySystem` 大类门面、RAG 与 Agent 调研可插拔策略协议）同时接受正式适配器与替身桩；

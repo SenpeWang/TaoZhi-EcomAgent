@@ -61,12 +61,6 @@ def reset_and_seed_test_db(*, include_eval_tables: bool = True, seed: bool = Tru
     return setup
 
 
-@pytest.fixture
-def seed_test_database_fixture():
-    """在用例前重置并填充共享测试数据库。"""
-    return reset_and_seed_test_db()
-
-
 @pytest.fixture(scope="session", autouse=True)
 def isolate_memory_dir(tmp_path_factory):
     """隔离测试期长期记忆文件目录，避免污染默认工作区。"""
