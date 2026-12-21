@@ -145,5 +145,4 @@ __all__ = [
     "build_evidence",
     "build_transition",
     "publish_board",
-    "tool_audit_record",
 ]

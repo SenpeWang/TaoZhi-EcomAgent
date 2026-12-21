@@ -5,5 +5,5 @@
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 标识评测任务执行与快照包 |
-| `dataset_snapshots.py` | 固化不可变数据集套件用例（`eval_dataset_cases` 映射）与文件摘要，提供 `ensure_snapshot`、`validate_report_cases` 与 `backfill_snapshots` |
+| `dataset_snapshots.py` | 固化不可变数据集套件用例（`eval_dataset_cases` 映射）与文件摘要，提供 `ensure_snapshot` 与 `validate_report_cases` |
 | `execution.py` | 实现 Worker 内评测任务调度、进度监听、中断取消、报告校验绑定与入库入档 |

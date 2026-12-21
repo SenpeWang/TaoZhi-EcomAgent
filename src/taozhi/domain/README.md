@@ -20,7 +20,7 @@
 | `evaluation_modes.py` | 定义评测中心唯一允许的真实执行方式清单 `REAL_EVAL_MODES` |
 | `knowledge_answer.py` | 内部证据不足时的通用术语有出处释义与业务凭据缺口提示（`resolve_evidence_gap`） |
 | `memory.py` | 长期事实衰减评分排序（`rank_facts`）与会话摘要合并（`merge_digest`） |
-| `observability.py` | 轻量运行期用量与成本累计器（`UsageAccumulator`、`estimate_cost_usd`） |
+| `observability.py` | 轻量运行期用量与成本累计器（`UsageAccumulator`、`estimate_cost_usd`、`record_llm_call`，已清理未使用的 `configure_pricing`/`inc`） |
 | `passwords.py` | 口令强度策略校验与基于 `scrypt` 的抗碰撞哈希/核验 |
 | `privacy.py` | 个人信息最小化脱敏纯函数 `redact` |
 | `prompting.py` | 运行期与评测期共用的 Prompt 目录、模板渲染与变量校验（`PromptCatalog`、`PromptSpec`） |

@@ -543,4 +543,4 @@ class TeamActions:
         return "已收敛生成研报"
 
 
-__all__ = ["TeamActions", "run_quick_answer", "run_synthesizer", "specs_from_decision"]
+__all__ = ["TeamActions", "run_synthesizer", "specs_from_decision"]

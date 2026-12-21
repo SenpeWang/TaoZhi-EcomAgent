@@ -158,11 +158,6 @@ class MissionBus:
             self._artifacts[rel_key] = written
             return written
 
-    def list_artifacts(self) -> list[str]:
-        """列出当前 Mission 共享工作区内的所有工件相对路径。"""
-        with self._lock:
-            return sorted(self._artifacts)
-
     def peer_digest(
         self,
         *,
@@ -200,4 +195,4 @@ class MissionBus:
             pass
 
 
-__all__ = ["AgentMessage", "LinkedCancelEvent", "MissionBus"]
+__all__ = ["LinkedCancelEvent", "MissionBus"]

@@ -218,33 +218,6 @@ def next_run_seq(
     return int(row["next_seq"])
 
 
-def runs_missing_snapshot(conn: Any, tenant_id: str) -> list[dict]:
-    """读取尚未关联数据集内容快照的存量批次，按分组与创建时间排序。"""
-    return fetch_all(
-        conn,
-        """
-        SELECT run_id, dataset_id, dataset_version, dataset_sha256, eval_kind, scope, mode, created_at
-        FROM eval_runs
-        WHERE tenant_id=%s AND dataset_snapshot_id IS NULL
-        ORDER BY dataset_id, eval_kind, scope, mode, created_at, run_id
-    """,
-        (tenant_id,),
-    )
-
-
-def set_run_snapshot(
-    conn: Any, tenant_id: str, run_id: str, snapshot_id: str, run_seq: int
-) -> None:
-    """把批次关联到数据集内容快照并写入分配到的运行序号。"""
-    conn.execute(
-        """
-        UPDATE eval_runs SET dataset_snapshot_id=%s, run_seq=%s
-        WHERE tenant_id=%s AND run_id=%s
-    """,
-        (snapshot_id, run_seq, tenant_id, run_id),
-    )
-
-
 def cases(
     conn: Any,
     tenant_id: str,

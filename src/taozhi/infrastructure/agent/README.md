@@ -4,7 +4,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| `__init__.py` | 导出 Agent 运行核基础设施实现 |
+| `__init__.py` | 标识 Agent 运行核基础设施包（无透传 `re-export`，调用方直接导入具体子模块） |
 | `harness.py` | 业务 Agent 执行挂架，提供 `ToolLedger` 工具账本与 `AgentHarness` 执行入口 |
 | `loop.py` | 实现标准 `Agent` Turn 循环、原生工具并发/串行派发与终止语义 |
 | `runtime.py` | 实现 `DefaultAgentRuntime` 端口适配器与组合根注入函数 `configure_default_agent_runtime` |

@@ -23,12 +23,6 @@ _CACHE_LOCK = threading.Lock()
 _RATE_CACHE: OrderedDict[tuple[str, str], tuple[float, dict[str, Any]]] = OrderedDict()
 
 
-def reset_exchange_rate_cache() -> None:
-    """清空进程内汇率缓存，供测试重置状态使用。"""
-    with _CACHE_LOCK:
-        _RATE_CACHE.clear()
-
-
 def _normalize_code(raw: str, name: str) -> str:
     """校验并标准化三位 ISO 4217 货币代码。"""
     code = str(raw or "").strip().upper()

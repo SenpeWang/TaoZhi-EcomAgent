@@ -123,33 +123,6 @@ class EvaluationCenterRepository:
         )
         return int((row or {}).get("n") or 0)
 
-    def center_stats(self, tx: Any, tenant_id: str) -> dict:
-        """统计评测中心数据集、批次、用例、报告、算法版本与 active 基线数量。"""
-        conn = self._conn(tx)
-        return {
-            "datasets": fetch_one(conn, "SELECT count(*) AS n FROM eval_datasets")["n"],
-            "datasets_active": fetch_one(
-                conn, "SELECT count(*) AS n FROM eval_datasets WHERE status <> 'archived'"
-            )["n"],
-            "runs": fetch_one(
-                conn, "SELECT count(*) AS n FROM eval_runs WHERE tenant_id=%s", (tenant_id,)
-            )["n"],
-            "cases": fetch_one(
-                conn, "SELECT count(*) AS n FROM eval_case_results WHERE tenant_id=%s", (tenant_id,)
-            )["n"],
-            "reports": fetch_one(
-                conn, "SELECT count(*) AS n FROM eval_run_reports WHERE tenant_id=%s", (tenant_id,)
-            )["n"],
-            "profiles": fetch_one(
-                conn, "SELECT count(*) AS n FROM eval_profiles WHERE tenant_id=%s", (tenant_id,)
-            )["n"],
-            "active_baselines": fetch_one(
-                conn,
-                "SELECT count(*) AS n FROM eval_baselines WHERE tenant_id=%s AND active",
-                (tenant_id,),
-            )["n"],
-        }
-
     def dataset_rows_for_version_suite(self, tx: Any, version: str, suite: str) -> list[dict]:
         """读取指定版本与套件的数据集登记行。"""
         return fetch_all(
@@ -168,16 +141,6 @@ class EvaluationCenterRepository:
             )
         ]
 
-    def archived_dataset_ids(self, tx: Any) -> list[str]:
-        """返回全部归档数据集编号。"""
-        return [
-            row["dataset_id"]
-            for row in fetch_all(
-                self._conn(tx),
-                "SELECT dataset_id FROM eval_datasets WHERE status='archived' ORDER BY dataset_id",
-            )
-        ]
-
     def tenant_run_ids(self, tx: Any, tenant_id: str) -> list[str]:
         """返回租户全部批次编号。"""
         return [
@@ -185,18 +148,6 @@ class EvaluationCenterRepository:
             for row in fetch_all(
                 self._conn(tx),
                 "SELECT run_id FROM eval_runs WHERE tenant_id=%s ORDER BY run_id",
-                (tenant_id,),
-            )
-        ]
-
-    def archived_run_ids(self, tx: Any, tenant_id: str) -> list[str]:
-        """返回租户挂在归档数据集下的批次编号。"""
-        return [
-            row["run_id"]
-            for row in fetch_all(
-                self._conn(tx),
-                "SELECT r.run_id FROM eval_runs r JOIN eval_datasets d ON d.dataset_id=r.dataset_id "
-                "WHERE r.tenant_id=%s AND d.status='archived' ORDER BY r.run_id",
                 (tenant_id,),
             )
         ]
@@ -486,16 +437,6 @@ class EvaluationCenterRepository:
     def insert_dataset_snapshot_cases(self, tx: Any, items: list[dict]) -> None:
         """批量写入快照用例明细。"""
         eval_dataset_repo.insert_dataset_snapshot_cases(self._conn(tx), items)
-
-    def runs_missing_snapshot(self, tx: Any, tenant_id: str) -> list[dict]:
-        """读取尚未关联数据集内容快照的存量批次。"""
-        return eval_run_repo.runs_missing_snapshot(self._conn(tx), tenant_id)
-
-    def set_run_snapshot(
-        self, tx: Any, tenant_id: str, run_id: str, snapshot_id: str, run_seq: int
-    ) -> None:
-        """把批次关联到数据集内容快照并写入运行序号。"""
-        eval_run_repo.set_run_snapshot(self._conn(tx), tenant_id, run_id, snapshot_id, run_seq)
 
     def next_run_seq(
         self, tx: Any, tenant_id: str, dataset_id: str, eval_kind: str, scope: str, mode: str

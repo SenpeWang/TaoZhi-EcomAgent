@@ -8,7 +8,7 @@
 | `adapter.py` | 实现 `McpClientAdapter`，联合 `domain/tool_context.py` 提供单飞去重缓存、边界净化与追踪属性 |
 | `protocol.py` | 定义 MCP 核心协议模型：`McpToolAnnotations`、`McpToolDefinition`、`McpContentItem`、`McpCallToolResult` |
 | `registry.py` | 单一声明式工具注册表 `BUILTIN_TOOLS`（14 项），统一定义消歧描述、跨字段校验 Schema、闭合输出契约与四维注解 |
-| `remote_search.py` | 通过会话复用的 Streamable HTTP 调用远端 MCP 服务执行 `web_search` 与 `web_fetch` |
+| `remote_search.py` | 通过会话复用的 Streamable HTTP 调用远端 MCP 服务执行 `web_search` 与 `web_fetch`（已清理无调用会话重置函数） |
 | `runtime.py` | 在组合根中构造并注入默认 MCP 客户端（`configure_default_mcp_client`） |
 | `schema.py` | 按 JSON Schema 为 MCP 工具调用补齐默认值并执行参数校验 |
 | `server.py` | 实现 `EcommerceMcpServer`，向调研智能体暴露全量内置工具与注解并返回结构化错误信封 |

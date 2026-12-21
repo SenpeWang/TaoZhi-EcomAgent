@@ -30,17 +30,6 @@ _SESSION_LOCK = threading.Lock()
 _SESSIONS: dict[str, tuple[httpx.Client, str | None]] = {}
 
 
-def reset_remote_mcp_sessions() -> None:
-    """关闭并清空所有缓存的远端 MCP 会话。"""
-    with _SESSION_LOCK:
-        for client, _ in _SESSIONS.values():
-            try:
-                client.close()
-            except Exception:
-                pass
-        _SESSIONS.clear()
-
-
 def endpoint() -> str:
     """读取远端 MCP 检索服务地址（未配置或协议非法时返回空串）。"""
     raw = str(resolve_setting("mcp_search_url", "ECOM_MCP_SEARCH_URL") or "").strip()

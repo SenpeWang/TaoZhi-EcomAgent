@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 import threading
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -16,18 +16,6 @@ _timers: dict[str, list[float]] = {}
 
 _DEFAULT_PRICES = {"fast": 0.0004, "strong": 0.006, "vision": 0.003}
 _PRICE_PER_1K: dict[str, float] = dict(_DEFAULT_PRICES)
-
-
-def configure_pricing(prices: Mapping[str, float]) -> None:
-    """由运行时配置层注入各模型层级的 1K Token 美元单价。"""
-    with _lock:
-        for tier, raw in prices.items():
-            try:
-                val = float(raw)
-            except (TypeError, ValueError):
-                continue
-            if math.isfinite(val) and val >= 0.0:
-                _PRICE_PER_1K[str(tier).lower()] = val
 
 
 def price_per_1k(tier: str) -> float:
@@ -128,12 +116,6 @@ def usage_scope() -> Iterator[UsageAccumulator]:
 def get_active_usage() -> UsageAccumulator | None:
     """返回当前上下文激活的用量累计器（未挂载时为 None）。"""
     return _ACTIVE_USAGE.get()
-
-
-def inc(name: str, value: float = 1.0) -> None:
-    """按指标名线程安全递增计数器。"""
-    with _lock:
-        _counters[name] = _counters.get(name, 0.0) + value
 
 
 def observe(name: str, seconds: float) -> None:
