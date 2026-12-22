@@ -304,3 +304,53 @@ def test_legacy_monolith_files_stay_deleted():
     ]
     present = [rel for rel in legacy_paths if (ROOT / rel).exists()]
     assert not present, "禁止保留已废弃的混合旧文件或别名文件：" + ", ".join(present)
+
+
+RETIRED_AGENT_SYMBOLS = (
+    "route_audit_scope",
+    "llm_route_history",
+    "active_llm_endpoint",
+    "PromptPlan",
+    "McpToolRegistry",
+    "compact_observations",
+)
+
+
+def _find_retired_symbols(scan_roots: list[Path]) -> list[str]:
+    """扫描源码目录，拦截已删除层路径与已退役运行时符号回流。"""
+    violations: list[str] = []
+    for base in scan_roots:
+        if not base.exists():
+            continue
+        for path in sorted(base.rglob("*.py")):
+            if "tests" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            rel = path.relative_to(base.parent).as_posix()
+            if "infrastructure.llm" in text or "infrastructure/llm" in text:
+                violations.append(
+                    f"{rel}: 禁止回流已删除层 infrastructure/llm，请使用 infrastructure/ai"
+                )
+            for symbol in RETIRED_AGENT_SYMBOLS:
+                if symbol in text:
+                    violations.append(f"{rel}: 禁止回流已删除符号 {symbol}")
+    return violations
+
+
+def test_retired_agent_symbols_stay_deleted():
+    """已删除的旧层与运行时兼容符号不得在 src/ 与 evals/ 业务代码中回流。"""
+    project_root = ROOT.parents[1]
+    assert _find_retired_symbols([ROOT, project_root / "evals"]) == []
+
+
+def test_retired_symbol_guard_catches_violation(tmp_path: Path):
+    """已退役符号守卫应能拦截回流的旧层与符号。"""
+    pkg = tmp_path / "pkg"
+    pkg.mkdir()
+    (pkg / "bad.py").write_text(
+        '"""回流测试。"""\nfrom taozhi.infrastructure.llm import PromptPlan\n',
+        encoding="utf-8",
+    )
+    hits = _find_retired_symbols([pkg])
+    assert any("infrastructure/llm" in item for item in hits)
+    assert any("PromptPlan" in item for item in hits)

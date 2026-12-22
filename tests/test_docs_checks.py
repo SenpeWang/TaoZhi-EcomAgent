@@ -99,6 +99,43 @@ def test_strict_diff_and_working_tree_blocks_without_exemption(tmp_path: Path) -
     assert check_docs.main(["--diff", "HEAD~1", "HEAD", "--strict"], repo_root=tmp_path) == 0
 
 
+def test_release_docs_naming_sections_and_index(tmp_path: Path) -> None:
+    """发布文档检查应拦截非法命名、缺失必备章节与未登记索引，放行合规文档。"""
+    rag_dir = tmp_path / "docs/release/rag"
+    rag_dir.mkdir(parents=True)
+    (rag_dir / "README.md").write_text(
+        "[ok](2026-12-20-rag-algo-v1.md)\n",
+        encoding="utf-8",
+    )
+    (rag_dir / "2026-12-20-rag-algo-v1.md").write_text(
+        "# RAG v1\n"
+        "## 1. 变更背景与目标\n"
+        "## 2. 核心算法改动与源码模块\n"
+        "## 3. 核心指标前后对比\n"
+        "## 4. 可复现评测与入库命令\n",
+        encoding="utf-8",
+    )
+    (rag_dir / "bad-name.md").write_text("# bad\n", encoding="utf-8")
+    (rag_dir / "2026-12-21-rag-algo-v2.md").write_text(
+        "# RAG v2\n## 1. 变更背景与目标\n",
+        encoding="utf-8",
+    )
+
+    issues = check_docs.check_release_docs(tmp_path)
+
+    assert any("bad-name.md: invalid release doc filename" in item for item in issues)
+    assert any(
+        "2026-12-21-rag-algo-v2.md: missing required section heading -> ## 2. 核心算法改动与源码模块"
+        in item
+        for item in issues
+    )
+    assert any(
+        "2026-12-21-rag-algo-v2.md: not registered in docs/release/rag/README.md" in item
+        for item in issues
+    )
+    assert not any("2026-12-20-rag-algo-v1.md" in item for item in issues)
+
+
 def test_repo_docs_pass_all_checks() -> None:
     """当前真实仓库的全部公开文档校验应零异常通过。"""
     assert check_docs.run_all_checks(ROOT) == []

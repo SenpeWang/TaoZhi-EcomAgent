@@ -16,7 +16,7 @@
 | `parser_server.py` | MinerU `pipeline` GPU PDF 解析微服务（懒启动工作子进程、空闲自动销毁归零显存） |
 | `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件、向量与解析服务可用后再启动目标进程 |
 | `check_repository.py` | 敏感文件、秘密、`STRUCTURE.md` 目录登记及全目录 `README.md` / `AGENTS.md` 文档门禁检查 |
-| `check_docs.py` | 公开文档（含 `docs/`）相对链接、反引号源码路径存活性（忽略 `docs/private/`）、已删除层禁引与 `--diff` / `--working-tree` 零豁免文档同步检查 |
+| `check_docs.py` | 公开文档（含 `docs/`）相对链接、反引号源码路径存活性（忽略 `docs/private/`）、已删除层禁引、算法演进发布文档命名/结构/索引校验与 `--diff` / `--working-tree` 零豁免文档同步检查 |
 | `check_comments.py` | 仓库注释与文档字符串统一门禁（禁止非 docstring/JSDoc 注释，并强制校验 Python 模块/类/函数 docstring 与前端导出 JSDoc；精简内部符号导出） |
 | `architecture_metrics.py` | 分层依赖（`domain/interfaces` 与应用契约）、服务定位器与接口/适配器规模架构度量（已移除不存在的 `store_bindings.py` 残留项） |
 | `check_development.py` | 前端规范、暂存快照与提交信息校验 |

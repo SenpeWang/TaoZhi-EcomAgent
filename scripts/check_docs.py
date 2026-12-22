@@ -42,6 +42,16 @@ CODE_SYNC_ROOT_PREFIXES = ("src/", "scripts/", "migrations/", "evals/", "tests/"
 FENCE_PATTERN = re.compile(r"```[\s\S]*?```")
 MARKDOWN_LINK_PATTERN = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
 INLINE_CODE_PATTERN = re.compile(r"`([^`\r\n]+)`")
+RELEASE_DOC_DIRS = {
+    "docs/release/rag": re.compile(r"^\d{4}-\d{2}-\d{2}-rag-algo-v\d+(?:-r\d+)?\.md$"),
+    "docs/release/agents": re.compile(r"^\d{4}-\d{2}-\d{2}-agent-algo-v\d+(?:-r\d+)?\.md$"),
+}
+RELEASE_REQUIRED_HEADING_PREFIXES = (
+    "## 1. 变更背景与目标",
+    "## 2. 核心算法改动与源码模块",
+    "## 3. 核心指标前后对比",
+    "## 4. 可复现评测",
+)
 
 
 def _collect_public_markdown_files(repo_root: Path) -> list[Path]:
@@ -143,6 +153,44 @@ def check_inline_code_paths(repo_root: Path) -> list[str]:
     return issues
 
 
+def check_release_docs(repo_root: Path) -> list[str]:
+    """检查算法演进发布文档的命名规范、必备章节与子目录索引登记。
+
+    Args:
+        repo_root: 仓库根目录。
+
+    Returns:
+        违反发布文档契约的告警列表。
+    """
+    issues: list[str] = []
+    for rel_dir, name_pattern in RELEASE_DOC_DIRS.items():
+        folder = repo_root / rel_dir
+        if not folder.is_dir():
+            continue
+        readme_path = folder / "README.md"
+        readme_text = readme_path.read_text(encoding="utf-8") if readme_path.is_file() else ""
+        for doc_path in sorted(folder.glob("*.md")):
+            if doc_path.name in {"README.md", "AGENTS.md"}:
+                continue
+            doc_rel = doc_path.relative_to(repo_root).as_posix()
+            if not name_pattern.fullmatch(doc_path.name):
+                issues.append(
+                    f"{doc_rel}: invalid release doc filename (expected YYYY-MM-DD-<rag|agent>-algo-v<N>.md)"
+                )
+                continue
+            headings = [
+                line.strip()
+                for line in doc_path.read_text(encoding="utf-8").splitlines()
+                if line.startswith("## ")
+            ]
+            for prefix in RELEASE_REQUIRED_HEADING_PREFIXES:
+                if not any(heading.startswith(prefix) for heading in headings):
+                    issues.append(f"{doc_rel}: missing required section heading -> {prefix}")
+            if doc_path.name not in readme_text:
+                issues.append(f"{doc_rel}: not registered in {rel_dir}/README.md")
+    return issues
+
+
 def run_all_checks(repo_root: Path) -> list[str]:
     """执行全部静态公开文档一致性检查。
 
@@ -155,6 +203,7 @@ def run_all_checks(repo_root: Path) -> list[str]:
     issues: list[str] = []
     issues.extend(check_relative_links(repo_root))
     issues.extend(check_inline_code_paths(repo_root))
+    issues.extend(check_release_docs(repo_root))
     return issues
 
 

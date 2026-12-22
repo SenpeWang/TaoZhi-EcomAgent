@@ -155,3 +155,26 @@ def test_prod_override_isolates_network_and_binds_api_for_bridge_proxy() -> None
     assert "--proxy-headers" in api_cmd
     assert "--timeout-graceful-shutdown" in api_cmd
     assert "replicas" in services["worker"]["deploy"]
+
+
+def test_wsl_compose_uses_host_network_and_loopback_middleware() -> None:
+    """基础 WSL2 Compose 必须保持应用容器宿主机网络与中间件仅回环绑定。"""
+    for app_svc in ("migrate", "api", "worker"):
+        assert SERVICES[app_svc].get("network_mode") == "host", app_svc
+    for middleware in ("postgres", "minio", "kafka", "elasticsearch", "embedding", "parser"):
+        ports = SERVICES[middleware].get("ports", [])
+        assert ports, middleware
+        for mapping in ports:
+            assert str(mapping).startswith("127.0.0.1:"), (middleware, mapping)
+
+
+def test_dockerignore_excludes_local_tests_docs_and_secrets() -> None:
+    """生产构建上下文必须排除本地测试、文档、私有数据与环境密钥。"""
+    entries = {
+        line.strip()
+        for line in (PROJECT / ".dockerignore").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    }
+    required = {"tests", "docs", "evals/tests", ".env", ".env.*", "data"}
+    missing = required - entries
+    assert not missing, f".dockerignore 缺少必要排除项：{sorted(missing)}"

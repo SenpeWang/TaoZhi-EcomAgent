@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import subprocess
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from dotenv import dotenv_values
@@ -125,3 +127,60 @@ def test_mode_selects_shared_test_environment(monkeypatch):
     monkeypatch.delenv("ECOM_ENV_FILE", raising=False)
     assert resolve_env_file("test") == TEST_ENV
     assert resolve_env_file("production") == ROOT / ".env"
+
+
+ALLOWED_DIRECT_ENV_FILES = {
+    "config.py",
+    "infrastructure/knowledge/storage.py",
+    "application/evaluation/execution.py",
+}
+
+
+def _find_scattered_env_reads(pkg_root: Path) -> list[str]:
+    """扫描包源码中除白名单外对 os.getenv 与 os.environ 的直接读取。"""
+    violations: list[str] = []
+    for path in sorted(pkg_root.rglob("*.py")):
+        rel = path.relative_to(pkg_root).as_posix()
+        if rel in ALLOWED_DIRECT_ENV_FILES:
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "os"
+                and node.func.attr == "getenv"
+            ):
+                violations.append(
+                    f"{rel}:{node.lineno} 禁止直接调用 os.getenv，请统一在 src/taozhi/config.py 的 Settings 中声明"
+                )
+            elif (
+                isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "os"
+                and node.attr == "environ"
+            ):
+                violations.append(
+                    f"{rel}:{node.lineno} 禁止直接访问 os.environ，请统一在 src/taozhi/config.py 的 Settings 中声明"
+                )
+    return violations
+
+
+def test_no_scattered_env_reads_outside_config():
+    """业务代码不得散落 os.getenv/os.environ 默认值，配置统一收口于 Settings。"""
+    assert _find_scattered_env_reads(ROOT / "src" / "taozhi") == []
+
+
+def test_scattered_env_guard_catches_violation(tmp_path: Path):
+    """环境变量收口守卫应能拦截业务模块中新增的 os.getenv 与 os.environ 读取。"""
+    sample = tmp_path / "application" / "demo.py"
+    sample.parent.mkdir(parents=True)
+    sample.write_text(
+        '"""示例模块。"""\nimport os\nA = os.getenv("FOO", "bar")\nB = os.environ.get("BAZ")\n',
+        encoding="utf-8",
+    )
+    hits = _find_scattered_env_reads(tmp_path)
+    assert len(hits) == 2
+    assert any("os.getenv" in item for item in hits)
+    assert any("os.environ" in item for item in hits)
