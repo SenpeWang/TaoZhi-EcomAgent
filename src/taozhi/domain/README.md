@@ -13,7 +13,7 @@
 | `context_budget.py` | 上下文预算规划与 Token 估算纯函数（`ContextBudget`、`plan_sections`） |
 | `disclosure_guard.py` | 越权信息外泄请求的领域拒绝策略（`refusal_for_disclosure_request`） |
 | `entities.py` | 领域核心主体实体 `Principal` 定义 |
-| `entry_gateway.py` | 统一入口网关领域值对象（`EntryRoute`、`EntryFilters`、`EntryPlan` 强类型序列化还原）与零 I/O 确定性兜底规则 |
+| `entry_gateway.py` | 统一入口网关领域值对象（`EntryRoute`、`EntryLayer`、`EntryFilters`、`EntryPlan`）、L0 硬规则拦截（`match_l0_rule`）与 L3 槽位校验（`validate_entry_slots`） |
 | `entity_extraction.py` | 商品型号、业务编码（`YL-xx` / `GOV-xx`）与图表编号提取纯规则（`extract_entities`、`extract_exact_identifiers`） |
 | `errors.py` | 领域异常定义：`DomainError` 与 `Denied` |
 | `evaluation_comparison.py` | 按用例编号、定义摘要与分组归类两个评测批次的逐例差异（`pair_case_results`） |

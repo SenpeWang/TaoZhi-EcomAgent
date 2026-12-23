@@ -1,4 +1,4 @@
-"""统一入口网关（EntryGateway）与跨入口分发单元测试。"""
+"""L0-L3 级联统一入口网关（EntryGateway）与跨入口分发单元测试。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,8 @@ from taozhi.application.orchestration import entry_gateway as gateway_mod
 from taozhi.application.orchestration.entry_gateway import (
     EntryGatewaySchema,
     EntryRequest,
+    get_semantic_router,
+    register_semantic_anchors,
     resolve_entry,
 )
 from taozhi.application.research.host.router import decide_router_action
@@ -20,6 +22,7 @@ from taozhi.domain.entry_gateway import (
     ALL_ENTRY_ROUTES,
     BI_ROUTES,
     RAG_ROUTES,
+    RESEARCH_ROUTES,
     EntryPlan,
 )
 from taozhi.domain.research_host import InputDecision
@@ -51,6 +54,30 @@ class _FakeModelRuntime:
         yield _Client()
 
 
+class _FakeEncoder:
+    """离线向量编码替身：根据关键词把文本映射到正交方向向量。"""
+
+    def _encode_one(self, text: str) -> list[float]:
+        """按文本语义特征生成单位方向向量。"""
+        if any(k in text for k in ("GMV", "销售额", "毛利率", "客单价", "营收", "转化率")):
+            return [0.0, 1.0, 0.0, 0.0]
+        if any(k in text for k in ("汇率", "官网", "最新价格", "新闻")):
+            return [0.0, 0.0, 1.0, 0.0]
+        if any(k in text for k in ("竞品", "选品", "亚马逊", "1688", "差评")):
+            return [0.0, 0.0, 0.0, 1.0]
+        if any(k in text for k in ("退货", "售后", "保修", "制度", "发货", "规格", "飞轮测试词")):
+            return [1.0, 0.0, 0.0, 0.0]
+        return [0.5, 0.5, 0.5, 0.5]
+
+    def encode_passages(self, texts: list[str]) -> list[list[float]]:
+        """批量编码锚点文本。"""
+        return [self._encode_one(t) for t in texts]
+
+    def encode_query(self, text: str) -> list[float]:
+        """编码单条用户查询。"""
+        return self._encode_one(text)
+
+
 def _principal(*, superuser: bool = False, leader: bool = False) -> Principal:
     """构造测试用企业主体对象。"""
     role = "boss" if superuser else ("leader" if leader else "employee")
@@ -68,18 +95,19 @@ def _principal(*, superuser: bool = False, leader: bool = False) -> Principal:
 
 
 def test_schema_causal_field_order_and_no_reason() -> None:
-    """EntryGatewaySchema 必须先输出改写与过滤条件，再输出 route，且不包含废弃 reason 字段。"""
+    """EntryGatewaySchema 必须先判定 need_rewrite 与改写/条件，再输出 route，且无废弃 reason。"""
     fields = list(EntryGatewaySchema.model_fields.keys())
     assert "reason" not in fields
     assert "rationale" not in fields
-    assert fields[0] == "standalone_query"
+    assert fields[0] == "need_rewrite"
+    assert fields[1] == "standalone_query"
     assert fields.index("entities") < fields.index("route")
     assert fields.index("channel") < fields.index("route")
     assert fields.index("target_mission_id") < fields.index("route")
 
 
-def test_disclosure_refusal_short_circuits_before_llm(monkeypatch) -> None:
-    """越权外泄请求必须在调用任何 LLM 之前直接确定性短路拒绝。"""
+def test_l0_disclosure_refusal_short_circuits_before_llm(monkeypatch) -> None:
+    """L0 越权外泄请求必须在调用任何 LLM 之前直接确定性短路拒绝。"""
     runtime = _FakeModelRuntime(AssertionError("should not call LLM"))
     monkeypatch.setattr(gateway_mod, "get_model_runtime", lambda: runtime)
 
@@ -90,8 +118,90 @@ def test_disclosure_refusal_short_circuits_before_llm(monkeypatch) -> None:
         )
     )
     assert plan.mode == "refused"
+    assert plan.layer == "L0"
     assert plan.refusal_message
     assert runtime.calls == []
+
+
+def test_l0_explicit_command_and_exact_code_bypass_llm(monkeypatch) -> None:
+    """L0 显式指令前缀与精确业务编码（如 GOV-003）直接命中，0 LLM 消耗。"""
+    runtime = _FakeModelRuntime(AssertionError("should not call LLM"))
+    monkeypatch.setattr(gateway_mod, "get_model_runtime", lambda: runtime)
+
+    cmd_plan = resolve_entry(
+        EntryRequest(
+            raw_query="/bi 近7天天猫GMV趋势",
+            allowed_routes=ALL_ENTRY_ROUTES,
+        )
+    )
+    assert cmd_plan.layer == "L0"
+    assert cmd_plan.route == "bi"
+    assert cmd_plan.standalone_query == "近7天天猫GMV趋势"
+
+    code_plan = resolve_entry(
+        EntryRequest(
+            raw_query="帮我看下 GOV-003 的适用条件",
+            allowed_routes=ALL_ENTRY_ROUTES,
+        )
+    )
+    assert code_plan.layer == "L0"
+    assert code_plan.route == "rag"
+    assert code_plan.need_rewrite is False
+    assert "GOV-003" in code_plan.entities
+    assert runtime.calls == []
+
+
+def test_l1_semantic_router_intercepts_high_confidence_and_supports_flywheel(monkeypatch) -> None:
+    """L1 高置信向量命中直接路由（0 LLM），灰区穿透至 L2，且支持飞轮回灌新锚点。"""
+    get_semantic_router().reset_anchors()
+    fake_encoder = _FakeEncoder()
+    monkeypatch.setattr(
+        gateway_mod,
+        "get_rag_ports",
+        lambda: SimpleNamespace(embeddings=fake_encoder),
+    )
+    runtime = _FakeModelRuntime(
+        EntryGatewaySchema(
+            need_rewrite=False,
+            standalone_query="帮我看下这个新术语怎么处理",
+            route="rag",
+        )
+    )
+    monkeypatch.setattr(gateway_mod, "get_model_runtime", lambda: runtime)
+
+    l1_plan = resolve_entry(
+        EntryRequest(
+            raw_query="我想确认一下退货售后时效规定",
+            allowed_routes=ALL_ENTRY_ROUTES,
+        )
+    )
+    assert l1_plan.layer == "L1"
+    assert l1_plan.route == "rag"
+    assert l1_plan.need_rewrite is False
+    assert l1_plan.confidence >= 0.85
+    assert runtime.calls == []
+
+    gray_plan = resolve_entry(
+        EntryRequest(
+            raw_query="帮我看下这个新术语怎么处理",
+            allowed_routes=ALL_ENTRY_ROUTES,
+        )
+    )
+    assert gray_plan.layer == "L2"
+    assert len(runtime.calls) == 1
+
+    added = register_semantic_anchors("rag", ["飞轮测试词专项规则查询"])
+    assert added == 1
+    after_flywheel = resolve_entry(
+        EntryRequest(
+            raw_query="飞轮测试词怎么判定",
+            allowed_routes=ALL_ENTRY_ROUTES,
+        )
+    )
+    assert after_flywheel.layer == "L1"
+    assert after_flywheel.route == "rag"
+    assert len(runtime.calls) == 1
+    get_semantic_router().reset_anchors()
 
 
 def test_restricted_input_never_calls_external_llm(monkeypatch) -> None:
@@ -115,10 +225,34 @@ def test_restricted_input_never_calls_external_llm(monkeypatch) -> None:
     assert runtime.calls == []
 
 
-def test_single_llm_call_merges_rewrite_filters_and_route(monkeypatch) -> None:
-    """单次 Fast LLM 同时完成指代消解、条件抽取与路由，并自动补齐改写句中的型号与书名号。"""
+def test_l2_need_rewrite_false_preserves_raw_query_verbatim(monkeypatch) -> None:
+    """L2 返回 need_rewrite=False 时必须强制保留用户原句，防止过度改写改丢关键词。"""
     runtime = _FakeModelRuntime(
         EntryGatewaySchema(
+            need_rewrite=False,
+            standalone_query="被模型改写过的句子",
+            route="rag",
+        )
+    )
+    monkeypatch.setattr(gateway_mod, "get_model_runtime", lambda: runtime)
+
+    plan = resolve_entry(
+        EntryRequest(
+            raw_query="请解释一下退换货例外条款",
+            allowed_routes=ALL_ENTRY_ROUTES,
+            use_semantic_router=False,
+        )
+    )
+    assert plan.layer == "L2"
+    assert plan.need_rewrite is False
+    assert plan.standalone_query == "请解释一下退换货例外条款"
+
+
+def test_l2_single_llm_call_merges_rewrite_filters_and_route(monkeypatch) -> None:
+    """L2 单次快模型完成指代消解、条件抽取与路由，并自动补齐改写句中的型号与书名号。"""
+    runtime = _FakeModelRuntime(
+        EntryGatewaySchema(
+            need_rewrite=True,
             standalone_query="YL-040 型号在《售后服务规范》中的线下渠道退货时效是多少天？",
             entities=[],
             explicit_titles=[],
@@ -137,6 +271,8 @@ def test_single_llm_call_merges_rewrite_filters_and_route(monkeypatch) -> None:
         )
     )
     assert len(runtime.calls) == 1
+    assert plan.layer == "L2"
+    assert plan.need_rewrite is True
     assert plan.mode == "llm"
     assert plan.route == "rag"
     assert "YL-040" in plan.entities
@@ -144,10 +280,36 @@ def test_single_llm_call_merges_rewrite_filters_and_route(monkeypatch) -> None:
     assert plan.filters.channel == "线下"
 
 
-def test_pinned_channel_routes_cannot_escape_allowed_routes(monkeypatch) -> None:
-    """锁定通道（如 RAG_ROUTES / BI_ROUTES）时，即使模型返回其他路由也会被收敛到允许集合内。"""
+def test_l3_slot_validation_turns_generic_research_into_clarify(monkeypatch) -> None:
+    """L3 槽位校验：缺少调研具体目标的泛指请求自动转为 clarify，不空转 Mission。"""
     runtime = _FakeModelRuntime(
         EntryGatewaySchema(
+            need_rewrite=False,
+            standalone_query="帮我调研一下",
+            route="deep_research",
+        )
+    )
+    monkeypatch.setattr(gateway_mod, "get_model_runtime", lambda: runtime)
+
+    plan = resolve_entry(
+        EntryRequest(
+            raw_query="帮我调研一下",
+            allowed_routes=RESEARCH_ROUTES,
+            default_route="deep_research",
+            use_semantic_router=False,
+        )
+    )
+    assert plan.layer == "L3"
+    assert plan.route == "clarify"
+    assert "research_target" in plan.missing_slots
+    assert plan.clarification_question
+
+
+def test_pinned_channel_routes_cannot_escape_allowed_routes(monkeypatch) -> None:
+    """锁定通道（如 RAG_ROUTES / BI_ROUTES）单轮直问在 L0 即被锁定，且带上下文也不会跨界。"""
+    runtime = _FakeModelRuntime(
+        EntryGatewaySchema(
+            need_rewrite=True,
             standalone_query="查询近7天天猫渠道GMV趋势",
             channel="天猫",
             time_range="近7天",
@@ -158,9 +320,10 @@ def test_pinned_channel_routes_cannot_escape_allowed_routes(monkeypatch) -> None
 
     rag_plan = resolve_entry(
         EntryRequest(
-            raw_query="查近7天GMV",
+            raw_query="那近7天GMV呢",
             allowed_routes=RAG_ROUTES,
             default_route="rag",
+            prior_question="天猫渠道政策是什么",
         )
     )
     assert rag_plan.route == "rag"
@@ -173,6 +336,7 @@ def test_pinned_channel_routes_cannot_escape_allowed_routes(monkeypatch) -> None
         )
     )
     assert bi_plan.route == "bi"
+    assert bi_plan.layer == "L0"
     assert bi_plan.filters.time_range == "近7天"
 
 
@@ -186,6 +350,7 @@ def test_research_router_reuses_precomputed_entry_plan(monkeypatch) -> None:
         standalone_query="查询 iPhone 16 官方起售价",
         route="quick_answer",
         mode="llm",
+        layer="L2",
     )
     decision = decide_router_action(
         precomputed.raw_query, [], use_model=True, entry_plan=precomputed
@@ -200,6 +365,7 @@ def test_research_router_rejects_foreign_mission_id(monkeypatch) -> None:
     """模型返回不属于当前会话的 target_mission_id 时，应回落为新建 deep_research。"""
     runtime = _FakeModelRuntime(
         EntryGatewaySchema(
+            need_rewrite=True,
             standalone_query="补充蓝牙耳机1688起订量",
             target_mission_id="mis_other_conv",
             route="mission_followup",
@@ -278,6 +444,7 @@ def test_entry_service_dispatches_to_rag_bi_and_research(monkeypatch) -> None:
                 standalone_query=f"改写:{req.raw_query}",
                 route=r,
                 mode="llm",
+                layer="L2",
             ),
         )
         res = entry_service.submit_entry_message(
@@ -306,6 +473,7 @@ def test_entry_service_dispatches_to_rag_bi_and_research(monkeypatch) -> None:
             route="clarify",
             clarification_question="请问您指的是哪款型号？",
             mode="llm",
+            layer="L3",
         ),
     )
     clarify = entry_service.submit_entry_message(

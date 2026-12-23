@@ -49,7 +49,7 @@ def test_prompt_catalog_checksums_are_frozen():
     )
     assert (
         ORCHESTRATION_PROMPTS.catalog_checksum()
-        == "525f7dd9baf3dddf38609af91da8b824c769c6e375afd2b8f0f50dc39722002c"
+        == "c229adf7a0b8b9226916e58323b0bad2869ffd47e2fe94545c32f69491643979"
     )
     assert (
         EVAL_PROMPTS.catalog_checksum()

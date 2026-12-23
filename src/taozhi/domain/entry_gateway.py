@@ -1,4 +1,4 @@
-"""统一入口网关领域模型与确定性兜底规则（零 I/O 依赖）。"""
+"""统一入口网关领域模型、L0 硬规则拦截与 L3 槽位校验（零 I/O 依赖）。"""
 
 from __future__ import annotations
 
@@ -7,10 +7,11 @@ from dataclasses import dataclass, field
 from typing import Any, Literal, cast
 
 from .disclosure_guard import refusal_for_disclosure_request
-from .entity_extraction import extract_entities
+from .entity_extraction import extract_entities, extract_exact_identifiers
 from .question_context import (
     extract_explicit_titles,
     extract_metadata_filters,
+    extract_search_keyword,
     refers_to_previous_question,
 )
 from .rag_verification import fact_subjects
@@ -26,6 +27,8 @@ EntryRoute = Literal[
     "ignore",
 ]
 
+EntryLayer = Literal["L0", "L1", "L2", "L3"]
+
 RAG_ROUTES: frozenset[EntryRoute] = frozenset({"rag"})
 BI_ROUTES: frozenset[EntryRoute] = frozenset({"bi"})
 RESEARCH_ROUTES: frozenset[EntryRoute] = frozenset(
@@ -33,6 +36,7 @@ RESEARCH_ROUTES: frozenset[EntryRoute] = frozenset(
 )
 ALL_ENTRY_ROUTES: frozenset[EntryRoute] = RAG_ROUTES | BI_ROUTES | RESEARCH_ROUTES
 
+_EXPLICIT_CMD_RE = re.compile(r"^\s*/(rag|bi|quick|research)\b\s*(.*)$", re.IGNORECASE | re.DOTALL)
 _STOP_RE = re.compile(r"^\s*(停止|结束|取消|终止|停一下|不要继续)")
 _ACK_RE = re.compile(r"^\s*(好的|好|收到|谢谢|明白|了解|可以|ok|OK)[。.!！]?\s*$")
 _BI_HINT_RE = re.compile(
@@ -49,6 +53,9 @@ _FIGURE_REF_RE = re.compile(r"([图表])\s*(0?\d{1,2})(?![0-9])")
 _RULE_AND_FIGURE_RE = re.compile(r"适用条件|评审|处置|复核.*并")
 _TIME_RANGE_RE = re.compile(
     r"(近\s*\d+\s*[天周月年]|最近\s*\d+\s*[天周月年]|今天|昨日|昨天|本周|上周|本月|上月|本季度|上季度|今年|去年|20\d{2}\s*[年Q\-]\s*\d{0,2})"
+)
+_GENERIC_RESEARCH_ONLY_RE = re.compile(
+    r"^\s*(?:请)?(?:帮我)?(?:做个|做一下|开始|来个)?(?:市场)?(?:调研|分析|选品|查一下|搜一下)(?:一下|吧)?[。.!！?？]*\s*$"
 )
 
 
@@ -100,6 +107,10 @@ class EntryPlan:
     mode: Literal["llm", "deterministic", "refused"] = "deterministic"
     refusal_message: str = ""
     used_prior_context: bool = False
+    layer: EntryLayer = "L0"
+    need_rewrite: bool = False
+    confidence: float = 1.0
+    missing_slots: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         """序列化为可放入 Job payload 的字典。"""
@@ -117,6 +128,10 @@ class EntryPlan:
             "mode": self.mode,
             "refusal_message": self.refusal_message,
             "used_prior_context": self.used_prior_context,
+            "layer": self.layer,
+            "need_rewrite": self.need_rewrite,
+            "confidence": self.confidence,
+            "missing_slots": list(self.missing_slots),
         }
 
     @classmethod
@@ -130,6 +145,9 @@ class EntryPlan:
         mode = str(raw.get("mode") or "deterministic")
         if mode not in ("llm", "deterministic", "refused"):
             mode = "deterministic"
+        layer = str(raw.get("layer") or "L0")
+        if layer not in ("L0", "L1", "L2", "L3"):
+            layer = "L0"
         return cls(
             raw_query=str(raw.get("raw_query") or raw.get("standalone_query") or ""),
             standalone_query=str(raw.get("standalone_query") or ""),
@@ -146,6 +164,12 @@ class EntryPlan:
             mode=cast(Literal["llm", "deterministic", "refused"], mode),
             refusal_message=str(raw.get("refusal_message") or "").strip(),
             used_prior_context=bool(raw.get("used_prior_context", False)),
+            layer=cast(EntryLayer, layer),
+            need_rewrite=bool(raw.get("need_rewrite", False)),
+            confidence=float(raw.get("confidence", 1.0)),
+            missing_slots=tuple(
+                str(x).strip() for x in (raw.get("missing_slots") or []) if str(x).strip()
+            ),
         )
 
 
@@ -196,7 +220,217 @@ def check_disclosure_refusal(raw_query: str) -> EntryPlan | None:
         route="ignore",
         mode="refused",
         refusal_message=refusal,
+        layer="L0",
+        need_rewrite=False,
+        confidence=1.0,
     )
+
+
+def _extract_rule_signals(text: str) -> tuple[tuple[str, ...], tuple[str, ...], EntryFilters, bool]:
+    """基于确定性规则一次性提取实体、显式标题、过滤条件与多跳标记。"""
+    entities = tuple(extract_entities(text))
+    titles = tuple(extract_explicit_titles(text))
+    meta = extract_metadata_filters(text)
+    filters = EntryFilters(
+        channel=str(meta.get("channel") or ""),
+        time_range=extract_time_range_hint(text),
+        include_expired=bool(meta.get("include_expired", False)),
+    )
+    needs_multi_hop = infer_needs_multi_hop(text, entities)
+    return entities, titles, filters, needs_multi_hop
+
+
+def match_l0_rule(
+    raw_query: str,
+    *,
+    allowed_routes: frozenset[EntryRoute],
+    default_route: EntryRoute = "rag",
+    prior_question: str = "",
+    active_missions: tuple[dict[str, Any], ...] = (),
+) -> EntryPlan | None:
+    """L0 确定性硬规则拦截（<5ms，0 Token）：显式指令、停止、确认、精确编码与单通道直问。"""
+    text = raw_query.strip()
+    if not text:
+        return None
+
+    active = [m for m in active_missions if str(m.get("status") or "") == "active"]
+    completed = [m for m in active_missions if str(m.get("status") or "") == "completed"]
+
+    if "mission_stop" in allowed_routes and _STOP_RE.match(text) and (active or completed):
+        return EntryPlan(
+            raw_query=text,
+            standalone_query=text,
+            target_mission_id=str((active or completed)[0].get("id") or ""),
+            route="mission_stop",
+            mode="deterministic",
+            layer="L0",
+            need_rewrite=False,
+            confidence=1.0,
+        )
+
+    if "ignore" in allowed_routes and _ACK_RE.match(text):
+        return EntryPlan(
+            raw_query=text,
+            standalone_query=text,
+            route="ignore",
+            mode="deterministic",
+            layer="L0",
+            need_rewrite=False,
+            confidence=1.0,
+        )
+
+    cmd_match = _EXPLICIT_CMD_RE.match(text)
+    if cmd_match:
+        cmd = cmd_match.group(1).lower()
+        body = cmd_match.group(2).strip() or text
+        cmd_route_map: dict[str, EntryRoute] = {
+            "rag": "rag",
+            "bi": "bi",
+            "quick": "quick_answer",
+            "research": "deep_research",
+        }
+        target_route = cmd_route_map[cmd]
+        if target_route in allowed_routes:
+            entities, titles, filters, needs_multi_hop = _extract_rule_signals(body)
+            title = (
+                body.replace("\n", " ")[:60] or "市场调研"
+                if target_route == "deep_research"
+                else ""
+            )
+            return EntryPlan(
+                raw_query=text,
+                standalone_query=body,
+                entities=entities,
+                explicit_titles=titles,
+                filters=filters,
+                mission_title=title,
+                route=target_route,
+                needs_multi_hop=needs_multi_hop,
+                mode="deterministic",
+                layer="L0",
+                need_rewrite=body != text,
+                confidence=1.0,
+            )
+
+    has_coref = refers_to_previous_question(text)
+    entities, titles, filters, needs_multi_hop = _extract_rule_signals(text)
+
+    if len(allowed_routes) == 1 and not has_coref and not prior_question and not needs_multi_hop:
+        only_route = next(iter(allowed_routes))
+        title = text.replace("\n", " ")[:60] or "市场调研" if only_route == "deep_research" else ""
+        return EntryPlan(
+            raw_query=text,
+            standalone_query=text,
+            entities=entities,
+            explicit_titles=titles,
+            filters=filters,
+            mission_title=title,
+            route=only_route,
+            needs_multi_hop=False,
+            mode="deterministic",
+            layer="L0",
+            need_rewrite=False,
+            confidence=1.0,
+        )
+
+    exact_codes, exact_figures = extract_exact_identifiers(text)
+    if (
+        "rag" in allowed_routes
+        and not has_coref
+        and not prior_question
+        and not active
+        and (exact_codes or exact_figures or titles)
+        and not _BI_HINT_RE.search(text)
+        and not _RESEARCH_HINT_RE.search(text)
+    ):
+        return EntryPlan(
+            raw_query=text,
+            standalone_query=text,
+            entities=entities,
+            explicit_titles=titles,
+            filters=filters,
+            route="rag",
+            needs_multi_hop=needs_multi_hop,
+            mode="deterministic",
+            layer="L0",
+            need_rewrite=False,
+            confidence=1.0,
+        )
+
+    return None
+
+
+def validate_entry_slots(
+    plan: EntryPlan,
+    *,
+    allowed_routes: frozenset[EntryRoute],
+    active_missions: tuple[dict[str, Any], ...] = (),
+) -> EntryPlan:
+    """L3 必填槽位校验与澄清兜底：缺失关键执行槽位时不盲目派发。"""
+    if plan.mode == "refused" or plan.route in ("clarify", "ignore"):
+        return plan
+
+    valid_ids = {str(row.get("id") or "") for row in active_missions}
+    if plan.route in ("mission_followup", "mission_stop"):
+        if not plan.target_mission_id or plan.target_mission_id not in valid_ids:
+            if "clarify" in allowed_routes and active_missions:
+                return EntryPlan(
+                    raw_query=plan.raw_query,
+                    standalone_query=plan.standalone_query,
+                    entities=plan.entities,
+                    explicit_titles=plan.explicit_titles,
+                    filters=plan.filters,
+                    route="clarify",
+                    clarification_question="请说明您要继续或停止哪一个调研任务？",
+                    mode=plan.mode,
+                    used_prior_context=plan.used_prior_context,
+                    layer="L3",
+                    need_rewrite=plan.need_rewrite,
+                    confidence=plan.confidence,
+                    missing_slots=("target_mission_id",),
+                )
+            if plan.route == "mission_followup" and "deep_research" in allowed_routes:
+                title = (
+                    plan.mission_title
+                    or plan.standalone_query.replace("\n", " ")[:60]
+                    or "市场调研"
+                )
+                return EntryPlan(
+                    raw_query=plan.raw_query,
+                    standalone_query=plan.standalone_query,
+                    entities=plan.entities,
+                    explicit_titles=plan.explicit_titles,
+                    filters=plan.filters,
+                    mission_title=title,
+                    route="deep_research",
+                    needs_multi_hop=plan.needs_multi_hop,
+                    mode=plan.mode,
+                    used_prior_context=plan.used_prior_context,
+                    layer="L3",
+                    need_rewrite=plan.need_rewrite,
+                    confidence=plan.confidence,
+                )
+
+    if plan.route == "deep_research" and "clarify" in allowed_routes:
+        keyword = extract_search_keyword(plan.standalone_query)
+        if _GENERIC_RESEARCH_ONLY_RE.match(plan.standalone_query) or len(keyword) < 2:
+            return EntryPlan(
+                raw_query=plan.raw_query,
+                standalone_query=plan.standalone_query,
+                entities=plan.entities,
+                explicit_titles=plan.explicit_titles,
+                filters=plan.filters,
+                route="clarify",
+                clarification_question="请补充具体的调研品类、商品型号或目标平台，以便为您启动调研。",
+                mode=plan.mode,
+                used_prior_context=plan.used_prior_context,
+                layer="L3",
+                need_rewrite=plan.need_rewrite,
+                confidence=plan.confidence,
+                missing_slots=("research_target",),
+            )
+
+    return plan
 
 
 def deterministic_entry_plan(
@@ -211,19 +445,13 @@ def deterministic_entry_plan(
     text = raw_query.strip()
     used_prior = False
     standalone = text
+    need_rewrite = False
     if prior_question and refers_to_previous_question(text):
         standalone = f"{prior_question.strip()} {text}".strip()
         used_prior = True
+        need_rewrite = True
 
-    entities = tuple(extract_entities(standalone))
-    titles = tuple(extract_explicit_titles(standalone))
-    meta = extract_metadata_filters(standalone)
-    filters = EntryFilters(
-        channel=str(meta.get("channel") or ""),
-        time_range=extract_time_range_hint(standalone),
-        include_expired=bool(meta.get("include_expired", False)),
-    )
-    needs_multi_hop = infer_needs_multi_hop(standalone, entities)
+    entities, titles, filters, needs_multi_hop = _extract_rule_signals(standalone)
 
     active = [m for m in active_missions if str(m.get("status") or "") == "active"]
     completed = [m for m in active_missions if str(m.get("status") or "") == "completed"]
@@ -260,7 +488,7 @@ def deterministic_entry_plan(
     elif route == "deep_research":
         mission_title = text.replace("\n", " ")[:60] or "市场调研"
 
-    return EntryPlan(
+    plan = EntryPlan(
         raw_query=text,
         standalone_query=standalone,
         entities=entities,
@@ -272,4 +500,12 @@ def deterministic_entry_plan(
         needs_multi_hop=needs_multi_hop,
         mode="deterministic",
         used_prior_context=used_prior,
+        layer="L0",
+        need_rewrite=need_rewrite,
+        confidence=0.8,
+    )
+    return validate_entry_slots(
+        plan,
+        allowed_routes=allowed_routes,
+        active_missions=active_missions,
     )
