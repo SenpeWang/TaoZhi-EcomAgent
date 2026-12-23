@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import Any
 
 from taozhi.application.common.task_guard import elapsed_ms, validate_task_execution
+from taozhi.application.orchestration.entry_gateway import EntryRequest, resolve_entry
 from taozhi.domain import telemetry
 from taozhi.domain.access import can_task
-from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
 from taozhi.domain.entities import Principal
+from taozhi.domain.entry_gateway import BI_ROUTES, EntryPlan
 from taozhi.domain.errors import Denied
 from taozhi.domain.interfaces.rag import get_rag_ports
 
@@ -64,11 +65,22 @@ def list_bi_queries(store: Any, p: Principal) -> list[dict[str, Any]]:
 
 
 def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
-    """执行 ChatBI 受控问数工作流并校验权限后回填任务终态。"""
+    """执行 ChatBI 受控问数工作流：经统一 EntryGateway 锁定 BI 通道后校验权限并回填终态。"""
     queue_wait_ms = elapsed_ms(job.get("created_at"), job.get("started_at"))
     execution = get_rag_ports().execution
-    refusal = refusal_for_disclosure_request(job["question"])
-    if refusal:
+    payload = job.get("payload") or {}
+    entry_plan = EntryPlan.from_dict(payload.get("entry_plan"))
+    if entry_plan is None:
+        entry_plan = resolve_entry(
+            EntryRequest(
+                raw_query=str(job["question"]),
+                allowed_routes=BI_ROUTES,
+                default_route="bi",
+                allow_external_llm=False,
+                use_model=False,
+            )
+        )
+    if entry_plan.mode == "refused":
         with execution.connection() as conn:
             row = execution.lock_running_job(conn, job["id"], job["run_version"])
             principal = execution.load_principal(conn, row["owner_id"])
@@ -80,7 +92,7 @@ def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
                 state="completed",
                 stage="已触发安全拒绝",
                 result={
-                    "answer": refusal,
+                    "answer": entry_plan.refusal_message,
                     "citations": [],
                     "specialists": [],
                     "missing": [],
@@ -104,6 +116,7 @@ def execute_bi_question(bi_store: Any, job: dict[str, Any]) -> None:
     initial_state = {
         "job_id": job["id"],
         "run_version": job["run_version"],
+        "question": entry_plan.standalone_query,
     }
     with execution.checkpointer() as saver:
         flow = build_bi_workflow(saver, bi_store)

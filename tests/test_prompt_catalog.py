@@ -41,7 +41,7 @@ def test_prompt_catalog_checksums_are_frozen():
     """文本迁移必须保持冻结摘要；改 Prompt 需显式更新测试。"""
     assert (
         RESEARCH_PROMPTS.catalog_checksum()
-        == "2f1117d111bb3bdb22c9be8812ac7964cd968627a85a133b2b7bcd367a0d1b41"
+        == "619ff59a5152bb167df5325e7a6de09a9ecc0da8d13bd06dd48e6fa2cf8c1526"
     )
     assert (
         RAG_PROMPTS.catalog_checksum()

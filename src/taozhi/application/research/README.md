@@ -17,7 +17,7 @@
 | `lead_context.py` | 通过统一 `MemorySystem` 门面准备 Lead 每轮决策上下文 `LeadTurn`：运行期干预吸收 `collect_board_steering`、证据压缩、工作记忆与提示渲染 |
 | `orchestration.py` | 提供 Lead 编排辅助：任务规约序列化、兜底任务与提示词渲染 |
 | `progress.py` | 统一调研 Agent 启动、结束与工具调用进度信标文案 |
-| `prompts.py` | 定义调研智能体 v5 运行期 Prompt 模板目录（含单文档轻量派发、精确 `query`/`limit` 原样复刻、逐字条款引用与运行期干预显式落地规范） |
+| `prompts.py` | 定义调研智能体 v5 运行期 Prompt 模板目录（含单文档轻量派发、精确 `query`/`limit` 原样复刻、逐字条款引用与运行期干预显式落地规范；已移除退役的 `research.router.dispatch`） |
 | `quick_answer.py` | 实现速答 Worker 节点 `quick_answer_worker_node`，最多执行一次原生工具调用 |
 | `reporter.py` | 实现终审研报合成节点 `synthesizer_node` 与长效知识归档 `archive_research` |
 | `schemas.py` | 定义市场调研多智能体结构化输出 Schema 与 Lead 工具参数契约 |

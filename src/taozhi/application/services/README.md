@@ -6,7 +6,7 @@
 | --- | --- |
 | `__init__.py` | 标识账号、任务、工具、评测与执行轨迹应用服务包 |
 | `admin_service.py` | 提供登录信息、会话吊销、口令修改、组织架构、账号管理及双人复核审批（含人员/部门名称解析）应用服务 |
-| `ask_service.py` | 企业问答入口编排服务：前置越权安全拒绝、消费透传 `EntryPlan` 并交由知识库 RAG 工作流执行 |
+| `ask_service.py` | 企业问答入口编排服务：直连统一 `EntryGateway`（锁定 RAG 通道完成安全拦截与指代改写）并交由知识库 RAG 工作流执行 |
 | `entry_service.py` | 跨入口统一网关分发服务（`submit_entry_message`）：加载会话 Mission 摘要并经 `EntryGateway` 单次解析，按路由派发至 RAG / BI / Research 或直接澄清拒绝 |
 | `evaluation_analytics.py` | 提供评测中心分析服务：数据集版本差异对比、批次逐例配对比较、指标趋势、多批次回归矩阵与分面聚合 |
 | `evaluation_commands.py` | 提供评测中心受控写入服务：数据集状态流转、算法版本登记、基线锁定、原始报告对象存储与评测任务触发/取消 |
