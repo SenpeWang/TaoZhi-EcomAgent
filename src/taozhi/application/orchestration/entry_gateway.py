@@ -95,6 +95,7 @@ class EntryRequest:
 
 
 def _format_missions(missions: tuple[dict[str, Any], ...]) -> str:
+    """将当前会话的调研 Mission 摘要格式化为提示词列表。"""
     if not missions:
         return "（无）"
     lines = [
@@ -110,6 +111,7 @@ def _normalize_route(
     allowed_routes: frozenset[EntryRoute],
     default_route: EntryRoute,
 ) -> EntryRoute:
+    """将模型输出的路由收敛到当前入口允许的路由集合内。"""
     if route in allowed_routes:
         return route
     if default_route in allowed_routes:
@@ -118,6 +120,7 @@ def _normalize_route(
 
 
 def _validate_mission_id(mission_id: str, missions: tuple[dict[str, Any], ...]) -> str:
+    """校验目标 Mission 编号必须归属当前会话，否则置空。"""
     cleaned = mission_id.strip()
     if not cleaned:
         return ""
@@ -191,7 +194,6 @@ def resolve_entry(req: EntryRequest) -> EntryPlan:
                 default_route=req.default_route,
             )
 
-    # 后校验补齐：对改写后的 standalone_query 用确定性规则做并集补全，防止快模型漏抽型号/书名号/渠道
     entities = merge_unique_strings(parsed.entities, extract_entities(standalone), limit=8)
     explicit_titles = merge_unique_strings(
         parsed.explicit_titles, extract_explicit_titles(standalone), limit=5

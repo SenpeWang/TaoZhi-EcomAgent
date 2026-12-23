@@ -31,6 +31,7 @@ _CHANNEL_ROUTES: dict[EntryChannel, tuple[frozenset[EntryRoute], EntryRoute]] = 
 def _load_active_missions(
     research_store: Any, p: Principal, conversation_id: str
 ) -> tuple[dict[str, Any], ...]:
+    """加载当前用户指定会话下的调研 Mission 摘要列表。"""
     if not conversation_id or research_store is None:
         return ()
     with research_store.connection() as conn:

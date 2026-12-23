@@ -26,16 +26,23 @@ from taozhi.domain.research_host import InputDecision
 
 
 class _FakeModelRuntime:
+    """离线单测用模型运行时替身。"""
+
     def __init__(self, response: Any) -> None:
+        """初始化预置返回结果与调用记录。"""
         self.response = response
         self.calls: list[dict[str, Any]] = []
 
     @contextmanager
     def client(self):
+        """返回记录 chat_json 调用参数的上下文客户端。"""
         runtime = self
 
         class _Client:
+            """单测替身客户端。"""
+
             def chat_json(self, **kwargs):
+                """记录调用并返回预置结构化结果或抛出异常。"""
                 runtime.calls.append(kwargs)
                 if isinstance(runtime.response, Exception):
                     raise runtime.response
@@ -45,6 +52,7 @@ class _FakeModelRuntime:
 
 
 def _principal(*, superuser: bool = False, leader: bool = False) -> Principal:
+    """构造测试用企业主体对象。"""
     role = "boss" if superuser else ("leader" if leader else "employee")
     return Principal(
         id="u1",
@@ -214,6 +222,7 @@ def test_lead_agent_node_bypasses_turn1_for_quick_answer(monkeypatch) -> None:
     called: list[str] = []
 
     def _fake_quick_answer(state):
+        """模拟速答节点记录入参并返回固定结果。"""
         called.append(state["user_query"])
         return {"report": "速答结果", "system_status": "completed", "stop_reason": "completed"}
 

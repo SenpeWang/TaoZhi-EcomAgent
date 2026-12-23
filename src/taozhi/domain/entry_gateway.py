@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from .disclosure_guard import refusal_for_disclosure_request
 from .entity_extraction import extract_entities
@@ -140,10 +140,10 @@ class EntryPlan:
             filters=EntryFilters.from_dict(raw.get("filters")),
             target_mission_id=str(raw.get("target_mission_id") or "").strip(),
             mission_title=str(raw.get("mission_title") or "").strip(),
-            route=route,  # type: ignore[arg-type]
+            route=cast(EntryRoute, route),
             needs_multi_hop=bool(raw.get("needs_multi_hop", False)),
             clarification_question=str(raw.get("clarification_question") or "").strip(),
-            mode=mode,  # type: ignore[arg-type]
+            mode=cast(Literal["llm", "deterministic", "refused"], mode),
             refusal_message=str(raw.get("refusal_message") or "").strip(),
             used_prior_context=bool(raw.get("used_prior_context", False)),
         )
