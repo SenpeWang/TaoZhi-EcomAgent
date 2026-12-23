@@ -1,10 +1,9 @@
-# 通用编排控制 (`application/orchestration`)
+# application/orchestration
 
-提供无状态的离散路由决策引擎、防死锁控制器及通用编排 Prompt 目录。
+跨入口统一网关与自适应控制原语。
 
 | 文件 | 职责 |
-| --- | --- |
-| `__init__.py` | 导出离散决策引擎与确定性控制器 |
-| `controller.py` | 实现问题改写死锁检测函数 `detect_rewrite_deadlock` |
-| `decision.py` | 实现离散决策与意图路由引擎（`DecisionEngine`、`DecisionPath`、`ChoiceResult`） |
-| `prompts.py` | 定义通用编排决策使用的 Prompt 模板目录 |
+|---|---|
+| `entry_gateway.py` | 实现统一入口网关（`EntryGatewaySchema`、`EntryRequest`、`resolve_entry`）：单次快模型完成指代改写、实体过滤抽取与路由裁决，涉密/禁外发零外部调用 |
+| `prompts.py` | 注册 `orchestration.entry_gateway` Prompt 目录 |
+| `controller.py` | 提供检索改写死循环检测（`detect_rewrite_deadlock`） |

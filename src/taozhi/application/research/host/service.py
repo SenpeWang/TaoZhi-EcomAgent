@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from taozhi.domain.entities import Principal
+from taozhi.domain.entry_gateway import EntryPlan
 from taozhi.domain.errors import Denied
 from taozhi.domain.research_host import (
     MessageEnvelope,
@@ -16,7 +17,7 @@ from taozhi.domain.research_host import (
     truncate_message_content,
 )
 
-from .router import decide_router_action, routing_question
+from .router import decide_router_action, decision_from_entry_plan, routing_question
 
 
 def _load_principal(store: Any, conn: Any, user_id: str) -> Principal:
@@ -154,7 +155,13 @@ def _create_worker_run(
 
 
 def submit_user_message(
-    store: Any, p: Principal, *, conversation_id: str, content: str, request_id: str
+    store: Any,
+    p: Principal,
+    *,
+    conversation_id: str,
+    content: str,
+    request_id: str,
+    entry_plan: dict[str, Any] | None = None,
 ) -> dict:
     """接收用户消息，创建 Router 线程与 Router Run 并返回路由身份。"""
     text = content.strip()
@@ -179,7 +186,13 @@ def submit_user_message(
             )
         except ValueError as exc:
             raise Denied("同一幂等标识对应不同内容", "IDEMPOTENCY_CONFLICT", 409) from exc
-        request = {"message_id": message["id"], "conversation_id": conversation, "content": text}
+        request: dict[str, Any] = {
+            "message_id": message["id"],
+            "conversation_id": conversation,
+            "content": text,
+        }
+        if entry_plan is not None:
+            request["entry_plan"] = entry_plan
         run_id = f"runr_{message['id'][:24]}"
         existing = store.research_host.get_run(conn, run_id)
         if existing is not None:
@@ -194,16 +207,19 @@ def submit_user_message(
         store.research_host.create_run(
             conn, run_id=run_id, thread_id=thread["id"], mission_id=None, request=request
         )
+        job_payload: dict[str, Any] = {
+            "run_kind": "router",
+            "run_id": run_id,
+            "thread_id": thread["id"],
+            "conversation_id": conversation,
+        }
+        if entry_plan is not None:
+            job_payload["entry_plan"] = entry_plan
         job = _enqueue_job(
             conn,
             store,
             p,
-            payload={
-                "run_kind": "router",
-                "run_id": run_id,
-                "thread_id": thread["id"],
-                "conversation_id": conversation,
-            },
+            payload=job_payload,
             question=text,
             conversation_id=conversation,
             key=f"research-router:{run_id}",
@@ -292,6 +308,7 @@ def _apply_assign(
         mission_id=mission_id,
         title=title,
     )
+    routed_content = decision.standalone_query or source_message["content"]
     routed = _create_message(
         conn,
         store,
@@ -302,7 +319,7 @@ def _apply_assign(
         target_thread_id=worker_thread_id,
         target_mission_id=mission_id,
         purpose=MessagePurpose.USER_REQUEST,
-        content=source_message["content"],
+        content=routed_content,
     )
     store.research_host.mark_message_routed(conn, routed["id"], routed["id"])
     store.research_host.enqueue_inbox(conn, thread_id=worker_thread_id, message_id=routed["id"])
@@ -312,7 +329,11 @@ def _apply_assign(
         p,
         mission=mission,
         thread_id=worker_thread_id,
-        request={"message_ids": [routed["id"]], "purpose": "execute_user_request"},
+        request={
+            "message_ids": [routed["id"]],
+            "purpose": "execute_user_request",
+            "entry_route": decision.route,
+        },
     )
     store.research_host.append_event(
         conn,
@@ -332,7 +353,14 @@ def _apply_assign(
 
 
 def _apply_send(
-    conn: Any, store: Any, p: Principal, *, mission: dict, run_id: str, source_message: dict
+    conn: Any,
+    store: Any,
+    p: Principal,
+    *,
+    mission: dict,
+    run_id: str,
+    source_message: dict,
+    standalone_query: str = "",
 ) -> dict:
     """把追问/干预路由到原 Worker；completed 由用户重开，stopped 拒绝。"""
     if mission["status"] == MissionStatus.STOPPED.value:
@@ -358,7 +386,7 @@ def _apply_send(
         target_thread_id=thread,
         target_mission_id=mission["id"],
         purpose=MessagePurpose.USER_FOLLOWUP,
-        content=source_message["content"],
+        content=standalone_query or source_message["content"],
     )
     store.research_host.mark_message_routed(conn, routed["id"], routed["id"])
     store.research_host.enqueue_inbox(conn, thread_id=thread, message_id=routed["id"])
@@ -425,7 +453,14 @@ def run_router_run(store: Any, job: dict, payload: dict) -> None:
         )
         tenant_id = thread["tenant_id"]
         user_id = thread["user_id"]
-    decision = decide_router_action(source_message["content"], missions)
+    precomputed = EntryPlan.from_dict(
+        payload.get("entry_plan") or (run["request"] or {}).get("entry_plan")
+    )
+    decision = (
+        decision_from_entry_plan(precomputed)
+        if precomputed is not None
+        else decide_router_action(source_message["content"], missions)
+    )
     try:
         with store.connection() as conn:
             p = _load_principal(store, conn, user_id)
@@ -471,7 +506,13 @@ def run_router_run(store: Any, job: dict, payload: dict) -> None:
                     ):
                         raise Denied("无权访问该调研任务", "FORBIDDEN", 403)
                     _apply_send(
-                        conn, store, p, mission=target, run_id=run_id, source_message=source_message
+                        conn,
+                        store,
+                        p,
+                        mission=target,
+                        run_id=run_id,
+                        source_message=source_message,
+                        standalone_query=decision.standalone_query,
                     )
                 else:
                     _apply_assign(

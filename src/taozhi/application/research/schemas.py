@@ -220,6 +220,7 @@ class AutonomousAgentState(TypedDict):
     hook_run_id: str
     user_query: str
     keyword: str
+    entry_route: str
 
     steering_inbox: Annotated[list[str], operator.add]
     steering_event_ids: Annotated[list[str], operator.add]

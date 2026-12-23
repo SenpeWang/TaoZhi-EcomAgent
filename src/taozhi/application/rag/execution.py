@@ -85,8 +85,11 @@ def _try_answer_from_semantic_cache(
     cache: Any,
     queue_wait_ms: int,
     acl_scope_hash: str,
+    *,
+    cache_query: str = "",
 ) -> bool:
     """检索语义缓存并在来源权限实时有效时直接回填问答终态（按条精准驱逐脏缓存）。"""
+    lookup_query = cache_query.strip() or job["question"]
     ports = get_rag_ports().execution
     with telemetry.node_span("knowledge.cache_lookup", "CHAIN"):
         with ports.connection() as c:
@@ -97,7 +100,7 @@ def _try_answer_from_semantic_cache(
         for _ in range(5):
             cand = cache.get(
                 job["tenant_id"],
-                job["question"],
+                lookup_query,
                 input_level=job["input_level"],
                 boss=p.superuser,
                 epoch=epoch,
@@ -221,11 +224,27 @@ def _build_question_result(state: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_ms: int) -> None:
+def execute_rag_question(
+    job: dict[str, Any],
+    *,
+    allow_cache: bool,
+    queue_wait_ms: int,
+    entry_plan: Any = None,
+) -> None:
     """执行知识库 RAG v4 受控问答工作流，启用 single-flight 合并与权限隔离语义缓存。"""
     conversation_id = str(job.get("conversation_id") or "")
+    resolved_plan = entry_plan
+    cache_query = (
+        resolved_plan.standalone_query
+        if resolved_plan is not None and getattr(resolved_plan, "standalone_query", "")
+        else job["question"]
+    )
+    resolved_followup = bool(
+        resolved_plan is not None and getattr(resolved_plan, "mode", "") == "llm"
+    )
     is_followup = bool(
-        conversation_id
+        not resolved_followup
+        and conversation_id
         and (
             refers_to_previous_question(job["question"])
             or recalls_previous_evidence(job["question"], conversation_id)
@@ -246,32 +265,38 @@ def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_m
         allow_external = is_external_llm_allowed(
             job, superuser=bool(getattr(p_scope, "superuser", False))
         )
-        if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
+        if _try_answer_from_semantic_cache(
+            job, cache, queue_wait_ms, acl_scope_hash, cache_query=cache_query
+        ):
             return
         acquire_fn = getattr(cache, "acquire_inflight", None)
         if callable(acquire_fn):
             inflight_key, inflight_evt, is_leader = acquire_fn(
                 job["tenant_id"],
                 acl_scope_hash,
-                job["question"],
+                cache_query,
                 input_level=input_level,
                 allow_external=allow_external,
             )
             if not is_leader:
                 inflight_evt.wait(timeout=30.0)
-                if _try_answer_from_semantic_cache(job, cache, queue_wait_ms, acl_scope_hash):
+                if _try_answer_from_semantic_cache(
+                    job, cache, queue_wait_ms, acl_scope_hash, cache_query=cache_query
+                ):
                     return
                 inflight_key, inflight_evt, is_leader = acquire_fn(
                     job["tenant_id"],
                     acl_scope_hash,
-                    job["question"],
+                    cache_query,
                     input_level=input_level,
                     allow_external=allow_external,
                 )
 
     try:
         thread_id = f"{job['id']}:{job['run_version']}:{RAG_GRAPH_VERSION}"
-        initial_state = {"job_id": job["id"], "run_version": job["run_version"]}
+        initial_state: dict[str, Any] = {"job_id": job["id"], "run_version": job["run_version"]}
+        if resolved_plan is not None:
+            initial_state["entry_plan"] = resolved_plan.to_dict()
         with get_rag_ports().execution.checkpointer() as saver:
             flow = build_rag_workflow(saver)
             with telemetry.node_span("worker.question", "CHAIN"):
@@ -329,7 +354,7 @@ def execute_rag_question(job: dict[str, Any], *, allow_cache: bool, queue_wait_m
             try:
                 cache.put(
                     job["tenant_id"],
-                    job["question"],
+                    cache_query,
                     state["answer"],
                     result["citations"],
                     sources,

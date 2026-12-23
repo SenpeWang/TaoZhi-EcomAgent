@@ -275,6 +275,14 @@ def lead_agent_node(state: AutonomousAgentState) -> dict[str, Any]:
     )
     if refusal:
         return _disclosure_refusal_delta(state, refusal)
+    if (
+        str(state.get("entry_route") or "") == "quick_answer"
+        and not state.get("evidence_pool")
+        and not state.get("steering_inbox")
+    ):
+        from .quick_answer import quick_answer_worker_node
+
+        return quick_answer_worker_node(state)
     loop = _LeadLoop(state)
     try:
         emit_progress(

@@ -20,7 +20,9 @@ from .state import BiState
 def bi_intent_node(store: Any, state: BiState) -> dict:
     """解析或复用预识别的受控指标意图（零外部 LLM 调用）。"""
     p, job = validate_task_execution(state, "解析语义层指标意图", 15)
-    q = state.get("question") or job["question"]
+    entry_plan = (job.get("payload") or {}).get("entry_plan") or {}
+    standalone = str(entry_plan.get("standalone_query") or "").strip()
+    q = state.get("question") or standalone or job["question"]
     di = state.get("data_intent")
     if not di:
         with store.connection() as c:

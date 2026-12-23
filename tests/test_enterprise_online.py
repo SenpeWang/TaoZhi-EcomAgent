@@ -1159,7 +1159,6 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
     import httpx
 
     import taozhi.config as cfg
-    from taozhi.application.orchestration.decision import get_decision_engine
     from taozhi.infrastructure.knowledge import embedding
     from taozhi.infrastructure.observability.span_writer import flush_spans
 
@@ -1189,7 +1188,6 @@ def test_team_knowledge_filtered_before_model(monkeypatch, clients):
         embedding, "_state", {"checked_at": 0.0, "ok": False, "model": "", "dim": 0}
     )
     monkeypatch.setattr(embedding, "_query_cache", OrderedDict())
-    monkeypatch.setattr(get_decision_engine(), "_vector_cache", {})
 
     def respond(_transport, request):
         """模拟外部 HTTP 传输层：按路径返回健康检查、业务接口或模型响应。

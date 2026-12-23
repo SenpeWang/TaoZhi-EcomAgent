@@ -25,6 +25,7 @@ class State(TypedDict, total=False):
     conversation_id: str
     phase: RagPhase
     question: str
+    entry_plan: dict[str, Any]
     query_plan: dict[str, Any]
     has_recalled_context: bool
     conversation_digest: dict[str, Any]

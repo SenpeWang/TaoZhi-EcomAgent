@@ -38,6 +38,7 @@ class _ClaimedRunContext:
     steering: list[str]
     principal: Any
     recovery_snapshot: dict[str, Any] | None
+    entry_route: str = ""
 
 
 @dataclass(frozen=True)
@@ -282,6 +283,7 @@ def _claim_run_context(
         steering=steering,
         principal=principal,
         recovery_snapshot=recovery_snapshot,
+        entry_route=str((run.get("request") or {}).get("entry_route") or ""),
     )
 
 
@@ -711,6 +713,7 @@ def run_worker_run(store: Any, job: dict, payload: dict) -> None:
                 check_cancel_fn=callbacks.check_cancel,
                 fetch_steering_fn=callbacks.fetch_steering,
                 mandate_scope=str(mission.get("mandate_scope") or ""),
+                entry_route=claimed.entry_route,
                 recovery_snapshot=claimed.recovery_snapshot,
                 save_recovery_fn=callbacks.save_recovery,
             )

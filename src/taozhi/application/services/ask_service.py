@@ -6,7 +6,7 @@ from typing import Any
 
 from taozhi.application.common.task_guard import elapsed_ms
 from taozhi.application.rag.execution import execute_rag_question
-from taozhi.domain.disclosure_guard import refusal_for_disclosure_request
+from taozhi.domain.entry_gateway import EntryPlan, check_disclosure_refusal
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.question_context import recalls_previous_evidence, refers_to_previous_question
 
@@ -16,8 +16,9 @@ def process_question_job(job: dict[str, Any]) -> None:
     question = job["question"]
     payload = job["payload"]
     queue_wait_ms = elapsed_ms(job.get("created_at"), job.get("started_at"))
-    refusal = refusal_for_disclosure_request(question)
-    if refusal:
+    refused = check_disclosure_refusal(question)
+    if refused is not None:
+        refusal = refused.refusal_message
         execution = get_rag_ports().execution
         with execution.connection() as conn:
             row = execution.lock_running_job(conn, job["id"], job["run_version"])
@@ -51,8 +52,18 @@ def process_question_job(job: dict[str, Any]) -> None:
             )
         return
 
-    cache_allowed = bool(payload.get("allow_external", True)) and not (
-        recalls_previous_evidence(question, job.get("conversation_id") or "")
-        or refers_to_previous_question(question)
+    entry_plan = EntryPlan.from_dict(payload.get("entry_plan"))
+    resolved_followup = bool(entry_plan is not None and entry_plan.mode == "llm")
+    cache_allowed = bool(payload.get("allow_external", True)) and (
+        resolved_followup
+        or not (
+            recalls_previous_evidence(question, job.get("conversation_id") or "")
+            or refers_to_previous_question(question)
+        )
     )
-    execute_rag_question(job, allow_cache=cache_allowed, queue_wait_ms=queue_wait_ms)
+    execute_rag_question(
+        job,
+        allow_cache=cache_allowed,
+        queue_wait_ms=queue_wait_ms,
+        entry_plan=entry_plan,
+    )

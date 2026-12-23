@@ -21,19 +21,23 @@ def submit_bi_query(
     node_id: str,
     require_review: bool = False,
     idempotency_key: str | None = None,
+    entry_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """提交智能问数任务（kind='bi'），由服务端强制判定输入密级上限。"""
     node = node_id or next(
         (m["node_id"] for m in p.memberships if m["role"] in ("leader", "employee")), p.root
     )
     input_level = 3 if p.superuser else (2 if p.leader else 1)
+    payload: dict[str, Any] = {"require_review": bool(require_review)}
+    if entry_plan is not None:
+        payload["entry_plan"] = entry_plan
     with store.connection() as conn:
         job = store.job_repo.create_job(
             conn,
             p,
             "bi",
             node,
-            {"require_review": bool(require_review)},
+            payload,
             question,
             input_level,
             idempotency_key,

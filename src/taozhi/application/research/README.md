@@ -9,10 +9,10 @@
 | `collaboration.py` | 实现线程安全多智能体协同总线 `MissionBus`（`AgentMessage` 邮箱、共享工作区、联动取消与工具缓存；导出 `LinkedCancelEvent`、`MissionBus`） |
 | `coordinator_tool.py` | 实现协调员直接工具节点 `coordinator_tool_node`，执行轻量核验并回写黑板 |
 | `evidence.py` | 统一构建调研证据、工具审计跃迁与 Team 任务板结果（导出 `active_evidence`、`build_evidence`、`build_transition`、`publish_board`） |
-| `graph.py` | 组装并执行市场调研 LangGraph 编排图（`build_autonomous_agent_graph`、`execute_autonomous_agents`，按可选 `principal` 绑定 `use_tool_principal`） |
+| `graph.py` | 组装并执行市场调研 LangGraph 编排图（`build_autonomous_agent_graph`、`execute_autonomous_agents`，透传 `entry_route` 并按可选 `principal` 绑定 `use_tool_principal`） |
 | `hooks.py` | 提供运行时回调注册表 `RuntimeHooks`、进度推送及 Steering 增量收集助手 |
 | `lead_actions.py` | 定义 Lead 的原生 Team 工具动作集合 `TeamActions` 及其 JSON Schema 规约（收敛前先检查并吸收新到运行期干预 `collect_board_steering`；导出 `TeamActions`、`run_synthesizer`、`specs_from_decision`） |
-| `lead_agent.py` | 实现调研 Lead Agent 原生工具调用循环（`lead_agent_node`、`_LeadLoop`） |
+| `lead_agent.py` | 实现调研 Lead Agent 原生工具调用循环（`lead_agent_node`、`_LeadLoop`；`entry_route == "quick_answer"` 首轮无证据无干预时直通 `quick_answer_worker_node`） |
 | `lead_board.py` | 管理 Lead 黑板状态 `LeadBoard`、证据、Team 任务与在跑子智能体预算 |
 | `lead_context.py` | 通过统一 `MemorySystem` 门面准备 Lead 每轮决策上下文 `LeadTurn`：运行期干预吸收 `collect_board_steering`、证据压缩、工作记忆与提示渲染 |
 | `orchestration.py` | 提供 Lead 编排辅助：任务规约序列化、兜底任务与提示词渲染 |

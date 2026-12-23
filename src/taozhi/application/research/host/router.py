@@ -1,42 +1,16 @@
-"""Router 决策：dispatch-only 的结构化简拉与确定性兜底。
+"""Router 决策：委托统一 EntryGateway 完成指代改写、任务关联与路由裁决。
 
-Router 只决定「把输入派给哪个 Mission/Worker、停止或忽略」，不读取证据、
-不总结 Worker 回复、不回答业务问题。模型不可用时使用确定性规则保证系统可运行。
+Router 只决定「把输入派给哪个 Mission/Worker、直通速答、停止、澄清或忽略」，
+不再单独维护带废弃 reason 字段的二套 LLM Schema。
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
-from typing import Literal
 
-from pydantic import BaseModel, Field
-
-from taozhi.domain.interfaces.model_runtime import ModelTier, get_model_runtime
-from taozhi.domain.research_host import InputDecision, MessagePurpose, MissionStatus
-
-from ..prompts import RESEARCH_PROMPTS
-
-_STOP_PATTERN = re.compile(r"^\s*(停止|结束|取消|终止|停一下|不要继续)")
-_QUESTION_PREFIX = re.compile(r"^\s*(这个|那|它|上述|刚才)")
-_ACK_PATTERN = re.compile(r"^\s*(好的|好|收到|谢谢|明白|了解|可以|ok|OK)[。.!！]?\s*$")
-
-
-class RouterDecisionSchema(BaseModel):
-    """Router 结构化决策：动作、目标 Mission 与路由问题。"""
-
-    action: Literal[
-        "assign_mission",
-        "send_to_mission_worker",
-        "stop_mission",
-        "ignore_input",
-        "ask_routing_question",
-    ] = Field(description="对本次输入的处理动作")
-    mission_id: str = Field(default="", description="send/stop 时的目标 Mission 编号")
-    title: str = Field(default="", description="assign_mission 时的 Mission 标题")
-    scope: str = Field(default="", description="assign_mission 时写明的有界工作范围")
-    reason: str = Field(default="", description="处理理由")
-    question: str = Field(default="", description="ask_routing_question 时的简短路由问题")
+from taozhi.application.orchestration.entry_gateway import EntryRequest, resolve_entry
+from taozhi.domain.entry_gateway import RESEARCH_ROUTES, EntryPlan, EntryRoute
+from taozhi.domain.research_host import InputDecision, MessagePurpose
 
 
 @dataclass(frozen=True)
@@ -44,6 +18,8 @@ class RouterDecision:
     """Router 决策的领域投影。"""
 
     decision: InputDecision
+    route: EntryRoute = "deep_research"
+    standalone_query: str = ""
     mission_id: str = ""
     title: str = ""
     scope: str = ""
@@ -56,102 +32,89 @@ class RouterDecision:
         """返回路由到 Worker 时使用的消息用途。"""
         return (
             MessagePurpose.USER_REQUEST
-            if self.decision == InputDecision.ACCEPT
+            if self.decision == InputDecision.ACCEPT and not self.mission_id
             else MessagePurpose.USER_FOLLOWUP
         )
 
 
-def _fallback_decision(content: str, missions: list[dict]) -> RouterDecision:
-    """模型不可用时的确定性路由：停止/活跃 Mission 追问/新建 Mission。"""
-    active = [row for row in missions if row["status"] == MissionStatus.ACTIVE.value]
-    completed = [row for row in missions if row["status"] == MissionStatus.COMPLETED.value]
-    if _STOP_PATTERN.match(content) and (active or completed):
-        target = (active or completed)[0]
+def decision_from_entry_plan(plan: EntryPlan) -> RouterDecision:
+    """将统一入口网关产出的 EntryPlan 投影为 Research Host 的 RouterDecision。"""
+    if plan.mode == "refused":
         return RouterDecision(
-            InputDecision.STOP, mission_id=target["id"], reason="用户要求停止调研"
+            InputDecision.IGNORE,
+            route="ignore",
+            standalone_query=plan.standalone_query,
+            reason="disclosure_refused",
+            question=plan.refusal_message,
+            ask=True,
         )
-    if active:
+    if plan.route == "mission_stop":
+        return RouterDecision(
+            InputDecision.STOP,
+            route="mission_stop",
+            standalone_query=plan.standalone_query,
+            mission_id=plan.target_mission_id,
+            reason="mission_stop",
+        )
+    if plan.route == "ignore":
+        return RouterDecision(
+            InputDecision.IGNORE,
+            route="ignore",
+            standalone_query=plan.standalone_query,
+            reason="ignore",
+        )
+    if plan.route == "clarify":
+        return RouterDecision(
+            InputDecision.IGNORE,
+            route="clarify",
+            standalone_query=plan.standalone_query,
+            reason="clarify",
+            question=plan.clarification_question,
+            ask=True,
+        )
+    if plan.route == "mission_followup" and plan.target_mission_id:
         return RouterDecision(
             InputDecision.ACCEPT,
-            mission_id=active[0]["id"],
-            reason="同一会话存在进行中的 Mission，转交原 Worker",
+            route="mission_followup",
+            standalone_query=plan.standalone_query,
+            mission_id=plan.target_mission_id,
+            scope=plan.standalone_query[:500],
+            reason="mission_followup",
         )
-    if completed and _QUESTION_PREFIX.match(content):
-        return RouterDecision(
-            InputDecision.ACCEPT,
-            mission_id=completed[0]["id"],
-            reason="用户追问已有 Mission，重开并转交原 Worker",
-        )
-    if _ACK_PATTERN.match(content):
-        return RouterDecision(InputDecision.IGNORE, reason="纯确认语，无需派工")
-    title = content.strip().replace("\n", " ")[:60] or "市场调研"
+    route: EntryRoute = "quick_answer" if plan.route == "quick_answer" else "deep_research"
+    title = (
+        plan.mission_title or plan.standalone_query.strip().replace("\n", " ")[:60] or "市场调研"
+    )
     return RouterDecision(
         InputDecision.ACCEPT,
+        route=route,
+        standalone_query=plan.standalone_query,
         title=title,
-        scope=content.strip()[:500],
-        reason="新调研请求，创建 Mission 并派工",
-    )
-
-
-def _model_decision(content: str, missions: list[dict]) -> RouterDecision | None:
-    """调用 Router 模型获取结构化决策；失败返回 None 交给确定性兜底。"""
-    mission_lines = [
-        f"- {row['id']} | {row['status']} | {row['title']}" for row in missions[:20]
-    ] or ["（当前会话暂无 Mission）"]
-    system, user = RESEARCH_PROMPTS.render(
-        "research.router.dispatch",
-        {"input": content[:4000], "missions": "\n".join(mission_lines)},
-    )
-    try:
-        with get_model_runtime().client() as llm:
-            raw = llm.chat_json(
-                prompt=user or "",
-                schema=RouterDecisionSchema,
-                tier=ModelTier.FAST,
-                system=system or "",
-                retries=1,
-            )
-        decision = (
-            raw
-            if isinstance(raw, RouterDecisionSchema)
-            else RouterDecisionSchema.model_validate(raw)
-        )
-    except Exception:
-        return None
-    mapping = {
-        "assign_mission": InputDecision.ACCEPT,
-        "send_to_mission_worker": InputDecision.ACCEPT,
-        "stop_mission": InputDecision.STOP,
-        "ignore_input": InputDecision.IGNORE,
-        "ask_routing_question": InputDecision.IGNORE,
-    }
-    return RouterDecision(
-        mapping[decision.action],
-        mission_id=decision.mission_id,
-        title=decision.title,
-        scope=decision.scope,
-        reason=decision.reason or decision.action,
-        question=decision.question,
-        ask=decision.action == "ask_routing_question",
+        scope=plan.standalone_query[:500],
+        reason=route,
     )
 
 
 def decide_router_action(
-    content: str, missions: list[dict], *, use_model: bool = True
+    content: str,
+    missions: list[dict],
+    *,
+    use_model: bool = True,
+    entry_plan: EntryPlan | None = None,
 ) -> RouterDecision:
-    """决定一条用户输入的 Router 动作：优先模型，失败或禁用时确定性兜底。"""
-    if use_model:
-        decision = _model_decision(content, missions)
-        if decision is not None:
-            if decision.mission_id and all(row["id"] != decision.mission_id for row in missions):
-                decision = RouterDecision(
-                    decision.decision,
-                    title=decision.title,
-                    scope=decision.scope,
-                    reason="目标 Mission 不属于本会话",
-                )
-            return decision
-    return _fallback_decision(content, missions)
+    """决定一条用户输入的 Router 动作：优先复用已有 EntryPlan，否则调用统一 EntryGateway。"""
+    if entry_plan is not None:
+        return decision_from_entry_plan(entry_plan)
+    plan = resolve_entry(
+        EntryRequest(
+            raw_query=content,
+            allowed_routes=RESEARCH_ROUTES,
+            default_route="deep_research",
+            active_missions=tuple(missions),
+            use_model=use_model,
+        )
+    )
+    return decision_from_entry_plan(plan)
 
 
 def routing_question(decision: RouterDecision) -> str:

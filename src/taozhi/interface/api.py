@@ -20,6 +20,7 @@ from taozhi.interface.routers import (
     auth,
     bi,
     documents,
+    entry,
     evaluations,
     knowledge,
     research,
@@ -128,6 +129,7 @@ async def unexpected(request: Request, exc: Exception):
 
 
 app.include_router(system.router)
+app.include_router(entry.router)
 app.include_router(bi.router)
 app.include_router(auth.router)
 app.include_router(admin.router)

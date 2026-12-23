@@ -18,6 +18,7 @@ from taozhi.application.common.task_guard import (
 )
 from taozhi.domain import telemetry
 from taozhi.domain.entity_extraction import extract_entities
+from taozhi.domain.entry_gateway import EntryPlan, merge_unique_strings
 from taozhi.domain.interfaces.memory import get_memory_system
 from taozhi.domain.interfaces.rag import get_rag_ports
 from taozhi.domain.observability import usage_scope
@@ -101,23 +102,54 @@ def plan_query(state: State) -> dict:
     principal, job = validate_task_execution(state, "理解问题与规划检索", 10)
     question = job["question"]
     conversation_id = str(job.get("conversation_id") or "")
-    entities = extract_entities(question)
-    explicit_titles = extract_explicit_titles(question)
-    query_type, needs_multi_hop = _infer_query_type(question, entities)
-    finance_only = _is_finance_only(question)
+    entry_plan = EntryPlan.from_dict(state.get("entry_plan"))
+    base_query = entry_plan.standalone_query if entry_plan is not None else question
+    entities = list(
+        merge_unique_strings(
+            list(entry_plan.entities) if entry_plan is not None else [],
+            extract_entities(base_query),
+            limit=8,
+        )
+    )
+    explicit_titles = list(
+        merge_unique_strings(
+            list(entry_plan.explicit_titles) if entry_plan is not None else [],
+            extract_explicit_titles(base_query),
+            limit=5,
+        )
+    )
+    query_type, inferred_multi_hop = _infer_query_type(base_query, entities)
+    needs_multi_hop = bool(
+        inferred_multi_hop or (entry_plan.needs_multi_hop if entry_plan is not None else False)
+    )
+    finance_only = _is_finance_only(base_query)
+    rule_filters = extract_metadata_filters(base_query)
+    if entry_plan is not None:
+        merged_filters = {
+            "include_expired": bool(
+                entry_plan.filters.include_expired or rule_filters.get("include_expired", False)
+            ),
+            "channel": entry_plan.filters.channel or str(rule_filters.get("channel") or ""),
+        }
+    else:
+        merged_filters = rule_filters
 
-    default_sub_queries = _default_sub_queries(question, explicit_titles)
+    default_sub_queries = _default_sub_queries(base_query, explicit_titles)
     plan: dict = {
-        "standalone_query": question,
+        "standalone_query": base_query,
         "sub_queries": default_sub_queries,
         "query_type": query_type,
         "needs_multi_hop": needs_multi_hop,
         "entities": entities,
         "explicit_titles": explicit_titles,
-        "filters": extract_metadata_filters(question),
+        "filters": merged_filters,
         "finance_only": finance_only,
-        "planner_mode": "deterministic",
-        "used_prior_context": False,
+        "planner_mode": "llm"
+        if (entry_plan is not None and entry_plan.mode == "llm")
+        else "deterministic",
+        "used_prior_context": bool(entry_plan.used_prior_context)
+        if entry_plan is not None
+        else False,
     }
     token_usage = empty_token_usage()
     model_calls = 0
@@ -126,12 +158,14 @@ def plan_query(state: State) -> dict:
     settings = taozhi_config.get_settings()
     cfg = taozhi_config.load_config()
     external_allowed = is_external_llm_allowed(job, superuser=False)
+    already_rewritten = bool(entry_plan is not None and entry_plan.mode == "llm")
+    should_call_planner = (
+        needs_multi_hop
+        if already_rewritten
+        else _needs_llm_plan(base_query, entities, needs_multi_hop)
+    )
 
-    if (
-        settings.has_llm
-        and external_allowed
-        and _needs_llm_plan(question, entities, needs_multi_hop)
-    ):
+    if settings.has_llm and external_allowed and should_call_planner:
         tasks = get_rag_ports().tasks
         data = get_rag_ports().data
         prior_text = ""
@@ -212,13 +246,37 @@ def plan_query(state: State) -> dict:
                     if len(sub_queries) == 1 and len(default_sub_queries) > 1:
                         sub_queries = [sub_queries[0], *default_sub_queries[1:]][:3]
                     if sub_queries:
+                        rewritten = parsed["standalone_query"].strip() or base_query
+                        refreshed_entities = list(
+                            merge_unique_strings(entities, extract_entities(rewritten), limit=8)
+                        )
+                        refreshed_titles = list(
+                            merge_unique_strings(
+                                explicit_titles, extract_explicit_titles(rewritten), limit=5
+                            )
+                        )
+                        refreshed_filters = extract_metadata_filters(rewritten)
                         plan.update(
-                            standalone_query=parsed["standalone_query"].strip() or question,
+                            standalone_query=rewritten,
                             sub_queries=sub_queries,
                             query_type=parsed["query_type"],
                             needs_multi_hop=bool(parsed["needs_multi_hop"] or len(sub_queries) > 1),
+                            entities=refreshed_entities,
+                            explicit_titles=refreshed_titles,
+                            filters={
+                                "include_expired": bool(
+                                    merged_filters.get("include_expired")
+                                    or refreshed_filters.get("include_expired", False)
+                                ),
+                                "channel": str(
+                                    refreshed_filters.get("channel")
+                                    or merged_filters.get("channel")
+                                    or ""
+                                ),
+                            },
+                            finance_only=_is_finance_only(rewritten),
                             planner_mode="llm",
-                            used_prior_context=bool(prior_text),
+                            used_prior_context=bool(prior_text or plan["used_prior_context"]),
                         )
                 except Exception as exc:
                     outcome = "failed"

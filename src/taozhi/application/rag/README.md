@@ -5,8 +5,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 标识企业知识库问答工作流应用包 |
-| `execution.py` | RAG 问答总入口 `execute_rag_question`，负责权限隔离语义缓存、`single-flight` 合并、经 `MemorySystem` 沉淀会话摘要与发布复核 |
-| `planner.py` | 查询规划节点 `plan_query`，承担指代消解、复合/多跳与规则图表子查询拆解（快路径 0 LLM / 复杂路径轻量规划）与《书名号》标题识别 |
+| `execution.py` | RAG 问答总入口 `execute_rag_question`，负责消费 `EntryPlan`（以 `standalone_query` 查写权限隔离语义缓存）、`single-flight` 合并、经 `MemorySystem` 沉淀会话摘要与发布复核 |
+| `planner.py` | 查询规划节点 `plan_query`，消费 `EntryPlan` 并在改写后刷新实体/《书名号》标题/过滤条件，仅按需拆解多跳与规则图表子查询（快路径 0 LLM / 复杂路径轻量规划） |
 | `phases.py` | 定义 v4 四节点 `RagNode`、阶段 `RagPhase` 及合法状态转移规则 |
 | `prompts.py` | 定义 RAG v7 运行期电商特定角色 Prompt 模板（`rag.query.plan`、`rag.hyde`、`rag.answer.grounded`、`rag.answer.repair`、`rag.general.fallback`） |
 | `query_expansion.py` | 按外发许可与预算生成 HyDE 检索向量（`build_hyde_vector`、`HydePassage`） |
