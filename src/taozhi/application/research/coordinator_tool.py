@@ -156,7 +156,7 @@ def coordinator_tool_node(state: AutonomousAgentState) -> dict[str, Any]:
             else f"{tool_name} 状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
         )
         execution = ledger.record_outcome(outcome, arguments, summary=summary)
-        if outcome.status in ("error", "timeout", "cancelled"):
+        if outcome.status in ("error", "timeout", "unknown", "cancelled"):
             ledger.note_gap(
                 f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}"
             )

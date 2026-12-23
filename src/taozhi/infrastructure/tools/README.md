@@ -13,7 +13,7 @@
 | `egress.py` | 实现 `PinnedTransport` 与 `safe_http_get`，逐跳校验公网 IP 并固定连接 |
 | `exchange_rate.py` | ISO 4217 实时汇率查询工具（`get_exchange_rate`），含多源降级与有界缓存（已清理无调用缓存重置函数） |
 | `offer_1688.py` | 1688 商品详情页阶梯报价与 MOQ 解析底层实现（供 `product_detail.py` 调用） |
-| `outcome.py` | 提供受控工具结构化执行、取消感知、超时收紧与 `ToolOutcome` 归一化 |
+| `outcome.py` | 提供按工具副作用分流的受控执行器（只读/带幂等键可重试，无幂等键写超时只执行一次并标 `unknown`）、取消感知、超时收紧与 `ToolOutcome` 归一化 |
 | `product_detail.py` | 统一 Amazon 与 1688 单品详情页结构化提取工具（`fetch_product_detail`） |
 | `search_1688.py` | 1688 源头工厂货源探查工具，支持网关与本地采集多通道降级 |
 | `search_amazon.py` | Amazon 全球站跨境商品搜索与结构化提取工具 |

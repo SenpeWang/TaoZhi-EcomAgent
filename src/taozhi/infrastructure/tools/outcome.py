@@ -301,38 +301,19 @@ def _is_heavy_tool(tool_name: str) -> bool:
         return tool_name in _HEAVY_TOOLS
 
 
-def execute_tool_with_outcome(
+def _run_single_attempt(
     tool_name: str,
     fn: Callable[..., Any],
     kwargs: dict[str, Any],
     *,
-    remaining_seconds: float | None = None,
-    cancel_event: threading.Event | None = None,
-    preview_chars: int = 3200,
+    remaining_seconds: float | None,
+    cancel_event: threading.Event | None,
+    preview_chars: int,
+    read_only: bool,
+    idempotency_key: str,
+    attempt: int,
 ) -> ToolOutcome:
-    """在统一超时预算与取消事件受控下运行工具并返回客观 ToolOutcome。"""
-    if cancel_event is not None and cancel_event.is_set():
-        return ToolOutcome(
-            tool_name=tool_name,
-            status="cancelled",
-            dispatched=False,
-            error_reason="任务已被取消，跳过工具执行",
-            error_code="tool.cancelled",
-            error_category="cancelled",
-            retryable=False,
-        )
-
-    if remaining_seconds is not None and remaining_seconds <= 0:
-        return ToolOutcome(
-            tool_name=tool_name,
-            status="timeout",
-            dispatched=False,
-            error_reason="全局剩余时间预算耗尽，跳过工具执行",
-            error_code="tool.timeout",
-            error_category="timeout",
-            retryable=False,
-        )
-
+    """执行单次受控工具调用并按副作用语义归一化回执。"""
     call_kwargs = clamp_timeout_args(
         kwargs, remaining_seconds=remaining_seconds, inject_timeout=_accepts_timeout(fn)
     )
@@ -388,6 +369,8 @@ def execute_tool_with_outcome(
             error_code="tool.cancelled",
             error_category="cancelled",
             retryable=False,
+            attempts=attempt,
+            idempotency_key=idempotency_key,
         )
     except (
         TimeoutError,
@@ -395,6 +378,20 @@ def execute_tool_with_outcome(
         subprocess.TimeoutExpired,
         httpx.TimeoutException,
     ) as exc:
+        if not read_only and dispatched:
+            can_retry_write = bool(idempotency_key)
+            return ToolOutcome(
+                tool_name=tool_name,
+                status="unknown",
+                dispatched=True,
+                elapsed=round(time.perf_counter() - t0, 2),
+                error_reason=f"写操作超时（未收到回执，服务端可能已生效）: {exc}",
+                error_code="tool.write_timeout_unknown",
+                error_category="unknown",
+                retryable=can_retry_write,
+                attempts=attempt,
+                idempotency_key=idempotency_key,
+            )
         return ToolOutcome(
             tool_name=tool_name,
             status="timeout",
@@ -403,14 +400,17 @@ def execute_tool_with_outcome(
             error_reason=f"工具执行超时: {exc}",
             error_code="tool.timeout",
             error_category="timeout",
-            retryable=True,
+            retryable=read_only or bool(idempotency_key),
+            attempts=attempt,
+            idempotency_key=idempotency_key,
         )
     except Exception as exc:
         code = str(getattr(exc, "code", "") or getattr(exc, "error_code", "") or "tool.error")
         category = str(
             getattr(exc, "category", "") or getattr(exc, "error_category", "") or "internal"
         )
-        retryable = bool(getattr(exc, "retryable", False))
+        raw_retryable = bool(getattr(exc, "retryable", False))
+        retryable = raw_retryable and (read_only or bool(idempotency_key))
         return ToolOutcome(
             tool_name=tool_name,
             status="error",
@@ -420,6 +420,8 @@ def execute_tool_with_outcome(
             error_code=code,
             error_category=category,
             retryable=retryable,
+            attempts=attempt,
+            idempotency_key=idempotency_key,
         )
 
     elapsed = round(time.perf_counter() - t0, 2)
@@ -433,6 +435,113 @@ def execute_tool_with_outcome(
             error_code="tool.cancelled",
             error_category="cancelled",
             retryable=False,
+            attempts=attempt,
+            idempotency_key=idempotency_key,
         )
 
-    return normalize_tool_result(tool_name, raw, elapsed, preview_chars=preview_chars)
+    outcome = normalize_tool_result(tool_name, raw, elapsed, preview_chars=preview_chars)
+    if attempt == 1 and not idempotency_key:
+        return outcome
+    return ToolOutcome(
+        tool_name=outcome.tool_name,
+        status=outcome.status,
+        dispatched=outcome.dispatched,
+        items=outcome.items,
+        text_preview=outcome.text_preview,
+        data_count=outcome.data_count,
+        elapsed=outcome.elapsed,
+        error_reason=outcome.error_reason,
+        error_code=outcome.error_code,
+        error_category=outcome.error_category,
+        retryable=outcome.retryable,
+        channel_used=outcome.channel_used,
+        truncated=outcome.truncated,
+        artifact_path=outcome.artifact_path,
+        cache_hit=outcome.cache_hit,
+        attempts=attempt,
+        idempotency_key=idempotency_key,
+    )
+
+
+def execute_tool_with_outcome(
+    tool_name: str,
+    fn: Callable[..., Any],
+    kwargs: dict[str, Any],
+    *,
+    remaining_seconds: float | None = None,
+    cancel_event: threading.Event | None = None,
+    preview_chars: int = 3200,
+    read_only: bool = True,
+    max_retries: int = 0,
+    idempotency_key: str = "",
+) -> ToolOutcome:
+    """按工具副作用登记策略执行受控调用：只读或带稳定业务幂等键可重试，无幂等键写操作只执行一次并标 unknown。"""
+    if cancel_event is not None and cancel_event.is_set():
+        return ToolOutcome(
+            tool_name=tool_name,
+            status="cancelled",
+            dispatched=False,
+            error_reason="任务已被取消，跳过工具执行",
+            error_code="tool.cancelled",
+            error_category="cancelled",
+            retryable=False,
+            attempts=0,
+            idempotency_key=idempotency_key,
+        )
+
+    if remaining_seconds is not None and remaining_seconds <= 0:
+        return ToolOutcome(
+            tool_name=tool_name,
+            status="timeout",
+            dispatched=False,
+            error_reason="全局剩余时间预算耗尽，跳过工具执行",
+            error_code="tool.timeout",
+            error_category="timeout",
+            retryable=False,
+            attempts=0,
+            idempotency_key=idempotency_key,
+        )
+
+    effective_retries = max(0, int(max_retries)) if (read_only or bool(idempotency_key)) else 0
+    started_at = time.monotonic()
+    last_outcome: ToolOutcome | None = None
+
+    for attempt in range(1, effective_retries + 2):
+        if cancel_event is not None and cancel_event.is_set():
+            break
+        attempt_remaining = remaining_seconds
+        if remaining_seconds is not None:
+            attempt_remaining = remaining_seconds - (time.monotonic() - started_at)
+            if attempt_remaining <= 0:
+                break
+        last_outcome = _run_single_attempt(
+            tool_name,
+            fn,
+            kwargs,
+            remaining_seconds=attempt_remaining,
+            cancel_event=cancel_event,
+            preview_chars=preview_chars,
+            read_only=read_only,
+            idempotency_key=idempotency_key,
+            attempt=attempt,
+        )
+        if last_outcome.status in ("ok", "empty", "cancelled"):
+            return last_outcome
+        if not last_outcome.retryable:
+            return last_outcome
+
+    assert last_outcome is not None
+    if last_outcome.status == "unknown":
+        return ToolOutcome(
+            tool_name=last_outcome.tool_name,
+            status="unknown",
+            dispatched=last_outcome.dispatched,
+            elapsed=round(time.monotonic() - started_at, 2),
+            error_reason=last_outcome.error_reason,
+            error_code=last_outcome.error_code,
+            error_category=last_outcome.error_category,
+            retryable=False,
+            attempts=last_outcome.attempts,
+            idempotency_key=idempotency_key,
+        )
+    return last_outcome

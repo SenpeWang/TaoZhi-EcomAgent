@@ -133,6 +133,8 @@ def summarize_outcome(outcome: ToolOutcome) -> str:
     Returns:
         供进度信标与审计记录复用的单行摘要。
     """
+    if outcome.status == "unknown":
+        return f"状态=unknown: {outcome.error_reason or '写操作超时，服务端状态未知（可能已生效）'}"
     if outcome.status != "ok":
         return f"状态={outcome.status}: {outcome.error_reason or '无匹配数据'}"
     return f"提取 {outcome.data_count} 条结果 (耗时 {outcome.elapsed}s)"
@@ -152,8 +154,8 @@ class ToolExecution:
 
     @property
     def failed(self) -> bool:
-        """是否属于失败类状态。"""
-        return self.status in ("error", "timeout", "cancelled")
+        """是否属于失败或结果未知类状态。"""
+        return self.status in ("error", "timeout", "unknown", "cancelled")
 
     @property
     def succeeded(self) -> bool:

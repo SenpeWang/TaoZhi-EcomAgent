@@ -140,7 +140,7 @@ class _QuickAnswerRun:
             )
             self.ledger.record_outcome(outcome, arguments)
             self._collect_channel(tool_name, outcome)
-            if outcome.status in ("error", "timeout", "cancelled"):
+            if outcome.status in ("error", "timeout", "unknown", "cancelled"):
                 self.ledger.note_gap(
                     f"{tool_name}({outcome.status}): {outcome.error_reason or '无匹配数据'}"
                 )

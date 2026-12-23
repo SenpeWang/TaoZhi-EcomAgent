@@ -5,4 +5,4 @@
 | 文件 | 职责 |
 | --- | --- |
 | `__init__.py` | 标识 Agent 领域契约包（无透传 `re-export`，调用方直接导入 `contracts.py`） |
-| `contracts.py` | 定义 `WorkspaceMode`、`ArtifactMetadata`、`AgentStop`、`AgentTool`、`AgentEvent`、`AgentResult`、`ToolExecution` 与回调类型 |
+| `contracts.py` | 定义 `WorkspaceMode`、`ArtifactMetadata`、`AgentStop`、`AgentTool`、`AgentEvent`、`AgentResult`、`ToolExecution`（含 `unknown` 非成功判定）与回调类型 |

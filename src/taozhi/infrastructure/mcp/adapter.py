@@ -12,6 +12,7 @@ from opentelemetry.trace import StatusCode
 
 from taozhi.domain.text_guard import sanitize_tool_preview
 from taozhi.domain.tool_context import current_mission_tool_cache, current_tool_principal
+from taozhi.domain.tool_result import build_business_idempotency_key
 from taozhi.infrastructure.observability.diagnostics import EVENT_NAME
 from taozhi.infrastructure.observability.tracing import node_span, record_diagnostic
 from taozhi.infrastructure.tools.outcome import (
@@ -137,6 +138,22 @@ class McpClientAdapter:
         )
 
         reg = get_registered_tool(tool_name)
+        read_only = bool(reg.read_only) if reg is not None else False
+        idempotency_key_param = str(reg.idempotency_key_param or "") if reg is not None else ""
+        max_retries = int(reg.max_retries) if reg is not None else 0
+        idempotency_key = ""
+        if not read_only and idempotency_key_param:
+            principal = current_tool_principal()
+            tenant_id = getattr(principal, "tenant_id", "") if principal is not None else ""
+            user_id = getattr(principal, "id", "") if principal is not None else ""
+            existing_key = str(call_args.get(idempotency_key_param) or "").strip()
+            idempotency_key = existing_key or build_business_idempotency_key(
+                tenant_id=tenant_id,
+                scope_id=user_id,
+                tool_name=tool_name,
+                business_args=call_args,
+            )
+            call_args = {**call_args, idempotency_key_param: idempotency_key}
         cache = current_mission_tool_cache()
         cache_key = ""
         owns_inflight = False
@@ -198,6 +215,9 @@ class McpClientAdapter:
                     remaining_seconds=remaining_seconds,
                     cancel_event=cancel_event,
                     preview_chars=preview_chars,
+                    read_only=read_only,
+                    max_retries=max_retries,
+                    idempotency_key=idempotency_key,
                 )
                 injection_detected = False
                 if (
@@ -237,7 +257,10 @@ class McpClientAdapter:
                     if outcome.error_category:
                         span.set_attribute("tool.error_category", outcome.error_category)
                     span.set_attribute("tool.retryable", outcome.retryable)
-                    if outcome.status in ("error", "timeout", "cancelled"):
+                    span.set_attribute("tool.attempts", outcome.attempts)
+                    if outcome.idempotency_key:
+                        span.set_attribute("tool.idempotency_key", outcome.idempotency_key)
+                    if outcome.status in ("error", "timeout", "unknown", "cancelled"):
                         if not any(
                             e.name == EVENT_NAME and e.attributes.get("outcome") == "failed"
                             for e in span.events

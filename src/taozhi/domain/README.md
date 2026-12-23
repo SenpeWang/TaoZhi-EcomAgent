@@ -34,7 +34,7 @@
 | `roles.py` | 统一角色层级比较与系统管理员判定（`derive_role_level`、`is_system_admin`） |
 | `telemetry.py` | 可配置遥测代理模块，解耦应用层与 `observability` 具体实现 |
 | `text_guard.py` | 提示注入检测与非法控制字符清洗（`sanitize`、`detect_injection`） |
-| `tool_result.py` | 跨层共享的工具执行回执值对象 `ToolOutcome` |
+| `tool_result.py` | 跨层共享的工具执行回执值对象 `ToolOutcome`（含 `unknown` 终态、`attempts`、`idempotency_key`）与确定性业务幂等键生成 `build_business_idempotency_key` |
 | `trace_activity.py` | 将 Agent 业务操作映射为 OpenInference 活动分类（`activity_category`） |
 | `trace_diagnostic.py` | 定义封闭的执行诊断故障码分类与中文说明目录 `CATALOG` |
 | `url_guard.py` | 公网 URL 与 SSRF 安全边界校验纯规则（`validate_public_http_url`、`resolve_public_http_target`） |

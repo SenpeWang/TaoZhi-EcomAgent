@@ -491,6 +491,8 @@ class RegisteredTool:
     idempotent: bool = True
     open_world: bool = False
     cache_ttl_seconds: int = 0
+    max_retries: int = 1
+    idempotency_key_param: str = ""
 
     def input_schema(self) -> dict[str, Any]:
         """生成标准入参 JSON Schema。"""
