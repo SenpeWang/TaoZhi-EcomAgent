@@ -491,7 +491,7 @@ class RegisteredTool:
     idempotent: bool = True
     open_world: bool = False
     cache_ttl_seconds: int = 0
-    max_retries: int = 1
+    max_retries: int = 0
     idempotency_key_param: str = ""
 
     def input_schema(self) -> dict[str, Any]:
