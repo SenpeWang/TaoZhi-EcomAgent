@@ -47,7 +47,14 @@ def _get_pool(dsn: str, *, autocommit: bool = False, dict_rows: bool = True) -> 
     with _POOL_LOCK:
         pool = _POOLS.get(key)
         if pool is None or pool.closed:
-            kwargs: dict[str, Any] = {"connect_timeout": 8}
+            kwargs: dict[str, Any] = {
+                "connect_timeout": 8,
+                "keepalives": 1,
+                "keepalives_idle": 30,
+                "keepalives_interval": 10,
+                "keepalives_count": 3,
+                "options": "-c lock_timeout=5000 -c idle_in_transaction_session_timeout=30000",
+            }
             if dict_rows:
                 kwargs["row_factory"] = dict_row
             if autocommit:
