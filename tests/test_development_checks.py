@@ -12,7 +12,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-from scripts.check_comments import frontend_missing_jsdoc, python_missing_docstrings
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "scripts"))
@@ -127,67 +126,6 @@ def test_frontend_source_has_no_non_docstring_comments():
         source = (PROJECT / name).read_text(encoding="utf-8")
         violations.extend(_frontend_comment_violations(name, source))
     assert not violations, "前端源码说明请使用 JSDoc：" + "、".join(violations)
-
-
-def test_python_modules_have_docstrings():
-    """所有 tracked Python 模块（除 data/）必须有模块级 docstring。"""
-    tracked = (
-        subprocess.check_output(
-            ["git", "ls-files", "-z", "*.py"],
-            cwd=PROJECT,
-        )
-        .decode()
-        .split("\0")
-    )
-    missing = []
-    for name in tracked:
-        if not name or name.startswith("data/") or not (PROJECT / name).is_file():
-            continue
-        source = (PROJECT / name).read_text(encoding="utf-8")
-        if python_missing_docstrings(name, source, include_members=False):
-            missing.append(name)
-    assert not missing, "Python 模块缺少 docstring：" + "、".join(missing)
-
-
-def test_python_class_and_function_docstrings():
-    """Python 类与函数必须写 docstring，禁止以行内注释代替说明。"""
-    tracked = (
-        subprocess.check_output(
-            ["git", "ls-files", "-z", "*.py"],
-            cwd=PROJECT,
-        )
-        .decode()
-        .split("\0")
-    )
-    missing = []
-    for name in tracked:
-        if not name or name.startswith("data/") or not (PROJECT / name).is_file():
-            continue
-        source = (PROJECT / name).read_text(encoding="utf-8")
-        for violation in python_missing_docstrings(name, source, include_module=False):
-            missing.append(f"{violation.file}:{violation.line}:{violation.detail}")
-    assert not missing, "Python 类/函数缺少 docstring：" + "、".join(missing[:20])
-
-
-def test_frontend_exports_have_jsdoc():
-    """前端导出的 interface/type/function/const 必须有 JSDoc 说明。"""
-    tracked = (
-        subprocess.check_output(
-            ["git", "ls-files", "-z", "--", "web/src", "web/*.ts", "web/*.js", "web/*.cjs"],
-            cwd=PROJECT,
-        )
-        .decode()
-        .split("\0")
-    )
-    suffixes = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue")
-    missing = []
-    for name in tracked:
-        if not name or not name.endswith(suffixes) or not (PROJECT / name).is_file():
-            continue
-        source = (PROJECT / name).read_text(encoding="utf-8")
-        for violation in frontend_missing_jsdoc(name, source):
-            missing.append(f"{violation.file}:{violation.line}:{violation.detail}")
-    assert not missing, "前端导出缺少 JSDoc：" + "、".join(missing[:20])
 
 
 @pytest.fixture
@@ -371,13 +309,12 @@ def test_component_filename_and_declaration(workspace):
     [
         "// 普通注释\nexport const label = '授权'\n",
         "/* 普通注释 */\nexport const label = '授权'\n",
-        "export function authorizeDocument() { return true }\n",
         "/** Validate permission. */\nexport function authorizeDocument() { return true }\n",
         "/** 校验权限。 */\nexport function wrong_name() { return true }\n",
     ],
 )
 def test_key_comment_and_function_naming(workspace, source):
-    """验证前端普通注释与未加 JSDoc 的非规范函数名会被 ESLint 拦截。
+    """验证前端普通注释、不合规 JSDoc 与非规范函数名会被 ESLint 拦截。
 
     Args:
         workspace: 独立的合成 Git 仓库与门禁工具工作区夹具。
@@ -387,6 +324,15 @@ def test_key_comment_and_function_naming(workspace, source):
     (root / "web/src/permission.ts").write_text(source)
     with pytest.raises(RuntimeError, match="eslint"):
         development.frontend(root / "web")
+
+
+def test_function_without_jsdoc_is_allowed(workspace):
+    """验证前端函数不写 JSDoc 时可通过 ESLint 检查。"""
+    root, _ = workspace
+    (root / "web/src/permission.ts").write_text(
+        "export function authorizeDocument() {\n  return true\n}\n"
+    )
+    development.frontend(root / "web")
 
 
 def test_template_comment_and_unescaped_html_are_rejected(workspace):

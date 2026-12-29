@@ -17,7 +17,7 @@ ESLint Flat Config 组合 JavaScript、Vue 3 与 TypeScript 推荐规则，eslin
 
 自建 Vue 组件文件名和声明使用 PascalCase，根组件允许 App.vue。函数和变量使用 camelCase，类型使用 PascalCase；业务常量使用 UPPER_SNAKE_CASE。接口字段保留服务端契约，不强制将 JSON 字段重命名。Python 使用 snake_case、PascalCase、类型注解和显式导入，不对现有后端做全量格式重排。
 
-具名业务函数和导出函数必须有中文 JSDoc；有输入、返回值或异常时解释含义。会话、CSRF、API、权限、文档、任务与审核必须说明拒绝路径及边界，不写照抄代码的注释。Python 关键业务用中文 docstring 和类型注解。禁止使用 any 隐去不确定响应、全局关闭 lint 规则或忽略权限失败；网络数据先以 unknown 接收并在边界校验，再进入接口类型。
+源码说明只允许使用中文 JSDoc（前端）或 docstring（Python），不强制为每个模块、类、函数或导出书写；若书写 JSDoc，需解释描述、参数与返回值含义。会话、CSRF、API、权限、文档、任务与审核涉及关键说明时需写清拒绝路径及边界，不写照抄代码的注释。禁止使用 any 隐去不确定响应、全局关闭 lint 规则或忽略权限失败；网络数据先以 unknown 接收并在边界校验，再进入接口类型。
 
 ~~~bash
 make lint-web               # ESLint、组件文件名和格式检查

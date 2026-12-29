@@ -7,7 +7,7 @@
 - 首次使用或结构变更后先执行 `make migrate-test` 迁移测试库；集成测试会清空该库的租户与业务数据；
 - 用例自行构造事实，不读取 `data/` 下的企业资料（`conftest.py` 保留 `reset_and_seed_test_db` 通用入口，已移除未使用的 `seed_test_database_fixture`）；
 - `slow` 标记用例默认排除，由 `-m 'not slow'` 控制；
-- 分层与仓库守卫分别由 `test_layering.py`（含已删除层与退役运行时符号回流拦截）、`test_repository_guard.py`、`test_rag_legacy_removed.py`、`test_comment_policy.py`（注释、Python docstring 与前端导出 JSDoc 统一检查）、`test_development_checks.py` 与 `test_docs_checks.py`（公开文档链接、路径、发布文档结构索引与零豁免变更同步门禁）约束；
+- 分层与仓库守卫分别由 `test_layering.py`（含已删除层与退役运行时符号回流拦截）、`test_repository_guard.py`、`test_rag_legacy_removed.py`、`test_comment_policy.py`（禁止非 docstring/JSDoc 注释，允许可选 docstring/JSDoc）、`test_development_checks.py` 与 `test_docs_checks.py`（公开文档链接、路径、发布文档结构索引与零豁免变更同步门禁）约束；
 - `test_env_contracts.py` 与 `test_test_environment.py` 约束环境模板覆盖、业务代码禁止散落 `os.getenv`/`os.environ` 读取、测试环境免密、解析路径正确，以及远端工作流不得自行声明测试变量；
 - `test_ports_contracts.py` 约束领域端口（含 `AgentRuntime`、`ModelRuntime.resolve_endpoint`、`MemorySystem` 大类门面、RAG 与 Agent 调研可插拔策略协议）同时接受正式适配器与替身桩；
 - `test_tool_side_effect_policy.py` 校验工具副作用治理策略（只读超时重试、无幂等键写操作严格单次执行并标 `unknown`、带稳定业务幂等键同键重试与确定性键生成）；

@@ -57,8 +57,8 @@ def test_checker_allows_docstrings_and_executable_shebang(tmp_path):
     assert violations(tmp_path) == []
 
 
-def test_checker_flags_missing_python_docstrings_and_frontend_jsdoc(tmp_path):
-    """检查器必须捕获缺失的 Python 模块/类/函数 docstring 及前端导出 JSDoc。"""
+def test_checker_allows_missing_python_docstrings_and_frontend_jsdoc(tmp_path):
+    """允许 Python 模块/类/函数与前端导出不写 docstring 或 JSDoc。"""
     (tmp_path / "missing_mod.py").write_text(
         "class Item:\n"
         "    def __init__(self) -> None:\n"
@@ -73,10 +73,4 @@ def test_checker_flags_missing_python_docstrings_and_frontend_jsdoc(tmp_path):
         "export function fetchItems() { return [] }\n", encoding="utf-8"
     )
     _init_repo(tmp_path)
-    found = violations(tmp_path)
-    details = [item.render() for item in found]
-    assert any("missing_mod.py:1: Python 模块缺少 docstring" == d for d in details)
-    assert any("missing_mod.py:1: Python 类缺少 docstring: Item" == d for d in details)
-    assert any("missing_mod.py:5: Python 函数缺少 docstring: compute" == d for d in details)
-    assert not any("__init__" in d for d in details)
-    assert any("web/src/api.ts:1: 前端导出缺少 JSDoc: fetchItems" == d for d in details)
+    assert violations(tmp_path) == []
