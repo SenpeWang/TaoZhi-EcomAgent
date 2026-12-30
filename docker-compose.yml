@@ -23,8 +23,8 @@ x-app-common: &app-common
     ECOM_PARSER_SERVICE_URL: http://127.0.0.1:18560
     ECOM_WORKER_CONCURRENCY: ${ECOM_WORKER_CONCURRENCY:-8}
     ECOM_RUNTIME_DIR: /app/data/runtime
-    HTTP_PROXY: ${DOCKER_HTTP_PROXY:-http://127.0.0.1:7890}
-    HTTPS_PROXY: ${DOCKER_HTTPS_PROXY:-http://127.0.0.1:7890}
+    HTTP_PROXY: ${DOCKER_HTTP_PROXY:-}
+    HTTPS_PROXY: ${DOCKER_HTTPS_PROXY:-}
     NO_PROXY: localhost,127.0.0.1
   network_mode: host
   init: true
