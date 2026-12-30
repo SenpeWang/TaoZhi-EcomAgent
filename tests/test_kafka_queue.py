@@ -101,3 +101,111 @@ def test_outbox_requires_broker_ack_before_deletion(monkeypatch):
     producer.send.side_effect = [confirmed, confirmed]
     assert publish_pending(producer) == 2
     connection.execute.assert_called_once()
+
+
+def test_outbox_releases_db_connection_before_kafka_send(monkeypatch):
+    """发送 Kafka 消息与 flush 期间不得持有数据库连接或行锁。"""
+    from contextlib import contextmanager
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from taozhi.infrastructure import task_queue
+
+    events: list[str] = []
+    connection = Mock()
+
+    @contextmanager
+    def _tracked_conn():
+        events.append("enter")
+        try:
+            yield connection
+        finally:
+            events.append("exit")
+
+    producer = Mock()
+    confirmed = Mock()
+
+    def _send(*_args, **_kwargs):
+        events.append("send")
+        return confirmed
+
+    producer.send.side_effect = _send
+    producer.flush.side_effect = lambda timeout=None: events.append("flush")
+    monkeypatch.setattr(task_queue, "load_config", lambda: SimpleNamespace(kafka_topic="tasks"))
+    monkeypatch.setattr(task_queue, "database_connection", _tracked_conn)
+    monkeypatch.setattr(task_queue, "fetch_all", lambda *_: [{"id": 1, "job_id": "j1"}])
+
+    assert publish_pending(producer) == 1
+    assert events == ["enter", "exit", "send", "flush", "enter", "exit"]
+
+
+@pytest.mark.parametrize("requeue_expired", [False, True])
+def test_reclaim_stale_jobs_handles_review_watchdog_and_requeue(
+    monkeypatch, requeue_expired: bool
+) -> None:
+    """reclaim_stale_jobs 始终清理过期审核与不可恢复任务，仅在开启时重入队过期任务。"""
+    from types import SimpleNamespace
+
+    from taozhi.infrastructure.persistence import job_repo
+
+    calls: list[str] = []
+    executed: list[tuple[str, tuple]] = []
+
+    class _FakeConn:
+        def execute(self, sql, params=()):
+            executed.append((sql, params))
+
+    monkeypatch.setattr(
+        job_repo, "load_config", lambda: SimpleNamespace(max_attempts=3, lease_seconds=60)
+    )
+    monkeypatch.setattr(job_repo, "expire_stale_reviews", lambda _c: calls.append("reviews") or 0)
+    monkeypatch.setattr(
+        job_repo,
+        "_expire_unrecoverable_jobs",
+        lambda _c, max_attempts: calls.append(f"expire:{max_attempts}"),
+    )
+    monkeypatch.setattr(
+        job_repo,
+        "fetch_all",
+        lambda *_args: [
+            {
+                "tenant_id": "t1",
+                "id": "j_stale",
+                "run_version": 2,
+                "stage": "执行租约到期，已重新入队",
+                "progress": 0,
+                "state": "queued",
+            }
+        ],
+    )
+
+    requeued = job_repo.reclaim_stale_jobs(conn=_FakeConn(), requeue_expired=requeue_expired)
+    assert calls == ["reviews", "expire:3"]
+    if requeue_expired:
+        assert requeued == 1
+        assert any("INSERT INTO task_events" in sql for sql, _ in executed)
+        assert any("INSERT INTO task_outbox" in sql for sql, _ in executed)
+    else:
+        assert requeued == 0
+        assert executed == []
+
+
+def test_worker_sweep_reclaims_and_requeues_stale_jobs(monkeypatch) -> None:
+    """Kafka 消费空窗 sweep 必须调用 reclaim_stale_jobs(requeue_expired=True)。"""
+    from types import SimpleNamespace
+
+    from taozhi.interface import worker as worker_mod
+
+    captured: list[bool] = []
+    runtime = SimpleNamespace(
+        reclaim_stale_jobs=lambda *, requeue_expired=False: captured.append(requeue_expired) or 0
+    )
+    monkeypatch.setattr(worker_mod, "heartbeat", lambda: None)
+    monkeypatch.setattr(worker_mod, "get_worker_runtime", lambda: runtime)
+    monkeypatch.setattr(worker_mod, "_reconcile_es_outbox", lambda: None)
+    monkeypatch.setattr(worker_mod, "get_research_store", lambda: object())
+    monkeypatch.setattr(
+        worker_mod.research_host_service, "dispatch_pending_runs", lambda _store: None
+    )
+    worker_mod.sweep()
+    assert captured == [True]

@@ -164,9 +164,9 @@ def _reconcile_es_outbox() -> None:
 
 
 def sweep() -> None:
-    """Kafka 消费空窗对账回调：续报心跳、超时复核、ES Outbox 补偿与调研对账。"""
+    """Kafka 消费空窗对账回调：续报心跳、租约过期回收重入队、ES Outbox 补偿与调研对账。"""
     heartbeat()
-    get_worker_runtime().expire_stale_reviews()
+    get_worker_runtime().reclaim_stale_jobs(requeue_expired=True)
     try:
         _reconcile_es_outbox()
     except Exception as exc:

@@ -9,4 +9,4 @@
 | `guard_context.py` | 提供 `use_guard_store` 与 `current_guard_store`，在 Worker 与工作流节点间传递守卫上下文 |
 | `pagination.py` | 提供工作台时间顺序列表游标解析函数 `decode_time_cursor` |
 | `task_guard.py` | 实现任务执行守卫（`authorized_running_task`、`validate_task_execution`）、Token 用量聚合与 `traced_node` 埋点包装 |
-| `worker_runtime.py` | 定义 `WorkerRuntime` 最小运行期接口及其全局装配访问入口 |
+| `worker_runtime.py` | 定义 `WorkerRuntime` 最小运行期接口（含 `reclaim_stale_jobs`）及其全局装配访问入口 |

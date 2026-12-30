@@ -20,8 +20,8 @@ class WorkerRuntime(Protocol):
     def claim_next_job(self, worker_id: str) -> dict | None:
         """认领下一条任务。"""
 
-    def expire_stale_reviews(self) -> None:
-        """清理过期审批。"""
+    def reclaim_stale_jobs(self, *, requeue_expired: bool = False) -> int:
+        """清理过期审核与不可恢复任务，可选将租约过期任务重新入队。"""
 
     def setup_tracing(self) -> None:
         """初始化追踪。"""

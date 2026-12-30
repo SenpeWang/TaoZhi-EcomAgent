@@ -66,7 +66,7 @@ def ensure_topic() -> None:
 
 
 def publish_pending(producer: Any = None) -> int:
-    """将 Outbox 待发任务投递到 Kafka 并在同事务内清理已发送行。
+    """分阶段投递 Outbox 待发任务，不在 Kafka 网络 I/O 期间占用数据库连接或行锁。
 
     Args:
         producer: 可复用的 KafkaProducer 实例；未传入时按单次调用临时创建并在结束后关闭。
@@ -76,37 +76,36 @@ def publish_pending(producer: Any = None) -> int:
     """
     cfg = load_config()
     with database_connection() as c:
-        rows = fetch_all(
-            c, "SELECT id,job_id FROM task_outbox ORDER BY id LIMIT 200 FOR UPDATE SKIP LOCKED"
-        )
-        if not rows:
-            return 0
-        owns_producer = producer is None
-        client = producer
-        if client is None:
-            from kafka import KafkaProducer
+        rows = fetch_all(c, "SELECT id,job_id FROM task_outbox ORDER BY id LIMIT 200")
+    if not rows:
+        return 0
+    owns_producer = producer is None
+    client = producer
+    if client is None:
+        from kafka import KafkaProducer
 
-            client = KafkaProducer(
-                bootstrap_servers=cfg.kafka_brokers.split(","), acks="all", retries=5
+        client = KafkaProducer(
+            bootstrap_servers=cfg.kafka_brokers.split(","), acks="all", retries=5
+        )
+    try:
+        deliveries = [
+            client.send(
+                cfg.kafka_topic,
+                value=json.dumps({"job_id": row["job_id"]}).encode(),
+                key=row["job_id"].encode(),
             )
-        try:
-            deliveries = [
-                client.send(
-                    cfg.kafka_topic,
-                    value=json.dumps({"job_id": row["job_id"]}).encode(),
-                    key=row["job_id"].encode(),
-                )
-                for row in rows
-            ]
-            client.flush(timeout=10)
-            for delivery in deliveries:
-                delivery.get(timeout=0)
-        finally:
-            if owns_producer:
-                try:
-                    client.close(timeout=5)
-                except Exception as exc:
-                    _LOG.debug("关闭临时 KafkaProducer 异常: %s", exc)
+            for row in rows
+        ]
+        client.flush(timeout=10)
+        for delivery in deliveries:
+            delivery.get(timeout=0)
+    finally:
+        if owns_producer:
+            try:
+                client.close(timeout=5)
+            except Exception as exc:
+                _LOG.debug("关闭临时 KafkaProducer 异常: %s", exc)
+    with database_connection() as c:
         c.execute("DELETE FROM task_outbox WHERE id = ANY(%s)", ([r["id"] for r in rows],))
     return len(rows)
 

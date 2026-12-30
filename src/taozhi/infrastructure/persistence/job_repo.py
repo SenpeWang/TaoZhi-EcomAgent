@@ -442,23 +442,73 @@ def _claim_locked_job(conn: Any, job_id: str, worker_id: str, lease_seconds: int
     return job
 
 
+def _expire_unrecoverable_jobs(conn: Any, max_attempts: int) -> None:
+    """将已达重试上限或已请求取消且无有效租约的任务收口为终态。"""
+    conn.execute(
+        "WITH expired AS (UPDATE jobs SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,"
+        "error=CASE WHEN cancel_requested THEN '任务已取消' ELSE '任务重试次数已达上限' END,"
+        "stage=CASE WHEN cancel_requested THEN '已取消' ELSE '任务重试次数已达上限' END,"
+        "progress=100,finished_at=now(),lease_until=NULL WHERE state IN ('queued','running') "
+        "AND (attempts>=%s OR cancel_requested) AND (lease_until IS NULL OR lease_until<now()) "
+        "RETURNING tenant_id,id,run_version,stage,progress,state) "
+        "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) "
+        "SELECT tenant_id,id,run_version,stage,progress,state FROM expired",
+        (max_attempts,),
+    )
+
+
+def reclaim_stale_jobs(conn: Any = None, *, requeue_expired: bool = False) -> int:
+    """清理过期审核与不可恢复任务；可选将租约过期的可重试任务重新入队至 Outbox。"""
+    cfg = load_config()
+
+    def _reclaim(c: Any) -> int:
+        """在给定数据库连接事务内执行过期审核、终态看门狗与租约过期重入队。"""
+        expire_stale_reviews(c)
+        _expire_unrecoverable_jobs(c, cfg.max_attempts)
+        if not requeue_expired:
+            return 0
+        requeued = fetch_all(
+            c,
+            "WITH stale AS ("
+            "SELECT id FROM jobs WHERE state='running' AND lease_until<now() "
+            "AND attempts<%s AND NOT cancel_requested ORDER BY created_at FOR UPDATE SKIP LOCKED"
+            ") UPDATE jobs j SET state='queued',stage='执行租约到期，已重新入队',"
+            "lease_until=NULL,worker_id=NULL FROM stale WHERE j.id=stale.id "
+            "RETURNING j.tenant_id,j.id,j.run_version,j.stage,j.progress,j.state",
+            (cfg.max_attempts,),
+        )
+        for row in requeued:
+            c.execute(
+                "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) "
+                "VALUES(%s,%s,%s,%s,%s,%s)",
+                (
+                    row["tenant_id"],
+                    row["id"],
+                    row["run_version"],
+                    row["stage"],
+                    row["progress"],
+                    row["state"],
+                ),
+            )
+            c.execute(
+                "INSERT INTO task_outbox(job_id) SELECT %s "
+                "WHERE NOT EXISTS (SELECT 1 FROM task_outbox WHERE job_id=%s)",
+                (row["id"], row["id"]),
+            )
+        return len(requeued)
+
+    if conn is not None:
+        return _reclaim(conn)
+    with database_connection() as c:
+        return _reclaim(c)
+
+
 def claim_next_job(worker_id: str | None = None) -> dict | None:
     """认领下一个可执行任务（含租约过期抢占与看门狗清理）。"""
     wid = worker_id or f"worker_{secrets.token_hex(8)}"
     cfg = load_config()
     with database_connection() as c:
-        expire_stale_reviews(c)
-        c.execute(
-            "WITH expired AS (UPDATE jobs SET state=CASE WHEN cancel_requested THEN 'cancelled' ELSE 'failed' END,"
-            "error=CASE WHEN cancel_requested THEN '任务已取消' ELSE '任务重试次数已达上限' END,"
-            "stage=CASE WHEN cancel_requested THEN '已取消' ELSE '任务重试次数已达上限' END,"
-            "progress=100,finished_at=now(),lease_until=NULL WHERE state IN ('queued','running') "
-            "AND (attempts>=%s OR cancel_requested) AND (lease_until IS NULL OR lease_until<now()) "
-            "RETURNING tenant_id,id,run_version,stage,progress,state) "
-            "INSERT INTO task_events(tenant_id,job_id,run_version,stage,progress,status) "
-            "SELECT tenant_id,id,run_version,stage,progress,state FROM expired",
-            (cfg.max_attempts,),
-        )
+        reclaim_stale_jobs(c, requeue_expired=False)
         row = fetch_one(
             c,
             "SELECT id FROM jobs WHERE NOT cancel_requested AND attempts<%s AND (state='queued' OR (state='running' AND lease_until<now())) "
