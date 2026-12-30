@@ -289,6 +289,8 @@ services:
     command:
       - python
       - scripts/wait_for_startup.py
+      - "--role"
+      - "api"
       - "--"
       - uvicorn
       - taozhi.interface.api:app
@@ -308,16 +310,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      minio:
-        condition: service_healthy
-      kafka:
-        condition: service_healthy
-      elasticsearch:
-        condition: service_healthy
-      embedding:
-        condition: service_healthy
-      parser:
-        condition: service_healthy
 
   worker:
     <<: *app-common

@@ -133,7 +133,9 @@ async def events(
         displayed = start > 0
         resuming = last_event_id is not None and start > 0
         previous_version = page.run_version
+        current = p
         deadline = time.monotonic() + float(load_config().task_timeout or 600.0)
+        auth_checked_at = time.monotonic()
         checked_at = time.monotonic()
         last_heartbeat = time.monotonic()
         poll_sleep = 0.1
@@ -169,8 +171,11 @@ async def events(
                 if not page.events:
                     poll_sleep = min(0.5, poll_sleep * 1.5)
             try:
-                current = await asyncio.to_thread(identity, request)
-                check_idle = time.monotonic() - checked_at >= 5
+                now = time.monotonic()
+                if now - auth_checked_at >= 5.0:
+                    current = await asyncio.to_thread(identity, request)
+                    auth_checked_at = now
+                check_idle = now - checked_at >= 5
                 page = await asyncio.to_thread(
                     task_output.read_stream_page,
                     store,

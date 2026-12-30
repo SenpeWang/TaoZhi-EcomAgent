@@ -347,7 +347,7 @@ def delete_document(store: Any, p: Principal, doc_id: str) -> dict[str, str]:
         store.document_repo.mark_document_deleted(c, d["id"])
         store.admin_repo.invalidate_authorization(c, p.tenant_id)
         store.access.audit(c, p, "删除资料", d["id"], d["node_id"], d["level"])
-        store.document_repo.enqueue_es_outbox(
+        es_outbox_id = store.document_repo.enqueue_es_outbox(
             c,
             p.tenant_id,
             d["id"],
@@ -361,6 +361,8 @@ def delete_document(store: Any, p: Principal, doc_id: str) -> dict[str, str]:
     try:
         if store.es_index.available():
             store.es_index.delete_chunks(d["id"], tenant_id=p.tenant_id)
+            with store.connection() as c:
+                store.document_repo.mark_es_outbox_done(c, es_outbox_id)
     except Exception as exc:
         _LOG.warning("删除文档时同步清理 ES 切片失败 (%s): %s", d["id"], exc)
     return {"message": "资料已删除，历史来源不再可用"}

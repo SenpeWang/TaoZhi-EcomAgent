@@ -28,10 +28,13 @@ RAW = yaml.safe_load((PROJECT / "docker-compose.yml").read_text(encoding="utf-8"
 SERVICES = {name: merged(service) for name, service in RAW["services"].items()}
 
 
+API_GATE = ["python", "scripts/wait_for_startup.py", "--role", "api", "--"]
+
+
 def test_api_and_worker_start_through_dependency_gate() -> None:
-    """API 与 Worker 的启动命令都先经过依赖闸门。"""
-    assert SERVICES["api"]["command"][: len(GATE)] == GATE
-    assert SERVICES["api"]["command"][len(GATE) :] == [
+    """API 仅等待数据库，Worker 保持全量依赖闸门。"""
+    assert SERVICES["api"]["command"][: len(API_GATE)] == API_GATE
+    assert SERVICES["api"]["command"][len(API_GATE) :] == [
         "uvicorn",
         "taozhi.interface.api:app",
         "--host",
@@ -85,12 +88,15 @@ def test_restart_policy_keeps_single_container_self_healing() -> None:
 
 
 def test_compose_up_keeps_migration_and_middleware_conditions() -> None:
-    """compose up 的依赖条件不得回退：迁移成功且中间件健康后应用才启动。"""
-    for name in ("api", "worker"):
-        depends = SERVICES[name]["depends_on"]
-        assert depends["migrate"]["condition"] == "service_completed_successfully"
-        for middleware in ("minio", "kafka", "elasticsearch", "embedding", "parser"):
-            assert depends[middleware]["condition"] == "service_healthy"
+    """API 仅依赖迁移完成，Worker 依赖迁移及全部中间件健康。"""
+    assert list(SERVICES["api"]["depends_on"]) == ["migrate"]
+    assert SERVICES["api"]["depends_on"]["migrate"]["condition"] == (
+        "service_completed_successfully"
+    )
+    worker_depends = SERVICES["worker"]["depends_on"]
+    assert worker_depends["migrate"]["condition"] == "service_completed_successfully"
+    for middleware in ("minio", "kafka", "elasticsearch", "embedding", "parser"):
+        assert worker_depends[middleware]["condition"] == "service_healthy"
 
 
 class _ProdComposeLoader(yaml.SafeLoader):

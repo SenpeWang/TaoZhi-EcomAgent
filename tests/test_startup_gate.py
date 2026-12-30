@@ -33,6 +33,23 @@ def test_dependencies_follow_enabled_switches() -> None:
         "解析服务",
     ]
 
+    assert [name for name, _ in gate.build_dependencies(enabled, role="api")] == ["数据库"]
+
+
+def test_parse_options_supports_api_and_worker_roles() -> None:
+    """支持解析可选 --role 参数并拒绝非法角色值。"""
+    assert gate.parse_options(["--", "uvicorn", "app"]) == ("worker", ["uvicorn", "app"])
+    assert gate.parse_options(["--role", "api", "--", "uvicorn", "app"]) == (
+        "api",
+        ["uvicorn", "app"],
+    )
+    assert gate.parse_options(["--role", "worker", "--", "python", "-m", "w"]) == (
+        "worker",
+        ["python", "-m", "w"],
+    )
+    assert gate.parse_options(["--role", "other", "--", "uvicorn", "app"]) is None
+    assert gate.parse_options(["--role", "api"]) is None
+
 
 def test_wait_retries_until_all_ready() -> None:
     """依赖先失败后成功时继续轮询，并在状态变化时输出进度。"""
@@ -129,7 +146,7 @@ def test_main_rejects_missing_target() -> None:
 def test_main_executes_target_after_dependencies_ready(monkeypatch) -> None:
     """依赖就绪后用目标命令替换当前进程。"""
     monkeypatch.setattr(gate, "load_config", lambda: SimpleNamespace())
-    monkeypatch.setattr(gate, "build_dependencies", lambda cfg: [])
+    monkeypatch.setattr(gate, "build_dependencies", lambda cfg, **_kwargs: [])
     monkeypatch.delenv("ECOM_STARTUP_WAIT_SECONDS", raising=False)
     monkeypatch.delenv("ECOM_STARTUP_PROBE_INTERVAL", raising=False)
     executed: list[list[str]] = []

@@ -409,6 +409,7 @@ def _approve_document_action(
     if d["acl_version"] != v["expected_acl"] or d["current_version"] != v["expected_version"]:
         raise Denied("资料版本或权限已变化，请重新申请", "STALE", 409)
     index_rows: list[dict[str, Any]] | None = None
+    es_outbox_id: int | None = None
     if kind == "publish":
         if not store.access.can_write(conn, p, d) or (
             not p.superuser and (d["level"] > 2 or approval["requested_by"] == p.id)
@@ -419,9 +420,9 @@ def _approve_document_action(
         ):
             raise Denied("资料尚未完成解析", "NOT_READY", 409)
         store.document_repo.publish_document_state(conn, d["id"])
-        enqueue_fn = getattr(store.document_repo, "enqueue_es_outbox", None)
-        if callable(enqueue_fn):
-            enqueue_fn(conn, p.tenant_id, d["id"], int(d["current_version"]), "upsert")
+        es_outbox_id = store.document_repo.enqueue_es_outbox(
+            conn, p.tenant_id, d["id"], int(d["current_version"]), "upsert"
+        )
         if store.es_index.available():
             index_rows = store.document_repo.list_version_chunks_for_index(
                 conn, d["id"], d["current_version"]
@@ -445,7 +446,7 @@ def _approve_document_action(
             raise Denied()
         store.document_repo.update_document_policy_fields(conn, d["id"], v)
     store.admin_repo.invalidate_authorization(conn, p.tenant_id)
-    return d["id"], index_rows
+    return d["id"], index_rows, es_outbox_id
 
 
 def _approve_org_action(store: Any, conn: Any, p: Principal, approval: dict[str, Any]) -> None:
@@ -484,6 +485,7 @@ def decide_approval(
     is_prod = load_config().mode == "production"
     invalidated_doc_id: str | None = None
     index_rows: list[dict[str, Any]] | None = None
+    es_outbox_id: int | None = None
     with store.connection() as c:
         a = store.admin_repo.get_approval_for_update(c, p.tenant_id, aid)
         if not a:
@@ -499,7 +501,9 @@ def decide_approval(
             if kind in ("membership", "user"):
                 _approve_membership_or_user(store, c, p, a, is_prod=is_prod)
             elif kind in ("document_policy", "grant", "publish"):
-                invalidated_doc_id, index_rows = _approve_document_action(store, c, p, a)
+                invalidated_doc_id, index_rows, es_outbox_id = _approve_document_action(
+                    store, c, p, a
+                )
             elif kind == "org":
                 _approve_org_action(store, c, p, a)
             else:
@@ -525,6 +529,10 @@ def decide_approval(
                 store.es_index.index_chunks(index_rows)
             except Exception as exc:
                 _LOG.warning("ES 发布索引同步失败 (%s): %s", type(exc).__name__, exc)
+            else:
+                if es_outbox_id is not None:
+                    with store.connection() as c:
+                        store.document_repo.mark_es_outbox_done(c, es_outbox_id)
     return {"message": "申请已批准" if approve else "申请已拒绝"}
 
 
@@ -548,12 +556,26 @@ def get_system_status(store: Any, p: Principal) -> dict[str, Any]:
 
 def get_health_status(
     store: Any,
-) -> dict[str, str]:
-    """检查数据库连通性与运行中任务状态。"""
+) -> dict[str, Any]:
+    """检查数据库连通性、在线 Worker 数与带短超时缓存的嵌入服务状态。"""
     with store.connection() as c:
         store.admin_repo.find_tenant_by_code(c, load_config().tenant_code)
-        store.job_repo.count_running_workers(c)
-    return {"status": "ok", "version": APP_VERSION, "message": "服务正常"}
+        active_workers = int(store.job_repo.count_active_workers(c))
+        running_jobs = int(store.job_repo.count_running_workers(c))
+    embedding_ok = bool(store.embedding.available())
+    degraded = (not embedding_ok) or active_workers == 0
+    return {
+        "status": "ok",
+        "version": APP_VERSION,
+        "message": "服务降级运行" if degraded else "服务正常",
+        "degraded": degraded,
+        "active_workers": active_workers,
+        "running_jobs": running_jobs,
+        "dependencies": {
+            "database": True,
+            "embedding": embedding_ok,
+        },
+    }
 
 
 def list_audit_events_for_principal(store: Any, p: Principal) -> list[dict[str, Any]]:

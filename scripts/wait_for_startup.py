@@ -105,9 +105,11 @@ def _probe_parser(cfg) -> None:
         raise NotReady("解析服务未就绪（健康接口未返回 ok）")
 
 
-def build_dependencies(cfg) -> list[Dependency]:
-    """按配置开关组装依赖探测列表，顺序与 compose 的启动依赖一致。"""
+def build_dependencies(cfg, *, role: str = "worker") -> list[Dependency]:
+    """按进程角色与配置开关组装依赖探测列表；API 仅强依赖数据库。"""
     dependencies: list[Dependency] = [("数据库", lambda: _probe_database(cfg))]
+    if role == "api":
+        return dependencies
     if cfg.minio_enabled:
         dependencies.append(("MinIO", lambda: _probe_minio(cfg)))
     if cfg.kafka_enabled:
@@ -169,12 +171,27 @@ def wait(
         sleep(min(interval, deadline - now))
 
 
-def parse_target(argv: list[str]) -> list[str] | None:
-    """解析分隔符之后的目标命令；缺少分隔符或命令为空时返回 None。"""
+def parse_options(argv: list[str]) -> tuple[str, list[str]] | None:
+    """解析可选 ``--role api|worker`` 参数与 ``--`` 后的目标命令；非法时返回 None。"""
     if "--" not in argv:
         return None
-    target = argv[argv.index("--") + 1 :]
-    return target or None
+    sep = argv.index("--")
+    prefix = argv[:sep]
+    target = argv[sep + 1 :]
+    if not target:
+        return None
+    role = "worker"
+    if prefix:
+        if len(prefix) != 2 or prefix[0] != "--role" or prefix[1] not in ("api", "worker"):
+            return None
+        role = prefix[1]
+    return role, target
+
+
+def parse_target(argv: list[str]) -> list[str] | None:
+    """解析分隔符之后的目标命令；缺少分隔符或命令为空时返回 None。"""
+    parsed = parse_options(argv)
+    return None if parsed is None else parsed[1]
 
 
 def exec_target(target: list[str], log: Callable[[str], None]) -> int:
@@ -190,10 +207,14 @@ def exec_target(target: list[str], log: Callable[[str], None]) -> int:
 def main(argv: list[str] | None = None) -> int:
     """等待依赖就绪后 exec 目标命令，参数非法或超时返回非零码。"""
     args = list(sys.argv[1:] if argv is None else argv)
-    target = parse_target(args)
-    if target is None:
-        print("用法：python scripts/wait_for_startup.py -- <目标命令> [参数...]", file=sys.stderr)
+    parsed = parse_options(args)
+    if parsed is None:
+        print(
+            "用法：python scripts/wait_for_startup.py [--role api|worker] -- <目标命令> [参数...]",
+            file=sys.stderr,
+        )
         return 2
+    role, target = parsed
     try:
         timeout = float(os.environ.get("ECOM_STARTUP_WAIT_SECONDS", "600"))
         interval = float(os.environ.get("ECOM_STARTUP_PROBE_INTERVAL", "2"))
@@ -216,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         cfg = load_config()
-        dependencies = build_dependencies(cfg)
+        dependencies = build_dependencies(cfg, role=role)
     except Exception as exc:
         print(
             f"[启动闸门] 读取运行配置失败：{type(exc).__name__}: {exc}", file=sys.stderr, flush=True

@@ -14,7 +14,7 @@
 | `backfill_embeddings.py` | 回填缺失向量 |
 | `embedding_server.py` | 本地向量与精排推理服务（支持小显存 FP16 自适应、推理后清缓存与精排空闲自动卸载） |
 | `parser_server.py` | MinerU `pipeline` GPU PDF 解析微服务（懒启动工作子进程、空闲自动销毁归零显存） |
-| `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门：等数据库、中间件、向量与解析服务可用后再启动目标进程 |
+| `wait_for_startup.py` | API/Worker 容器入口的依赖就绪闸门（支持 `--role api\|worker`：API 仅强依赖数据库，Worker 等待全部启用依赖就绪后再启动） |
 | `check_repository.py` | 敏感文件、秘密、`STRUCTURE.md` 目录登记及全目录 `README.md` / `AGENTS.md` 文档门禁检查 |
 | `check_docs.py` | 公开文档（含 `docs/`）相对链接、反引号源码路径存活性（忽略 `docs/private/`）、已删除层禁引、算法演进发布文档命名/结构/索引校验与 `--diff` / `--working-tree` 零豁免文档同步检查 |
 | `check_comments.py` | 仓库注释策略统一门禁（禁止非 docstring/JSDoc 注释；docstring 与 JSDoc 可选、不强制书写） |

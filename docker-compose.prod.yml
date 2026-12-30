@@ -40,6 +40,8 @@ services:
     command:
       - python
       - scripts/wait_for_startup.py
+      - "--role"
+      - "api"
       - "--"
       - uvicorn
       - taozhi.interface.api:app

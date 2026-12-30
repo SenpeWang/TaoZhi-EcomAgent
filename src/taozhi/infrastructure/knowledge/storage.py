@@ -14,6 +14,7 @@ import os
 import threading
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
 
@@ -165,6 +166,7 @@ class MinioBlobStore:
             secure=secure,
             http_client=urllib3.PoolManager(**pool_kwargs),
         )
+        self._public_client = None
         if not self._run_with_retry(
             "bucket_exists", lambda: self.client.bucket_exists(cfg.minio_bucket)
         ):
@@ -286,8 +288,33 @@ class MinioBlobStore:
 
         return self._run_with_retry("open_blob", _read_once)
 
+    def _presign_client(self):
+        """按公开端点构造仅用于离线签名的 MinIO 客户端，避免向公网端点探测 region。"""
+        public = str(getattr(self.cfg, "minio_public_endpoint", "") or "").strip()
+        if not public:
+            return self.client
+        if self._public_client is not None:
+            return self._public_client
+        from minio import Minio
+
+        parsed = urlparse(public if "://" in public else f"//{public}")
+        endpoint = parsed.netloc or public
+        if parsed.scheme in ("http", "https"):
+            secure = parsed.scheme == "https"
+        else:
+            secure = getattr(self.cfg, "minio_secure", True)
+        region = self.client._get_region(self.cfg.minio_bucket)
+        self._public_client = Minio(
+            endpoint,
+            self.cfg.minio_access_key,
+            self.cfg.minio_secret_key,
+            secure=secure,
+            region=region,
+        )
+        return self._public_client
+
     def presign_url(self, tenant_id, name, ttl=None):
-        """签发短时效的附件下载直链。
+        """签发短时效的附件下载直链，配置公开端点时使用公开域名签名。
 
         Args:
             tenant_id: 租户编号。
@@ -299,7 +326,7 @@ class MinioBlobStore:
         """
         from datetime import timedelta
 
-        return self.client.presigned_get_object(
+        return self._presign_client().presigned_get_object(
             self.cfg.minio_bucket,
             self._key(tenant_id, name),
             expires=timedelta(seconds=ttl or self.cfg.presign_ttl),
@@ -314,6 +341,7 @@ def get_blob_store():
         cfg.mode,
         bool(cfg.minio_enabled),
         cfg.minio_endpoint,
+        str(getattr(cfg, "minio_public_endpoint", "") or "").strip(),
         cfg.minio_bucket,
         bool(cfg.minio_secure),
         str(cfg.private_dir),

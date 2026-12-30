@@ -206,16 +206,15 @@ def publish_document_state(conn: Any, doc_id: str) -> None:
     )
 
 
-def enqueue_es_outbox(conn: Any, tenant_id: str, doc_id: str, version: int, op: str) -> None:
-    """写入 ES 增量同步 Outbox 记录，保证发布或删除后的索引最终一致性。"""
-    try:
-        with conn.transaction():
-            conn.execute(
-                "INSERT INTO es_sync_outbox(document_id,tenant_id,version,op,status) VALUES(%s,%s,%s,%s,'pending')",
-                (doc_id, tenant_id, int(version), op),
-            )
-    except Exception:
-        pass
+def enqueue_es_outbox(conn: Any, tenant_id: str, doc_id: str, version: int, op: str) -> int:
+    """写入 ES 增量同步 Outbox 记录并返回主键，失败时向上抛出以保持事务一致性。"""
+    row = fetch_one(
+        conn,
+        "INSERT INTO es_sync_outbox(document_id,tenant_id,version,op,status) "
+        "VALUES(%s,%s,%s,%s,'pending') RETURNING id",
+        (doc_id, tenant_id, int(version), op),
+    )
+    return int(row["id"])
 
 
 def claim_es_outbox(conn: Any, limit: int = 20) -> list[dict]:
