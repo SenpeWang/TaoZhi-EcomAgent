@@ -16,7 +16,7 @@
 
 - 保持原子提交（Atomic Commits）：每笔 commit 只完成一个独立目标；正文基于 `git diff` 写清模块改动与原因，拒绝空泛描述。
 - 本地只跑快检（仓库/文档/Compose、语法与 lint、前端构建、配置契约），不在本地复刻远端依赖或独立库；全量回归、迁移与回放交由 GitHub CI 权威判定。
-- WSL 直连 `github.com` 不通，推送统一经 `~/.ssh/config` 代理走 SSH，不使用 HTTPS 令牌旁路；严禁 `--no-verify` 或 `--force`。
+- 推送统一经 `~/.ssh/config` 走默认镜像网络直连 GitHub SSH，不使用旧 `7890` 代理或 HTTPS 令牌旁路；严禁 `--no-verify` 或 `--force`。
 - 推送后必须用 `gh run list --limit 1` 与 `gh run watch <id> --exit-status` 跟进至绿灯；失败必须贴出失败步骤与真实报错原文再修，严禁重跑碰运气或通过删测试、加 skip、改 `continue-on-error` 妥协变绿。
 
 ## 4. 反虚假与禁硬编码
